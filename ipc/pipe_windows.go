@@ -17,8 +17,10 @@ import (
 // IPC v1 over named pipes (docs/HELPER-WINDOWS.md section 2).
 //
 // The helper creates its pipe (ListenPipe) with FILE_FLAG_FIRST_PIPE_INSTANCE (creation fails if anyone else created
-// the name first), PIPE_REJECT_REMOTE_CLIENTS, a single instance and an explicit DACL (PipeSDDL: SYSTEM and the
-// gateway service SID only). It accepts a client only if the client process runs as the allowed SID.
+// the name first), PIPE_REJECT_REMOTE_CLIENTS, at most pipeMaxInstances instances and an explicit DACL (PipeSDDL:
+// SYSTEM and the gateway service SID only). It always keeps one instance waiting for the next client, so the name is
+// never released while the listener is open (another account cannot create it in between). It accepts a client only if
+// the client process runs as the allowed SID.
 // The gateway connects (DialPipe) with SECURITY_IDENTIFICATION (the helper cannot impersonate it) and accepts the
 // server only if the server process runs as the expected account, in the expected session, from an executable inside
 // the installation directory. This defeats pipe-name squatting by another local account.
@@ -31,8 +33,10 @@ var ErrPipePeer = errors.New("ipc: pipe peer is not the expected process")
 
 const (
 	pipeBufferSize = 64 << 10
-	// pipeBusyRetry is how long Accept waits before creating the next instance while one of its connections is still
-	// open (with a single instance, the name cannot be created again until that connection is closed)
+	// pipeMaxInstances is one connection plus the instance kept waiting for the next client
+	pipeMaxInstances = 2
+	// pipeBusyRetry is how long Accept waits before creating the next instance while all instances are in use (the
+	// next one can be created only after a connection is closed)
 	pipeBusyRetry = 250 * time.Millisecond
 )
 
@@ -85,7 +89,7 @@ func newPipeListener(name, sddl string, allowClient *windows.SID) (*PipeListener
 		closeEv: ev,
 		ov:      new(windows.Overlapped),
 	}
-	h, err := l.create()
+	h, err := l.create(true)
 	if err != nil {
 		windows.CloseHandle(ev)
 		return nil, err
@@ -94,16 +98,20 @@ func newPipeListener(name, sddl string, allowClient *windows.SID) (*PipeListener
 	return l, nil
 }
 
-// create makes the (only) instance of the pipe.
-func (l *PipeListener) create() (windows.Handle, error) {
+// create makes an instance of the pipe. first (FILE_FLAG_FIRST_PIPE_INSTANCE) makes it fail if the name exists at all,
+// which is used whenever this listener holds no instance.
+func (l *PipeListener) create(first bool) (windows.Handle, error) {
 	name, err := windows.UTF16PtrFromString(l.name)
 	if err != nil {
 		return windows.InvalidHandle, err
 	}
-	h, err := windows.CreateNamedPipe(name,
-		windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
+	mode := uint32(windows.PIPE_ACCESS_DUPLEX | windows.FILE_FLAG_OVERLAPPED)
+	if first {
+		mode |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
+	}
+	h, err := windows.CreateNamedPipe(name, mode,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
-		1, pipeBufferSize, pipeBufferSize, 0, l.sa)
+		pipeMaxInstances, pipeBufferSize, pipeBufferSize, 0, l.sa)
 	if err != nil {
 		return windows.InvalidHandle, fmt.Errorf("ipc: cannot create pipe %s (another process may own the name): %w", l.name, err)
 	}
@@ -124,6 +132,8 @@ func (l *PipeListener) Accept() (net.Conn, error) {
 		windows.CloseHandle(h)
 		return nil, err
 	}
+	// Claim the name again before anything else: h is now a connection, and it may be closed at any time
+	l.refill(true)
 	var pid uint32
 	if err := windows.GetNamedPipeClientProcessId(h, &pid); err != nil {
 		windows.CloseHandle(h)
@@ -145,11 +155,26 @@ func (l *PipeListener) Accept() (net.Conn, error) {
 		l.mu.Lock()
 		l.active--
 		l.mu.Unlock()
+		l.refill(false)
 	}}, nil
 }
 
-// instance returns the pending instance, or creates a new one. While a connection from this listener is open the name
-// cannot be created again (one instance), so it waits quietly; otherwise a failure means someone else owns the name.
+// refill creates the instance waiting for the next client if there is none (all instances were in use when the last
+// client connected). holding tells that the caller has a connected instance not yet counted in active. It does nothing
+// after Close.
+func (l *PipeListener) refill(holding bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || (l.pending != 0 && l.pending != windows.InvalidHandle) {
+		return
+	}
+	if h, err := l.create(!holding && l.active == 0); err == nil {
+		l.pending = h
+	}
+}
+
+// instance returns the pending instance, or creates a new one. While all instances are in use it waits quietly; when
+// this listener holds no instance, a failure means someone else owns the name.
 func (l *PipeListener) instance() (windows.Handle, error) {
 	for {
 		l.mu.Lock()
@@ -164,7 +189,7 @@ func (l *PipeListener) instance() (windows.Handle, error) {
 		}
 		active := l.active
 		l.mu.Unlock()
-		h, err := l.create()
+		h, err := l.create(active == 0)
 		if err == nil {
 			return h, nil
 		}

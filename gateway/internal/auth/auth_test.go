@@ -117,6 +117,8 @@ func TestStoreAtomicWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.Stat(s.Path())
+	// On Windows os.Stat reads the file ID lazily, from the path, on the first SameFile; read it now, before the rename
+	_ = os.SameFile(before, before)
 	if err := s.Add(rec("a", true)); err != nil {
 		t.Fatal(err)
 	}

@@ -122,7 +122,7 @@ final class ConnectionTests: XCTestCase {
     func testHandshakeTimeout() throws {
         let (a, b) = try UnixStream.pair()
         let start = Date()
-        withExtendedLifetime(b) {
+        try withExtendedLifetime(b) {
             // The peer stays open but never sends HELLO
             XCTAssertThrowsError(try IPCConnection.handshake(stream: a, local: Hello(role: Role.gateway), timeout: 0.3))
         }

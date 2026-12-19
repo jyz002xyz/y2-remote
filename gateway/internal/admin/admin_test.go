@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
 func TestEnrollOverSocket(t *testing.T) {
@@ -74,7 +75,7 @@ func TestBadRequests(t *testing.T) {
 	defer cancel()
 	go srv.Serve(ctx)
 	for _, req := range []string{"not json\n", `{"cmd":"shutdown"}` + "\n", `{"cmd":"enroll","x":1}` + "\n"} {
-		c, err := net.Dial("unix", path)
+		c, err := ipc.DialSameUser(path) // a Unix socket, or the same-user named pipe on Windows
 		if err != nil {
 			t.Fatal(err)
 		}
