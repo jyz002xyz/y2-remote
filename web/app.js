@@ -1795,6 +1795,7 @@
 
   let hostPlatform = ''; // the helper's platform (the paste key is Cmd+V on macOS, Ctrl+V elsewhere)
   let scene = 'normal';  // the helper's input_scene (docs/SECURE-INPUT.md)
+  let clipRender = null; // redraws the clipboard row (set once the clipboard UI exists)
   const sceneEl = $('st-scene');
   const REFUSED_NOTICE_MS = 8000;
   const CAPTURE_NOTICE_MS = 12000;
@@ -1809,6 +1810,7 @@
     sceneEl.hidden = !n;
     sceneEl.className = scene === 'unknown' ? 'scene warn' : 'scene';
     if (selftest && s !== null) console.log('SELFTEST input_scene ' + scene + ' shown=' + !sceneEl.hidden);
+    if (clipRender) clipRender(); // the clipboard row says when copies from the host are paused (locked, unknown)
   }
 
   // Screen sharing was stopped on the host from outside. The notice stays in the bar until "Reconnect"; the client
@@ -1870,7 +1872,8 @@
     I, video, storage: safeStorage,
     dom: {
       bar: $('clip-bar'), avail: $('clip-avail'), copy: $('clip-copy'), download: $('clip-download'), row: $('clip-row'),
-      send: $('clip-send'), files: $('clip-files'), fileInput: $('clip-file-input'), status: $('clip-status'), device: $('clip-device'),
+      send: $('clip-send'), files: $('clip-files'), fileInput: $('clip-file-input'), status: $('clip-status'), state: $('clip-state'),
+      device: $('clip-device'),
     },
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),
     // not at the HUD's own fields
@@ -1887,6 +1890,7 @@
     log: (s) => { if (selftest) console.log('SELFTEST ' + s); },
     noteError,
   });
+  clipRender = clip.render;
   if (selftest) {
     // For selftest-cdp: deliver a control message as if the gateway had sent it (input_scene, secure_input_refused,
     // capture_closed), and send a raw message on the clipboard channel (checks that the gateway enforces the policy)

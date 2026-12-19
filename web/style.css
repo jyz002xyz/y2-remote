@@ -199,7 +199,10 @@ html:lang(en) #hud .label { width: 5em; }
 #kf-status { font-size: 11px; min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Clipboard sharing: the row in Details (buttons, progress, the device settings on their own lines) */
-#hud-details > #clip-row { white-space: normal; margin-top: 4px; }
+#hud-details > #clip-row { white-space: normal; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid #333; }
+/* What happens with copies made on the host (wraps; about two lines on a phone) */
+#hud .clip-state { font-size: 12px; color: #bdf; margin: 0 0 2px; }
+#hud .clip-state.off { color: #fc6; }
 #hud .clip button { margin: 0 4px 4px 0; }
 #hud .clip-status { font-size: 11px; color: #bdf; }
 #hud .clip-device { font-size: 12px; }

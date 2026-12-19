@@ -63,6 +63,17 @@
     </div>
   </div>
   <div id="hud-details" hidden>
+    <!-- Clipboard sharing (shown once the gateway sent the server policy; first in Details so that it is not cut off at
+         the bottom). The buttons send this device's clipboard or chosen files to the host. The state line says what
+         happens with copies made on the host (kinds and counts only). The checkboxes restrict this device further
+         (saved on the device); kinds the server disabled cannot be turned on -->
+    <div id="clip-row" class="clip" hidden><span class="label" data-i18n>Clipboard</span>
+      <button id="clip-send" type="button" data-i18n>Send clipboard to host</button>
+      <button id="clip-files" type="button" data-i18n>Send files to host</button>
+      <input id="clip-file-input" type="file" multiple hidden>
+      <span id="clip-status" class="clip-status"></span>
+      <div id="clip-state" class="clip-state"></div>
+      <div id="clip-device" class="clip-device"></div></div>
     <div><span class="label" data-i18n>Video</span> <span id="st-fps">– fps</span> <span id="st-size"></span></div>
     <div><span class="label" data-i18n>Host</span> <span id="st-platform">–</span></div>
     <div><span class="label" data-i18n>Input</span> <span id="st-focus">–</span></div>
@@ -94,15 +105,6 @@
       <button id="kf-send" type="submit" data-i18n>Send</button>
       <div id="kf-status" class="kf-status"></div>
     </form>
-    <!-- Clipboard sharing (shown once the gateway sent the server policy). The buttons send this device's clipboard or
-         chosen files to the host; the checkboxes restrict this device further (saved on the device). Kinds the server
-         disabled cannot be turned on -->
-    <div id="clip-row" class="clip" hidden><span class="label" data-i18n>Clipboard</span>
-      <button id="clip-send" type="button" data-i18n>Send clipboard to host</button>
-      <button id="clip-files" type="button" data-i18n>Send files to host</button>
-      <input id="clip-file-input" type="file" multiple hidden>
-      <span id="clip-status" class="clip-status"></span>
-      <div id="clip-device" class="clip-device"></div></div>
     <div id="st-echo" class="echo"></div>
     <!-- Display language (saved per device; "Auto" follows the server's default for devices, then the browser language) -->
     <div class="lang"><span class="label" data-i18n>Language</span>

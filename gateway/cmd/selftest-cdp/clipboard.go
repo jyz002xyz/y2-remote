@@ -152,41 +152,59 @@ func deviceBoxJS(dir, kind, prop string) string {
 	return fmt.Sprintf(`(() => { const b = document.querySelector('#clip-device input[data-dir=%s][data-kind=%s]'); return String(%s); })()`, dir, kind, prop)
 }
 
-// clipReachJS opens Details and reports, for the clipboard's device checkboxes, whether they were cut off by the
-// scrolling box (the HUD or the floating Details), whether that box showed the "more below" hint, and whether each
-// checkbox is the element under its center after scrolling it into view.
+// clipReachJS opens Details (scrolled to the top) and reports: whether the clipboard row is the first row of Details;
+// which of the clipboard state line and the device checkboxes are not fully visible without scrolling, or not the
+// element under their center; the number of lines of the state line; and, for the last row of Details, whether it is
+// below the edge of the scrolling box (the HUD or the floating Details), whether the box then shows the "more below"
+// hint, and whether the hint goes away at the end.
 const clipReachJS = `new Promise((res) => {
   const d = document.getElementById('hud-details'), hud = document.getElementById('hud');
   const wasHidden = d.hidden;
   if (wasHidden) document.getElementById('hud-more').click();
   setTimeout(() => {
-    const boxes = [...document.querySelectorAll('#clip-device input')];
-    const last = boxes[boxes.length - 1].getBoundingClientRect();
     const sc = hud.classList.contains('details-float') ? d : hud;
     sc.scrollTop = 0;
     setTimeout(() => {
-      const edge = sc.getBoundingClientRect().bottom;
-      const cut = last.bottom > Math.min(edge, innerHeight);
+      const box = sc.getBoundingClientRect(), top = Math.max(box.top, 0), bottom = Math.min(box.bottom, innerHeight);
+      const state = document.getElementById('clip-state');
+      const targets = [state, ...document.querySelectorAll('#clip-device input')];
+      const name = (e) => e === state ? 'state' : e.dataset.dir + '.' + e.dataset.kind;
+      const notVisible = targets.filter((e) => { const q = e.getBoundingClientRect();
+        if (q.width === 0 || q.height === 0 || q.top < top - 0.5 || q.bottom > bottom + 0.5) return true;
+        const hit = document.elementFromPoint(q.left + Math.min(q.width / 2, 20), q.top + q.height / 2);
+        return !(hit === e || e.contains(hit)); }).map(name);
+      const lineCount = (e) => { const range = document.createRange(); range.selectNodeContents(e);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size; };
+      // the longest state (automatic copy, files waiting) in English and Japanese, on a copy of the line
+      const all = ['text', 'image', 'file'];
+      const longest = Y2Clipboard.hostState({server: {to_client: all}, device: {to_host: all, to_client: all}, scene: 'normal',
+        auto: true, available: {kind: 'file', items: new Array(20).fill({}), secret: false}}).message;
+      const copy = state.cloneNode(false); copy.removeAttribute('id'); state.after(copy);
+      const prevLang = Y2I18n.lang(); let lines = 0;
+      for (const l of ['en', 'ja']) { Y2I18n.setLang(l); Y2I18n.setText(copy, longest); lines = Math.max(lines, lineCount(copy)); }
+      Y2I18n.setLang(prevLang); copy.remove();
+      const rows = [...d.children].filter((e) => e.getClientRects().length > 0);
+      const first = rows[0] && rows[0].id;
+      const cut = rows[rows.length - 1].getBoundingClientRect().bottom > bottom + 0.5;
       const hint = sc.classList.contains('more-below');
-      const miss = boxes.filter((b) => { b.scrollIntoView({block: 'nearest'}); const q = b.getBoundingClientRect();
-        return document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2) !== b; })
-        .map((b) => b.dataset.dir + '.' + b.dataset.kind);
       const hintAtEnd = (sc.scrollTop = sc.scrollHeight, sc.dispatchEvent(new Event('scroll')), sc.classList.contains('more-below'));
       sc.scrollTop = 0;
       if (wasHidden) document.getElementById('hud-more').click();
-      res(JSON.stringify({cut, hint, hintAtEnd, miss, boxes: boxes.length}));
+      res(JSON.stringify({first, notVisible, lines, cut, hint, hintAtEnd, targets: targets.length}));
     }, 300);
   }, 400); })`
 
-// checkClipRowsReachable checks that the clipboard's per-device switches ("To host", "To this device") can be
-// reached at desktop and phone sizes, including a phone held sideways where Details float and scroll (seen on a real
-// device 2026-12-20: the "To this device" row was below the edge and nothing showed that the panel scrolls).
+// checkClipRowsReachable checks the clipboard row in Details at desktop and phone sizes: it is the first row, its state
+// line and the per-device switches ("To host", "To this device") are visible without scrolling, the state line takes at
+// most two lines on a phone, and when Details continue below the edge the "more below" hint is shown. Seen on a real
+// device 2026-12-20: on a phone held sideways the "To this device" row was below the edge and nothing showed that the
+// panel scrolls.
 func checkClipRowsReachable(ctx context.Context, cdp *client) error {
 	type size struct {
 		w, h   int
 		mobile bool
 	}
-	sizes := []size{{1280, 800, false}, {390, 664, true}, {667, 300, true}}
+	sizes := []size{{1280, 800, false}, {390, 664, true}, {375, 667, true}, {667, 300, true}}
 	defer func() {
 		_, _ = cdp.call(ctx, "Emulation.clearDeviceMetricsOverride", map[string]any{})
 	}()
@@ -200,31 +218,106 @@ func checkClipRowsReachable(ctx context.Context, cdp *client) error {
 			return err
 		}
 		var r struct {
+			First                string
+			NotVisible           []string
+			Lines, Targets       int
 			Cut, Hint, HintAtEnd bool
-			Miss                 []string
-			Boxes                int
 		}
 		if err := json.Unmarshal([]byte(v), &r); err != nil {
 			return fmt.Errorf("[clipboard] reach check: %q: %w", v, err)
 		}
 		where := fmt.Sprintf("%dx%d", s.w, s.h)
-		if r.Boxes != 6 || len(r.Miss) > 0 {
-			return fmt.Errorf("[clipboard] %s: the device switches cannot all be reached in Details (%d boxes, not reachable: %v)", where, r.Boxes, r.Miss)
+		if r.First != "clip-row" {
+			return fmt.Errorf("[clipboard] %s: the clipboard row is not the first row of Details (first: %q)", where, r.First)
+		}
+		if r.Targets != 7 || len(r.NotVisible) > 0 {
+			return fmt.Errorf("[clipboard] %s: not visible in Details without scrolling: %v (%d checked)", where, r.NotVisible, r.Targets)
+		}
+		if r.Lines < 1 || (s.mobile && r.Lines > 2) {
+			return fmt.Errorf("[clipboard] %s: the longest state line takes %d lines (want 1 or 2 on a phone, English and Japanese)", where, r.Lines)
 		}
 		if r.Cut && !r.Hint {
-			return fmt.Errorf("[clipboard] %s: the device switches are below the edge but the \"more below\" hint is not shown", where)
+			return fmt.Errorf("[clipboard] %s: Details continue below the edge but the \"more below\" hint is not shown", where)
 		}
 		if r.HintAtEnd {
 			return fmt.Errorf("[clipboard] %s: the \"more below\" hint stays after scrolling to the end", where)
 		}
 		sawCut = sawCut || r.Cut
-		fmt.Printf("  ✔ [clipboard] %s: \"To host\" and \"To this device\" can be reached in Details%s\n", where,
-			map[bool]string{true: " (below the edge at first, with the \"more below\" hint)", false: ""}[r.Cut])
+		fmt.Printf("  ✔ [clipboard] %s: the clipboard row is first in Details (longest state line, en/ja: %d line(s)); its state line and \"To host\" / \"To this device\" are visible without scrolling%s\n",
+			where, r.Lines, map[bool]string{true: "; the rest of Details is below the edge, with the \"more below\" hint", false: ""}[r.Cut])
 	}
 	if !sawCut {
-		return fmt.Errorf("[clipboard] none of the sizes put the device switches below the edge (the check of the hint did not run)")
+		return fmt.Errorf("[clipboard] none of the sizes put the end of Details below the edge (the check of the hint did not run)")
 	}
 	return nil
+}
+
+// clipStateJS returns the clipboard state line's code, waiting kind and text.
+const clipStateJS = `(() => { const s = document.getElementById('clip-state');
+  return JSON.stringify({code: s.dataset.state, waiting: s.dataset.waiting, text: s.textContent}); })()`
+
+type clipState struct{ Code, Waiting, Text string }
+
+func readClipState(ctx context.Context, cdp *client) (clipState, error) {
+	var st clipState
+	v, err := evaluate(ctx, cdp, clipStateJS)
+	if err != nil {
+		return st, err
+	}
+	return st, json.Unmarshal([]byte(v), &st)
+}
+
+// waitClipState waits until the state line has the code (and, if not empty, the waiting kind).
+func waitClipState(ctx context.Context, cdp *client, code, waiting string) (clipState, error) {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := readClipState(ctx, cdp)
+		if err == nil && st.Code == code && (waiting == "" || st.Waiting == waiting) {
+			return st, nil
+		}
+		if time.Now().After(deadline) {
+			return st, fmt.Errorf("[clipboard] the state line is %q/%q (%q), want %q/%q (%v)", st.Code, st.Waiting, st.Text, code, waiting, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// checkClipStates checks that the state line follows "To this device" on this device and the lock state of the host
+// (Chrome copies automatically: text and images automatically, files with a button).
+func checkClipStates(ctx context.Context, cdp *client) error {
+	st, err := waitClipState(ctx, cdp, "auto+tap", "none")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("  ✔ [clipboard] the state line: automatic copy for text and images, a button for files, nothing waiting (%q)\n", st.Text)
+	for _, k := range clipKinds {
+		if _, err := evaluate(ctx, cdp, deviceBoxJS("to_client", k, "(b.click(), b.checked)")); err != nil {
+			return err
+		}
+	}
+	if st, err = waitClipState(ctx, cdp, "off-device", ""); err != nil {
+		return err
+	}
+	fmt.Printf("  ✔ [clipboard] the state line: off on this device when \"To this device\" is unchecked (%q)\n", st.Text)
+	for _, k := range clipKinds {
+		if v, err := evaluate(ctx, cdp, deviceBoxJS("to_client", k, "(b.click(), b.checked)")); err != nil || v != "true" {
+			return fmt.Errorf("[clipboard] cannot turn \"To this device\" %s back on (%s, %v)", k, v, err)
+		}
+	}
+	for _, sc := range []string{"locked", "unknown"} {
+		if _, err := evaluate(ctx, cdp, `window.__y2SelftestControl({type: 'input_scene', scene: '`+sc+`'})`); err != nil {
+			return err
+		}
+		if st, err = waitClipState(ctx, cdp, sc, ""); err != nil {
+			return err
+		}
+		fmt.Printf("  ✔ [clipboard] the state line: paused while the input scene is %s (%q)\n", sc, st.Text)
+	}
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestControl({type: 'input_scene', scene: 'normal'})`); err != nil {
+		return err
+	}
+	_, err = waitClipState(ctx, cdp, "auto+tap", "none")
+	return err
 }
 
 func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
@@ -238,6 +331,9 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	fmt.Println("  ✔ [clipboard] the server policy arrived (the HUD shows the clipboard row)")
 	if err := checkClipRowsReachable(ctx, cdp); err != nil {
+		return err
+	}
+	if err := checkClipStates(ctx, cdp); err != nil {
 		return err
 	}
 	// Fail at once when the gateway allows nothing (e.g. a helper without the clipboard capability)
@@ -358,6 +454,14 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 		return fmt.Errorf("[clipboard] the bar shows %q, want %q (%v)", v, want, err)
 	}
 	fmt.Printf("  ✔ [clipboard] the bar offers the host's files with \"Download\" (%q)\n", want)
+	st, err := waitClipState(ctx, cdp, "auto+tap", "file")
+	if err != nil {
+		return err
+	}
+	if strings.Contains(st.Text, "y2clipFILEmarker") || strings.Contains(st.Text, clipFileData1) || !strings.Contains(st.Text, "2") {
+		return fmt.Errorf("[clipboard] the state line must name the kind and the count only: %q", st.Text)
+	}
+	fmt.Printf("  ✔ [clipboard] the state line shows files waiting with their count, without names (%q)\n", st.Text)
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
 		return fmt.Errorf("[clipboard] something was downloaded before the tap (%d entries)", len(ents))
 	}
@@ -588,6 +692,13 @@ func runClipboardServer(ctx context.Context, cdp *client, lines <-chan string, t
 		}
 	}
 	fmt.Println("  ✔ [clipboard] kinds the server disabled are shown as \"disabled by the server\" and cannot be turned on")
+	if len(toClient) == 0 {
+		st, err := waitClipState(ctx, cdp, "off-server", "")
+		if err != nil {
+			return err
+		}
+		fmt.Printf("  ✔ [clipboard] the state line: host -> this device is off on the server (%q)\n", st.Text)
+	}
 	// Clicking a disabled checkbox does nothing
 	for _, k := range clipKinds {
 		if slices.Contains(toHost, k) {

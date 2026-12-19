@@ -550,6 +550,49 @@ test('invalid messages from the gateway are ignored', () => {
   assert.ok(env.logs.includes('clip invalid message'));
 });
 
+test('the host state line: each condition, kinds and counts only', () => {
+  const ALL = ['text', 'image', 'file'];
+  const base = { server: POLICY, device: { to_host: ALL, to_client: ALL }, scene: 'normal', auto: true, available: null };
+  const st = (o) => C.hostState({ ...base, ...o });
+  assert.equal(st({ server: null }), null);
+  assert.equal(st({ server: { ...POLICY, to_client: [] } }).code, 'off-server');
+  assert.equal(st({ device: { to_host: ALL, to_client: [] } }).code, 'off-device');
+  // kinds the server disabled do not count as on for the device
+  assert.equal(st({ server: { ...POLICY, to_client: ['file'] }, device: { to_host: ALL, to_client: ['text'] } }).code, 'off-device');
+  assert.equal(st({ scene: 'locked' }).code, 'locked');
+  assert.equal(st({ scene: 'unknown' }).code, 'unknown');
+  // a password field does not pause copies from the host
+  assert.equal(st({ scene: 'password' }).code, 'auto+tap');
+  assert.equal(I.text(st({}).message, true),
+    'From the host: copied here automatically (text, images); files with the button in the HUD bar. Waiting: none');
+  assert.equal(st({ device: { to_host: ALL, to_client: ['text', 'image'] } }).code, 'auto');
+  assert.equal(I.text(st({ auto: false }).message, true),
+    'From the host: when the host copies (text, images, files), a button appears in the HUD bar. Waiting: none');
+  // waiting: the kind and the number of files, never names, contents or sizes
+  const files = { id: 1, kind: 'file', items: [{ name: 'secret-plan.pdf', size: 12345 }, { name: 'b.csv', size: 9 }], secret: false };
+  const f = st({ auto: false, available: files });
+  assert.equal(f.waiting, 'file');
+  const shown = I.text(f.message, true);
+  assert.match(shown, /Waiting: files \(2\)$/);
+  assert.doesNotMatch(shown, /secret-plan|b\.csv|12345/);
+  assert.equal(I.text(st({ available: { id: 2, kind: 'text', items: [{ size: 99 }], secret: false } }).message, true).endsWith('Waiting: text'), true);
+  assert.equal(st({ available: { id: 3, kind: 'text', items: [], secret: true } }).waiting, 'secret');
+  // a kind this device turned off is not shown as waiting
+  assert.equal(st({ device: { to_host: ALL, to_client: ['file'] }, available: { id: 4, kind: 'text', items: [{ size: 1 }], secret: false } }).waiting, 'none');
+  const ja = require('../i18n/ja.js');
+  global.Y2I18nCatalog = { ja };
+  try {
+    I.setLang('ja');
+    const kinds = ja['{a}, {b}, {c}'].replace('{a}', ja.text).replace('{b}', ja.images).replace('{c}', ja.files);
+    const how = ja['From the host: when the host copies ({tap}), a button appears in the HUD bar'].replace('{tap}', kinds);
+    const waiting = ja['Waiting: files ({n})'].replace('{n}', '2');
+    assert.equal(I.text(f.message), ja['{how}. {waiting}'].replace('{how}', how).replace('{waiting}', waiting));
+  } finally {
+    I.setLang('en');
+    delete global.Y2I18nCatalog;
+  }
+});
+
 test('notifications are translated (English and Japanese)', () => {
   const ja = require('../i18n/ja.js');
   global.Y2I18nCatalog = { ja };

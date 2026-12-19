@@ -314,6 +314,52 @@
     receiving: (p) => msg('Receiving from host… {percent}%', { percent: Math.floor(p * 100) }),
   };
 
+  // hostState is the line shown all the time in the clipboard row: what happens with what is copied on the host (host
+  // -> this device). It names kinds and a file count only, never contents, names or sizes (like the bar). s:
+  //   server     the server policy (null before it arrived: nothing is shown)
+  //   device     this device's restriction ({ to_host, to_client })
+  //   scene      the helper's input scene ('normal', 'locked', 'password', 'unknown')
+  //   auto       whether this browser copies automatically (Chromium); files always need a tap
+  //   available  the newest announcement not yet copied or downloaded (null when none)
+  // Returns null or { code, waiting, message }: code and waiting are for the self-test (no contents either).
+  const KIND_NOUN = { text: msg('text'), image: msg('images'), file: msg('files') };
+  function kindList(kinds) {
+    const n = kinds.map((k) => KIND_NOUN[k]);
+    if (n.length === 1) return n[0];
+    if (n.length === 2) return msg('{a}, {b}', { a: n[0], b: n[1] });
+    return msg('{a}, {b}, {c}', { a: n[0], b: n[1], c: n[2] });
+  }
+  function hostState(s) {
+    if (!s.server) return null;
+    const server = s.server.to_client || [];
+    if (!server.length) return { code: 'off-server', waiting: '', message: msg('From the host: turned off on the server') };
+    const eff = server.filter((k) => (s.device.to_client || []).includes(k));
+    if (!eff.length) return { code: 'off-device', waiting: '', message: msg('From the host: turned off on this device ("To this device" below)') };
+    if (s.scene === 'locked') return { code: 'locked', waiting: '', message: msg('From the host: paused while the host is locked') };
+    if (s.scene === 'unknown') return { code: 'unknown', waiting: '', message: msg('From the host: paused (the lock state of the host is unknown)') };
+    const autoKinds = s.auto ? eff.filter((k) => k !== 'file') : [];
+    const tapKinds = eff.filter((k) => !autoKinds.includes(k));
+    let code, how;
+    if (autoKinds.length && tapKinds.length) {
+      code = 'auto+tap';
+      how = msg('From the host: copied here automatically ({auto}); {tap} with the button in the HUD bar', { auto: kindList(autoKinds), tap: kindList(tapKinds) });
+    } else if (autoKinds.length) {
+      code = 'auto';
+      how = msg('From the host: copied here automatically ({auto})', { auto: kindList(autoKinds) });
+    } else {
+      code = 'tap';
+      how = msg('From the host: when the host copies ({tap}), a button appears in the HUD bar', { tap: kindList(tapKinds) });
+    }
+    const a = s.available;
+    let waiting = 'none', w = msg('Waiting: none');
+    if (a && a.secret) { waiting = 'secret'; w = msg('Waiting: not shared (marked as secret)'); }
+    else if (a && eff.includes(a.kind)) {
+      waiting = a.kind;
+      w = a.kind === 'file' ? msg('Waiting: files ({n})', { n: a.items.length }) : msg('Waiting: {what}', { what: what(a.kind) });
+    }
+    return { code, waiting, message: msg('{how}. {waiting}', { how, waiting: w }) };
+  }
+
   // ---------------- Controller ----------------
 
   // createController runs the protocol. env:
@@ -731,7 +777,7 @@
   }
 
   // createBrowser wires a controller to the page. opts:
-  //   I (Y2I18n), dom ({ bar, avail, copy, download, row, send, files, fileInput, status, device }), video,
+  //   I (Y2I18n), dom ({ bar, avail, copy, download, row, send, files, fileInput, status, state, device }), video,
   //   isInputTarget(target) -> bool (where a paste goes to the host), pasteKey() (sends the paste key combination),
   //   notify(message, level), log(line), storage, noteError(where, e),
   //   scene() -> the secure input scene, typeText(text) (a text paste in a secure input scene is typed instead)
@@ -1056,6 +1102,14 @@
       }
       if (!show) I.setText(dom.avail, '');
       dom.bar.hidden = !show;
+      // The line in the clipboard row: what happens with copies made on the host (kinds and counts only)
+      if (dom.state) {
+        const st = hostState({ server, device: dev, scene: opts.scene ? opts.scene() : 'normal', auto, available: a });
+        I.setText(dom.state, st ? st.message : '');
+        dom.state.dataset.state = st ? st.code : '';
+        dom.state.dataset.waiting = st ? st.waiting : '';
+        dom.state.className = 'clip-state' + (st && st.code !== 'auto' && st.code !== 'auto+tap' && st.code !== 'tap' ? ' off' : '');
+      }
     }
 
     render();
@@ -1065,7 +1119,7 @@
   const api = {
     KINDS, CHUNK, HEADER, MAX_BUFFERED, LOW_WATER, STALL_MS, DEVICE_KEY, LIMITS,
     validName, validPolicy, parseControl, encodeChunk, parseChunk, effective, checkItems, loadDevice, saveDevice,
-    createAssembler, isPNG, decodeText, downloadName, notices, pasteContent, autoCopySupported, createController,
+    createAssembler, isPNG, decodeText, downloadName, notices, hostState, pasteContent, autoCopySupported, createController,
     createBrowser,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

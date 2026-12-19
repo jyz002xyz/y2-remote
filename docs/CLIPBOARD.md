@@ -102,6 +102,27 @@ Before receiving files the helper checks the free space of the destination (keep
   tap without losing the user activation
 - **Files** cannot be put on the device's clipboard by a web page. They are offered in the HUD ("3 files on the host
   clipboard" → "Download"), and saved as browser downloads after the tap (no automatic downloads)
+- So there is no permanent "from the host" button: a notification or the button in the HUD bar appears **when something
+  is copied on the host**. In Chrome, text and images are written to this device's clipboard automatically and only the
+  notification appears
+
+### The clipboard row in Details
+
+The clipboard row is the first row of the HUD's Details. Besides the two "send to host" buttons and the per-device
+switches ("To host", "To this device"; section 6), it has a state line that says what happens with copies made on the
+host, followed by what is waiting:
+
+| State line | Meaning |
+|---|---|
+| "From the host: copied here automatically (text, images); files with the button in the HUD bar" | Chrome and other Chromium browsers: text and images go to this device's clipboard by themselves (while the page has focus); files need the "Download" button |
+| "From the host: when the host copies (text, images, files), a button appears in the HUD bar" | Safari (iPhone, iPad) and Firefox: tap "Copy to this device" or "Download" in the HUD bar |
+| "From the host: turned off on this device" | "To this device" is unchecked for every kind on this device |
+| "From the host: turned off on the server" | The server settings allow nothing from the host to the client |
+| "From the host: paused while the host is locked" / "paused (the lock state of the host is unknown)" | Nothing is exchanged while the host is locked or its lock state is unknown |
+| "Waiting: none" / "Waiting: text" / "Waiting: files (2)" / "Waiting: not shared (marked as secret)" | What the host offered and this device has not copied or downloaded yet. Only the kind and the number of files: never contents, names or sizes |
+
+The list of kinds follows the server settings and this device's switches. When Details do not fit on the screen they
+scroll, and a glow at the bottom edge shows that there is more below.
 
 ### Notification
 
