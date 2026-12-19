@@ -152,6 +152,81 @@ func deviceBoxJS(dir, kind, prop string) string {
 	return fmt.Sprintf(`(() => { const b = document.querySelector('#clip-device input[data-dir=%s][data-kind=%s]'); return String(%s); })()`, dir, kind, prop)
 }
 
+// clipReachJS opens Details and reports, for the clipboard's device checkboxes, whether they were cut off by the
+// scrolling box (the HUD or the floating Details), whether that box showed the "more below" hint, and whether each
+// checkbox is the element under its center after scrolling it into view.
+const clipReachJS = `new Promise((res) => {
+  const d = document.getElementById('hud-details'), hud = document.getElementById('hud');
+  const wasHidden = d.hidden;
+  if (wasHidden) document.getElementById('hud-more').click();
+  setTimeout(() => {
+    const boxes = [...document.querySelectorAll('#clip-device input')];
+    const last = boxes[boxes.length - 1].getBoundingClientRect();
+    const sc = hud.classList.contains('details-float') ? d : hud;
+    sc.scrollTop = 0;
+    setTimeout(() => {
+      const edge = sc.getBoundingClientRect().bottom;
+      const cut = last.bottom > Math.min(edge, innerHeight);
+      const hint = sc.classList.contains('more-below');
+      const miss = boxes.filter((b) => { b.scrollIntoView({block: 'nearest'}); const q = b.getBoundingClientRect();
+        return document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2) !== b; })
+        .map((b) => b.dataset.dir + '.' + b.dataset.kind);
+      const hintAtEnd = (sc.scrollTop = sc.scrollHeight, sc.dispatchEvent(new Event('scroll')), sc.classList.contains('more-below'));
+      sc.scrollTop = 0;
+      if (wasHidden) document.getElementById('hud-more').click();
+      res(JSON.stringify({cut, hint, hintAtEnd, miss, boxes: boxes.length}));
+    }, 300);
+  }, 400); })`
+
+// checkClipRowsReachable checks that the clipboard's per-device switches ("To host", "To this device") can be
+// reached at desktop and phone sizes, including a phone held sideways where Details float and scroll (seen on a real
+// device 2026-12-20: the "To this device" row was below the edge and nothing showed that the panel scrolls).
+func checkClipRowsReachable(ctx context.Context, cdp *client) error {
+	type size struct {
+		w, h   int
+		mobile bool
+	}
+	sizes := []size{{1280, 800, false}, {390, 664, true}, {667, 300, true}}
+	defer func() {
+		_, _ = cdp.call(ctx, "Emulation.clearDeviceMetricsOverride", map[string]any{})
+	}()
+	sawCut := false
+	for _, s := range sizes {
+		if _, err := cdp.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": s.w, "height": s.h, "deviceScaleFactor": 1, "mobile": s.mobile}); err != nil {
+			return fmt.Errorf("Emulation.setDeviceMetricsOverride: %w", err)
+		}
+		v, err := evaluateAwait(ctx, cdp, clipReachJS)
+		if err != nil {
+			return err
+		}
+		var r struct {
+			Cut, Hint, HintAtEnd bool
+			Miss                 []string
+			Boxes                int
+		}
+		if err := json.Unmarshal([]byte(v), &r); err != nil {
+			return fmt.Errorf("[clipboard] reach check: %q: %w", v, err)
+		}
+		where := fmt.Sprintf("%dx%d", s.w, s.h)
+		if r.Boxes != 6 || len(r.Miss) > 0 {
+			return fmt.Errorf("[clipboard] %s: the device switches cannot all be reached in Details (%d boxes, not reachable: %v)", where, r.Boxes, r.Miss)
+		}
+		if r.Cut && !r.Hint {
+			return fmt.Errorf("[clipboard] %s: the device switches are below the edge but the \"more below\" hint is not shown", where)
+		}
+		if r.HintAtEnd {
+			return fmt.Errorf("[clipboard] %s: the \"more below\" hint stays after scrolling to the end", where)
+		}
+		sawCut = sawCut || r.Cut
+		fmt.Printf("  ✔ [clipboard] %s: \"To host\" and \"To this device\" can be reached in Details%s\n", where,
+			map[bool]string{true: " (below the edge at first, with the \"more below\" hint)", false: ""}[r.Cut])
+	}
+	if !sawCut {
+		return fmt.Errorf("[clipboard] none of the sizes put the device switches below the edge (the check of the hint did not run)")
+	}
+	return nil
+}
+
 func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 	fmt.Println("--- clipboard sharing (to the host and back, downloads, device restriction, notices in English and Japanese)")
 	lang, err := pageLang(ctx, cdp)
@@ -162,6 +237,9 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 		return fmt.Errorf("[clipboard] the clipboard row is not shown (no clip_policy received?): %w", err)
 	}
 	fmt.Println("  ✔ [clipboard] the server policy arrived (the HUD shows the clipboard row)")
+	if err := checkClipRowsReachable(ctx, cdp); err != nil {
+		return err
+	}
 	// Fail at once when the gateway allows nothing (e.g. a helper without the clipboard capability)
 	if v, err := evaluate(ctx, cdp, `String(document.querySelectorAll('#clip-device input:not([disabled])').length)`); err != nil || v != "6" {
 		return fmt.Errorf("[clipboard] the server policy does not allow every kind in both directions (%s of 6 enabled; does the helper declare the clipboard capability?) %v", v, err)

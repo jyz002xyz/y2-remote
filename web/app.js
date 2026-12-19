@@ -1072,6 +1072,7 @@
     }
     if (selftest) console.log(`SELFTEST hud details=${open ? 'open' : 'closed'}${save ? saved : ' (restored)'}`);
     layoutHud();
+    markMore();
   }
 
   function videoAspect() {
@@ -1178,6 +1179,17 @@
     }
   }
 
+  // "More below" hint. The HUD (or the floating Details) scrolls when it does not fit, and iOS shows no scroll bar, so
+  // a cut-off panel looked complete (the clipboard's "To this device" row below the edge was missed on a phone held
+  // sideways). The class only draws an inset shadow at the bottom edge, so it does not change the size of anything
+  function markMore() {
+    for (const el of [hud, hudDetails]) {
+      el.classList.toggle('more-below', el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+    }
+  }
+  hud.addEventListener('scroll', markMore, { passive: true });
+  hudDetails.addEventListener('scroll', markMore, { passive: true });
+
   // Re-place the HUD when its content (connection status text, warnings and so on) changes size (batched to the next frame)
   let layoutQueued = false;
   function queueLayout() {
@@ -1186,6 +1198,7 @@
     requestAnimationFrame(() => {
       layoutQueued = false;
       layoutHud();
+      markMore();
       queueImePlace(); // when the HUD moves or resizes, move the input field to a place that does not overlap it
     });
   }
@@ -1193,6 +1206,9 @@
     const ro = new ResizeObserver(queueLayout);
     ro.observe(hudBar);
     ro.observe(hudDetails);
+    // The rows too: when Details float, their box keeps its maximum height while a row appears inside (the clipboard
+    // row after the server policy), and only the rows' sizes change
+    for (const row of hudDetails.children) ro.observe(row);
   }
   window.addEventListener('resize', queueLayout);
   window.addEventListener('orientationchange', queueLayout);
