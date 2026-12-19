@@ -70,19 +70,36 @@ final class H264EncoderTests: XCTestCase {
         let first = try XCTUnwrap(out.first)
         XCTAssertTrue(first.keyframe, "the first frame is a keyframe")
         XCTAssertTrue(annexBContainsIDR(first.data))
-        XCTAssertEqual(Array(first.data.prefix(5)), [0, 0, 0, 1, 0x67], "SPS first")
-        XCTAssertTrue(out.contains { $0.data.contains(0x68) })
+        // Compare NAL unit types only: nal_ref_idc differs between encoders (0x67 and 0x27 are both an SPS)
+        XCTAssertEqual(Array(first.data.prefix(4)), [0, 0, 0, 1])
+        XCTAssertEqual(nalTypes(first.data).first, 7, "SPS first")
+        XCTAssertTrue(nalTypes(first.data).contains(8), "PPS in the keyframe")
         for f in out {
             XCTAssertTrue(hasStartCode(f.data))
             XCTAssertNoThrow(try VideoFrame(ptsMicros: f.ptsMicros, keyframe: f.keyframe, data: f.data).validate())
             XCTAssertEqual(f.keyframe, annexBContainsIDR(f.data))
             if f.keyframe {
-                XCTAssertEqual(Array(f.data.prefix(5)), [0, 0, 0, 1, 0x67])
+                XCTAssertEqual(nalTypes(f.data).first, 7, "SPS first in every keyframe")
             }
         }
         XCTAssertTrue(try XCTUnwrap(out.last).keyframe, "requested keyframe")
         // Presentation times are increasing
         XCTAssertEqual(out.map(\.ptsMicros), out.map(\.ptsMicros).sorted())
+    }
+
+    /// The NAL unit types of an Annex B byte stream, in order
+    private func nalTypes(_ b: [UInt8]) -> [UInt8] {
+        var types: [UInt8] = []
+        var i = 0
+        while i + 3 < b.count {
+            if b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1 {
+                types.append(nalType(b[i + 3]))
+                i += 3
+            } else {
+                i += 1
+            }
+        }
+        return types
     }
 }
 

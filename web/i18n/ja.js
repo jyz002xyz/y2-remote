@@ -143,7 +143,7 @@
     'Password field: sent as keystrokes': 'パスワードの欄：キー入力で送信',
     'Lock screen: sent as keystrokes': 'ロック画面：キー入力で送信',
     'Lock screen: input cannot be sent (unlock it on the Mac)': 'ロック画面：入力できません（Mac の前で解除してください）',
-    'Lock state unknown: use the key-input field for passwords': 'ロックの状態が不明：パスワードは鍵入力の欄から',
+    'Lock state unknown: use the key-input field for passwords': 'ロックの状態が不明：パスワードは鍵入力の欄から送ってください',
     'This field cannot take these characters (the Japanese keyboard or IME of this device may be on)': 'この欄には入力できない文字です（この端末の日本語キーボードや IME がオンになっているかもしれません）',
     'Screen sharing was stopped on the host. Reconnect to start it again.': 'ホストで画面共有が止められました。もう一度つなぐと再開します。',
     'Screen sharing was stopped on the host several times in a row. It will be possible to reconnect again in a few minutes.': 'ホストで画面共有が続けて止められました。数分たつと再びつなげるようになります。',
