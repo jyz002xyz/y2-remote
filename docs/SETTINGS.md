@@ -1,0 +1,193 @@
+# Changing server settings (y2-remotectl and y2-remote-settings)
+
+[日本語版](SETTINGS.ja.md)
+
+This mechanism reads and writes the gateway's settings while it is running, from a CLI (`y2-remotectl`) and a GUI (`y2-remote-settings`).
+The configuration file format itself is described in [CONFIGURATION.md](CONFIGURATION.md).
+
+## 1. Principles
+
+- Settings are split into **server settings** and **per-device settings**
+  - Server settings: listen address, ICE, idle disconnect, keyboard layout, RP ID and allowed hosts, certificate paths, etc. Used by the gateway
+  - Per-device settings: cursor drawing, low latency, HUD details, committed-text input method. The server only defines **defaults**;
+    whatever a device changes takes precedence on that device only (stored in the device's localStorage; the committed-text input method stays per connection, as before)
+- The CLI and GUI never write configuration files directly. They read and write through the gateway's **admin socket**
+  (`$XDG_RUNTIME_DIR/y2-remote/admin.sock`, 0600, peer UID checked). Validation, writing the file, audit logging, and applying changes
+  live in one place in the gateway (`gateway/internal/settings`)
+- The safety rules are the same as at startup (listening on anything other than loopback without TLS is refused, etc.). In addition, changes
+  reject ports below 1024, ports used by other programs, and using the same port for listening and ICE
+- Settings that need a restart are restarted only after confirmation, and **are reverted unless confirmed** (section 4)
+
+## 2. Settings
+
+In the "Applies" column, **live** means the change takes effect while the gateway keeps running, from the next connection (the idle disconnect from its next check).
+**Restart** means the gateway restarts and waits for confirmation (section 4).
+
+### Server settings
+
+| Key | Type | Default | Range and rules | Applies |
+|---|---|---|---|---|
+| `listen` | `IP:port` | `127.0.0.1:8443` | IP on loopback (127.0.0.1, ::1) or in the Tailscale address range, or `tailscale` (`tailscale ip -4` at startup). Port 1024–65535. TLS is required except on loopback (the certificate must be readable) | Restart |
+| `ice-ip` | IP, `tailscale`, or empty | empty (IP of `listen`) | Loopback or the Tailscale address range | Restart |
+| `ice-port` | integer | `8444` | 1024–65535. Different from the `listen` port. Both UDP and TCP must be free | Restart |
+| `rp-id` | DNS name | `localhost` | Same as, or a parent domain of, the hosts of the allowed Origins. **Changing it makes existing passkeys unusable** (credentials are stored per RP ID) | Restart |
+| `rp-name` | string | `y2-remote` | 1–64 characters, no control characters | Restart |
+| `allow-host` | list of DNS names | none | Lowercase FQDNs (no port, IP, or wildcard), up to 16 | Restart |
+| `tls-cert`・`tls-key` | absolute path | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | When listening with TLS: readable, a matching pair, and not expired | Restart |
+| `idle-timeout` | duration | `30m` | `0` (never disconnect) or `4s`–`24h` | Live |
+| `idle-warn` | duration | `1m` | Longer than 0 and shorter than `idle-timeout` (capped at half of it) | Live |
+| `host-layout` | `us`・`jp` | `us` | ― | Live |
+
+### Device defaults
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `client-low-latency` | boolean | `true` | Low-latency playback |
+| `client-cursor-local` | boolean | `true` | Draw the host cursor on the client |
+| `client-hud-details` | boolean | `false` | Keep the HUD "details" open |
+| `client-text-method` | `ibus`・`clipboard` | `ibus` | Committed-text input method (reset to this on every connection) |
+
+All device defaults apply live. Clients receive them from `/api/session` (only after login) and use them for anything not changed on the device.
+
+### Settings that cannot be changed
+
+`web`, `socket`, `admin-socket`, `cred-dir`, `audit-log`, and `debug` cannot be changed through the admin socket (change them in a configuration file or with flags).
+Settings given as command-line flags are also refused, because writing the file would have no effect (`config list` shows their source as "command-line").
+
+### Where changes are written
+
+- With the default startup, changes are written to the per-user file `~/.config/y2-remote/gateway.conf`. Values in `/etc/y2-remote/gateway.conf`
+  are overridden by the per-user file (`/etc` is never written)
+- When started with `-config <path>`, that file is written. With `-config none`, changes are refused
+- Only the lines of the changed keys are rewritten; comments and other lines are kept. The file is written to a temporary file and replaced with rename (0600)
+- "Reset to default" (`config unset`) removes the key's lines (a value in `/etc`, if any, then applies)
+
+## 3. Admin socket messages
+
+One line of JSON per request and one line of JSON per response (up to 4 KiB; unknown fields are rejected).
+`by` in a request names the caller for the audit log (`y2-remotectl`, `y2-remote-settings`; up to 32 lowercase letters, digits, and `-`).
+
+| `cmd` | Request fields | Response |
+|---|---|---|
+| `status` | ― | `status`: version, PID, start time, listen URLs, number of connected clients, helper connection, configuration file and whether it is writable, `trial` (pending confirmation), `last` (result of the last confirmation or revert) |
+| `config_get` | ― | `items`: per key, `key`, `kind` (`server`, `client`), `type`, `value`, `default`, `source` (`default`, `system`, `user`, `file`, `command-line`), `restart`, `locked`, `choices`, `min`, `max` |
+| `config_validate` | `changes` | `result`: `ok`, `errors` (key and reason), `warnings`, `restart` (whether a restart is needed), `changes` (keys with old and new values) |
+| `config_set` | `changes`, `restart_ok` | Validates and writes. If a restart is needed and `restart_ok` is false, nothing is written and `code: restart_required` is returned. When a restart is needed, the gateway restarts after sending the response |
+| `config_confirm` | ― | Confirms the pending change (`code: no_trial` if nothing is pending) |
+| `config_revert` | ― | Cancels the pending change, restores the previous settings, and restarts |
+| `enroll` | `admin`, `label` | (unchanged) enrollment token |
+
+`changes` looks like `[{"key":"ice-port","value":"8450"}, {"key":"allow-host","value":"a.example.net,b.example.net"}, {"key":"idle-warn","reset":true}]`
+(values are strings; list values are comma-separated; `reset` restores the default). Error responses carry `error` (a message) and `code`
+(`invalid`, `restart_required`, `busy`, `no_trial`, `not_writable`, `locked`).
+
+Example:
+
+```json
+{"cmd":"config_set","by":"y2-remotectl","restart_ok":true,"changes":[{"key":"listen","value":"127.0.0.1:8450"}]}
+{"result":{"ok":true,"restart":true,"changes":[{"key":"listen","old":"127.0.0.1:8443","new":"127.0.0.1:8450"}],"trial_seconds":120}}
+```
+
+## 4. Automatic revert unless confirmed
+
+```
+            config_set (needs restart, confirmed)
+ [normal] ────────────────────────────────▶ [applying]
+    ▲   write the file, save the previous contents, restart  │
+    │                                                       │ start with the new settings
+    │           cannot start (validation, listen, certificate) ├────────────────▶ restore and restart ─▶ [normal]
+    │                                                       │ listening
+    │                                                       ▼
+    │   confirm (CLI, GUI, or a client logged in with the new settings)   [trial] (2 minutes by default)
+    ├────────────────────────────────────────────────────── │
+    │                                                       │ revert, or timeout
+    └──────────────── restore and restart ◀────────────────┘
+```
+
+- The pending state is kept in `$XDG_STATE_HOME/y2-remote/settings-pending.json` (0600), together with the previous contents of the configuration file,
+  the changed keys, and the deadline. If the gateway dies midway, it resumes the state when it starts again (and reverts before starting if the deadline has passed)
+- The state file is tied to the path of the configuration file being written. A gateway started with a different configuration file
+  (for example a test instance with `-config`) never touches someone else's pending change
+- While a change is pending, other changes are refused (`code: busy`). Confirm or revert first
+- The trial period can be changed with `-settings-trial` (default `2m`, 3 seconds to 30 minutes)
+- The last result (confirmed or reverted, and why) is kept in `settings-last.json` and shown in `last` of `status`
+
+### How the gateway restarts
+
+- The gateway closes the connected sessions (clients see 「ゲートウェイを停止します」, "the gateway is stopping"), finishes writing the audit log, and then
+  **re-executes itself in the same process** (execve). Because the PID does not change, the systemd user unit stays active and
+  there is no `RestartSec` delay. Neither sudo nor `systemctl` is needed
+- If re-executing fails (for example because the executable was removed), the gateway exits with status 75 and `Restart=always` of the user unit starts it again
+- When the listen port changes, the allowed Origins are derived again from the new port (`https://<name>:<port>`, `http://localhost:<port>`).
+  Passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes
+
+### Reverting by hand
+
+If the gateway is running, use `y2-remotectl config revert`. If it is not:
+
+```sh
+systemctl --user stop y2-remote-gateway.service
+cat ~/.local/state/y2-remote/settings-pending.json   # backup holds the previous contents of the configuration file
+y2-remotectl recover                                  # writes backup back to the file and removes the state file (no gateway needed)
+systemctl --user start y2-remote-gateway.service
+```
+
+## 5. Audit log
+
+| Event | Contents |
+|---|---|
+| `settings_change` | `by`, `restart`, `changes` (key names with old and new values) |
+| `settings_trial` | Listening with the new settings started. `deadline` |
+| `settings_confirm` | `by` (`y2-remotectl`, `y2-remote-settings`, `client`) |
+| `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `error` (why it could not start) |
+
+Keys that contain secrets are marked so that their values are not recorded (none of the current keys contain secrets; certificates and keys are handled only as **paths**).
+
+## 6. CLI (y2-remotectl)
+
+```
+y2-remotectl status [--json]
+y2-remotectl config list [--json]
+y2-remotectl config get <key> [--json]
+y2-remotectl config set <key>=<value> … [--yes] [--json]
+y2-remotectl config unset <key> … [--yes] [--json]
+y2-remotectl config confirm
+y2-remotectl config revert [--yes]
+y2-remotectl recover                 # restore the configuration file from before a pending change, while the gateway is not running
+```
+
+- For changes that need a restart, it shows that connected devices will be disconnected and that the change is reverted unless confirmed, and asks for confirmation (`--yes` skips it; required when not on a terminal)
+- After the restart, it waits and shows whether the gateway started with the new settings (or could not start and was reverted)
+- `--admin-socket` selects the admin socket (for testing)
+
+Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to the gateway, 4 cancelled at the confirmation prompt.
+
+## 7. GUI (y2-remote-settings)
+
+- A separate Python and GTK4 (libadwaita) application (no cgo in the gateway or the helper). It talks to the admin socket with the same messages as the CLI
+  (and also checks the peer UID)
+- Pages "Connection", "Authentication and certificates", "Session", and "Device defaults" edit server settings and device defaults together; "Apply" validates before sending
+- Changes that need a restart show a confirmation dialog; after the restart, the remaining time and "Keep these settings" / "Revert" are shown
+- When the gateway is not running, it says so and shows how to start it (`systemctl --user start y2-remote-gateway.service`)
+- `io.github.jyz002xyz.Y2RemoteSettings.desktop` is installed so that it can be started from the application list
+
+## 8. Client
+
+- After login, `/api/session` carries `client_defaults`, which are used for anything not stored on the device
+- A client that logs in with the new settings during the trial **with an admin passkey** receives `settings_trial` (deadline and remaining time)
+  and shows a bar with "Keep these settings" and "Revert". The buttons send `POST /api/settings/confirm` or `/api/settings/revert`
+  (login with an admin passkey, an exact Origin match, and JSON are required). Non-admin devices see no bar, and the API refuses them (403)
+- Values stored on a device (localStorage) are per Origin. After the listen port changes, the new URL has no stored values, so the server defaults apply
+- Session cookies are not separated by port, but sessions are lost when the gateway restarts, so you log in again with your passkey at the new URL
+  (passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes)
+
+## 9. Tests
+
+- Unit tests: `gateway/internal/settings` (validation, writing, confirm, revert, timeout, start failure, handling the state at startup, audit log),
+  `gateway/internal/admin` (requests and responses), `gateway/internal/server` (confirm/revert API, live changes), `ipc/conffile` (line editing),
+  and `settings-gui/tests` (the parts of the GUI that do not depend on GTK)
+- `scripts/test-settings.sh`: starts a gateway with a temporary directory and a separate port and socket, and uses `y2-remotectl` to check
+  live changes, rejected changes, a port change and confirmation, timeout revert, revert on request, immediate revert when the gateway cannot start,
+  `recover`, and the audit log. If `gtk4-broadwayd` is available, it also drives the GUI (on broadway, without a display)
+- `scripts/test-settings-chrome.sh`: with headless Chrome, checks that after a port change the new URL accepts the existing passkey without
+  re-registration, uses the server defaults, and that "Keep these settings" in the bar confirms the change

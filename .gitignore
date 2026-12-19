@@ -2,3 +2,6 @@ bin/
 *.test
 .probe-tmp/
 dist/
+# Python のキャッシュ（絶対パスが入る）
+__pycache__/
+*.pyc

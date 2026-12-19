@@ -111,6 +111,7 @@ each inside a container of its distribution ([.github/workflows/release.yml](.gi
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): configuration and usage
+- [docs/SETTINGS.md](docs/SETTINGS.md): changing settings while running (`y2-remotectl` CLI and `y2-remote-settings` GUI)
 - [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
 - [SECURITY.md](SECURITY.md): threat model and how to report vulnerabilities
 - [contrib/system/README.md](contrib/system/README.md): optional procedures that change system settings, such as the headless session

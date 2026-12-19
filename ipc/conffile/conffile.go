@@ -145,17 +145,12 @@ func apply(fset *flag.FlagSet, f *os.File, path string) error {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 4096), 64*1024)
 	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		key, val, ok, err := parseLine(sc.Text())
+		if err != nil {
+			return fmt.Errorf("%s:%d: %w", path, n, err)
+		}
+		if !ok {
 			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
-		if !ok || key == "" {
-			return fmt.Errorf("%s:%d: 「キー = 値」の形ではありません", path, n)
-		}
-		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-			val = val[1 : len(val)-1]
 		}
 		if key == FlagName {
 			return fmt.Errorf("%s:%d: 設定ファイルの中で %s は指定できません", path, n, FlagName)

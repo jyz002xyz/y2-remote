@@ -64,6 +64,15 @@ type Config struct {
 	IdleTimeout, IdleWarn time.Duration
 	// HostLayout はホストのキー配列（us・jp。空なら DefaultHostLayout）。クライアントの鍵入力の欄が、文字をキーに直すときに使う
 	HostLayout string
+
+	// Audit は監査ログ（nil なら AuditPath を開く。渡したものは閉じない）。設定の変更の記録と共有する
+	Audit *audit.Log
+	// OnListening は待ち受けを始めたときに呼ぶ（設定の変更の確定待ちを始める。docs/SETTINGS.md）
+	OnListening func()
+	// Settings は確定待ちの状態と、クライアントからの確定・取り消し（nil なら確定待ちはない）
+	Settings SettingsHooks
+	// AdminHandler は管理用ソケットの enroll 以外の要求（設定の読み書き）
+	AdminHandler admin.HandlerFunc
 }
 
 var (
@@ -244,6 +253,10 @@ type Server struct {
 	captureMu sync.Mutex
 	// profileWait は offer の処理で SPS を待つ上限
 	profileWait time.Duration
+	// live は即時に反映する設定（ApplyLive）
+	live atomic.Pointer[Live]
+	// ownAudit は、監査ログを自分で開いた（閉じる）か
+	ownAudit bool
 }
 
 // New は設定を検証して Server を作る。資格情報ストア・監査ログ・管理用ソケット・ICE ソケットを開く。
@@ -289,15 +302,21 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		}
 	}
 
-	if cfg.AuditPath == "" {
-		if cfg.AuditPath, err = audit.DefaultPath(); err != nil {
+	s.ApplyLive(Live{IdleTimeout: cfg.IdleTimeout, IdleWarn: cfg.IdleWarn, HostLayout: cfg.HostLayout, Client: DefaultClientDefaults})
+	if cfg.Audit != nil {
+		s.audit = cfg.Audit
+	} else {
+		if cfg.AuditPath == "" {
+			if cfg.AuditPath, err = audit.DefaultPath(); err != nil {
+				return nil, err
+			}
+		}
+		if s.audit, err = audit.Open(cfg.AuditPath); err != nil {
 			return nil, err
 		}
+		s.ownAudit = true
+		closers = append(closers, func() { s.audit.Close() })
 	}
-	if s.audit, err = audit.Open(cfg.AuditPath); err != nil {
-		return nil, err
-	}
-	closers = append(closers, func() { s.audit.Close() })
 
 	if cfg.CredDir == "" {
 		if cfg.CredDir, err = auth.DefaultCredentialDir(); err != nil {
@@ -308,7 +327,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), HostLayout: cfg.HostLayout},
+	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), SessionExtra: s.sessionExtra},
 		store, s.audit, log.With("component", "auth")); err != nil {
 		return nil, err
 	}
@@ -322,6 +341,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if s.admin, err = admin.Listen(cfg.AdminSocket, s.enroll, log.With("component", "admin")); err != nil {
 		return nil, err
 	}
+	s.admin.SetHandler(cfg.AdminHandler)
 
 	s.plidCh = make(chan struct{})
 	s.profileWait = 3 * time.Second
@@ -412,7 +432,9 @@ func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
 // Run は ctx が終わるまで HTTP サーバー・ヘルパー接続・管理用ソケットを動かす。
 func (s *Server) Run(ctx context.Context) error {
 	defer s.engine.Close()
-	defer s.audit.Close()
+	if s.ownAudit {
+		defer s.audit.Close()
+	}
 	network := "tcp4"
 	if s.plan.ListenIP.To4() == nil {
 		network = "tcp6"
@@ -467,6 +489,9 @@ func (s *Server) Run(ctx context.Context) error {
 		"socket", s.cfg.Socket)
 	if admins == 0 {
 		s.log.Warn("管理者のパスキーが未登録です。`gateway enroll --admin` で登録用 URL を発行してください")
+	}
+	if s.cfg.OnListening != nil {
+		s.cfg.OnListening()
 	}
 	if s.certs != nil {
 		err = srv.ServeTLS(ln, "", "")
@@ -523,6 +548,8 @@ var (
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.auth.Register(mux)
+	mux.HandleFunc("POST /api/settings/confirm", s.auth.Post(s.handleSettings(false)))
+	mux.HandleFunc("POST /api/settings/revert", s.auth.Post(s.handleSettings(true)))
 	mux.HandleFunc("GET /ws", s.handleWS)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.auth.SessionFromRequest(r); ok {
@@ -910,14 +937,14 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	s.updateCapture()
-	// 確定文字列の入れ方の切り替えはセッションの間だけ有効。新しいセッションでは既定（IBus）に戻す
+	// 確定文字列の入れ方の切り替えはセッションの間だけ有効。新しいセッションでは既定（端末の既定値 client-text-method）に戻す
 	if s.link != nil && s.link.Status().Hello.Has(ipc.CapTextMethodSelect) {
 		// 前のセッションで知らされた方法は使わない（ヘルパーの応答の text_method で改めて知る）
 		s.mu.Lock()
 		s.textMethod = nil
 		s.textMethodNow.Store("")
 		s.mu.Unlock()
-		if err := s.link.Send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: ipc.TextMethodIBus}); err != nil {
+		if err := s.link.Send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: s.liveNow().Client.TextMethod}); err != nil {
 			ss.log.Warn("確定文字列の入れ方を既定に戻せません", "err", err)
 		}
 	}
@@ -1002,7 +1029,8 @@ func (s *Server) watchSession(ss *session) {
 	defer stats.Stop()
 	defer check.Stop()
 	// 無操作の切断（IdleTimeout が 0 なら見張らない）
-	idle := &idleWatch{timeout: s.cfg.IdleTimeout, warn: s.cfg.IdleWarn}
+	live := s.liveNow()
+	idle := &idleWatch{timeout: live.IdleTimeout, warn: live.IdleWarn}
 	var idleTick <-chan time.Time
 	if idle.timeout > 0 {
 		t := time.NewTicker(time.Second)

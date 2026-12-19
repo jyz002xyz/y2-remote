@@ -307,3 +307,25 @@ html:has(#stage), html:has(#stage) body {
 #toast { background: rgba(30, 60, 110, 0.95); }
 #idle-warn { background: rgba(140, 70, 0, 0.95); top: calc(60px + env(safe-area-inset-top)); } /* 知らせと重ならないように */
 #toast[hidden], #idle-warn[hidden] { display: none; }
+/* 設定の変更の確定待ち（ボタンを押せるよう、pointer-events を戻す） */
+#settings-trial {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 5;
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px;
+  font-size: 14px;
+  color: #fff;
+  background: rgba(20, 60, 120, 0.96);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+#settings-trial[hidden] { display: none; }
+#settings-trial button { font-size: 14px; padding: 6px 12px; }

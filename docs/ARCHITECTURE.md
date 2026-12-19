@@ -103,7 +103,12 @@ There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)).
 - If there is no input from the client (including pointer movement) for `idle-timeout` (default 30 minutes), the gateway closes the connection. A warning is given `idle-warn` (default 1 minute) beforehand
 - After disconnection, the client does not reconnect automatically
 
-## 7. Headless session (optional)
+## 7. Changing settings while running
+
+- `y2-remotectl` (CLI) and `y2-remote-settings` (GUI, Python with GTK4 and libadwaita) read and write settings only through the gateway's admin socket (peer UID checked). Validation, writing the configuration file, the audit log, and applying the change live in one place in the gateway (`gateway/internal/settings`)
+- Changes that need a restart make the gateway re-execute itself (same PID) and are reverted unless confirmed within the trial period. Details: [SETTINGS.md](SETTINGS.md)
+
+## 8. Headless session (optional)
 
 To use it without sharing the physical screen in front of the machine (seat0), the helper can run inside a GDM headless session (`gnome-headless-session@<user>.service`).
 By default, the helper's user unit runs only in a seatless session. Steps that change system configuration, such as enabling the headless session,

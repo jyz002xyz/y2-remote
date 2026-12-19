@@ -23,6 +23,12 @@
 <!-- 数秒で消える知らせ（ホストの入力ソースを戻したときなど）と、無操作の切断の予告 -->
 <div id="toast" role="status" hidden></div>
 <div id="idle-warn" role="alert" hidden></div>
+<!-- 設定の変更の確定待ち（docs/SETTINGS.md）。新しい設定で接続したときに、残り時間と「この設定を残す」「元に戻す」を出す -->
+<div id="settings-trial" role="alert" hidden>
+  <span id="settings-trial-text"></span>
+  <button type="button" id="settings-keep">この設定を残す</button>
+  <button type="button" id="settings-revert">元に戻す</button>
+</div>
 <!-- HUD：普段は「帯」（接続の状態の 1 行と、よく使うボタン）だけを出し、「詳細」で全項目を開く（開閉の状態は端末に保存）。
      置き場所は app.js の layoutHud が決める：映像の下の余白（縦向き）、映像の右の余白（横向き）、
      どちらも足りなければ映像の右上に重ねる。取っ手（#hud-grip）をドラッグすると、指で動かした位置に置く

@@ -1,0 +1,193 @@
+# サーバーの設定の変更（y2-remotectl と y2-remote-settings）
+
+[English](SETTINGS.md)
+
+ゲートウェイの設定を、起動したまま CLI（`y2-remotectl`）と GUI（`y2-remote-settings`）で読み書きする仕組みです。
+設定ファイルの書き方そのものは [CONFIGURATION.ja.md](CONFIGURATION.ja.md) にあります。
+
+## 1. 考え方
+
+- 設定は **サーバーの設定** と **端末ごとの設定** に分けます
+  - サーバーの設定：待ち受け、ICE、無操作の切断、キー配列、RP ID と許可する Host、証明書のパスなど。ゲートウェイが使う
+  - 端末ごとの設定：カーソルの描き方、低遅延、HUD の詳細、確定文字列の入れ方。サーバーでは **既定値** だけを決め、
+    端末で変えたものはその端末の中だけで優先します（端末の保存領域 localStorage。確定文字列の入れ方は、これまでどおり接続の間だけ）
+- CLI と GUI は設定ファイルを直接書きません。ゲートウェイの **管理用ソケット**（`$XDG_RUNTIME_DIR/y2-remote/admin.sock`、
+  0600、接続の相手の UID を確かめる）を通して読み書きします。値の検証、ファイルへの書き込み、監査ログへの記録、反映の処理は、
+  ゲートウェイの 1 か所（`gateway/internal/settings`）にまとめます
+- 安全の規則は起動のときと同じです（ループバック以外で TLS なしの待ち受けを拒否する、など）。それに加えて、変更では
+  1024 未満のポート、ほかのプログラムが使っているポート、待ち受けと ICE の同じポートを受け付けません
+- 再起動が要る設定は、確かめてから再起動し、**確定がなければ元に戻します**（4 章）
+
+## 2. 設定の項目
+
+「反映」の **即時** は、ゲートウェイを動かしたまま次の接続（無操作の切断は次の確認）から効きます。**再起動** は、ゲートウェイを起動し直し、
+確定を待ちます（4 章）。
+
+### サーバーの設定
+
+| 項目 | 型 | 既定値 | 範囲・規則 | 反映 |
+|---|---|---|---|---|
+| `listen` | `IP:ポート` | `127.0.0.1:8443` | IP はループバック（127.0.0.1、::1）か Tailscale のアドレス帯、または `tailscale`（起動時に `tailscale ip -4`）。ポートは 1024〜65535。ループバック以外は TLS が必須（証明書が読めること） | 再起動 |
+| `ice-ip` | IP か `tailscale` か空 | 空（`listen` の IP） | ループバックか Tailscale のアドレス帯 | 再起動 |
+| `ice-port` | 整数 | `8444` | 1024〜65535。`listen` のポートと別。UDP と TCP の両方が空いていること | 再起動 |
+| `rp-id` | DNS 名 | `localhost` | 許可 Origin のホストと同じかその親ドメイン。**変えると、それまでのパスキーは使えません**（資格情報は RP ID ごと） | 再起動 |
+| `rp-name` | 文字列 | `y2-remote` | 1〜64 文字、制御文字なし | 再起動 |
+| `allow-host` | DNS 名の並び | なし | 小文字の FQDN（ポート・IP・ワイルドカード不可）、16 個まで | 再起動 |
+| `tls-cert`・`tls-key` | 絶対パス | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS で待ち受けるとき、読めて組が合い期限内であること | 再起動 |
+| `idle-timeout` | 時間 | `30m` | `0`（切らない）か `4s`〜`24h` | 即時 |
+| `idle-warn` | 時間 | `1m` | 0 より長く `idle-timeout` より短い（半分より長ければ半分にする） | 即時 |
+| `host-layout` | `us`・`jp` | `us` | ― | 即時 |
+
+### 端末の既定値
+
+| 項目 | 型 | 既定値 | 内容 |
+|---|---|---|---|
+| `client-low-latency` | 真偽 | `true` | 低遅延の再生 |
+| `client-cursor-local` | 真偽 | `true` | ホストのカーソルを手元で描く |
+| `client-hud-details` | 真偽 | `false` | HUD の「詳細」を開いておく |
+| `client-text-method` | `ibus`・`clipboard` | `ibus` | 確定文字列の入れ方（接続のたびにこれに戻す） |
+
+端末の既定値はすべて即時です。クライアントは `/api/session`（ログインした後だけ）で受け取り、端末で変えていない項目に使います。
+
+### 変更できない項目
+
+`web`・`socket`・`admin-socket`・`cred-dir`・`audit-log`・`debug` は、管理用ソケットからは変えられません（設定ファイルかフラグで変える）。
+また、コマンドラインのフラグで指定した項目は、ファイルを書いても効かないので変更を断ります（`config list` では「コマンドライン」と表示）。
+
+### 書き込む先
+
+- 既定の起動では、利用者ごとの設定ファイル `~/.config/y2-remote/gateway.conf` に書きます。`/etc/y2-remote/gateway.conf` の値は、
+  利用者ごとの設定で上書きします（`/etc` は書きません）
+- `-config <パス>` で起動したときはそのファイル、`-config none` のときは変更を断ります
+- 書き換えるのは変えた項目の行だけです。コメントやほかの行は残します。一時ファイルに書いてから rename で置き換えます（0600）
+- 「既定に戻す」（`config unset`）は、その項目の行を消します（`/etc` に値があれば、それが使われます）
+
+## 3. 管理用ソケットのメッセージ
+
+1 行の JSON の要求に、1 行の JSON の応答を返します（4 KiB まで。未知のフィールドは拒否）。
+要求の `by` は、記録のための呼び出し元の名前です（`y2-remotectl`・`y2-remote-settings`。英小文字・数字・`-` の 32 文字まで）。
+
+| `cmd` | 要求のフィールド | 応答 |
+|---|---|---|
+| `status` | ― | `status`：版、PID、起動時刻、待ち受けの URL、接続中のクライアントの数、ヘルパーの接続、設定ファイルと書けるか、`trial`（確定待ちの状態）、`last`（最後の確定・取り消しの結果） |
+| `config_get` | ― | `items`：項目ごとに `key`・`kind`（`server`・`client`）・`type`・`value`・`default`・`source`（`default`・`system`・`user`・`file`・`command-line`）・`restart`・`locked`・`choices`・`min`・`max` |
+| `config_validate` | `changes` | `result`：`ok`、`errors`（項目と理由）、`warnings`、`restart`（再起動が要るか）、`changes`（項目と変更前後の値） |
+| `config_set` | `changes`、`restart_ok` | 検証して書く。再起動が要るのに `restart_ok` が偽なら、書かずに `code: restart_required` を返す。再起動が要るときは、応答を返してから再起動する |
+| `config_confirm` | ― | 確定待ちを確定する（確定待ちでなければ `code: no_trial`） |
+| `config_revert` | ― | 確定待ちを取り消して元の設定に戻し、再起動する |
+| `enroll` | `admin`、`label` | （従来どおり）登録トークン |
+
+`changes` は `[{"key":"ice-port","value":"8450"}, {"key":"allow-host","value":"a.example.net,b.example.net"}, {"key":"idle-warn","reset":true}]`
+の形です（値は文字列。並びの項目はカンマ区切り。`reset` は既定に戻す）。誤りの応答は `error`（理由の文）と `code`
+（`invalid`・`restart_required`・`busy`・`no_trial`・`not_writable`・`locked`）です。
+
+例：
+
+```json
+{"cmd":"config_set","by":"y2-remotectl","restart_ok":true,"changes":[{"key":"listen","value":"127.0.0.1:8450"}]}
+{"result":{"ok":true,"restart":true,"changes":[{"key":"listen","old":"127.0.0.1:8443","new":"127.0.0.1:8450"}],"trial_seconds":120}}
+```
+
+## 4. 確定がなければ元に戻す仕組み
+
+```
+            config_set（再起動が要る・確認済み）
+  [通常] ─────────────────────────────────▶ [適用中]
+    ▲   設定ファイルを書き、元の内容を保存してから再起動      │
+    │                                                        │ 新しい設定で起動
+    │              起動できない（検証・待ち受け・証明書など）  ├──────────────────▶ 元に戻して再起動 ─▶ [通常]
+    │                                                        │ 待ち受けを始めた
+    │                                                        ▼
+    │   確定（CLI・GUI・新しい設定でログインしたクライアント）  [確定待ち]（既定 2 分）
+    ├─────────────────────────────────────────────────────── │
+    │                                                        │ 取り消し、または時間切れ
+    └──────────────── 元に戻して再起動 ◀────────────────────┘
+```
+
+- 確定待ちの状態は `$XDG_STATE_HOME/y2-remote/settings-pending.json`（0600）に、元の設定ファイルの内容、変えた項目、期限とともに
+  残します。ゲートウェイが途中で落ちても、起動し直したときに続きから扱います（期限を過ぎていれば、起動の前に元に戻す）
+- 状態のファイルは、書き込む先の設定ファイルのパスと組にします。別の設定ファイル（`-config` の試験用の起動など）で起動した
+  ゲートウェイは、ほかの確定待ちに触れません
+- 確定待ちの間は、ほかの変更を断ります（`code: busy`）。先に確定か取り消しをします
+- 確定待ちの時間は `-settings-trial`（既定 `2m`、3 秒〜30 分）で変えられます
+- 最後の結果（確定・取り消しとその理由）は `settings-last.json` に残し、`status` の `last` で見られます
+
+### 再起動の方法
+
+- ゲートウェイは、接続中のセッションを閉じ（クライアントには「ゲートウェイを停止します」と出る）、監査ログを書き終えてから、
+  **同じプロセスのまま自分を実行し直します**（execve）。PID が変わらないので、systemd のユーザーユニットは動いたままで、
+  `RestartSec` の待ちもありません。sudo も `systemctl` も要りません
+- 実行し直せなかったとき（実行ファイルが消えたなど）は、終了コード 75 で終わります。ユーザーユニットの `Restart=always` が起動し直します
+- 待ち受けのポートを変えても、許可 Origin は新しいポートから決め直します（`https://<名前>:<ポート>`・`http://localhost:<ポート>`）。
+  パスキーは RP ID に結び付いているので、RP ID を変えない限り登録し直しは要りません
+
+### 手で元に戻す手順
+
+ゲートウェイが動いていれば `y2-remotectl config revert` です。動かないときは：
+
+```sh
+systemctl --user stop y2-remote-gateway.service
+cat ~/.local/state/y2-remote/settings-pending.json   # backup に元の設定ファイルの内容がある
+y2-remotectl recover                                  # backup を設定ファイルに書き戻し、状態のファイルを消す（ゲートウェイは不要）
+systemctl --user start y2-remote-gateway.service
+```
+
+## 5. 監査ログ
+
+| イベント | 内容 |
+|---|---|
+| `settings_change` | `by`、`restart`、`changes`（項目名と変更前後の値） |
+| `settings_trial` | 新しい設定で待ち受けを始めた。`deadline` |
+| `settings_confirm` | `by`（`y2-remotectl`・`y2-remote-settings`・`client`） |
+| `settings_revert` | `reason`（`request`・`timeout`・`start_failed`）、`by`、`error`（起動できなかった理由） |
+
+秘密を含む項目には、値を残さない印があります（今の項目には秘密を含むものはありません。証明書と鍵は**パス**だけを扱います）。
+
+## 6. CLI（y2-remotectl）
+
+```
+y2-remotectl status [--json]
+y2-remotectl config list [--json]
+y2-remotectl config get <項目> [--json]
+y2-remotectl config set <項目>=<値> … [--yes] [--json]
+y2-remotectl config unset <項目> … [--yes] [--json]
+y2-remotectl config confirm
+y2-remotectl config revert [--yes]
+y2-remotectl recover                 # ゲートウェイが動いていないときに、確定待ちの前の設定ファイルに戻す
+```
+
+- 再起動が要る変更では、接続中の端末が切れること、確定しないと元に戻ることを表示し、確認を求めます（`--yes` で省く。端末でないときは `--yes` が必須）
+- 再起動の後は、新しい設定で起動したか（起動できず元に戻ったか）を待って表示します
+- `--admin-socket` で管理用ソケットを指定できます（試験用）
+
+終了コード：0 成功、1 失敗、2 使い方・値の誤り、3 ゲートウェイに接続できない、4 確認で取りやめた。
+
+## 7. GUI（y2-remote-settings）
+
+- Python と GTK4（libadwaita）の別のアプリです（ゲートウェイとヘルパーに cgo を持ち込まない）。管理用ソケットに、CLI と同じメッセージで話します
+  （接続の相手の UID も確かめる）
+- 「接続」「認証と証明書」「セッション」「端末の既定値」のページで、サーバーの設定と端末の既定値をまとめて編集し、「適用」で検証してから送ります
+- 再起動が要る変更は確認のダイアログを出し、再起動の後は、確定までの残り時間と「この設定を残す」「元に戻す」を出します
+- ゲートウェイが動いていないときは、その旨と起動の方法（`systemctl --user start y2-remote-gateway.service`）を出します
+- アプリの一覧から起動できるよう、`io.github.jyz002xyz.Y2RemoteSettings.desktop` を入れます
+
+## 8. クライアント
+
+- ログインの後の `/api/session` で `client_defaults` を受け取り、端末に保存していない項目に使います
+- 確定待ちの間に新しい設定で**管理者のパスキー**でログインしたクライアントには、`settings_trial`（期限と残り時間）を渡し、
+  「この設定を残す」「元に戻す」の帯を出します。押すと `POST /api/settings/confirm`・`/api/settings/revert`
+  （管理者のパスキーでのログイン、Origin の完全一致、JSON が必要）を送ります。管理者でない端末には帯を出さず、API も断ります（403）
+- 端末に保存する値（localStorage）は Origin ごとです。待ち受けのポートを変えると、新しい URL では端末の値がないので、サーバーの既定値を使います
+- セッションの Cookie はポートで分かれませんが、セッションはゲートウェイの再起動で消えるので、新しい URL ではパスキーでログインし直します
+  （パスキーは RP ID に結び付くので、RP ID を変えなければ登録し直す必要はありません）
+
+## 9. 試験
+
+- 単体試験：`gateway/internal/settings`（検証、書き込み、確定・取り消し・期限・起動の失敗、起動の前の状態の扱い、監査ログ）、
+  `gateway/internal/admin`（要求と応答）、`gateway/internal/server`（確定・取り消しの API、即時の反映）、`ipc/conffile`（行の書き換え）、
+  `settings-gui/tests`（GUI の GTK に依存しない部分）
+- `scripts/test-settings.sh`：一時ディレクトリと別のポート・ソケットでゲートウェイを起動し、`y2-remotectl` で変更・断る変更・
+  ポートの変更と確定・期限で戻る・取り消し・起動できないときにすぐ戻る・`recover`・監査ログを確かめます。
+  `gtk4-broadwayd` があれば、GUI の画面も操作します（画面に表示しない broadway の上で）
+- `scripts/test-settings-chrome.sh`：ヘッドレス Chrome で、ポートを変えた後に新しい URL で登録し直さずにログインでき、
+  端末の既定値を使い、帯の「この設定を残す」で確定できることを確かめます

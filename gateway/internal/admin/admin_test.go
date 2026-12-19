@@ -93,3 +93,55 @@ func TestEnrollWithoutGateway(t *testing.T) {
 		t.Fatal("ゲートウェイがなければエラーのはず")
 	}
 }
+
+func TestSettingsHandlerOverSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "admin.sock")
+	srv, err := Listen(path, func(bool, string) (Response, error) { return Response{}, nil }, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	after := make(chan struct{}, 1)
+	var got Request
+	srv.SetHandler(func(req Request) Response {
+		got = req
+		if req.Cmd == "config_set" {
+			return Response{Result: &Result{OK: true, Restart: true}, After: func() { after <- struct{}{} }}
+		}
+		return Response{Code: "invalid", Error: "未知"}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Serve(ctx)
+
+	resp, err := Call(path, Request{Cmd: "config_set", By: "y2-remotectl", RestartOK: true, Changes: []Change{{Key: "ice-port", Value: "18444"}, {Key: "idle-warn", Reset: true}}})
+	if err != nil || resp.Result == nil || !resp.Result.Restart {
+		t.Fatalf("応答 %+v %v", resp, err)
+	}
+	if got.By != "y2-remotectl" || !got.RestartOK || len(got.Changes) != 2 || !got.Changes[1].Reset {
+		t.Fatalf("要求 %+v", got)
+	}
+	select {
+	case <-after:
+	case <-time.After(2 * time.Second):
+		t.Fatal("応答の後の処理が呼ばれません")
+	}
+	// 誤りの応答は Code も返る
+	resp, err = Call(path, Request{Cmd: "status"})
+	if err == nil || resp.Code != "invalid" {
+		t.Fatalf("誤りの応答 %+v %v", resp, err)
+	}
+	// by の形が不正なら処理に渡さない
+	got = Request{}
+	resp, _ = Call(path, Request{Cmd: "status", By: "Bad Name"})
+	if resp.Code != "invalid" || got.Cmd != "" {
+		t.Fatalf("不正な by が通りました %+v", resp)
+	}
+}
+
+func TestCallWithoutGateway(t *testing.T) {
+	_, err := Call(filepath.Join(t.TempDir(), "none.sock"), Request{Cmd: "status"})
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err %v", err)
+	}
+}

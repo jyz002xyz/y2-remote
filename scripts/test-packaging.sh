@@ -66,15 +66,18 @@ mkdir "$work/x"
 dpkg-deb -x "$deb" "$work/x"
 dpkg-deb -e "$deb" "$work/ctl"
 
-for f in ./usr/bin/y2-remote-gateway ./usr/libexec/y2-remote/helper-linux ./usr/libexec/y2-remote/y2-capture \
-  ./usr/libexec/y2-remote/is-headless-session; do
+for f in ./usr/bin/y2-remote-gateway ./usr/bin/y2-remotectl ./usr/bin/y2-remote-settings ./usr/libexec/y2-remote/helper-linux \
+  ./usr/libexec/y2-remote/y2-capture ./usr/libexec/y2-remote/is-headless-session; do
   grep -qE "^-rwxr-xr-x root/root .* $f$" "$work/list" && ok "$f（0755 root）" || ng "$f がないか権限が違う"
 done
 for f in ./usr/share/y2-remote/web/index.html ./usr/share/y2-remote/web/app.js ./usr/lib/systemd/user/y2-remote-gateway.service \
   ./usr/lib/systemd/user/y2-remote-helper.service ./etc/y2-remote/gateway.conf ./etc/y2-remote/helper.conf \
   ./usr/share/doc/y2-remote/LICENSE ./usr/share/doc/y2-remote/NOTICE ./usr/share/doc/y2-remote/THIRD_PARTY_LICENSES.md \
   ./usr/share/doc/y2-remote/CONFIGURATION.md ./usr/share/y2-remote/contrib/system/setup-headless-session.sh \
-  ./usr/share/y2-remote/contrib/system/README.md ./usr/share/y2-remote/contrib/system/systemd/y2-remote-headless-resume@.service; do
+  ./usr/share/y2-remote/contrib/system/README.md ./usr/share/y2-remote/contrib/system/systemd/y2-remote-headless-resume@.service \
+  ./usr/share/y2-remote/settings/y2remote_settings/app.py ./usr/share/y2-remote/settings/y2remote_settings/protocol.py \
+  ./usr/share/y2-remote/settings/y2remote_settings/model.py ./usr/share/y2-remote/settings/y2remote_settings/__init__.py \
+  ./usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop ./usr/share/doc/y2-remote/SETTINGS.md; do
   grep -qE "^-rw-r--r-- root/root .* $f$" "$work/list" && ok "$f（0644 root）" || ng "$f がないか権限が違う"
 done
 grep -q 'web/test' "$work/list" && ng "web の試験がパッケージに入っています" || ok "web の試験は入っていない"
@@ -97,6 +100,19 @@ grep -qx 'ExecCondition=/usr/libexec/y2-remote/is-headless-session' "$work/x/usr
 # 依存関係
 grep -q 'Depends:.*libpipewire-0.3-0t64.*gstreamer1.0-pipewire' "$work/info" && ok "Depends に PipeWire と GStreamer" || ng "Depends：$(grep Depends "$work/info")"
 grep -q 'Recommends:.*gstreamer1.0-plugins-ugly' "$work/info" && ok "Recommends に x264enc（plugins-ugly）" || ng "Recommends"
+grep -q 'Depends:.*python3-gi.*gir1.2-gtk-4.0.*gir1.2-adw-1' "$work/info" && ok "Depends に設定の GUI の python3-gi・GTK4・libadwaita" || ng "Depends に GUI の依存がない"
+grep -q 'settings-gui/tests\|tests/test_settings_gui' "$work/list" && ng "GUI の試験がパッケージに入っています" || ok "GUI の試験は入っていない"
+# 設定の GUI は、入れた場所（/usr/share/y2-remote/settings）のパッケージを使う（GTK を使わない --list で、ゲートウェイがないと 3）
+sed -e "s|/usr/share/y2-remote/settings|$work/x/usr/share/y2-remote/settings|" "$work/x/usr/bin/y2-remote-settings" >"$work/settings-launcher"
+set +e
+out=$(cd / && PYTHONDONTWRITEBYTECODE=1 XDG_RUNTIME_DIR="$work/norun" python3 "$work/settings-launcher" --list 2>&1); c=$?
+set -e
+[[ $c == 3 && $out == *"ゲートウェイが動いていません"* ]] && ok "y2-remote-settings は入れた場所のパッケージを読む（ゲートウェイがないと 3）" || ng "y2-remote-settings --list：$c $out"
+grep -q '^Exec=y2-remote-settings$' "$work/x/usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop" && ok ".desktop の Exec" || ng ".desktop の Exec"
+if command -v desktop-file-validate >/dev/null; then
+  desktop-file-validate "$work/x/usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop" && ok ".desktop は desktop-file-validate を通る" || ng ".desktop の検証"
+fi
+"$work/x/usr/bin/y2-remotectl" --help | grep -q 'config set' && ok "y2-remotectl が動く" || ng "y2-remotectl"
 # 入れた後の処理はシステムの設定（ヘッドレスセッションなど）を変えず、ユニットも有効にしない
 grep -v '^ *#' "$work/ctl/postinst" | grep -qE 'systemctl|enable|logind|gdm|loginctl' && ng "postinst がシステムの設定を変えています" || ok "postinst はグループと証明書の置き場所を作るだけ"
 # y2-capture のライブラリ

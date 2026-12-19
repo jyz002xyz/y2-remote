@@ -43,7 +43,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git golang-go gcc clang libclang-rt-dev make pkg-config nodejs \
             libpipewire-0.3-dev libspa-0.2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            util-linux procps
+            util-linux procps python3 curl
       - name: 試験（一般のユーザーで。root ではファイルの権限の確かめがすり抜けるため）
         run: |
           useradd -m tester
@@ -69,3 +69,5 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/chrome.deb
       - name: ヘッドレス Chrome とモックヘルパーの通しの試験
         run: ./scripts/selftest-chrome.sh 180
+      - name: 設定の変更のブラウザでの確認（新しいポートでのログイン、端末の既定値、確定待ちの帯）
+        run: ./scripts/test-settings-chrome.sh 180

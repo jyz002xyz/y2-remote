@@ -14,13 +14,26 @@ license: Apache-2.0
 description: |-
   Browser-based remote desktop for GNOME (Wayland) over WebRTC.
   A gateway (WebRTC, WebAuthn passkeys, signaling) and a GNOME helper
-  (Mutter screen cast, input injection, IBus text input). Intended for use
-  over a private network such as Tailscale.
+  (Mutter screen cast, input injection, IBus text input), with a CLI
+  (y2-remotectl) and a GTK settings app (y2-remote-settings). Intended for
+  use over a private network such as Tailscale.
 
 contents:
   - src: dist/root/usr/bin/y2-remote-gateway
     dst: /usr/bin/y2-remote-gateway
     file_info: { mode: 0755 }
+  - src: dist/root/usr/bin/y2-remotectl
+    dst: /usr/bin/y2-remotectl
+    file_info: { mode: 0755 }
+  - src: dist/root/usr/bin/y2-remote-settings
+    dst: /usr/bin/y2-remote-settings
+    file_info: { mode: 0755 }
+  - src: dist/root/usr/share/y2-remote/settings/
+    dst: /usr/share/y2-remote/settings/
+    type: tree
+  - src: dist/root/usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop
+    dst: /usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop
+    file_info: { mode: 0644 }
   - src: dist/root/usr/libexec/y2-remote/helper-linux
     dst: /usr/libexec/y2-remote/helper-linux
     file_info: { mode: 0755 }
@@ -73,6 +86,11 @@ overrides:
       - gstreamer1.0-pipewire
       - ibus
       - gnome-shell
+      # 設定の GUI（y2-remote-settings）
+      - python3
+      - python3-gi
+      - gir1.2-gtk-4.0
+      - gir1.2-adw-1
     recommends:
       # H.264 のエンコーダ：VA-API（gstreamer1.0-plugins-extra の va）か、なければ x264enc（plugins-ugly）
       - gstreamer1.0-plugins-extra
@@ -93,6 +111,11 @@ overrides:
       - pipewire-gstreamer
       - ibus
       - gnome-shell
+      # 設定の GUI（y2-remote-settings）
+      - python3
+      - python3-gobject
+      - gtk4
+      - libadwaita
     recommends:
       - gstreamer1-plugin-x264
     suggests:

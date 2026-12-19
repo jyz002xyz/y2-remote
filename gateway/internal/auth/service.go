@@ -39,8 +39,8 @@ type Config struct {
 	RPID    string
 	RPName  string
 	Origins []string // AllowedOrigins で決めた許可 Origin（完全一致で比較する）
-	// HostLayout はホストのキー配列（us・jp）。ログインしたクライアントにだけ /api/session で知らせる
-	HostLayout string
+	// SessionExtra は、ログインしたクライアントにだけ /api/session で知らせるもの（ホストのキー配列、端末の既定値、確定待ち）
+	SessionExtra func(admin bool) map[string]any
 
 	// PerSourceLimit が true なら、失敗回数を送信元 IP ごとに数える（直接 TLS 待ち受け）。
 	// false なら全体共通のカウンタにする（serve 構成。送信元がすべて 127.0.0.1 に見えるため）
@@ -177,6 +177,11 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/credentials", s.handleCredentials)
 	mux.HandleFunc("POST /api/credentials/rename", s.post(s.handleRename))
 	mux.HandleFunc("POST /api/credentials/delete", s.post(s.handleDelete))
+}
+
+// Post は、状態を変える API の共通検査（post）を、ほかのパッケージの API に付ける。
+func (s *Service) Post(h func(http.ResponseWriter, *http.Request, []byte)) http.HandlerFunc {
+	return s.post(h)
 }
 
 // post は状態を変える API の共通検査（Origin の完全一致・JSON・大きさ）を行う。
@@ -317,8 +322,10 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 		"rp_id":         s.cfg.RPID,
 		"registered":    len(s.Store.Records()) > 0,
 	}
-	if ok && s.cfg.HostLayout != "" {
-		res["host_layout"] = s.cfg.HostLayout
+	if ok && s.cfg.SessionExtra != nil {
+		for k, v := range s.cfg.SessionExtra(ss.Admin) {
+			res[k] = v
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
 }

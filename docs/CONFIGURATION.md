@@ -8,6 +8,8 @@ When running from source, they are `./bin/gateway` and `./bin/helper-linux`.
 
 ## 1. Configuration files
 
+To change settings while the gateway is running, use `y2-remotectl` (CLI) or `y2-remote-settings` (GUI) instead of editing the files: they validate the values, keep an audit record, and revert a change that needs a restart unless it is confirmed. See [SETTINGS.md](SETTINGS.md).
+
 The gateway (`gateway`) and the helper (`helper`) each read their configuration in the following order. Later sources override earlier ones.
 
 1. System configuration: `/etc/y2-remote/gateway.conf`, `/etc/y2-remote/helper.conf` (the package installs fully commented-out samples)
@@ -34,6 +36,8 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS certificate and private key. Always used when listening on anything other than loopback (on loopback, only when given explicitly). Reloaded automatically when renewed |
 | `host-layout` | `us` | Host keyboard layout (`us`, `jp`). Used to convert characters into keys in the key-input field |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and how long before that the client is warned (capped at half of `idle-timeout`) |
+| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method` | `true`・`true`・`false`・`ibus` | Defaults for per-device settings (low-latency playback, drawing the host cursor on the client, keeping the HUD details open, committed-text input method). A value changed on a device takes precedence on that device ([SETTINGS.md](SETTINGS.md)) |
+| `settings-trial` | `2m` | When a setting that needs a restart is changed while running, how long to wait for confirmation before reverting (3 seconds to 30 minutes) |
 | `cred-dir` | `~/.config/y2-remote/credentials` | Location of credentials |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | Audit log |
 | `web` | `/usr/share/y2-remote/web` (`web` from source) | Static client |
@@ -146,6 +150,7 @@ allow-host = host1.rd.example.net
 ## 5. Changing the idle-connection timeout
 
 - The default is 30 minutes (with a warning 1 minute before). Change it with `idle-timeout` and `idle-warn`
+- While the gateway is running, `y2-remotectl config set idle-timeout=2m idle-warn=1m` changes it without a restart (from the next connection; see [SETTINGS.md](SETTINGS.md))
 - Example of temporarily shortening it for testing (no sudo needed; restarting disconnects connected clients):
 
   ```sh

@@ -78,6 +78,18 @@
 
   // 自己テスト（scripts/selftest-chrome.sh。Chrome の仮想認証器で 登録 → ログアウト → ログイン → 画面へ）
   async function runSelftest() {
+    if (!token) {
+      // トークンなし：登録済みのパスキーでログインだけをする（設定の変更の確認で、待ち受けのポートを変えた後に、
+      // 登録し直さずにログインできることを確かめる。scripts/test-settings-chrome.sh）
+      try {
+        const l = await doLogin();
+        console.log('SELFTEST login ok admin=' + l.admin + ' reenroll=0');
+        location.replace(params.has('video') ? '/#selftest-video' : '/#selftest');
+      } catch (e) {
+        console.log('SELFTEST auth failed ' + Y2Auth.describeError(e));
+      }
+      return;
+    }
     try {
       const r = await doEnroll();
       console.log(`SELFTEST registered admin=${r.admin} label=${r.label}`);

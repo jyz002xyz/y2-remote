@@ -45,6 +45,9 @@ func main() {
 	flag.BoolVar(&idleNoInput, "idle-no-input", false, "-idle のとき、予告の間の操作（マウスの移動）を省き、入力を一切送らない（実際の helper-linux 用）")
 	idleFlag := flag.Bool("idle", false, "無操作の切断を確かめる（-video-only と使う。ゲートウェイは -idle-timeout を短くして起動する）")
 	textMethods := flag.String("text-methods", "", "確定文字列の入れ方の切り替えも確かめる。ヘルパー（モック）が知らせる一覧（ibus,clipboard か clipboard。空なら確かめない）")
+	flag.StringVar(&settingsCmd, "settings-cmd", "", "設定の変更も確かめる：映像の確認の後に実行するコマンド（sh -c。y2-remotectl で待ち受けのポートを変える）")
+	flag.StringVar(&settingsURL, "settings-url", "", "-settings-cmd の後に開く、新しいポートのログイン画面の URL（/enroll#selftest&video。トークンなしならログインだけをする。/ とハッシュだけ違う URL ではページが読み直されないため /enroll を使う）")
+	flag.StringVar(&settingsWantDefaults, "settings-want-defaults", "lowlat=0 cursor=1 hud=1", "-settings-cmd のとき、新しいポートで使うはずの端末の既定値（SELFTEST client_defaults の行）")
 	flag.Var(&chromeArgs, "chrome-arg", "Chrome に追加で渡す引数（複数指定可。直接 TLS の確認での名前解決と証明書の扱いなど）")
 	flag.Parse()
 	if *chrome == "" || *url == "" {
@@ -103,6 +106,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-idle は -video-only と使います")
 		os.Exit(2)
 	}
+	if (settingsCmd == "") != (settingsURL == "") || (settingsCmd != "" && !*videoOnly) {
+		fmt.Fprintln(os.Stderr, "-settings-cmd と -settings-url は組で、-video-only と使います")
+		os.Exit(2)
+	}
 	checkIME, checkIdle = *imeFlag, *idleFlag
 	if err := run(*chrome, *url, *touchURL, fs, *timeout, *linger); err != nil {
 		fmt.Println("結果: 失敗:", err)
@@ -120,6 +127,9 @@ func main() {
 	}
 	if checkIME {
 		msg += "・日本語入力（入力欄の位置・変換中の文字・知らせ）"
+	}
+	if settingsCmd != "" {
+		msg += "・設定の変更（新しいポートで登録し直さずにログイン、端末の既定値、確定待ちの帯から確定）"
 	}
 	if *touchURL != "" {
 		msg += "・タッチ操作（タップとドラッグ）の往復"
@@ -415,6 +425,11 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	}
 	if checkIdle {
 		if err := runIdle(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if settingsCmd != "" {
+		if err := runSettings(ctx, cdp, lines); err != nil {
 			return err
 		}
 	}

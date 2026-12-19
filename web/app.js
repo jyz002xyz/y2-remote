@@ -93,6 +93,7 @@
         location.replace('/');
         return false;
       }
+      showSettingsTrial(s.settings_trial);
     } catch (_) { /* ネットワーク断は再接続で扱う */ }
     return true;
   }
@@ -147,8 +148,14 @@
   // 切ると、拡張を offer から外し、jitterBufferTarget をブラウザの既定に戻す。端末に保存する（既定は入）
   const LOWLAT_KEY = 'y2-remote.lowlatency';
   const PLAYOUT_URI = 'http://www.webrtc.org/experiments/rtp-hdrext/playout-delay';
-  let lowLatency = true;
-  try { lowLatency = localStorage.getItem(LOWLAT_KEY) !== '0'; } catch (_) { /* 保存できなければメモリの値で動く */ }
+  // 端末に保存した値（'1'・'0'）を真偽で返す。保存していなければ null（サーバーの既定値 client_defaults を使う）
+  function storedBool(key) {
+    try {
+      const v = localStorage.getItem(key);
+      return v === null ? null : v !== '0';
+    } catch (_) { return null; }
+  }
+  let lowLatency = storedBool(LOWLAT_KEY) ?? true;
   lowlatBox.checked = lowLatency;
 
   function applyJitterTarget(receiver) {
@@ -329,8 +336,7 @@
   // 切り替えを求める（set_cursor_mode。接続は切らない）。表示はヘルパーからの通知（cursor_mode）だけで変える
 
   const CURSOR_KEY = 'y2.cursorLocal';
-  let cursorLocal = true;
-  try { cursorLocal = localStorage.getItem(CURSOR_KEY) !== '0'; } catch (_) { /* メモリの値で動く */ }
+  let cursorLocal = storedBool(CURSOR_KEY) ?? true;
   curBox.checked = cursorLocal;
   const hostCursor = window.Y2Cursor.create({
     video, overlay: $('host-cursor'),
@@ -1714,16 +1720,88 @@
     }, 50);
   }
 
-  // ホストのキー配列（ゲートウェイの -host-layout）を受け取る。鍵入力の欄が文字をキーに直すときに使う。
-  // 受け取れなければ既定（us）のまま
-  async function loadHostLayout() {
+  // ---------------- サーバーの設定（docs/SETTINGS.md） ----------------
+
+  // 端末の既定値（サーバーの client_defaults）を、端末で変えていない項目に使う。端末で変えた値（localStorage）が優先する
+  function applyClientDefaults(d) {
+    if (!d || typeof d !== 'object') return;
+    const used = [];
+    if (typeof d.low_latency === 'boolean' && storedBool(LOWLAT_KEY) === null) {
+      lowLatency = d.low_latency;
+      lowlatBox.checked = lowLatency;
+      used.push('lowlat=' + (lowLatency ? 1 : 0));
+    }
+    if (typeof d.cursor_local === 'boolean' && storedBool(CURSOR_KEY) === null) {
+      cursorLocal = d.cursor_local;
+      curBox.checked = cursorLocal;
+      cursorAsked = '';
+      if (cursorMode) onCursorMode(cursorMode);
+      used.push('cursor=' + (cursorLocal ? 1 : 0));
+    }
+    if (typeof d.hud_details === 'boolean' && storedBool(HUD_KEY) === null) {
+      setDetailsOpen(d.hud_details, false);
+      used.push('hud=' + (d.hud_details ? 1 : 0));
+    }
+    if (selftest) console.log('SELFTEST client_defaults ' + (used.join(' ') || 'none'));
+  }
+
+  // 確定待ちの帯（新しい設定で接続したとき）。残り時間を数え、期限が来たら消す
+  const trialBox = $('settings-trial');
+  const trialText = $('settings-trial-text');
+  let trialTimer = null;
+  let trialDeadline = 0;
+  function showSettingsTrial(t) {
+    if (!t || typeof t.remaining_ms !== 'number' || t.remaining_ms <= 0) {
+      hideSettingsTrial();
+      return;
+    }
+    trialDeadline = performance.now() + t.remaining_ms;
+    const tick = () => {
+      const left = Math.ceil((trialDeadline - performance.now()) / 1000);
+      if (left <= 0) { hideSettingsTrial(); return; }
+      trialText.textContent = `新しい設定を試しています。残り ${left} 秒で元の設定に戻ります。`;
+    };
+    tick();
+    if (!trialTimer) trialTimer = setInterval(tick, 1000);
+    if (trialBox.hidden && selftest) console.log('SELFTEST settings_trial remaining_ms=' + t.remaining_ms);
+    trialBox.hidden = false;
+  }
+  function hideSettingsTrial() {
+    trialBox.hidden = true;
+    if (trialTimer) { clearInterval(trialTimer); trialTimer = null; }
+  }
+  async function settingsAction(action) {
+    $('settings-keep').disabled = $('settings-revert').disabled = true;
+    try {
+      const r = await fetch('/api/settings/' + action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const j = await r.json().catch(() => ({}));
+      if (selftest) console.log(`SELFTEST settings_${action} status=${r.status}`);
+      hideSettingsTrial();
+      if (r.ok) {
+        showToast(action === 'confirm' ? '新しい設定を残しました。' : '元の設定に戻します。ゲートウェイが起動し直すと、つなぎ直します。');
+      } else {
+        showToast(j.message || '設定の変更を確定・取り消しできませんでした。');
+      }
+    } catch (e) {
+      noteError('settings ' + action, e);
+    } finally {
+      $('settings-keep').disabled = $('settings-revert').disabled = false;
+    }
+  }
+  $('settings-keep').addEventListener('click', () => settingsAction('confirm'));
+  $('settings-revert').addEventListener('click', () => settingsAction('revert'));
+
+  // ログインしたクライアントへの情報（ホストのキー配列、端末の既定値、確定待ち）を受け取ってから接続する
+  // （低遅延の再生は接続のときに決まるので、既定値を先に知る）。受け取れなければ既定のまま
+  async function loadSession() {
     try {
       const r = await fetch('/api/session', { credentials: 'same-origin' });
       const s = await r.json();
       if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
+      applyClientDefaults(s.client_defaults);
+      showSettingsTrial(s.settings_trial);
     } catch (_) { /* 既定のまま */ }
   }
 
-  loadHostLayout();
-  connect('initial');
+  loadSession().finally(() => connect('initial'));
 })();

@@ -20,12 +20,15 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/settings"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
@@ -80,39 +83,138 @@ func runGateway() int {
 	idleWarn := flag.Duration("idle-warn", server.DefaultIdleWarn, "無操作で切る前に、どれだけ前からクライアントへ予告するか（-idle-timeout の半分より長ければ半分にする）")
 	var allowHosts multiFlag
 	flag.Var(&allowHosts, "allow-host", "待ち受けアドレスと localhost に加えて許可する Host 名（複数指定可。serve 構成では MagicDNS 名で Origin は https://<名前>。直接 TLS では https://<名前>:<ポート>）")
-	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
+	// 端末ごとの設定の既定値（端末で変えていない項目に使う。docs/SETTINGS.md）
+	flag.Bool("client-low-latency", server.DefaultClientDefaults.LowLatency, "端末の既定値：低遅延の再生")
+	flag.Bool("client-cursor-local", server.DefaultClientDefaults.CursorLocal, "端末の既定値：ホストのカーソルを手元で描く")
+	flag.Bool("client-hud-details", server.DefaultClientDefaults.HUDDetails, "端末の既定値：HUD の詳細を開いておく")
+	flag.String("client-text-method", server.DefaultClientDefaults.TextMethod, "端末の既定値：確定文字列の入れ方（ibus または clipboard。接続ごとにこれに戻す）")
+	trial := flag.Duration("settings-trial", settings.DefaultTrial, "再起動が要る設定の変更を、確定がなければ元に戻すまでの時間（"+settings.MinTrial.String()+"〜"+settings.MaxTrial.String()+"）")
+
+	// ログの段階は設定ファイルとフラグを読んだ後に決める（それより前の誤りも記録できるよう、先に作る）
+	var level slog.LevelVar
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level}))
+
+	// 設定の変更を書くファイルと、確定待ちの状態（設定ファイルを読む前に決める。読めなくても確定待ちなら元に戻せるように）
+	writePath, layerSpecs := configLayers()
+	stateDir, err := settings.StateDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "起動を拒否しました:", err)
 		return 2
+	}
+	var aud *audit.Log
+	defer func() {
+		if aud != nil {
+			aud.Close()
+		}
+	}()
+	restartCh := make(chan struct{}, 1)
+	var cancelRun context.CancelFunc = func() {}
+	requestRestart := func() {
+		select {
+		case restartCh <- struct{}{}:
+		default:
+		}
+		cancelRun()
+	}
+	mopt := settings.Options{
+		WritePath: writePath, StateDir: stateDir, Trial: settings.DefaultTrial, Version: version,
+		Audit: func(ev string, f map[string]any) {
+			if aud != nil {
+				aud.Write(ev, f)
+			}
+		},
+		ResolveTailscale: resolveTailscale,
+		LoadCert:         func(c, k string) error { _, err := tlscert.Load(c, k, time.Now()); return err },
+		Restart:          requestRestart,
+		Log:              log.With("component", "settings"),
+	}
+	// fail は起動の失敗を扱う。確定待ちの変更があれば元に戻して起動し直す
+	var mgr *settings.Manager
+	fail := func(code int, msg string, err error) int {
+		log.Error(msg, "err", err)
+		if mgr == nil {
+			mgr = settings.New(mopt)
+			mgr.Begin()
+		}
+		if mgr.StartFailed(fmt.Errorf("%s: %w", msg, err)) {
+			return reexec(log)
+		}
+		return code
+	}
+	openAudit := func() error {
+		if aud != nil {
+			return nil
+		}
+		p := *auditPath
+		if p == "" {
+			if p, err = audit.DefaultPath(); err != nil {
+				return err
+			}
+		}
+		aud, err = audit.Open(p)
+		return err
+	}
+
+	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
+	if err != nil {
+		_ = openAudit()
+		return fail(2, "起動を拒否しました", err)
 	}
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "余分な引数があります: %v\n", flag.Args())
 		return 2
 	}
-	if *listen, err = resolveTailscale(*listen, true); err != nil {
-		fmt.Fprintln(os.Stderr, "起動できません（-listen）:", err)
+	if *debug {
+		level.Set(slog.LevelDebug)
+	}
+	if err := settings.ValidateTrial(*trial); err != nil {
+		fmt.Fprintln(os.Stderr, "起動を拒否しました:", err)
+		return 2
+	}
+	if err := openAudit(); err != nil {
+		fmt.Fprintln(os.Stderr, "起動を拒否しました（監査ログ）:", err)
 		return 1
 	}
+	log.Info("設定ファイル", "files", confFiles)
+
+	// 値の層（既定・設定ファイル・コマンドライン）から、設定の管理を作る
+	mopt.Trial = *trial
+	mopt.Defaults = map[string]string{}
+	for _, k := range settings.Keys() {
+		if f := flag.Lookup(k); f != nil {
+			mopt.Defaults[k] = f.DefValue
+		}
+	}
+	mopt.Defaults["allow-host"] = ""
+	if mopt.Layers, err = readLayers(layerSpecs); err != nil {
+		return fail(2, "起動を拒否しました", err)
+	}
+	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
+		Values: conffile.CommandLineValues(os.Args[1:], map[string]bool{"debug": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true})})
+	mgr = settings.New(mopt)
+	if mgr.Begin() == settings.StartRestart {
+		return reexec(log)
+	}
+	for _, k := range []string{"client-text-method", "host-layout"} {
+		if err := settings.ValidateValue(k, flag.Lookup(k).Value.String()); err != nil {
+			return fail(2, "起動を拒否しました", fmt.Errorf("-%s: %w", k, err))
+		}
+	}
+
+	if *listen, err = resolveTailscale(*listen, true); err != nil {
+		return fail(1, "起動できません（-listen）", err)
+	}
 	if *iceIP, err = resolveTailscale(*iceIP, false); err != nil {
-		fmt.Fprintln(os.Stderr, "起動できません（-ice-ip）:", err)
-		return 1
+		return fail(1, "起動できません（-ice-ip）", err)
 	}
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	*tlsCert, *tlsKey = tlsFiles(*listen, *tlsCert, *tlsKey, explicit["tls-cert"] || explicit["tls-key"])
 
-	level := slog.LevelInfo
-	if *debug {
-		level = slog.LevelDebug
-	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	log.Info("設定ファイル", "files", confFiles)
-
 	idleT, idleW, err := server.EffectiveIdle(*idleTimeout, *idleWarn)
 	if err != nil {
-		log.Error("起動を拒否しました", "err", err)
-		return 1
+		return fail(1, "起動を拒否しました", err)
 	}
 	log.Info("無操作の切断", "setting", server.DescribeIdle(idleT, idleW))
 	if fi, err := os.Stat(*web); err != nil || !fi.IsDir() {
@@ -123,20 +225,117 @@ func runGateway() int {
 	s, err := server.New(server.Config{
 		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
-		CredDir: *credDir, AuditPath: *auditPath,
+		CredDir: *credDir, Audit: aud,
 		IdleTimeout: idleT, IdleWarn: idleW, HostLayout: *hostLayout,
+		OnListening:  mgr.Listening,
+		Settings:     settingsHooks{mgr, requestRestart},
+		AdminHandler: mgr.Handle,
 	}, log)
 	if err != nil {
-		log.Error("起動を拒否しました", "err", err)
-		return 1
+		return fail(1, "起動を拒否しました", err)
 	}
+	mgr.Attach(s, s)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := s.Run(ctx); err != nil {
-		log.Error("終了", "err", err)
-		return 1
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cancelRun = cancel
+	runErr := s.Run(ctx)
+	select {
+	case <-restartCh:
+		if runErr != nil {
+			log.Warn("再起動の前の停止で誤りがありました", "err", runErr)
+		}
+		if aud != nil {
+			aud.Close()
+			aud = nil
+		}
+		return reexec(log)
+	default:
+	}
+	if runErr != nil {
+		return fail(1, "終了", runErr)
 	}
 	return 0
+}
+
+// version は status に出す版（パッケージでは -ldflags "-X main.version=…" で置き換える）。
+var version = "dev"
+
+// settingsHooks は、クライアントからの確定・取り消しを設定の管理につなぐ。
+type settingsHooks struct {
+	m       *settings.Manager
+	restart func()
+}
+
+func (h settingsHooks) TrialDeadline() (time.Time, bool) { return h.m.TrialDeadline() }
+func (h settingsHooks) Confirm(by string) error          { return h.m.Confirm(by) }
+
+func (h settingsHooks) RevertAndRestart(by string) error {
+	if err := h.m.Revert(by); err != nil {
+		return err
+	}
+	// HTTP の応答を返してから再起動する
+	time.AfterFunc(300*time.Millisecond, h.restart)
+	return nil
+}
+
+// layerSpec は読む設定ファイルとその層の名前。
+type layerSpec struct{ source, path string }
+
+// configLayers は、読む設定ファイル（層）と、設定の変更を書くファイルを返す（conffile.Load と同じ規則）。
+func configLayers() (writePath string, specs []layerSpec) {
+	if p, ok := conffile.ExplicitPath(os.Args[1:]); ok {
+		if p == conffile.None || p == "" {
+			return "", nil
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		return p, []layerSpec{{settings.SourceFile, p}}
+	}
+	paths := conffile.Paths("gateway")
+	specs = append(specs, layerSpec{settings.SourceSystem, paths[0]})
+	if len(paths) > 1 {
+		specs = append(specs, layerSpec{settings.SourceUser, paths[1]})
+		writePath = paths[1]
+	}
+	return writePath, specs
+}
+
+func readLayers(specs []layerSpec) ([]settings.Layer, error) {
+	var out []settings.Layer
+	for _, sp := range specs {
+		entries, err := conffile.ParseFile(sp.path)
+		if err != nil {
+			return nil, err
+		}
+		l := settings.Layer{Source: sp.source, Path: sp.path, Values: map[string][]string{}}
+		for _, e := range entries {
+			l.Values[e.Key] = append(l.Values[e.Key], e.Value)
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// ExitRestartFailed は、自分を実行し直せなかったときの終了コード（ユーザーユニットの Restart=always が起動し直す）。
+const ExitRestartFailed = 75
+
+// reexec は、同じプロセスのまま自分を実行し直す（設定ファイルを読み直す。PID が変わらないので systemd のユニットは動いたまま）。
+func reexec(log *slog.Logger) int {
+	if d, err := time.ParseDuration(os.Getenv("Y2_TEST_RESTART_DELAY")); err == nil && d > 0 && d <= 10*time.Second {
+		// 試験用：新しい設定で起動する前に待つ（その間に試験がポートをふさぐ）
+		log.Info("再起動の前に待ちます（Y2_TEST_RESTART_DELAY）", "delay", d)
+		time.Sleep(d)
+	}
+	exe, err := os.Executable()
+	if err == nil {
+		log.Info("ゲートウェイを起動し直します")
+		err = syscall.Exec(exe, os.Args, os.Environ())
+	}
+	log.Error("ゲートウェイを起動し直せません。終了してユーザーユニットに起動し直させます", "err", err, "exit", ExitRestartFailed)
+	return ExitRestartFailed
 }
 
 // tailscaleCmd は Tailscale の IPv4 アドレスを得るコマンド（試験で置き換える）。

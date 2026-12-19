@@ -8,6 +8,8 @@
 
 ## 1. 設定ファイル
 
+ゲートウェイを起動したまま設定を変えるときは、ファイルを直接書き換えずに `y2-remotectl`（CLI）か `y2-remote-settings`（GUI）を使ってください。値を確かめ、監査ログに残し、再起動が要る変更は確定がなければ元に戻します。[SETTINGS.ja.md](SETTINGS.ja.md) を参照してください。
+
 ゲートウェイ（`gateway`）とヘルパー（`helper`）は、それぞれ次の順に設定を読みます。後のものが前のものを上書きします。
 
 1. システムの設定：`/etc/y2-remote/gateway.conf`、`/etc/y2-remote/helper.conf`（パッケージは、すべてコメントにした見本を置きます）
@@ -34,6 +36,8 @@
 | `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外の待ち受けでは常に使う（ループバックでは明示したときだけ）。更新は自動で読み直す |
 | `host-layout` | `us` | ホストのキー配列（`us`・`jp`）。鍵入力の欄で文字をキーに直すときに使う |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間（`0` で切らない。最小 `4s`）と、何分前に予告するか（`idle-timeout` の半分まで） |
+| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method` | `true`・`true`・`false`・`ibus` | 端末ごとの設定の既定値（低遅延の再生、ホストのカーソルを手元で描く、HUD の詳細を開いておく、確定文字列の入れ方）。端末で変えた値は、その端末で優先する（[SETTINGS.ja.md](SETTINGS.ja.md)） |
+| `settings-trial` | `2m` | 起動中に再起動が要る設定を変えたとき、確定を待ってから元に戻すまでの時間（3 秒〜30 分） |
 | `cred-dir` | `~/.config/y2-remote/credentials` | 資格情報の置き場所 |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ |
 | `web` | `/usr/share/y2-remote/web`（ソースでは `web`） | 静的なクライアント |
@@ -144,6 +148,8 @@ allow-host = host1.rd.example.net
 4. パスキーの一覧・ラベルの変更・削除は、管理者でログインして `/admin` で行います
 
 ## 5. 操作のない接続を切る時間を変える
+
+- ゲートウェイが動いていれば、`y2-remotectl config set idle-timeout=2m idle-warn=1m` で再起動せずに変えられます（次の接続から。[SETTINGS.ja.md](SETTINGS.ja.md)）
 
 - 既定は 30 分（1 分前に予告）です。`idle-timeout` と `idle-warn` で変えます
 - 確認のために一時的に短くする例（sudo は不要。再起動すると、つないでいるクライアントは切れます）：
