@@ -43,6 +43,13 @@ jobs:
           # helper-windows is analysed as it is built: for Windows
           echo "== helper-windows (GOOS=windows)"
           (cd helper-windows && GOOS=windows govulncheck ./...)
+          # The gateway and ipc also run on macOS and Windows, where other files and dependencies are compiled in
+          for os in darwin windows; do
+            for m in gateway ipc; do
+              echo "== $m (GOOS=$os)"
+              (cd "$m" && GOOS="$os" govulncheck ./...)
+            done
+          done
   secrets:
     permissions:
       contents: read
@@ -75,7 +82,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git golang-go gcc clang libclang-rt-dev make pkg-config nodejs \
+            ca-certificates git golang-go gcc g++ clang libclang-rt-dev make pkg-config nodejs \
             libpipewire-0.3-dev libspa-0.2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             util-linux procps python3 curl
       - name: Tests (as a regular user; as root the file permission checks would be bypassed)
@@ -84,6 +91,9 @@ jobs:
           chown -R tester: "$GITHUB_WORKSPACE"
           # contrib/system/test-root-scripts.sh needs user namespaces; skipped if the container cannot create them (always run locally)
           su tester -c 'GOTOOLCHAIN=auto ./scripts/check-go-toolchain.sh && Y2_SKIP_IF_NO_USERNS=1 GOTOOLCHAIN=auto make test'
+      - name: y2-wincap parsers on Linux (hardened build, AddressSanitizer and UndefinedBehaviorSanitizer)
+        # the platform-independent part of capture-win, built with g++ here and with MSVC in the windows job
+        run: su tester -c 'make -C capture-win check'
   selftest:
     permissions:
       contents: read

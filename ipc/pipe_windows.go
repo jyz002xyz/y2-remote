@@ -46,6 +46,12 @@ type PipeListener struct {
 	allow *windows.SID
 	sa    *windows.SecurityAttributes
 
+	// sddl, if set, builds the security descriptor again for every instance (the service admin pipe: the console user
+	// it admits changes with sign-ins); sa is then ignored
+	sddl func() (string, error)
+	// check, if set, decides about a connected client instead of the token user test against allow
+	check func(h windows.Handle) error
+
 	mu      sync.Mutex
 	closed  bool
 	closeEv windows.Handle // set by Close; wakes a pending ConnectNamedPipe
@@ -109,9 +115,21 @@ func (l *PipeListener) create(first bool) (windows.Handle, error) {
 	if first {
 		mode |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
 	}
+	sa := l.sa
+	if l.sddl != nil {
+		s, err := l.sddl()
+		if err != nil {
+			return windows.InvalidHandle, err
+		}
+		sd, err := windows.SecurityDescriptorFromString(s)
+		if err != nil {
+			return windows.InvalidHandle, fmt.Errorf("ipc: pipe security descriptor: %w", err)
+		}
+		sa = &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	}
 	h, err := windows.CreateNamedPipe(name, mode,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
-		pipeMaxInstances, pipeBufferSize, pipeBufferSize, 0, l.sa)
+		pipeMaxInstances, pipeBufferSize, pipeBufferSize, 0, sa)
 	if err != nil {
 		return windows.InvalidHandle, fmt.Errorf("ipc: cannot create pipe %s (another process may own the name): %w", l.name, err)
 	}
@@ -134,14 +152,22 @@ func (l *PipeListener) Accept() (net.Conn, error) {
 	}
 	// Claim the name again before anything else: h is now a connection, and it may be closed at any time
 	l.refill(true)
-	var pid uint32
-	if err := windows.GetNamedPipeClientProcessId(h, &pid); err != nil {
-		windows.CloseHandle(h)
-		return nil, fmt.Errorf("%w: cannot get the client process: %v", ErrPipePeer, err)
-	}
-	if err := checkProcessUser(pid, l.allow); err != nil {
-		windows.CloseHandle(h)
-		return nil, err
+	if l.check != nil {
+		if err := l.check(h); err != nil {
+			windows.DisconnectNamedPipe(h)
+			windows.CloseHandle(h)
+			return nil, err
+		}
+	} else {
+		var pid uint32
+		if err := windows.GetNamedPipeClientProcessId(h, &pid); err != nil {
+			windows.CloseHandle(h)
+			return nil, fmt.Errorf("%w: cannot get the client process: %v", ErrPipePeer, err)
+		}
+		if err := checkProcessUser(pid, l.allow); err != nil {
+			windows.CloseHandle(h)
+			return nil, err
+		}
 	}
 	f := os.NewFile(uintptr(h), l.name)
 	if f == nil {

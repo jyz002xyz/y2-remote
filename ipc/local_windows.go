@@ -46,13 +46,17 @@ func DefaultSocketPath() (string, error) {
 	return HelperAuto, nil
 }
 
-// DefaultAdminSocketPath returns the admin pipe of the current user (AdminPipeName). If XDG_RUNTIME_DIR is set
-// (tests, development), it is $XDG_RUNTIME_DIR\y2-remote\admin.sock as on Unix, which stands for another same-user
-// pipe, so that tests never reach the admin pipe of a running gateway.
+// DefaultAdminSocketPath returns the admin pipe: ServiceAdminPipe in the gateway service and on a machine where the
+// service is installed (admin_windows.go), otherwise the admin pipe of the current user (AdminPipeName, a gateway run
+// by hand). If XDG_RUNTIME_DIR is set (tests, development), it is $XDG_RUNTIME_DIR\y2-remote\admin.sock as on Unix,
+// which stands for another same-user pipe, so that tests never reach the admin pipe of a running gateway.
 func DefaultAdminSocketPath() (string, error) {
 	GuardDefaultPath("admin pipe")
 	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
 		return filepath.Join(d, "y2-remote", "admin.sock"), nil
+	}
+	if useServiceAdminPipe() {
+		return ServiceAdminPipe, nil
 	}
 	sid, err := currentUserSID()
 	if err != nil {
@@ -119,7 +123,11 @@ func Dial(path string) (net.Conn, error) {
 }
 
 // ListenSameUser is Listen with a net.Listener result (the gateway's admin endpoint).
+// ServiceAdminPipe is the gateway service's admin pipe, with its own rules (admin_windows.go).
 func ListenSameUser(path string) (net.Listener, error) {
+	if path == ServiceAdminPipe {
+		return listenServiceAdmin()
+	}
 	l, err := Listen(path)
 	if err != nil {
 		return nil, err
@@ -136,8 +144,14 @@ func AcceptSameUser(l net.Listener) (net.Conn, error) {
 	return AcceptChecked(pl)
 }
 
-// DialSameUser is Dial (the client side of the admin endpoint).
-func DialSameUser(path string) (net.Conn, error) { return Dial(path) }
+// DialSameUser is Dial (the client side of the admin endpoint); for ServiceAdminPipe it checks that the pipe belongs
+// to the gateway service instead (admin_windows.go).
+func DialSameUser(path string) (net.Conn, error) {
+	if path == ServiceAdminPipe {
+		return dialServiceAdmin()
+	}
+	return Dial(path)
+}
 
 // IsPeerRejected reports whether err from AcceptSameUser means that a client was turned away (as opposed to a failing
 // listener).

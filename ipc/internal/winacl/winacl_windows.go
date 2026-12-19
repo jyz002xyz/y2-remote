@@ -3,9 +3,13 @@
 package winacl
 
 import (
+	"crypto/sha1"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -66,9 +70,10 @@ type ACE struct {
 
 // Security is the owner and DACL of an object.
 type Security struct {
-	Owner    *windows.SID
-	NullDACL bool // no DACL at all: everyone has full access
-	ACEs     []ACE
+	Owner     *windows.SID
+	NullDACL  bool // no DACL at all: everyone has full access
+	Protected bool // SE_DACL_PROTECTED: the DACL does not inherit entries from the parent
+	ACEs      []ACE
 }
 
 // OfHandle reads the owner and DACL of an open file or directory (the handle needs READ_CONTROL).
@@ -101,6 +106,9 @@ func parse(sd *windows.SECURITY_DESCRIPTOR) (*Security, error) {
 		if s.Owner, err = owner.Copy(); err != nil {
 			return nil, err
 		}
+	}
+	if control, _, err := sd.Control(); err == nil {
+		s.Protected = control&windows.SE_DACL_PROTECTED != 0
 	}
 	dacl, _, err := sd.DACL()
 	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || (err == nil && dacl == nil) {
@@ -214,6 +222,105 @@ func PrivateAttributes(dir bool) (*windows.SecurityAttributes, error) {
 		return nil, err
 	}
 	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
+}
+
+// Well-known SIDs used by the service layout.
+const (
+	SIDSystem         = "S-1-5-18"
+	SIDAdministrators = "S-1-5-32-544"
+)
+
+// IsSystemOrAdministrators reports whether sid is SYSTEM or the Administrators group (the owners accepted for the
+// directories of the service layout, which an installer or an elevated administrator creates).
+func IsSystemOrAdministrators(sid *windows.SID) bool {
+	if sid == nil {
+		return false
+	}
+	s := sid.String()
+	return s == SIDSystem || s == SIDAdministrators
+}
+
+// IsServiceAccount reports whether sid is a virtual service account (NT SERVICE\..., S-1-5-80-...).
+func IsServiceAccount(sid *windows.SID) bool {
+	return sid != nil && strings.HasPrefix(sid.String(), "S-1-5-80-")
+}
+
+// ServiceSID returns the SID of the virtual account NT SERVICE\<name>: S-1-5-80- followed by the SHA-1 of the
+// upper-case service name in UTF-16LE, as five little-endian 32-bit numbers. It does not depend on the service being
+// installed, so a client can check a pipe's owner before the service has ever run.
+func ServiceSID(name string) (*windows.SID, error) {
+	if name == "" {
+		return nil, errors.New("empty service name")
+	}
+	u := utf16.Encode([]rune(strings.ToUpper(name)))
+	b := make([]byte, 2*len(u))
+	for i, c := range u {
+		binary.LittleEndian.PutUint16(b[2*i:], c)
+	}
+	sum := sha1.Sum(b)
+	s := "S-1-5-80"
+	for i := 0; i < 5; i++ {
+		s += fmt.Sprintf("-%d", binary.LittleEndian.Uint32(sum[4*i:]))
+	}
+	return windows.StringToSid(s)
+}
+
+// CheckServiceDir checks the owner and DACL of a directory of the service layout (%ProgramData%\y2-remote and
+// %ProgramData%\y2-remote\gateway). These directories sit where any user may create folders, so another account may
+// have created them first (squatting); they are used only if all of these hold, and never repaired:
+//
+//   - the owner is SYSTEM or the Administrators group
+//   - the DACL exists and is protected (no entries inherited from %ProgramData%, whose entries let Users create
+//     folders and give CREATOR OWNER full access)
+//   - every allow entry is a plain entry for SYSTEM, Administrators or self (the gateway's account; nil when the
+//     caller is SYSTEM or an administrator); deny entries are fine
+func (s *Security) CheckServiceDir(self *windows.SID) error {
+	if !IsSystemOrAdministrators(s.Owner) {
+		owner := "nobody"
+		if s.Owner != nil {
+			owner = s.Owner.String()
+		}
+		return fmt.Errorf("owned by %s, not by SYSTEM or Administrators", owner)
+	}
+	if s.NullDACL {
+		return errors.New("has no DACL (everyone has full access)")
+	}
+	if !s.Protected {
+		return errors.New("inherits entries from its parent (the DACL is not protected)")
+	}
+	for _, e := range s.ACEs {
+		switch {
+		case e.Type == windows.ACCESS_DENIED_ACE_TYPE:
+		case e.Type == windows.ACCESS_ALLOWED_ACE_TYPE && e.SID != nil &&
+			(IsSystemOrAdministrators(e.SID) || (self != nil && e.SID.Equals(self))):
+		case e.SID != nil:
+			return fmt.Errorf("grants access to %s (only SYSTEM, Administrators and the gateway's account are allowed)", e.SID.String())
+		default:
+			return fmt.Errorf("has an entry of type %d (only plain allow and deny entries are allowed)", e.Type)
+		}
+	}
+	return nil
+}
+
+// ServiceDirSDDL returns the security descriptor for creating a directory of the service layout: a protected DACL
+// with full access for SYSTEM, Administrators and, if not nil, the gateway's service account, inherited by everything
+// created inside. The owner is left out: it becomes the creator's default owner, which for SYSTEM and an elevated
+// administrator is SYSTEM or the Administrators group.
+func ServiceDirSDDL(service *windows.SID) string {
+	s := "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+	if service != nil {
+		s += "(A;OICI;FA;;;" + service.String() + ")"
+	}
+	return s
+}
+
+// TokenIsMember reports whether token t (an impersonation or identification token) has sid as an enabled group.
+func TokenIsMember(t windows.Token, sid string) (bool, error) {
+	g, err := windows.StringToSid(sid)
+	if err != nil {
+		return false, err
+	}
+	return t.IsMember(g)
 }
 
 // SetPrivate replaces the DACL of the open file or directory h with the private one (the handle needs WRITE_DAC).

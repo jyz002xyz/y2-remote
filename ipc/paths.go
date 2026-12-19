@@ -2,10 +2,10 @@ package ipc
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // Default per-user directories of y2-remote when the XDG_* variables are not set. The XDG_* variables are honoured on
@@ -14,9 +14,12 @@ import (
 //	          configuration                              state (audit log, pending settings)
 //	Linux     ~/.config/y2-remote                        ~/.local/state/y2-remote
 //	macOS     ~/Library/Application Support/y2-remote    ~/Library/Application Support/y2-remote/state
-//	Windows   %APPDATA%\y2-remote                        %LOCALAPPDATA%\y2-remote
+//	Windows   %ProgramData%\y2-remote\gateway            %ProgramData%\y2-remote\gateway\state
 //
 // On macOS the logs go to ~/Library/Logs/y2-remote through the LaunchAgent (standard error), not through these.
+// On Windows the gateway runs as a service (NT SERVICE\y2-remote-gateway), so its directories are the service layout
+// rather than a user profile; %ProgramData%\y2-remote and ...\gateway must belong to SYSTEM or Administrators with a
+// protected DACL (ipc/safefile EnsureServiceDir checks them and never repairs them).
 
 // DefaultConfigDir returns the default per-user configuration directory of y2-remote (see above).
 func DefaultConfigDir() (string, error) { return defaultUserDir(runtime.GOOS, false, os.Getenv) }
@@ -24,18 +27,26 @@ func DefaultConfigDir() (string, error) { return defaultUserDir(runtime.GOOS, fa
 // DefaultStateDir returns the default per-user state directory of y2-remote (see above).
 func DefaultStateDir() (string, error) { return defaultUserDir(runtime.GOOS, true, os.Getenv) }
 
+// isWindowsAbs reports whether p is an absolute Windows drive path (C:\...), on any operating system.
+func isWindowsAbs(p string) bool {
+	return len(p) >= 3 && p[1] == ':' && p[2] == '\\' &&
+		((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
+}
+
 // defaultUserDir is DefaultConfigDir/DefaultStateDir for goos, reading the environment through getenv (for tests).
 func defaultUserDir(goos string, state bool, getenv func(string) string) (string, error) {
 	if goos == "windows" {
-		env := "APPDATA"
+		// The same rule as safefile.ProgramData (which is used on Windows itself): C:\ProgramData if the variable is
+		// missing or relative. Joined with "\" so that the result is a Windows path even when tested on another OS
+		d := getenv("ProgramData")
+		if d == "" || !isWindowsAbs(d) {
+			d = `C:\ProgramData`
+		}
+		d = strings.TrimRight(d, `\`) + `\y2-remote\gateway`
 		if state {
-			env = "LOCALAPPDATA"
+			d += `\state`
 		}
-		d := getenv(env)
-		if d == "" || !filepath.IsAbs(d) {
-			return "", fmt.Errorf("%%%s%% is not set to an absolute path", env)
-		}
-		return filepath.Join(d, "y2-remote"), nil
+		return d, nil
 	}
 	home := getenv("HOME")
 	if home == "" {

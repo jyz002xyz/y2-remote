@@ -124,11 +124,18 @@ func TestDefaultUserDirs(t *testing.T) {
 			t.Errorf("%s state=%v: %q %v (want %q)", c.goos, c.state, got, err, c.want)
 		}
 	}
-	// The Windows variables must be absolute paths (local_windows_test.go checks the good case on Windows)
-	env["APPDATA"], env["LOCALAPPDATA"] = "relative", ""
-	for _, state := range []bool{false, true} {
-		if _, err := defaultUserDir("windows", state, getenv); err == nil {
-			t.Errorf("state=%v: a relative or missing directory was accepted", state)
+	// Windows: the service layout under %ProgramData%; a missing or relative %ProgramData% falls back to C:\ProgramData
+	for _, pd := range []string{`D:\Data`, `D:\Data\`, "relative", ""} {
+		env["ProgramData"] = pd
+		base := `D:\Data`
+		if pd == "relative" || pd == "" {
+			base = `C:\ProgramData`
+		}
+		if d, err := defaultUserDir("windows", false, getenv); err != nil || d != base+`\y2-remote\gateway` {
+			t.Errorf("ProgramData=%q config: %q %v", pd, d, err)
+		}
+		if d, err := defaultUserDir("windows", true, getenv); err != nil || d != base+`\y2-remote\gateway\state` {
+			t.Errorf("ProgramData=%q state: %q %v", pd, d, err)
 		}
 	}
 	env["HOME"] = "relative"

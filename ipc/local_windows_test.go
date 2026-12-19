@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 func TestDefaultPathsWindows(t *testing.T) {
@@ -33,12 +35,13 @@ func TestDefaultPathsWindows(t *testing.T) {
 	if sid, name, err := ParseUserPipeName(p); err != nil || sid != selfUser(t).String() || name != "admin" {
 		t.Fatalf("admin: %q %q %q %v", p, sid, name, err)
 	}
-	env := map[string]string{"APPDATA": `C:\Users\u\AppData\Roaming`, "LOCALAPPDATA": `C:\Users\u\AppData\Local`}
-	getenv := func(k string) string { return env[k] }
-	if d, err := defaultUserDir("windows", false, getenv); err != nil || d != `C:\Users\u\AppData\Roaming\y2-remote` {
-		t.Fatalf("config: %q %v", d, err)
+	// The defaults are the service layout; the path built here must be the one safefile treats as the service root
+	t.Setenv("ProgramData", `C:\ProgramData`)
+	d, err := defaultUserDir("windows", false, os.Getenv)
+	if err != nil || d != safefile.ServiceRoot() {
+		t.Fatalf("config: %q %v (service root %q)", d, err, safefile.ServiceRoot())
 	}
-	if d, err := defaultUserDir("windows", true, getenv); err != nil || d != `C:\Users\u\AppData\Local\y2-remote` {
+	if d, err := defaultUserDir("windows", true, os.Getenv); err != nil || d != filepath.Join(safefile.ServiceRoot(), "state") {
 		t.Fatalf("state: %q %v", d, err)
 	}
 }

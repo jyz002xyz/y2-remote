@@ -60,8 +60,10 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
   by another local user, who could otherwise receive the owner's keystrokes
 - Framing, HELLO, limits and strict parsing are exactly IPC v1. The IPC parser in the secure helper is the main attack
   surface that runs as SYSTEM, so it gets fuzz tests (`go test -fuzz`) in CI
-- The admin pipe of the gateway (enrollment, settings): DACL Administrators and the interactive user of the console
-  session; the gateway checks the client token in the same way
+- The admin pipe of the gateway (enrollment, settings), `\\.\pipe\y2-remote-admin`: DACL Administrators and the user
+  signed in to the console session (not `INTERACTIVE`); the gateway checks the client token in the same way (an
+  elevated administrator, or the console user from the console session), and `y2-remotectl` checks that the pipe is
+  owned by the gateway service. Details in [PLATFORMS.md](PLATFORMS.md) section 3.1 (D17)
 
 ## 3. Capture and encoding
 

@@ -24,6 +24,16 @@ const shareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FI
 // owned by us and not a symbolic link or junction. A DACL that grants access to anyone else is replaced with the
 // private one (the equivalent of removing group and other permissions).
 func EnsureDir(dir string) error {
+	if IsServiceDir(dir) {
+		return EnsureServiceDir(dir)
+	}
+	// A directory inside the service layout (for example ...\gateway\credentials): the service directories above it
+	// are checked every time, not only when something has to be created in them
+	if root := ServiceRoot(); isInside(dir, root) {
+		if err := EnsureServiceDir(root); err != nil {
+			return err
+		}
+	}
 	if err := mkdirAllPrivate(dir); err != nil {
 		return err
 	}
@@ -256,7 +266,11 @@ func mkdirAllPrivate(dir string) error {
 		return err
 	}
 	if parent := filepath.Dir(dir); parent != dir {
-		if err := mkdirAllPrivate(parent); err != nil {
+		if IsServiceDir(parent) {
+			if err := EnsureServiceDir(parent); err != nil {
+				return err
+			}
+		} else if err := mkdirAllPrivate(parent); err != nil {
 			return err
 		}
 	}

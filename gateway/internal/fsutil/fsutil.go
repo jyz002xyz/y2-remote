@@ -25,12 +25,12 @@ func WriteFileAtomic(path string, data []byte) error { return safefile.WriteFile
 
 // ConfigDir returns $XDG_CONFIG_HOME/y2-remote, or if it is unset the operating system's default
 // (ipc.DefaultConfigDir: ~/.config/y2-remote on Linux, ~/Library/Application Support/y2-remote on macOS,
-// %APPDATA%\y2-remote on Windows).
+// %ProgramData%\y2-remote\gateway on Windows, the service layout).
 func ConfigDir() (string, error) { return xdgDir("XDG_CONFIG_HOME", ipc.DefaultConfigDir) }
 
 // StateDir returns $XDG_STATE_HOME/y2-remote, or if it is unset the operating system's default
 // (ipc.DefaultStateDir: ~/.local/state/y2-remote on Linux, ~/Library/Application Support/y2-remote/state on macOS,
-// %LOCALAPPDATA%\y2-remote on Windows).
+// %ProgramData%\y2-remote\gateway\state on Windows).
 func StateDir() (string, error) { return xdgDir("XDG_STATE_HOME", ipc.DefaultStateDir) }
 
 func xdgDir(env string, fallback func() (string, error)) (string, error) {
