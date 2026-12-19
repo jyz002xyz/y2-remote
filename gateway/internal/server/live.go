@@ -121,8 +121,15 @@ type SettingsHooks interface {
 	RevertAndRestart(by string) error
 }
 
-// ApplyLive applies the immediate settings (for new connections).
+// ApplyLive applies the immediate settings (for new connections) and logs the host keyboard layout if it changed.
 func (s *Server) ApplyLive(l Live) {
+	s.storeLive(l)
+	s.logHostLayout()
+}
+
+// storeLive stores the immediate settings without logging. New uses it for the values from the command line, which do
+// not say yet whether host-layout is configured (the settings manager applies that next)
+func (s *Server) storeLive(l Live) {
 	if l.HostLayout == "" || !validHostLayouts[l.HostLayout] {
 		l.HostLayout = DefaultHostLayout
 	}
@@ -130,7 +137,6 @@ func (s *Server) ApplyLive(l Live) {
 		l.Client.TextMethod = ipc.TextMethodIBus
 	}
 	s.live.Store(&l)
-	s.logHostLayout()
 }
 
 func (s *Server) liveNow() Live {

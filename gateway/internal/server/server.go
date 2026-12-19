@@ -314,7 +314,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		}
 	}
 
-	s.ApplyLive(Live{IdleTimeout: cfg.IdleTimeout, IdleWarn: cfg.IdleWarn, HostLayout: cfg.HostLayout, Client: DefaultClientDefaults})
+	s.storeLive(Live{IdleTimeout: cfg.IdleTimeout, IdleWarn: cfg.IdleWarn, HostLayout: cfg.HostLayout, Client: DefaultClientDefaults})
 	if cfg.Audit != nil {
 		s.audit = cfg.Audit
 	} else {

@@ -76,6 +76,13 @@ done
 ((changed)) && systemctl --user daemon-reload
 
 systemctl --user enable y2-remote-gateway.service y2-remote-helper.service
+# A running gateway whose executable was replaced by the build above still runs the old code (its /proc/PID/exe
+# reads "... (deleted)"): restart it too
+pid=$(systemctl --user show -p MainPID --value y2-remote-gateway.service 2>/dev/null || echo 0)
+if [[ ${pid:-0} != 0 ]] && [[ $(readlink "/proc/$pid/exe" 2>/dev/null) != "$repo/bin/gateway" ]]; then
+  echo "the running gateway (PID $pid) uses an older build: restarting it"
+  changed=1
+fi
 # Start the gateway now (restart it if something changed). helper-linux is left to the graphical session
 if ((changed)); then
   systemctl --user restart y2-remote-gateway.service
@@ -85,6 +92,12 @@ fi
 if systemctl --user is-active --quiet graphical-session.target; then
   # Already inside a headless session: start it now (in seat0, ExecCondition keeps it from starting)
   systemctl --user start y2-remote-helper.service || true
+fi
+# The helper belongs to the graphical session and is not restarted here; say so when it still runs an older build
+hpid=$(systemctl --user show -p MainPID --value y2-remote-helper.service 2>/dev/null || echo 0)
+if [[ ${hpid:-0} != 0 ]] && [[ $(readlink "/proc/$hpid/exe" 2>/dev/null) != "$repo/bin/helper-linux" ]]; then
+  echo "note: the running helper (PID $hpid) uses an older build; to use the new one:"
+  echo "  systemctl --user restart y2-remote-helper.service"
 fi
 echo
 systemctl --user --no-pager --lines=3 status "${units[@]}" || true
