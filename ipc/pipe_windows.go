@@ -20,7 +20,7 @@ import (
 // the name first), PIPE_REJECT_REMOTE_CLIENTS, at most pipeMaxInstances instances and an explicit DACL (PipeSDDL:
 // SYSTEM and the gateway service SID only). It always keeps one instance waiting for the next client, so the name is
 // never released while the listener is open (another account cannot create it in between). It accepts a client only if
-// the client process runs as the allowed SID.
+// the client runs as the allowed SID (read from the client's token by impersonation, checkClientUser).
 // The gateway connects (DialPipe) with SECURITY_IDENTIFICATION (the helper cannot impersonate it) and accepts the
 // server only if the server process runs as the expected account, in the expected session, from an executable inside
 // the installation directory. This defeats pipe-name squatting by another local account.
@@ -158,16 +158,10 @@ func (l *PipeListener) Accept() (net.Conn, error) {
 			windows.CloseHandle(h)
 			return nil, err
 		}
-	} else {
-		var pid uint32
-		if err := windows.GetNamedPipeClientProcessId(h, &pid); err != nil {
-			windows.CloseHandle(h)
-			return nil, fmt.Errorf("%w: cannot get the client process: %v", ErrPipePeer, err)
-		}
-		if err := checkProcessUser(pid, l.allow); err != nil {
-			windows.CloseHandle(h)
-			return nil, err
-		}
+	} else if err := checkClientUser(h, l.allow); err != nil {
+		windows.DisconnectNamedPipe(h)
+		windows.CloseHandle(h)
+		return nil, err
 	}
 	f := os.NewFile(uintptr(h), l.name)
 	if f == nil {
@@ -369,6 +363,27 @@ func checkPipeServer(h windows.Handle, want PipeServerCheck) error {
 	}
 	if !PathInsideDir(img, want.InstallDir) {
 		return fmt.Errorf("%w: server executable %s: %w", ErrPipePeer, img, ErrPathOutside)
+	}
+	return nil
+}
+
+// checkClientUser checks that the client connected to the server end h runs as want. The client's token is read by
+// impersonating it (pipeClientToken; clients connect at the identification level, so the server can read the token
+// but not act as the client), not by opening the client process: a process may not open the process of another
+// account or of a higher integrity level (the user helper, at medium integrity, cannot open the gateway service's
+// process or an elevated gateway), while impersonating a pipe client works across both.
+func checkClientUser(h windows.Handle, want *windows.SID) error {
+	tok, err := pipeClientToken(h)
+	if err != nil {
+		return fmt.Errorf("%w: cannot identify the client: %v", ErrPipePeer, err)
+	}
+	defer tok.Close()
+	tu, err := tok.GetTokenUser()
+	if err != nil {
+		return fmt.Errorf("%w: cannot read the client's user: %v", ErrPipePeer, err)
+	}
+	if !tu.User.Sid.Equals(want) {
+		return fmt.Errorf("%w: the client runs as %s, expected %s", ErrPipePeer, tu.User.Sid.String(), want.String())
 	}
 	return nil
 }
