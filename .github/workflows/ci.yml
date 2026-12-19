@@ -140,10 +140,12 @@ jobs:
             brew install go
           fi
       - name: Check the Go toolchain
-        # macOS ships bash 3.2 (no mapfile), so compare with go.work directly
+        # macOS ships bash 3.2 (no mapfile), so compare with go.work directly. The cached Go can be newer than the
+        # pinned one, and GOTOOLCHAIN=auto never switches to an older release, so name the pinned release
         run: |
           want=$(sed -n 's/^toolchain[[:space:]]*\(go[0-9.]*\)[[:space:]]*$/\1/p' go.work)
-          have=$(go env GOVERSION)
+          test -n "$want"
+          have=$(GOTOOLCHAIN=$want go env GOVERSION)
           echo "go $have (pinned $want)"
           test "$have" = "$want"
       - name: Go on darwin (ipc tests, gateway build)
@@ -152,6 +154,9 @@ jobs:
           # short socket paths: sun_path is 104 bytes on macOS
           TMPDIR: /tmp
         run: |
+          export GOTOOLCHAIN
+          GOTOOLCHAIN=$(sed -n 's/^toolchain[[:space:]]*\(go[0-9.]*\)[[:space:]]*$/\1/p' go.work)
+          test "$(go env GOVERSION)" = "$GOTOOLCHAIN"
           (cd ipc && go vet ./... && go test -count=1 ./...)
           (cd gateway && go vet ./cmd/gateway ./internal/... && go build -o "$RUNNER_TEMP/gateway" ./cmd/gateway)
       - name: helper-macos skeleton (Swift)
