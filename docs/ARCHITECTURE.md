@@ -1,108 +1,110 @@
-# y2-remote の設計
+# y2-remote architecture
 
-y2-remote は、GNOME（Wayland）のデスクトップを、ブラウザだけで操作するリモートデスクトップです。
-クライアントは専用のアプリを使わず、Chrome・Firefox・iPhone や iPad の Safari から使います。
-Tailscale などの閉じたネットワークの中で使うことを前提にしています（インターネットへの公開は想定していません）。
+[日本語版](ARCHITECTURE.ja.md)
 
-セキュリティの考え方は [SECURITY.md](../SECURITY.md)、設定は [CONFIGURATION.md](CONFIGURATION.md)、IPC の仕様は [IPC.md](IPC.md) にあります。
+y2-remote is a remote desktop that lets you operate a GNOME (Wayland) desktop using only a browser.
+No dedicated client app is needed; use Chrome, Firefox, or Safari on iPhone or iPad.
+It is intended to be used inside a closed network such as Tailscale (exposure to the internet is not supported).
 
-## 1. 構成：権限を分けた 2 つのプロセス
+The security model is described in [SECURITY.md](../SECURITY.md), configuration in [CONFIGURATION.md](CONFIGURATION.md), and the IPC specification in [IPC.md](IPC.md).
+
+## 1. Structure: two processes with separated privileges
 
 ```
- ブラウザ ──WebRTC（H.264 + DataChannel）── ゲートウェイ ──Unix ソケット（IPC v1）── ヘルパー ── GNOME（画面・入力）
-          └── WSS のシグナリング / WebAuthn ──┘  （Go、cgo なし）                       （helper-linux）
+ Browser ──WebRTC (H.264 + DataChannel)── Gateway ──Unix socket (IPC v1)── Helper ── GNOME (screen, input)
+         └── WSS signaling / WebAuthn ──┘   (Go, no cgo)                    (helper-linux)
 ```
 
-| 部品 | 言語 | 役割 | 画面・入力の権限 |
+| Component | Language | Role | Screen/input privileges |
 |---|---|---|---|
-| ゲートウェイ（`gateway/`、パッケージでは `y2-remote-gateway`） | Go（cgo なし） | WebRTC（Pion）、WebAuthn（パスキー）、シグナリング、ログインセッション、監査ログ、静的なクライアントの配信 | 持たない |
-| ヘルパー（`helper-linux/`） | Go（cgo なし） | 画面の取得、H.264 のエンコード、入力の注入、確定文字列の入力 | **持つ（このプロセスだけ）** |
-| y2-capture（`capture/`） | C | PipeWire から映像とカーソルのメタデータを受け取り、GStreamer の前段に渡す（ヘルパーの子プロセス） | ヘルパーから渡された PipeWire のノードだけ |
-| クライアント（`web/`） | 素の HTML / JavaScript | ログイン・登録・管理の画面、映像の表示、入力の送信、HUD | ― |
-| モックヘルパー（`mockhelper/`） | Go | 試験用。テスト映像を送り、受けた入力を表示する | なし |
-| IPC（`ipc/`） | Go | ゲートウェイとヘルパーで共有するコーデックと、設定ファイルの読み込み | ― |
+| Gateway (`gateway/`, `y2-remote-gateway` in packages) | Go (no cgo) | WebRTC (Pion), WebAuthn (passkeys), signaling, login sessions, audit log, serving the static client | None |
+| Helper (`helper-linux/`) | Go (no cgo) | Screen capture, H.264 encoding, input injection, committed-text input | **Yes (this process only)** |
+| y2-capture (`capture/`) | C | Receives video and cursor metadata from PipeWire and feeds them to the front of the GStreamer pipeline (a child process of the helper) | Only the PipeWire node handed over by the helper |
+| Client (`web/`) | Plain HTML / JavaScript | Login, enrollment and admin pages, video display, input sending, HUD | ― |
+| Mock helper (`mockhelper/`) | Go | For testing. Sends test video and displays the input it receives | None |
+| IPC (`ipc/`) | Go | Codec shared by the gateway and helper, and config file loading | ― |
 
-- ゲートウェイとヘルパーは同じ利用者で動かし、`$XDG_RUNTIME_DIR/y2-remote/helper.sock`（0600）で話します。接続の相手の UID を確かめます（SO_PEERCRED）
-- IPC が運ぶのは、エンコード済みのフレーム、正規化した入力のイベント、制御のメッセージだけです。ゲートウェイが侵害されても、IPC で許された操作しかできません。
-  ただし入力の注入は、その利用者として何でもできることと同じなので、ゲートウェイの認証（WebAuthn）が実質的な防御になります
+- The gateway and helper run as the same user and talk over `$XDG_RUNTIME_DIR/y2-remote/helper.sock` (0600). Each side checks the peer's UID (SO_PEERCRED)
+- IPC carries only encoded frames, normalized input events, and control messages. Even if the gateway is compromised, it can only perform the operations IPC allows.
+  However, input injection is equivalent to being able to do anything as that user, so the gateway's authentication (WebAuthn) is the effective defense
 
-### helper-linux の方式
+### How helper-linux works
 
-- 画面の取得と入力の注入には、Mutter の `org.gnome.Mutter.ScreenCast` と `org.gnome.Mutter.RemoteDesktop`（セッションバス）を直接使います。
-  xdg-desktop-portal は使いません（無人での運用に合い、同じ利用者のプロセスに対する境界の強さはどちらも同じため。[SECURITY.md](../SECURITY.md)）
-- 物理モニタのないセッション（GDM のヘッドレスセッション）では、仮想モニタを作ります（`-capture auto`）
-- エンコードは GStreamer の子プロセス（`gst-launch-1.0`）で行います。VA-API（`vah264lpenc`・`vah264enc`）が使えれば使い、なければ `x264enc` を使います
-- カーソルは既定で「手元で描く」方式です。Mutter からカーソルをメタデータで受け取り（y2-capture）、形と位置を cursor チャネルでクライアントに送ります。
-  y2-capture が使えなければ、カーソルを映像に描き込む方式で動きます
-- 画面共有はクライアントが接続している間だけ行います。共有の間は、GNOME の上部バーに表示が出ます
+- Screen capture and input injection use Mutter's `org.gnome.Mutter.ScreenCast` and `org.gnome.Mutter.RemoteDesktop` (session bus) directly.
+  xdg-desktop-portal is not used (it suits unattended operation, and the boundary against processes of the same user is equally strong either way; see [SECURITY.md](../SECURITY.md))
+- In a session without a physical monitor (a GDM headless session), a virtual monitor is created (`-capture auto`)
+- Encoding is done in a GStreamer child process (`gst-launch-1.0`). VA-API (`vah264lpenc`, `vah264enc`) is used if available; otherwise `x264enc`
+- By default the cursor is "drawn locally" on the client. The cursor is received from Mutter as metadata (y2-capture), and its shape and position are sent to the client over the cursor channel.
+  If y2-capture is unavailable, it falls back to drawing the cursor into the video
+- Screen sharing happens only while a client is connected. While sharing, an indicator appears in the GNOME top bar
 
-## 2. 映像と DataChannel
+## 2. Video and DataChannels
 
-- 映像は H.264（Constrained Baseline、`packetization-mode=1`）。Safari との互換を優先します。SPS から level を決めて取り決めます
-- DataChannel
+- Video is H.264 (Constrained Baseline, `packetization-mode=1`). Compatibility with Safari takes priority. The level is determined from the SPS and negotiated
+- DataChannels
 
-| ラベル | 信頼性 | 用途 |
+| Label | Reliability | Purpose |
 |---|---|---|
-| motion | 順序あり・再送なし | ポインタの移動（絶対座標） |
-| input | 信頼性あり・順序あり | ボタン、ホイール、キー、確定文字列、release_all。各メッセージに通し番号 |
-| control | 信頼性あり・順序あり | 状態の通知、キーフレームの要求、統計、確定文字列の入れ方の切り替え、無操作の予告など |
-| cursor | 順序あり・再送なし（ゲートウェイ → クライアントだけ） | ホストのカーソルの形と位置（手元で描く方式。新しい状態で上書きされる） |
+| motion | Ordered, no retransmission | Pointer movement (absolute coordinates) |
+| input | Reliable, ordered | Buttons, wheel, keys, committed text, release_all. Each message has a sequence number |
+| control | Reliable, ordered | Status notifications, keyframe requests, statistics, switching the committed-text input method, idle warnings, etc. |
+| cursor | Ordered, no retransmission (gateway → client only) | Host cursor shape and position (local drawing mode; overwritten by newer state) |
 
-- ゲートウェイは、ラベルごとの信頼性の設定が違う DataChannel を拒否します
-- **背圧**：映像のキューはピアごとに 8 フレームまで。あふれたら次のキーフレームまで捨て、ヘルパーにキーフレームを求めます
+- The gateway rejects DataChannels whose reliability settings differ from those defined for their label
+- **Backpressure**: the video queue holds up to 8 frames per peer. On overflow, frames are dropped until the next keyframe, and a keyframe is requested from the helper
 
-## 3. 入力
+## 3. Input
 
-- キーは W3C の `KeyboardEvent.code` で送り、ヘルパーが evdev のキーコードに直します。クライアントは、自分が押下を送ったキーにだけ解放を送ります
-- 失われてよい移動（motion）と、失われてはならず順序も大事なもの（input）を分けています。input には通し番号を付け、ゲートウェイとヘルパーが欠番・逆行を検出します
-- **押しっぱなしの防止（release_all）**：クライアントのフォーカスが外れたとき、ページが隠れたとき、切断のとき、IPC が切れたときに、ヘルパーが押下中のキーとボタンをすべて解放します
-- **レート制限**：ピアごとに motion 240/秒、input 100/秒。押下中のものの解放は制限しません
-- **確定文字列（日本語入力など）**：クライアント側の IME やソフトウェアキーボードで変換・確定した文字列を送ります。
-  ヘルパーは最小限の IBus のエンジン（y2-remote-commit）として `CommitText` で入れます。接続中だけグローバルエンジンを切り替え、切断のときに戻します。
-  IBus が使えないときや、利用者が選んだときは、クリップボードに書いて貼り付けのキーを送ります（画面に警告を出します）
-- **鍵入力の欄**：パスワードなどを、確定文字列ではなくキー入力として送る欄です。文字をホストのキー配列（`host-layout`、us または jp）のキーに直して送ります
-- 変換中の文字は、クライアントの画面に出すだけで、ゲートウェイには送りません
+- Keys are sent as W3C `KeyboardEvent.code`, and the helper converts them to evdev key codes. The client sends a release only for keys whose press it sent
+- Movement that may be lost (motion) is separated from input that must not be lost and whose order matters (input). Input messages carry sequence numbers, and the gateway and helper detect gaps and reordering
+- **Stuck-input prevention (release_all)**: when the client loses focus, the page is hidden, the connection is closed, or IPC is disconnected, the helper releases all keys and buttons currently held down
+- **Rate limits**: per peer, motion 240/s and input 100/s. Releases of held keys/buttons are not limited
+- **Committed text (Japanese input, etc.)**: text converted and committed by the client-side IME or software keyboard is sent.
+  The helper inserts it with `CommitText` as a minimal IBus engine (y2-remote-commit). It switches the global engine only while connected and restores it on disconnect.
+  When IBus is unavailable, or when the user chooses it, the text is written to the clipboard and a paste key is sent (a warning is shown on screen)
+- **Key-input field**: a field for sending passwords and the like as key presses instead of committed text. Characters are converted to keys on the host keyboard layout (`host-layout`, us or jp) and sent
+- Text being composed is only shown on the client's screen and is not sent to the gateway
 
-## 4. 認証とセッション
+## 4. Authentication and sessions
 
-- WebAuthn（パスキー）だけを使います。パスワードはありません。`userVerification=required`、`residentKey=required`、`attestation=none`
-- 利用者は 1 人（ホストの利用者）で、その人のパスキーを複数登録できます
-- **RP ID と許可 Origin**：`rp-id`（既定 `localhost`）。許可 Origin は `allow-host` の名前から決めます（TLS で 443 以外の待ち受けならポート付き）。
-  RP ID が許可 Origin のホストと同じかその親ドメインでなければ、起動を拒否します
-- **資格情報**：`~/.config/y2-remote/credentials/<RP ID>.json`（0600）。秘密は含みませんが、書き換えはアクセス権の付与に等しいので、完全性を守ります
-- **登録トークン**：`y2-remote-gateway enroll [--admin] [--label 名前]` で、管理用のソケット（0600、UID を確認）から発行します。1 回限り・10 分。
-  URL のフラグメント（`/enroll#token=…`）で渡し、サーバーのログに残しません。ゲートウェイはハッシュだけをメモリに持ちます
-- **管理者**：`--admin` で発行したトークンで登録したパスキーだけが管理者です。管理の操作（一覧・ラベルの変更・削除）には、5 分以内の再認証が要ります
-- **ログインセッション**：32 バイトの乱数の ID を Cookie（`HttpOnly`、`SameSite=Strict`）で持たせます。12 時間の絶対期限と、30 分のアイドル期限があります
-- 状態を変える API は、Origin の完全一致と JSON を求めます。`/ws` は有効なセッションと Origin の完全一致を求めます
-- **DTLS の束縛**：offer は認証済みの `/ws` からだけ受け付け、DTLS のリモート証明書のフィンガープリントを offer のものと照合し、監査ログに残します
-- **失敗の回数の制限**：ログインと登録の失敗が 5 回で 5 分止めます（直接 TLS では送信元 IP ごと、ループバックでは全体で数えます）
-- **監査ログ**：`~/.local/state/y2-remote/audit.log`（JSON Lines、0600）。登録・ログイン・管理の操作、接続と切断（理由と、入力の経路ごとの件数）など。
-  入力の中身、キーの種類、鍵入力の文字数やキーの件数は書きません
+- Only WebAuthn (passkeys) is used. There are no passwords. `userVerification=required`, `residentKey=required`, `attestation=none`
+- There is a single user (the host user), who can register multiple passkeys
+- **RP ID and allowed Origins**: `rp-id` (default `localhost`). Allowed Origins are derived from the `allow-host` names (with a port when listening with TLS on a port other than 443).
+  If the RP ID is not the same as, or a parent domain of, the host of an allowed Origin, startup is refused
+- **Credentials**: `~/.config/y2-remote/credentials/<RP ID>.json` (0600). It contains no secrets, but modifying it is equivalent to granting access, so its integrity is protected
+- **Enrollment tokens**: issued with `y2-remote-gateway enroll [--admin] [--label NAME]` through the admin socket (0600, UID checked). Single use, valid for 10 minutes.
+  They are passed in the URL fragment (`/enroll#token=…`) so they are not left in server logs. The gateway keeps only their hash in memory
+- **Administrators**: only passkeys registered with a token issued with `--admin` are administrators. Admin operations (list, change label, delete) require re-authentication within the last 5 minutes
+- **Login sessions**: a 32-byte random ID is held in a cookie (`HttpOnly`, `SameSite=Strict`). Sessions have a 12-hour absolute lifetime and a 30-minute idle timeout
+- State-changing APIs require an exact Origin match and JSON. `/ws` requires a valid session and an exact Origin match
+- **DTLS binding**: offers are accepted only from an authenticated `/ws`; the fingerprint of the DTLS remote certificate is checked against the one in the offer and recorded in the audit log
+- **Failure limits**: after 5 failed logins or enrollments, they are blocked for 5 minutes (counted per source IP with direct TLS, and globally on loopback)
+- **Audit log**: `~/.local/state/y2-remote/audit.log` (JSON Lines, 0600). Enrollment, login, admin operations, connections and disconnections (with the reason and per-input-path counts), etc.
+  The content of input, the kinds of keys, and the number of characters or keys sent via the key-input field are not recorded
 
-## 5. ネットワーク
+## 5. Network
 
-- 待ち受け（`listen`）に許すのは、ループバック（127.0.0.1、::1）と Tailscale のアドレス帯（100.64.0.0/10、fd7a:115c:a1e0::/48）の IP だけです。
-  `0.0.0.0`、ホスト名、LAN の IP などは起動を拒否します
-- **ループバック以外では TLS が必須**です（証明書が読めなければ起動を拒否します）。証明書は自分では発行せず、別の仕組みが置いたものを読み、更新を検知して読み直します
-- ICE の候補は `ice-ip`（未指定なら `listen` の IP）のホスト候補だけです。mDNS の候補は出しません
-- Host ヘッダは、待ち受けのアドレス、ループバックなら `localhost:<ポート>`、`allow-host` の名前だけを受け付けます（DNS リバインディング対策）
+- The listen address (`listen`) may only be a loopback IP (127.0.0.1, ::1) or an IP in the Tailscale address ranges (100.64.0.0/10, fd7a:115c:a1e0::/48).
+  `0.0.0.0`, host names, LAN IPs, etc. cause startup to be refused
+- **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update
+- ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated
+- The Host header is accepted only for the listen address, `localhost:<port>` on loopback, and the `allow-host` names (DNS rebinding protection)
 
-構成は 3 つあります（[CONFIGURATION.md](CONFIGURATION.md)）。
+There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)).
 
-| 構成 | 待ち受け | TLS | 使う場面 |
+| Configuration | Listen | TLS | When to use |
 |---|---|---|---|
-| ローカル | 127.0.0.1:8443（平文） | なし | 同じマシンのブラウザから（`http://localhost:8443/`） |
-| serve | 127.0.0.1:8443（平文） | `tailscale serve` が MagicDNS 名で終端 | 証明書を自分で用意しないとき |
-| 直接 TLS | Tailscale のアドレス:8443 | ゲートウェイが終端（自分のドメインの証明書） | 複数のホストで同じパスキーを使うとき（RP ID を共通の親ドメインにする） |
+| Local | 127.0.0.1:8443 (plaintext) | None | From a browser on the same machine (`http://localhost:8443/`) |
+| serve | 127.0.0.1:8443 (plaintext) | Terminated by `tailscale serve` with the MagicDNS name | When you don't want to provide a certificate yourself |
+| Direct TLS | Tailscale address:8443 | Terminated by the gateway (certificate for your own domain) | When using the same passkey on multiple hosts (set the RP ID to a common parent domain) |
 
-## 6. 無操作の切断
+## 6. Idle disconnect
 
-- クライアントからの入力（ポインタの移動を含む）が `idle-timeout`（既定 30 分）ないと、ゲートウェイが接続を切ります。`idle-warn`（既定 1 分）前に予告します
-- 切った後、クライアントは自動では再接続しません
+- If there is no input from the client (including pointer movement) for `idle-timeout` (default 30 minutes), the gateway closes the connection. A warning is given `idle-warn` (default 1 minute) beforehand
+- After disconnection, the client does not reconnect automatically
 
-## 7. ヘッドレスセッション（任意）
+## 7. Headless session (optional)
 
-機械の前の画面（seat0）を共有せずに使うため、GDM のヘッドレスセッション（`gnome-headless-session@<利用者>.service`）の中でヘルパーを動かせます。
-ヘルパーのユーザーユニットは、既定では席のないセッションのときだけ動きます。ヘッドレスセッションの有効化などシステムの設定を変える手順は、
-パッケージを入れただけでは適用されません（[contrib/system/README.md](../contrib/system/README.md)）。
+To use it without sharing the physical screen in front of the machine (seat0), the helper can run inside a GDM headless session (`gnome-headless-session@<user>.service`).
+By default, the helper's user unit runs only in a seatless session. Steps that change system configuration, such as enabling the headless session,
+are not applied just by installing the package ([contrib/system/README.md](../contrib/system/README.md)).

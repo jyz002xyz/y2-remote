@@ -1,5 +1,6 @@
 # 試験（push と pull request）。Ubuntu 26.04 のコンテナの中で、Go・web・capture・スクリプトの試験を行う。
 # ヘッドレス Chrome の通しの試験（make selftest）は、Chrome とモックの映像（ffmpeg）を入れて行う。
+# 秘密情報の検査（gitleaks の既定の規則。全履歴）も行う。誤検知の行には「gitleaks:allow」と理由を書く。
 name: ci
 on:
   push:
@@ -8,6 +9,22 @@ on:
 permissions:
   contents: read
 jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks（版と SHA-256 を固定）
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSLo /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --no-banner --exit-code 1 .
   test:
     runs-on: ubuntu-latest
     container: ubuntu:26.04

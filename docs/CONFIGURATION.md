@@ -1,75 +1,77 @@
-# 設定と使い方
+# Configuration and usage
 
-この文書の例の名前（`host1.rd.example.net`、`host1.tailnet-example.ts.net` など）は例です。自分の環境の名前に置き換えてください。
-パッケージで入れた場合、コマンドは `y2-remote-gateway`、ヘルパーは `/usr/libexec/y2-remote/helper-linux` です。
-ソースから使う場合は `./bin/gateway`、`./bin/helper-linux` です。
+[日本語版](CONFIGURATION.ja.md)
 
-## 1. 設定ファイル
+Names in the examples in this document (`host1.rd.example.net`, `host1.tailnet-example.ts.net`, etc.) are examples. Replace them with the names in your environment.
+When installed from a package, the command is `y2-remote-gateway` and the helper is `/usr/libexec/y2-remote/helper-linux`.
+When running from source, they are `./bin/gateway` and `./bin/helper-linux`.
 
-ゲートウェイ（`gateway`）とヘルパー（`helper`）は、それぞれ次の順に設定を読みます。後のものが前のものを上書きします。
+## 1. Configuration files
 
-1. システムの設定：`/etc/y2-remote/gateway.conf`、`/etc/y2-remote/helper.conf`（パッケージは、すべてコメントにした見本を置きます）
-2. 利用者ごとの設定：`~/.config/y2-remote/gateway.conf`、`~/.config/y2-remote/helper.conf`（`$XDG_CONFIG_HOME` があればその下）
-3. コマンドラインのフラグ
+The gateway (`gateway`) and the helper (`helper`) each read their configuration in the following order. Later sources override earlier ones.
 
-- `-config <パス>` を付けると、1 と 2 の代わりにそのファイルだけを読みます。`-config none` なら設定ファイルを読みません（試験用）
-- 書き方は 1 行に 1 つ、`キー = 値`。キーはフラグの名前（先頭の `-` なし）です。`#` で始まる行と空行は読み飛ばします。
-  値の全体を `"…"` で囲んでもかまいません。何度も指定できるキー（`allow-host`）は行を重ねます
-- 次のときは起動を拒否します（終了コード 2。ユーザーユニットはやり直しません）：知らないキー、値の誤り、`キー = 値` の形でない行、
-  ファイルが持ち主以外にも書き換えられる（`chmod go-w` で直す）、ファイルの持ち主が root でも自分でもない
-- 読んだファイルは、起動のログの「設定ファイル」の行に出ます
+1. System configuration: `/etc/y2-remote/gateway.conf`, `/etc/y2-remote/helper.conf` (the package installs fully commented-out samples)
+2. Per-user configuration: `~/.config/y2-remote/gateway.conf`, `~/.config/y2-remote/helper.conf` (under `$XDG_CONFIG_HOME` if it is set)
+3. Command-line flags
 
-### ゲートウェイのキー
+- With `-config <path>`, only that file is read instead of 1 and 2. `-config none` reads no configuration file (for testing)
+- The format is one `key = value` per line. Keys are the flag names (without the leading `-`). Lines starting with `#` and empty lines are ignored.
+  The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines
+- Startup is refused (exit code 2; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
+  a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself
+- The files that were read are shown in the 「設定ファイル」 ("configuration file") line of the startup log
 
-| キー | 既定 | 内容 |
+### Gateway keys
+
+| Key | Default | Description |
 |---|---|---|
-| `listen` | `127.0.0.1:8443` | 待ち受け。ループバックか Tailscale のアドレス帯の `IP:ポート`。`tailscale:8443` と書くと、起動時に `tailscale ip -4` のアドレスを使う。ループバック以外では TLS が必須 |
-| `ice-ip` | `listen` の IP | WebRTC（ICE）で使う IP。`tailscale` と書ける |
-| `ice-port` | `8444` | ICE のポート（UDP と TCP） |
-| `rp-id` | `localhost` | WebAuthn の RP ID |
-| `rp-name` | `y2-remote` | WebAuthn の RP の表示名 |
-| `allow-host` | なし | 受け付ける Host 名（何度でも）。許可 Origin はここから決まる |
-| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外の待ち受けでは常に使う。更新は自動で読み直す |
-| `host-layout` | `us` | ホストのキー配列（`us`・`jp`）。鍵入力の欄で文字をキーに直すときに使う |
-| `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間（`0` で切らない。最小 `4s`）と、予告の時間 |
-| `cred-dir` | `~/.config/y2-remote/credentials` | 資格情報の置き場所 |
-| `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ |
-| `web` | `/usr/share/y2-remote/web`（ソースでは `web`） | 静的なクライアント |
-| `socket`・`admin-socket` | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`・`admin.sock` | ヘルパーとの IPC、管理用のソケット |
-| `debug` | `false` | デバッグのログ（入力の中身は書かない） |
+| `listen` | `127.0.0.1:8443` | Listen address. `IP:port` on loopback or in the Tailscale address range. Writing `tailscale:8443` uses the address from `tailscale ip -4` at startup. TLS is required for anything other than loopback |
+| `ice-ip` | IP of `listen` | IP used for WebRTC (ICE). `tailscale` can be written |
+| `ice-port` | `8444` | ICE port (UDP and TCP) |
+| `rp-id` | `localhost` | WebAuthn RP ID |
+| `rp-name` | `y2-remote` | WebAuthn RP display name |
+| `allow-host` | none | Accepted Host name (repeatable). Allowed Origins are derived from this |
+| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS certificate and private key. Always used when listening on anything other than loopback. Reloaded automatically when renewed |
+| `host-layout` | `us` | Host keyboard layout (`us`, `jp`). Used to convert characters into keys in the key-input field |
+| `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and the warning time |
+| `cred-dir` | `~/.config/y2-remote/credentials` | Location of credentials |
+| `audit-log` | `~/.local/state/y2-remote/audit.log` | Audit log |
+| `web` | `/usr/share/y2-remote/web` (`web` from source) | Static client |
+| `socket`・`admin-socket` | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`・`admin.sock` | IPC with the helper, and the admin socket |
+| `debug` | `false` | Debug logging (input contents are not written) |
 
-### ヘルパーのキー
+### Helper keys
 
-| キー | 既定 | 内容 |
+| Key | Default | Description |
 |---|---|---|
-| `capture` | `auto` | `auto`（物理モニタがなければ仮想モニタ）・`monitor`・`virtual` |
-| `virtual-size` | `1280x720` | 仮想モニタの大きさ |
-| `monitor` | 主モニタ | 物理モニタの connector 名（例 `eDP-1`） |
-| `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | 映像の fps、x264enc の目標ビットレート（kbps）、縮小する幅 |
-| `encoder` | `auto` | `auto`（VA-API があれば VA-API、なければ x264enc）・`va`・`x264` |
-| `cursor` | `auto` | `auto`（y2-capture が使えれば手元で描く）・`embedded`（映像に描き込む） |
-| `text-method` | `auto` | 確定文字列の入れ方：`auto`・`ibus`・`clipboard` |
-| `paste-keys` | `ctrl+v` | クリップボード方式の貼り付けのキー |
-| `capture-bin`・`gst` | 同じディレクトリの `y2-capture`・`gst-launch-1.0` | 実行ファイル |
-| `socket`・`debug` | | ゲートウェイと同じ |
+| `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual` |
+| `virtual-size` | `1280x720` | Size of the virtual monitor |
+| `monitor` | primary monitor | Connector name of the physical monitor (e.g. `eDP-1`) |
+| `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | Video fps, x264enc target bitrate (kbps), width to scale down to |
+| `encoder` | `auto` | `auto` (VA-API if available, otherwise x264enc), `va`, `x264` |
+| `cursor` | `auto` | `auto` (drawn on the client if y2-capture is available), `embedded` (drawn into the video) |
+| `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
+| `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
+| `capture-bin`・`gst` | `y2-capture` and `gst-launch-1.0` in the same directory | Executables |
+| `socket`・`debug` | | Same as the gateway |
 
-## 2. 常駐させる（ユーザーユニット）
+## 2. Running as a service (user units)
 
-ゲートウェイとヘルパーは、ホストの利用者の権限で動かします（root では動かしません）。
+The gateway and the helper run with the privileges of the host user (not as root).
 
 ```sh
-# パッケージで入れた場合（ユニットは /usr/lib/systemd/user/ にある）
+# Installed from a package (units are in /usr/lib/systemd/user/)
 systemctl --user enable --now y2-remote-gateway.service
-systemctl --user enable y2-remote-helper.service   # グラフィカルなセッションとともに起動する
+systemctl --user enable y2-remote-helper.service   # starts together with the graphical session
 
-# ソースから使う場合（bin/ をビルドし、~/.config/systemd/user/ にユニットを置く）
+# Running from source (builds bin/ and places units in ~/.config/systemd/user/)
 ./scripts/install-user-units.sh
 ```
 
-- ログインしていない間もゲートウェイを動かすには、Linger を有効にします：`loginctl enable-linger`（自分の Linger は sudo なしで変えられることが多い。
-  polkit の設定によっては認証が要ります）
-- ヘルパーのユニットは、既定では**席のないセッション（GDM のヘッドレスセッション）のときだけ**動き、機械の前の画面（seat0）は共有しません。
-  普段のデスクトップでも使うなら、ドロップインで条件を外します（画面共有の間は GNOME の上部バーに表示が出ます）：
+- To keep the gateway running while you are not logged in, enable Linger: `loginctl enable-linger` (you can usually change your own Linger without sudo;
+  depending on the polkit configuration, authentication may be required)
+- By default, the helper unit runs **only in seatless sessions (GDM headless sessions)** and does not share the screen in front of the machine (seat0).
+  To use it on your regular desktop as well, remove the condition with a drop-in (GNOME shows an indicator in the top bar while the screen is shared):
 
   ```sh
   mkdir -p ~/.config/systemd/user/y2-remote-helper.service.d
@@ -77,18 +79,18 @@ systemctl --user enable y2-remote-helper.service   # グラフィカルなセッ
   systemctl --user daemon-reload && systemctl --user restart y2-remote-helper.service
   ```
 
-- ログ：`journalctl --user -u y2-remote-gateway -u y2-remote-helper`
+- Logs: `journalctl --user -u y2-remote-gateway -u y2-remote-helper`
 
-## 3. 構成を選ぶ
+## 3. Choosing a setup
 
-### ローカル構成（同じマシンのブラウザから。設定は不要）
+### Local setup (browser on the same machine; no configuration needed)
 
-既定のまま起動し、`http://localhost:8443/` を開きます（WebAuthn のため、127.0.0.1 ではなく localhost で開く）。
+Start with the defaults and open `http://localhost:8443/` (because of WebAuthn, open it as localhost, not 127.0.0.1).
 
-### serve 構成（tailscale serve で TLS を終端する）
+### serve setup (TLS terminated by tailscale serve)
 
-証明書を自分で用意しないときの構成です。ゲートウェイはループバックで待ち受け、`tailscale serve` が MagicDNS 名の証明書で HTTPS を終端します。
-WebRTC は Tailscale のアドレスで直接受けます。
+This setup is for when you do not provide a certificate yourself. The gateway listens on loopback, and `tailscale serve` terminates HTTPS with a certificate for the MagicDNS name.
+WebRTC is received directly on the Tailscale address.
 
 ```ini
 # ~/.config/y2-remote/gateway.conf
@@ -97,67 +99,67 @@ rp-id = host1.tailnet-example.ts.net
 allow-host = host1.tailnet-example.ts.net
 ```
 
-- `tailscale serve` の設定には root か operator の権限が要ります（例：`sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`）。
-  **tailscale funnel（インターネットへの公開）は使わないでください**
-- serve を通った要求は送信元が 127.0.0.1 に見えるので、ログインの失敗の回数は全体で数えます
+- Configuring `tailscale serve` requires root or operator privileges (e.g. `sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`).
+  **Do not use tailscale funnel (exposure to the internet)**
+- Requests that pass through serve appear to come from 127.0.0.1, so failed login attempts are counted globally
 
-### 直接 TLS 構成（ゲートウェイが TLS を終端する）
+### Direct TLS setup (TLS terminated by the gateway)
 
-自分のドメインの証明書を使う構成です。複数のホストで同じパスキーを使うときは、RP ID を共通の親ドメイン（例 `rd.example.net`）にし、
-各ホストを `<ホスト名>.rd.example.net` にします。名前は、そのホストの Tailscale のアドレスを指すようにします（公開 DNS か Tailscale の DNS）。
+This setup uses a certificate for your own domain. To use the same passkey on multiple hosts, set the RP ID to a common parent domain (e.g. `rd.example.net`)
+and name each host `<hostname>.rd.example.net`. Make each name point to that host's Tailscale address (public DNS or Tailscale DNS).
 
 ```ini
-# /etc/y2-remote/gateway.conf か ~/.config/y2-remote/gateway.conf
+# /etc/y2-remote/gateway.conf or ~/.config/y2-remote/gateway.conf
 listen = tailscale:8443
 ice-ip = tailscale
 rp-id = rd.example.net
 allow-host = host1.rd.example.net
 ```
 
-- **各ホストの `allow-host` には、そのホスト自身の名前だけを入れてください**（ほかのホストの名前を入れると、Origin の束縛の前提が崩れます）
-- 証明書は、ゲートウェイの外の仕組み（certbot・lego・acme.sh、または `tailscale cert`）で発行・更新し、次の場所に置きます
+- **Put only the host's own name in each host's `allow-host`** (adding other hosts' names breaks the assumption behind Origin binding)
+- Issue and renew certificates with a mechanism outside the gateway (certbot, lego, acme.sh, or `tailscale cert`) and place them as follows
 
-  | ファイル | 持ち主と権限 |
+  | File | Owner and permissions |
   |---|---|
-  | `/etc/y2-remote/tls/`（パッケージが作る） | `root:y2-remote-tls` 0750（更新の仕組みが新しいファイルを置けるように、その仕組みの利用者を持ち主にしてもよい） |
+  | `/etc/y2-remote/tls/` (created by the package) | `root:y2-remote-tls` 0750 (the user of the renewal mechanism may be made the owner so that it can place new files) |
   | `fullchain.pem` | 0644 |
-  | `privkey.pem` | グループ `y2-remote-tls`、0640 |
+  | `privkey.pem` | group `y2-remote-tls`, 0640 |
 
-- 更新は、同じディレクトリの中で一時ファイルからの rename で置き換えます（鍵 → 証明書の順）。ゲートウェイは変化を検知して読み直します
-- ゲートウェイを動かす利用者を `y2-remote-tls` グループに入れ、ログインし直します（`sudo usermod -aG y2-remote-tls <利用者>`）。
-  ソースからは `Y2_RP_ID=rd.example.net ./scripts/check-tls-group.sh` で、証明書を読めるかを確かめられます
-- 証明書が読めない、期限が切れている、鍵と組が合わないときは、理由を出して起動を拒否します
+- Renewal replaces files by renaming a temporary file within the same directory (key first, then certificate). The gateway detects the change and reloads
+- Add the user that runs the gateway to the `y2-remote-tls` group and log in again (`sudo usermod -aG y2-remote-tls <user>`).
+  From source, `Y2_RP_ID=rd.example.net ./scripts/check-tls-group.sh` checks whether the certificate can be read
+- If the certificate cannot be read, has expired, or does not match the key, startup is refused with the reason
 
-## 4. パスキーを登録する
+## 4. Registering a passkey
 
-1. ゲートウェイを起動した状態で、ホストで登録用の URL を発行します（1 回限り・10 分）
+1. With the gateway running, issue an enrollment URL on the host (single-use, 10 minutes)
 
    ```sh
-   y2-remote-gateway enroll --admin --label phone     # 最初の 1 つは管理者として登録する
-   y2-remote-gateway enroll --label laptop            # 2 つ目以降（管理者にしない場合）
+   y2-remote-gateway enroll --admin --label phone     # register the first one as an administrator
+   y2-remote-gateway enroll --label laptop            # second and later (when not an administrator)
    ```
 
-2. 表示された `https://…/enroll#token=…` を、登録する端末のブラウザで開き、パスキーを作ります
-3. 以後は `https://<名前>:8443/`（構成に合わせた URL）を開いてパスキーでログインします
-4. パスキーの一覧・ラベルの変更・削除は、管理者でログインして `/admin` で行います
+2. Open the displayed `https://…/enroll#token=…` in the browser of the device to register, and create a passkey
+3. From then on, open `https://<name>:8443/` (the URL for your setup) and log in with the passkey
+4. Listing passkeys, changing labels, and deleting are done at `/admin` while logged in as an administrator
 
-## 5. 操作のない接続を切る時間を変える
+## 5. Changing the idle-connection timeout
 
-- 既定は 30 分（1 分前に予告）です。`idle-timeout` と `idle-warn` で変えます
-- 確認のために一時的に短くする例（sudo は不要。再起動すると、つないでいるクライアントは切れます）：
+- The default is 30 minutes (with a warning 1 minute before). Change it with `idle-timeout` and `idle-warn`
+- Example of temporarily shortening it for testing (no sudo needed; restarting disconnects connected clients):
 
   ```sh
   mkdir -p ~/.config/y2-remote
   printf 'idle-timeout = 2m\nidle-warn = 1m\n' >> ~/.config/y2-remote/gateway.conf
   chmod 0600 ~/.config/y2-remote/gateway.conf
   systemctl --user restart y2-remote-gateway.service
-  journalctl --user -u y2-remote-gateway --since -1min | grep '無操作の切断'   # 「2m0s で切る（1m0s 前に予告）」
+  journalctl --user -u y2-remote-gateway --since -1min | grep '無操作の切断'   # 「2m0s で切る（1m0s 前に予告）」 (closes after 2m0s, warns 1m0s before)
   ```
 
-  確かめたら、追加した 2 行を消して、もう一度 `systemctl --user restart y2-remote-gateway.service` を実行します
-- 値は起動の前に確かめます：`y2-remote-gateway check-idle -idle-timeout 2m -idle-warn 1m`
+  After checking, remove the two added lines and run `systemctl --user restart y2-remote-gateway.service` again
+- Values can be checked before startup: `y2-remote-gateway check-idle -idle-timeout 2m -idle-warn 1m`
 
-## 6. ヘッドレスセッション（任意。システムの設定を変える）
+## 6. Headless session (optional; changes system configuration)
 
-機械の前の画面を使わずに、GDM のヘッドレスセッションの中でヘルパーを動かすための手順は、[contrib/system/README.md](../contrib/system/README.md) にあります。
-パッケージを入れただけでは適用されません。内容を読んで、必要なものだけを root で実行してください。
+The steps to run the helper inside a GDM headless session, without using the screen in front of the machine, are in [contrib/system/README.md](../contrib/system/README.md).
+Installing the package alone does not apply them. Read the contents and run only what you need as root.

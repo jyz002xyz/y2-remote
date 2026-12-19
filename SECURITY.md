@@ -1,67 +1,70 @@
-# セキュリティ
+# Security
 
-## 脆弱性の報告
+[日本語版](SECURITY.ja.md)
 
-脆弱性を見つけたら、**公開の Issue には書かず**、GitHub の非公開の報告の機能（このリポジトリの「Security」タブの
-「Report a vulnerability」、Private vulnerability reporting）で知らせてください。再現の手順、影響、試した版を書いてください。
-受け取ったら、確かめて対応を決め、修正を公開するまで内容を公開しません。
+## Reporting a vulnerability
 
-対象は、このリポジトリの最新のリリースと main ブランチです。
+If you find a vulnerability, **do not open a public issue**. Report it through GitHub's private vulnerability reporting
+(the "Security" tab → "Report a vulnerability" of https://github.com/jyz002xyz/y2-remote). Include reproduction steps, impact, and the version you tested.
+Once received, the report will be verified and a response decided; its contents will not be disclosed until a fix is published.
 
-## 脅威モデル
+Supported: the latest release of this repository and the main branch.
 
-y2-remote はホストの画面を送り、ホストに入力を注入します。入力の注入は、その利用者として何でもできることと同じです。
-そのため、**閉じたネットワーク（Tailscale の tailnet など）の中で、ホストの持ち主 1 人が使う**ことを前提にしています。
-インターネットに公開すること（tailscale funnel、ポートの転送など）は想定していません。
+## Threat model
 
-### 守るもの
+y2-remote sends the host's screen and injects input into the host. Injecting input is equivalent to being able to do anything as that user.
+It is therefore designed to be **used by the single owner of the host inside a closed network (such as a Tailscale tailnet)**.
+Exposing it to the internet (tailscale funnel, port forwarding, etc.) is not supported.
+Do not expose it to the public internet; use it inside a closed network such as a Tailscale tailnet. Against requests arriving over the network, the security boundary is passkeys (WebAuthn) and TLS.
 
-1. ホストの画面の内容（表示中の機密情報、通知、パスワードマネージャーなど）
-2. ホストへの入力の注入（その利用者の権限での任意の操作に等しい）
-3. 認証の資格情報（パスキー）と、管理の操作の権限
-4. 入力される文字（パスワードを入力することもある）
+### Assets
 
-### 想定する攻撃者と対策
+1. Contents of the host's screen (sensitive information on display, notifications, password managers, etc.)
+2. Input injection into the host (equivalent to arbitrary actions with that user's privileges)
+3. Authentication credentials (passkeys) and the privilege to perform administrative operations
+4. Typed characters (passwords may be typed)
 
-| 攻撃者 | 例 | 主な対策 |
+### Attackers and mitigations
+
+| Attacker | Example | Main mitigations |
 |---|---|---|
-| A1：インターネット上の第三者 | スキャン、総当たり | ループバックと Tailscale のアドレス帯にしか待ち受けない（ほかは起動を拒否） |
-| A2：tailnet の中の別の端末 | 乗っ取られた別の端末 | WebAuthn（利用者の確認が必須）、ループバック以外は TLS が必須、DTLS のフィンガープリントの束縛、失敗の回数の制限 |
-| A3：ブラウザで開いた悪意のあるサイト | クロスサイトの WebSocket、DNS リバインディング | Origin と Host の完全一致の検査、SameSite=Strict の Cookie、CSP、RP ID の固定 |
-| A4：ホストの別の利用者 | 同じマシンの別のアカウント | IPC と管理用のソケットは 0600 で、接続の相手の UID を確かめる。資格情報・監査ログは 0600。ループバックからの要求も WebAuthn が必要 |
-| A5：ホストの同じ利用者の別のプロセス | 乗っ取られたアプリ | **範囲外**（下記）。境界を弱めないことだけを目標にする |
-| A6：盗まれた・置き忘れた端末 | スマートフォンの紛失 | 利用者の確認（生体認証や PIN）が必須。パスキーを個別に削除でき、削除したパスキーのセッションはすぐに失効する |
+| A1: Third party on the internet | Scanning, brute force | Listens only on loopback and the Tailscale address range (startup is refused otherwise) |
+| A2: Another device in the tailnet | A compromised device | WebAuthn (user verification required), TLS required except on loopback, DTLS fingerprint binding, rate limiting of failed attempts |
+| A3: Malicious site opened in the browser | Cross-site WebSocket, DNS rebinding | Exact match checks on Origin and Host, SameSite=Strict cookies, CSP, fixed RP ID |
+| A4: Another user on the host | Another account on the same machine | IPC and admin sockets are 0600 and the peer UID is checked. Credentials and the audit log are 0600. Requests from loopback also require WebAuthn |
+| A5: Another process of the same user on the host | A compromised application | **Out of scope** (see below). The only goal is not to weaken the boundary |
+| A6: Stolen or lost device | A lost smartphone | User verification (biometrics or PIN) is required. Passkeys can be deleted individually, and sessions of a deleted passkey are revoked immediately |
 
-### GNOME での権限の境界（A5 について）
+### Privilege boundaries on GNOME (about A5)
 
-- GNOME（Mutter）では、同じ利用者のどのプロセスも、セッションバスの `org.gnome.Mutter.ScreenCast` と `org.gnome.Mutter.RemoteDesktop` を
-  承認なしで呼べます（少なくとも Mutter 50 で確認）。つまり、同じ利用者のプロセスは、y2-remote がなくても画面の取得と入力の注入ができます
-- ただし黙ってはできません。画面共有の間、GNOME は上部バーに表示を出します（検知の手段で、防止の手段ではありません）
-- IBus のプライベートバスにも、同じ利用者のどのプロセスも接続でき、エンジンの登録や切り替えができます
-- したがって、GNOME での実質的な境界は、**OS の利用者の分離**と、**ゲートウェイの WebAuthn** です
-- y2-remote は、ゲートウェイに画面・入力の権限を持たせず（ヘルパーだけが持つ）、uinput のような、セッションをまたいで入力を注入できる仕組みを使いません
-  （input グループや udev ルールの権限は、ログイン画面やロック画面を含むすべてのセッションに入力を注入できてしまうため）
+- On GNOME (Mutter), any process of the same user can call `org.gnome.Mutter.ScreenCast` and `org.gnome.Mutter.RemoteDesktop` on the session bus
+  without approval (confirmed at least with Mutter 50). In other words, processes running as the same user can capture the screen and inject input even without y2-remote
+- It cannot be done silently, however. While the screen is shared, GNOME shows an indicator in the top bar (a means of detection, not of prevention)
+- Any process of the same user can also connect to the IBus private bus and register or switch engines
+- Therefore, the effective boundaries on GNOME are **OS user separation** and **the gateway's WebAuthn**
+- y2-remote does not give the gateway screen or input privileges (only the helper has them), and does not use mechanisms such as uinput that can inject input across sessions
+  (because permissions via the input group or udev rules would allow injecting input into every session, including the login screen and the lock screen)
 
-### 入力と記録
+### Input and logging
 
-- ログと監査ログには、入力の中身（キーの種類、確定文字列）と 1 件ずつの時刻を書きません。監査ログには、接続ごとの経路別の件数だけを書きます
-- 鍵入力の欄（キー入力として送る欄。パスワード用）は、中身・文字数・キーの件数を一切記録しません。送信の回数だけを記録します
-- 確定文字列のためにクリップボードへ書いた内容は、切断のときなどに、y2-remote がまだ持ち主なら空にします
-- 変換中の文字は、クライアントの画面に出すだけで、ゲートウェイに送りません
-- 操作のない接続は、既定 30 分で切ります（開いたまま放置されたタブから、画面を見られ続けないため）
+- Logs and the audit log do not record input contents (key types, committed text) or per-event timestamps. The audit log records only per-connection counts per input path
+- For the key-input field (a field sent as key presses; meant for passwords), contents, character counts, and key counts are never recorded. Only the number of submissions is recorded
+- Content written to the clipboard for committed text is cleared on disconnect and similar events, if y2-remote still owns the clipboard
+- Text being composed (pre-edit) is shown only on the client screen and is not sent to the gateway
+- Idle connections are closed after 30 minutes by default (so that a tab left open does not keep exposing the screen)
 
-### 運用で受け入れているリスク（利用者が判断すること）
+### Operational risks accepted (for the user to judge)
 
-- **tailnet のアクセス制御**：tailnet の ACL で、y2-remote のポート（既定 8443/TCP と 8444/UDP・TCP）に届く端末を絞ることを勧めます。
-  ホストのファイアウォール（ufw など）は、tailscaled が追加する規則のために、tailscale0 からの通信には効かないことがあります
-- **直接 TLS 構成のワイルドカード証明書**：複数のホストで同じ RP ID と同じワイルドカード証明書を使うと、あるホストの秘密鍵が漏れたときに、
-  DNS か経路を乗っ取れる攻撃者は別のホストになりすませます。パスキーの署名は Origin に束縛されるので、あるホスト用の認証を別のホストで使い回すことはできません
-- **TLS の秘密鍵**：ゲートウェイを動かす利用者が読めるので、その利用者の任意のプロセス（A5）も読めます
-- **root で動くスクリプト**（[contrib/system](contrib/system/README.md)。任意）：利用者が書き換えられる場所のファイルを root に実行させないよう、
-  root の所有の場所に複製してから使います
+- **tailnet access control**: Restricting which devices can reach the y2-remote ports (by default 8443/TCP and 8444/UDP and TCP) with tailnet ACLs is recommended.
+  Host firewalls (ufw, etc.) may not apply to traffic from tailscale0 because of rules added by tailscaled
+- **Wildcard certificates in the direct TLS setup**: If multiple hosts use the same RP ID and the same wildcard certificate, then when one host's private key leaks,
+  an attacker who can hijack DNS or routing can impersonate another host. Passkey signatures are bound to the Origin, so authentication for one host cannot be reused on another
+- **TLS private key**: It is readable by the user that runs the gateway, so any process of that user (A5) can read it too
+- **Scripts that run as root** ([contrib/system](contrib/system/README.md); optional): To avoid having root execute files in locations the user can modify,
+  they are copied to a root-owned location before use
 
-## 依存するもの
+## Dependencies
 
-- Go のモジュールは `go.sum` で固定しています。組み込まれるモジュールとライセンスは [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) にあります
-- y2-capture（C）は、強化のオプション（スタックの保護、`_FORTIFY_SOURCE=3`、PIE、RELRO と即時の束縛、警告はエラー）を付けて作り、
-  受け取ったデータを扱う部分を AddressSanitizer・UndefinedBehaviorSanitizer と fuzz で試験しています（`make -C capture check`）
+- Go modules are pinned with `go.sum`. Bundled modules and their licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
+- y2-capture (C) is built with hardening options (stack protection, `_FORTIFY_SOURCE=3`, PIE, RELRO with immediate binding, warnings as errors),
+  and the parts that handle received data are tested with AddressSanitizer, UndefinedBehaviorSanitizer, and fuzzing (`make -C capture check`)

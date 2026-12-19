@@ -1,114 +1,120 @@
 # y2-remote
 
-Browser-based remote desktop for GNOME (Wayland) over WebRTC, protected by passkeys (WebAuthn).
-It is meant for use inside a private network such as a Tailscale tailnet, by the owner of the host.
-The documentation is written in Japanese.
+[日本語版](README.ja.md)
 
-GNOME（Wayland）のデスクトップを、ブラウザだけで操作するリモートデスクトップです。
+A remote desktop for GNOME (Wayland) that you operate from nothing but a web browser.
 
-- クライアントは Chrome・Firefox・iPhone や iPad の Safari（専用のアプリは不要）
-- 映像は WebRTC（H.264）、入力は DataChannel。VA-API があればハードウェアでエンコードする
-- ログインはパスキー（WebAuthn）だけ。パスワードはない
-- 日本語などの入力は、手元の IME やソフトウェアキーボードで変換・確定した文字列を、IBus でホストに入れる
-- ホストのカーソルを手元で描く（遅れの少ない表示）。タッチ操作、拡大、HUD
-- 画面と入力の権限はヘルパーだけが持ち、ネットワークに出るゲートウェイは持たない
-- GDM のヘッドレスセッションの中で動かせる（機械の前の画面に操作が映らない。任意）
-- 操作のない接続は自動で切る（既定 30 分）
+- Clients: Chrome, Firefox, and Safari on iPhone/iPad (no dedicated app needed)
+- Video over WebRTC (H.264), input over DataChannels; hardware encoding when VA-API is available
+- Login with passkeys (WebAuthn) only — there are no passwords
+- Text such as Japanese is composed and committed with the client's own IME or software keyboard, then inserted on the host through IBus
+- The host cursor is drawn on the client side (low-latency pointer), with touch gestures, zoom, and a HUD
+- Only the helper holds screen-capture and input privileges; the network-facing gateway does not
+- Can run inside a GDM headless session, so nothing shows on the machine's physical screen (optional)
+- Idle connections are disconnected automatically (30 minutes by default)
 
-Tailscale などの閉じたネットワークの中で、ホストの持ち主 1 人が使うことを前提にしています。
-**インターネットに公開しないでください**（[SECURITY.md](SECURITY.md)）。
+It is designed to be used by the single owner of the host, inside a closed network such as Tailscale.
 
-## 対応する環境
+Note: the web UI, log messages, and command output are currently in Japanese.
 
-| | 状態 |
+## Security notes
+
+- **Do not expose it to the public internet.** Use it inside a closed network such as a Tailscale tailnet
+- The security boundary is passkeys (WebAuthn) and TLS. There is no password login, and TLS is mandatory when listening on anything other than loopback
+- **Any process running on the host as the same user can capture the screen and inject input** (the helper's IPC socket is accessible to that user only, and same-user processes are inside the trust boundary). Do not run untrusted programs as that user
+- See [SECURITY.md](SECURITY.md) for the threat model and how to report vulnerabilities privately
+
+## Supported environments
+
+| | Status |
 |---|---|
-| Ubuntu 26.04 LTS（GNOME 50、GDM 50、PipeWire 1.6、GStreamer 1.28） | **対応**（開発と確認に使っている環境。.deb を配布） |
-| Fedora の現行版（GNOME） | **未確認**（.rpm を配布する予定。H.264 のエンコーダが Fedora の公式のリポジトリにないため、RPM Fusion の `gstreamer1-plugin-x264`、または VA-API の H.264 エンコードに対応したドライバが要る） |
-| ほかの GNOME（Wayland）の配布 | ソースから作れば動く見込み（未確認）。Mutter の ScreenCast / RemoteDesktop の API、PipeWire、GStreamer を使う |
-| ヘッドレスセッション | GDM の `gnome-headless-session@.service` が要る（GDM 50 で確認）。このユニットがない版では使えない。普段のデスクトップでの共有はできる |
-| GNOME 以外（KDE Plasma、wlroots 系など）、X11 のセッション | **対応しない**（Mutter の API を直接使うため） |
-| macOS のホスト | 未実装 |
-| クライアント | Chrome・Edge・Firefox（デスクトップ）、iPhone・iPad の Safari。パスキーが使えること |
+| Ubuntu 26.04 LTS (GNOME 50, GDM 50, PipeWire 1.6, GStreamer 1.28) | **Supported** — verified; this is the development and test environment. A .deb is provided |
+| Current Fedora (GNOME) | **Testing (unverified)** — an .rpm is built but has not been tested. H.264 requires RPM Fusion: Fedora's official repositories have no H.264 encoder, so you need `gstreamer1-plugin-x264` from RPM Fusion or a VA-API driver with H.264 encoding |
+| Other GNOME (Wayland) distributions | Expected to work when built from source (unverified). Uses the Mutter ScreenCast / RemoteDesktop APIs, PipeWire, and GStreamer |
+| Headless session | Requires GDM's `gnome-headless-session@.service` (verified with GDM 50). Not available on GDM versions without this unit; sharing the regular desktop still works |
+| Non-GNOME desktops (KDE Plasma, wlroots-based, etc.), X11 sessions | **Not supported** (the Mutter APIs are used directly) |
+| macOS host | Not implemented |
+| Clients | Chrome, Edge, Firefox (desktop); Safari on iPhone/iPad. Passkey support is required |
 
-## 導入（パッケージ）
+## Installation (packages)
 
-[Releases](https://github.com/jyz002xyz/y2-remote/releases) から .deb（Ubuntu 26.04）を取得して入れます。
+Download the .deb (Ubuntu 26.04) from [Releases](https://github.com/jyz002xyz/y2-remote/releases) and install it:
 
 ```sh
-sudo apt install ./y2-remote_<版>_amd64.deb
+sudo apt install ./y2-remote_<version>_amd64.deb
 ```
 
-入るもの：
+What gets installed:
 
-- `/usr/bin/y2-remote-gateway`（ゲートウェイ）、`/usr/libexec/y2-remote/`（helper-linux、y2-capture）
-- ユーザーユニット `/usr/lib/systemd/user/y2-remote-{gateway,helper}.service`（**有効にはしない**）
-- 設定の見本 `/etc/y2-remote/gateway.conf`・`helper.conf`（すべてコメント）
-- システムグループ `y2-remote-tls` と、証明書の置き場所 `/etc/y2-remote/tls/`（0750）
-- システムの設定を変える任意のスクリプト `/usr/share/y2-remote/contrib/system/`（**実行はしない**）
+- `/usr/bin/y2-remote-gateway` (the gateway) and `/usr/libexec/y2-remote/` (helper-linux, y2-capture)
+- User units `/usr/lib/systemd/user/y2-remote-{gateway,helper}.service` (**not enabled**)
+- Sample configuration `/etc/y2-remote/gateway.conf` and `helper.conf` (all lines commented out)
+- The system group `y2-remote-tls` and the certificate directory `/etc/y2-remote/tls/` (0750)
+- Optional scripts that change system settings, in `/usr/share/y2-remote/contrib/system/` (**not run**)
 
-apt・dnf で更新できる署名つきのリポジトリは、今後用意する予定です。それまでは Releases から入れ直してください。
+A signed apt/dnf repository for updates is planned. Until then, reinstall from Releases to update.
 
-## 初期設定
+## Initial setup
 
-詳しくは [docs/CONFIGURATION.md](docs/CONFIGURATION.md) にあります。
+See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for details.
 
-1. 構成を選び、必要なら `~/.config/y2-remote/gateway.conf`（または `/etc/y2-remote/gateway.conf`）に書きます
-   - **ローカル構成**（同じマシンのブラウザから）：設定は不要。`http://localhost:8443/` で開きます
-   - **serve 構成**：`tailscale serve` が TLS を終端します。MagicDNS 名を `rp-id` と `allow-host` に書きます
-   - **直接 TLS 構成**：`listen = tailscale:8443` とし、自分のドメインの証明書を `/etc/y2-remote/tls/` に置きます
-2. ユーザーユニットを有効にします
+1. Choose a setup and, if needed, write it to `~/.config/y2-remote/gateway.conf` (or `/etc/y2-remote/gateway.conf`)
+   - **Local** (a browser on the same machine): no configuration needed. Open `http://localhost:8443/`
+   - **serve**: `tailscale serve` terminates TLS. Put the MagicDNS name in `rp-id` and `allow-host`
+   - **Direct TLS**: set `listen = tailscale:8443` and place a certificate for your own domain in `/etc/y2-remote/tls/`
+2. Enable the user units
 
    ```sh
    systemctl --user enable --now y2-remote-gateway.service
    systemctl --user enable --now y2-remote-helper.service
-   loginctl enable-linger      # ログインしていない間も動かすとき
+   loginctl enable-linger      # to keep them running while you are logged out
    ```
 
-   ヘルパーは、既定では GDM のヘッドレスセッションの中でだけ動きます。普段のデスクトップで使うときは、
-   [docs/CONFIGURATION.md](docs/CONFIGURATION.md) の手順で条件を外します
+   By default the helper runs only inside a GDM headless session. To use it on your regular desktop,
+   remove that condition as described in [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
 
-## パスキーの登録
+## Registering a passkey
 
 ```sh
 y2-remote-gateway enroll --admin --label phone
 ```
 
-表示された `https://…/enroll#token=…`（1 回限り・10 分）を、登録する端末のブラウザで開いてパスキーを作ります。
-以後はその URL のホストを開いてログインします。管理者は `/admin` でパスキーの一覧・削除ができます。
+Open the printed `https://…/enroll#token=…` URL (single use, valid for 10 minutes) in the browser of the device you want to register, and create a passkey.
+From then on, open that URL's host to log in. Administrators can list and delete passkeys at `/admin`.
 
-## ソースから作る
+## Building from source
 
-Go 1.26 以降が要ります。y2-capture（カーソルを手元で描く経路）には C の開発用のパッケージが要ります（なければその経路なしで動きます）。
+Go 1.26 or later is required. y2-capture (the path that draws the cursor on the client) needs C development packages; without them, everything works except that path.
 
 ```sh
 # Ubuntu 26.04
 sudo apt install golang-go gcc make pkg-config libpipewire-0.3-dev libspa-0.2-dev \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
   gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-bad gstreamer1.0-pipewire gstreamer1.0-plugins-ugly ibus
-make                    # bin/ に作る
-./scripts/run-dev.sh    # モックヘルパーで試す（http://localhost:8443/）
-./scripts/install-user-units.sh   # 常駐させる（ユーザーユニット）
+make                    # builds into bin/
+./scripts/run-dev.sh    # try it with the mock helper (http://localhost:8443/)
+./scripts/install-user-units.sh   # run it as resident user units
 ```
 
-試験：
+Tests:
 
 ```sh
-make test               # Go（-race）、web（node）、capture（サニタイザ、fuzz）、スクリプト
-make selftest           # ヘッドレス Chrome とモックヘルパーの通しの試験（Chrome か Chromium と ffmpeg が要る）
-./scripts/selftest-helper-linux.sh   # 実際の GNOME のセッションで helper-linux を試す（入力は送らない）
+make test               # Go (-race), web (node), capture (sanitizers, fuzz), scripts
+make selftest           # end-to-end test with headless Chrome and the mock helper (needs Chrome or Chromium, and ffmpeg)
+./scripts/selftest-helper-linux.sh   # tests helper-linux in a real GNOME session (sends no input)
 ```
 
-パッケージ：`make deb VERSION=0.1.0`（[nfpm](https://nfpm.goreleaser.com/) が要る）。リリースの .deb と .rpm は GitHub Actions で、
-それぞれの配布のコンテナの中で作ります（[.github/workflows/release.yml](.github/workflows/release.yml)）。
+Packages: `make deb VERSION=0.1.0` (requires [nfpm](https://nfpm.goreleaser.com/)). Release .deb and .rpm files are built by GitHub Actions,
+each inside a container of its distribution ([.github/workflows/release.yml](.github/workflows/release.yml)).
 
-## 文書
+## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：設計
-- [docs/CONFIGURATION.md](docs/CONFIGURATION.md)：設定と使い方
-- [docs/IPC.md](docs/IPC.md)：ゲートウェイとヘルパーの間の IPC の仕様
-- [SECURITY.md](SECURITY.md)：脅威モデルと、脆弱性の報告の方法
-- [contrib/system/README.md](contrib/system/README.md)：ヘッドレスセッションなど、システムの設定を変える任意の手順
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design
+- [docs/CONFIGURATION.md](docs/CONFIGURATION.md): configuration and usage
+- [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
+- [SECURITY.md](SECURITY.md): threat model and how to report vulnerabilities
+- [contrib/system/README.md](contrib/system/README.md): optional procedures that change system settings, such as the headless session
 
-## ライセンス
+## License
 
-Apache License 2.0（[LICENSE](LICENSE)）。依存するもののライセンスは [NOTICE](NOTICE) と [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) にあります。
+Apache License 2.0 ([LICENSE](LICENSE)). Licenses of dependencies are listed in [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

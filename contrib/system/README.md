@@ -1,46 +1,48 @@
-# システムの設定を変える手順（任意）
+# Procedures that change system settings (optional)
 
-ここにあるスクリプトは、**システムの設定を変えます**。パッケージを入れただけでは実行されません
-（パッケージでは `/usr/share/y2-remote/contrib/system/` に置かれるだけです）。内容を読み、必要なものだけを選んで root で実行してください。
-どれも何度実行してもよく（冪等）、元に戻す手段があります。
+[日本語版](README.ja.md)
 
-y2-remote の本体（ゲートウェイとヘルパー）は、これらがなくても、普段のデスクトップ（ドロップインでヘルパーの条件を外したとき）や
-ローカル構成で使えます。
+The scripts here **change system settings**. Installing the package does not run them
+(the package only places them in `/usr/share/y2-remote/contrib/system/`). Read them, pick only the ones you need, and run them as root.
+All of them are idempotent (safe to run repeatedly) and can be undone.
 
-| スクリプト | 変えるもの | 元に戻す |
+The y2-remote core (gateway and helper) works without them, on your regular desktop (after removing the helper's condition with a drop-in)
+or in the local setup.
+
+| Script | What it changes | Undo |
 |---|---|---|
-| `setup-headless-session.sh [--auto-resume] <利用者>` | GDM のヘッドレスセッション（`gnome-headless-session@<利用者>.service`）を有効にする。`--auto-resume` で、ローカルのセッションが終わったときにヘッドレスセッションを再開する仕組み（`/usr/local/libexec/y2-remote/headless-resume`、`/etc/systemd/system/y2-remote-headless-resume@.{path,service}`）を入れる | `teardown-headless-session.sh <利用者>` |
-| `headless-static-user.sh <利用者>` | ヘッドレスセッションのユニットを、DynamicUser ではなく専用のシステムユーザー `y2-headless`（主グループ gdm、ログイン不可）で動かすドロップインを置く | `headless-static-user.sh --restore <利用者>` |
-| `lid-ignore.sh` | ノート PC の蓋のスイッチを logind に無視させる（`/etc/systemd/logind.conf.d/70-y2-remote-lid-ignore.conf`） | `lid-ignore.sh --restore` |
-| `disable-system-rdp.sh [--clear-credentials]` | gnome-remote-desktop のシステムの RDP（3389/tcp）を無効にする（RDP のパスワードの入り口を閉じる） | `disable-system-rdp.sh --restore`（消した資格情報は戻らない） |
+| `setup-headless-session.sh [--auto-resume] <user>` | Enables the GDM headless session (`gnome-headless-session@<user>.service`). `--auto-resume` installs a mechanism that resumes the headless session when the local session ends (`/usr/local/libexec/y2-remote/headless-resume`, `/etc/systemd/system/y2-remote-headless-resume@.{path,service}`) | `teardown-headless-session.sh <user>` |
+| `headless-static-user.sh <user>` | Installs a drop-in that runs the headless session unit as a dedicated system user `y2-headless` (primary group gdm, no login) instead of DynamicUser | `headless-static-user.sh --restore <user>` |
+| `lid-ignore.sh` | Makes logind ignore the laptop lid switch (`/etc/systemd/logind.conf.d/70-y2-remote-lid-ignore.conf`) | `lid-ignore.sh --restore` |
+| `disable-system-rdp.sh [--clear-credentials]` | Disables gnome-remote-desktop's system RDP (3389/tcp), closing the RDP password entry point | `disable-system-rdp.sh --restore` (cleared credentials are not restored) |
 
-## ヘッドレスセッションについて
+## About the headless session
 
-- 機械の前の画面（seat0）を使わず、物理モニタのない GNOME のセッションの中でヘルパーを動かします。遠隔の操作が、機械の画面に映りません
-- GDM 50 の `gnome-headless-session@.service` で確認しています。このユニットがない GDM では使えません
-- Ubuntu では、システムバス（dbus-daemon）が DynamicUser の一時的な UID を名前に解決できず、ユニットの開始が
-  「Failed: The connection is closed」で失敗することがあります。そのときは `headless-static-user.sh` を先に実行します
-- ヘッドレスセッションは自動ログインで始まるので、GNOME のログイン鍵束は開かれません。画面のロックの解除には、利用者のパスワードが要ります
-  （y2-remote の「鍵入力」の欄を使えます）
-- 同じ利用者のローカルのログインと、ヘッドレスセッションは同時に使えません（GDM が拒否します）
+- The helper runs inside a GNOME session with no physical monitor, instead of the machine's own screen (seat0). Remote operation does not appear on the machine's screen
+- Verified with GDM 50's `gnome-headless-session@.service`. GDM versions without this unit cannot use it
+- On Ubuntu, the system bus (dbus-daemon) may fail to resolve DynamicUser's transient UID to a name, and the unit fails to start with
+  "Failed: The connection is closed". In that case, run `headless-static-user.sh` first
+- The headless session starts with automatic login, so the GNOME login keyring is not unlocked. Unlocking the screen lock requires the user's password
+  (you can use y2-remote's 「鍵入力」 (key input) field)
+- A local login and a headless session for the same user cannot be used at the same time (GDM refuses)
 
-## 手順の例（Ubuntu 26.04）
+## Example (Ubuntu 26.04)
 
 ```sh
-cd /usr/share/y2-remote/contrib/system      # ソースからなら contrib/system
+cd /usr/share/y2-remote/contrib/system      # contrib/system when working from source
 sudo bash ./headless-static-user.sh "$USER"
 sudo bash ./setup-headless-session.sh --auto-resume "$USER"
-# 確かめたら（任意）
+# once verified (optional)
 sudo bash ./lid-ignore.sh
 sudo bash ./disable-system-rdp.sh
 ```
 
-`--auto-resume` の判定のスクリプトは、利用者が書き換えられる場所から実行しないよう、root の所有の `/usr/local/libexec/y2-remote/` に複製してから使います。
-スクリプトを更新したときは、もう一度 `setup-headless-session.sh` を実行して複製を更新してください。
+For `--auto-resume`, the decision script is copied to root-owned `/usr/local/libexec/y2-remote/` before use, so that it is never run from a location the user can modify.
+After updating the scripts, run `setup-headless-session.sh` again to refresh the copy.
 
-## 試験（root は不要）
+## Tests (no root required)
 
 ```sh
-./contrib/system/test-root-scripts.sh       # lid-ignore.sh と disable-system-rdp.sh を、名前空間の中で試す
-./contrib/system/test-headless-resume.sh    # 再開の判定と is-headless-session.sh を、偽のコマンドで試す
+./contrib/system/test-root-scripts.sh       # tests lid-ignore.sh and disable-system-rdp.sh inside a namespace
+./contrib/system/test-headless-resume.sh    # tests the resume decision and is-headless-session.sh with fake commands
 ```

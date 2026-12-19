@@ -72,7 +72,7 @@ stage:
 	install -m 0755 scripts/is-headless-session.sh $(ROOT)/usr/libexec/y2-remote/is-headless-session
 	cp -r web $(ROOT)/usr/share/y2-remote/web
 	rm -rf $(ROOT)/usr/share/y2-remote/web/test
-	for f in contrib/system/*.sh contrib/system/README.md; do install -m 0644 "$$f" $(ROOT)/usr/share/y2-remote/contrib/system/; done
+	for f in contrib/system/*.sh contrib/system/README.md contrib/system/README.ja.md; do install -m 0644 "$$f" $(ROOT)/usr/share/y2-remote/contrib/system/; done
 	install -m 0644 contrib/system/systemd/* $(ROOT)/usr/share/y2-remote/contrib/system/systemd/
 	for u in y2-remote-gateway y2-remote-helper; do \
 		sed -e 's|@WORKDIR@|%h|g' -e 's|@GATEWAY@|/usr/bin/y2-remote-gateway|g' \
@@ -80,8 +80,9 @@ stage:
 			-e 's|@IS_HEADLESS@|/usr/libexec/y2-remote/is-headless-session|g' \
 			deploy/systemd-user/$$u.service > $(ROOT)/usr/lib/systemd/user/$$u.service; \
 	done
-	install -m 0644 README.md SECURITY.md LICENSE NOTICE THIRD_PARTY_LICENSES.md docs/CONFIGURATION.md docs/ARCHITECTURE.md \
-		docs/IPC.md $(ROOT)/usr/share/doc/y2-remote/
+	install -m 0644 README.md README.ja.md SECURITY.md SECURITY.ja.md LICENSE NOTICE THIRD_PARTY_LICENSES.md \
+		docs/CONFIGURATION.md docs/CONFIGURATION.ja.md docs/ARCHITECTURE.md docs/ARCHITECTURE.ja.md \
+		docs/IPC.md docs/IPC.ja.md $(ROOT)/usr/share/doc/y2-remote/
 	# 作業ディレクトリの umask によらず、root の所有で 0755（ディレクトリと実行ファイル）・0644 にする
 	chmod -R u=rwX,go=rX $(ROOT)
 
