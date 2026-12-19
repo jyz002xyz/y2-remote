@@ -1,0 +1,416 @@
+package helper
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/cursor"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/desktop"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/video"
+	"github.com/jyz002xyz/y2-remote/ipc"
+)
+
+// fakeEncoder emits one keyframe and some metadata, then waits for the end of the capture.
+type fakeEncoder struct {
+	onMeta    func(cursor.Event)
+	keyframes *atomic.Int32
+}
+
+func (e *fakeEncoder) Run(ctx context.Context, out func(video.Frame) error) error {
+	e.onMeta(cursor.Monitor{Left: 0, Top: 0, Width: 1280, Height: 720})
+	e.onMeta(cursor.Format{Width: 1280, Height: 720})
+	px := make([]byte, 4*4*4)
+	for i := range px {
+		px[i] = 0x80
+	}
+	e.onMeta(cursor.Shape{ID: 11, Width: 4, Height: 4, RGBA: px})
+	e.onMeta(cursor.State{Visible: true, ShapeID: 11, X: 640, Y: 360})
+	if err := out(video.Frame{Data: []byte{0, 0, 0, 1, 0x65, 0x88}, Keyframe: true, PTSMicro: 1}); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
+}
+func (e *fakeEncoder) RequestKeyframe() { e.keyframes.Add(1) }
+func (e *fakeEncoder) ResendCursor()    {}
+
+type fakeSender struct {
+	mu   sync.Mutex
+	sent []input.Event
+}
+
+func (f *fakeSender) Send(ev []input.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, ev...)
+	return nil
+}
+func (f *fakeSender) Screens() (input.Rect, input.Rect, error) {
+	r := input.Rect{Width: 1280, Height: 720}
+	return r, r, nil
+}
+func (f *fakeSender) CapsLock() bool { return false }
+func (f *fakeSender) take() []input.Event {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.sent
+	f.sent = nil
+	return out
+}
+
+type fakeClipboard struct {
+	mu      sync.Mutex
+	writes  int
+	cleared int
+}
+
+func (f *fakeClipboard) WriteText(string) error { f.mu.Lock(); f.writes++; f.mu.Unlock(); return nil }
+func (f *fakeClipboard) ClearIfOwned() (bool, error) {
+	f.mu.Lock()
+	f.cleared++
+	f.mu.Unlock()
+	return true, nil
+}
+
+// syncBuffer is a log destination safe for concurrent writes.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+type rig struct {
+	t      *testing.T
+	gw     *ipc.Conn
+	msgs   chan ipc.Message
+	sender *fakeSender
+	clip   *fakeClipboard
+	logs   *syncBuffer
+	kf     *atomic.Int32
+	done   chan struct{}
+	cancel context.CancelFunc
+	// skipped holds the messages expect passed over, in order (the helper sends some concurrently)
+	skipped []ipc.Message
+}
+
+func skipWithoutWindowsPlatform(t *testing.T) {
+	t.Helper()
+	h := ipc.Hello{Role: ipc.RoleHelper, Platform: ipc.PlatformWindows}
+	if err := h.Validate(); err != nil {
+		t.Fatalf("ipc does not accept HELLO platform %q: %v", ipc.PlatformWindows, err)
+	}
+}
+
+func newRig(t *testing.T, mod func(*Config)) *rig {
+	t.Helper()
+	skipWithoutWindowsPlatform(t)
+	r := &rig{t: t, msgs: make(chan ipc.Message, 64), sender: &fakeSender{}, clip: &fakeClipboard{},
+		logs: &syncBuffer{}, kf: &atomic.Int32{}, done: make(chan struct{})}
+	cfg := Config{
+		Log:          slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		NewEncoder:   func(on func(cursor.Event)) Encoder { return &fakeEncoder{onMeta: on, keyframes: r.kf} },
+		Sender:       r.sender,
+		Clipboard:    r.clip,
+		DetectLayout: func() (string, string) { return ipc.LayoutJP, "test" },
+	}
+	if mod != nil {
+		mod(&cfg)
+	}
+	a, b := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	go func() { defer close(r.done); _ = New(cfg).Serve(ctx, a) }()
+	gw, err := ipc.Handshake(b, ipc.Hello{Role: ipc.RoleGateway}, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.gw = gw
+	go func() {
+		for {
+			m, err := gw.Recv()
+			if err != nil {
+				close(r.msgs)
+				return
+			}
+			r.msgs <- m
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		gw.Close()
+		<-r.done
+	})
+	return r
+}
+
+func (r *rig) send(m ipc.Message) {
+	r.t.Helper()
+	if err := r.gw.Send(m); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// expect waits for a CONTROL of kind (other messages are skipped) and returns it.
+func (r *rig) expect(kind string) *ipc.Control {
+	r.t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case m, ok := <-r.msgs:
+			if !ok {
+				r.t.Fatalf("connection ended while waiting for %s", kind)
+			}
+			if c, isCtl := m.(*ipc.Control); isCtl && c.Kind == kind {
+				return c
+			}
+			r.skipped = append(r.skipped, m)
+		case <-deadline:
+			r.t.Fatalf("no %s", kind)
+		}
+	}
+}
+
+// sync makes sure every message sent before has been handled (input_counts_request is answered in order).
+func (r *rig) counts() ipc.InputCounts {
+	r.t.Helper()
+	r.send(&ipc.Control{Kind: ipc.CtrlInputCountsRequest})
+	return *r.expect(ipc.CtrlInputCounts).Counts
+}
+
+func TestHelloAndCapture(t *testing.T) {
+	r := newRig(t, nil)
+	rem := r.gw.Remote()
+	if rem.Platform != ipc.PlatformWindows || rem.HostLayout != ipc.LayoutJP || rem.Has(ipc.CapSecureDesktop) ||
+		!rem.Has(ipc.CapSecureInput) || !rem.Has(ipc.CapInputCounts) || !rem.Has(ipc.CapCursorMetadata) {
+		t.Fatalf("HELLO %+v", rem)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	tm := r.expect(ipc.CtrlTextMethod)
+	if tm.Method != ipc.TextMethodKeyEvent || !slices.Equal(tm.Methods, []string{ipc.TextMethodKeyEvent, ipc.TextMethodClipboard}) {
+		t.Fatalf("text_method %+v", tm)
+	}
+	if cm := r.expect(ipc.CtrlCursorMode); cm.Mode != ipc.CursorModeClient {
+		t.Fatalf("cursor_mode %+v", cm)
+	}
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("scene %+v", sc)
+	}
+	var gotFrame, gotShape, gotState, gotInfo bool
+	deadline := time.After(3 * time.Second)
+	queued := make(chan ipc.Message, len(r.skipped))
+	for _, m := range r.skipped {
+		queued <- m
+	}
+	r.skipped = nil
+	for !(gotFrame && gotShape && gotState && gotInfo) {
+		var m ipc.Message
+		select {
+		case m = <-queued:
+		default:
+			select {
+			case v, ok := <-r.msgs:
+				if !ok {
+					t.Fatal("connection ended")
+				}
+				m = v
+			case <-deadline:
+				t.Fatalf("frame=%v shape=%v state=%v info=%v", gotFrame, gotShape, gotState, gotInfo)
+			}
+		}
+		switch v := m.(type) {
+		case *ipc.VideoFrame:
+			gotFrame = v.Keyframe
+		case *ipc.CursorShape:
+			gotShape = v.ID == 11
+		case *ipc.CursorState:
+			gotState = v.Visible && v.ID == 11 && v.X == 0.5
+		case *ipc.Control:
+			if v.Kind == ipc.CtrlVideoInfo {
+				gotInfo = v.Width == 1280 && v.Height == 720
+			}
+		}
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlKeyframeRequest})
+	r.send(&ipc.Key{Code: "KeyA", Down: true})
+	r.send(&ipc.Text{Text: "あa"})
+	c := r.counts()
+	if c.Keys != 1 || c.SecureInputSends != 0 || c.TextKeyEvent != 1 || c.TextKeyEventChars != 2 {
+		t.Fatalf("counts %+v", c)
+	}
+	if r.kf.Load() != 1 {
+		t.Fatal("keyframe request not passed on")
+	}
+	ev := r.sender.take()
+	var units []uint16
+	for _, e := range ev {
+		if e.Flags&input.KeyUnicode != 0 && e.Flags&input.KeyUp == 0 {
+			units = append(units, e.Scan)
+		}
+	}
+	if !slices.Equal(units, []uint16{0x3042, 'a'}) {
+		t.Fatalf("unicode units %x", units)
+	}
+	// keys from the key-input field are injected but never counted
+	r.send(&ipc.Control{Kind: ipc.CtrlKeySource, Source: ipc.KeySourceKeyField})
+	r.send(&ipc.Key{Code: "KeyC", Down: true})
+	r.send(&ipc.Key{Code: "KeyC", Down: false})
+	if c := r.counts(); c.Keys != 0 {
+		t.Fatalf("key-input field counted: %+v", c)
+	}
+	if len(r.sender.take()) != 2 {
+		t.Fatal("key-input field keys not injected")
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlKeySource, Source: ipc.KeySourceDirect})
+	r.send(&ipc.Key{Code: "KeyC", Down: true})
+	r.send(&ipc.Key{Code: "KeyC", Down: false})
+	if c := r.counts(); c.Keys != 1 {
+		t.Fatalf("direct keys not counted: %+v", c)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlReleaseAll})
+	r.counts()
+	if !strings.Contains(r.logs.String(), "keys=[(character)]") {
+		t.Fatalf("release_all not logged: %s", r.logs.String())
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
+	r.send(&ipc.Key{Code: "KeyB", Down: true})
+	if c := r.counts(); c.Keys != 0 {
+		t.Fatalf("input counted while not sharing: %+v", c)
+	}
+}
+
+func TestClipboardMethod(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.PasteSettle = time.Millisecond })
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.expect(ipc.CtrlInputScene)
+	r.send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: ipc.TextMethodIBus})
+	if tm := r.expect(ipc.CtrlTextMethod); tm.Method != ipc.TextMethodKeyEvent {
+		t.Fatalf("unusable method was accepted: %+v", tm)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: ipc.TextMethodClipboard})
+	if tm := r.expect(ipc.CtrlTextMethod); tm.Method != ipc.TextMethodClipboard {
+		t.Fatalf("text_method %+v", tm)
+	}
+	r.send(&ipc.Text{Text: "hello"})
+	c := r.counts()
+	if c.TextClipboard != 1 || c.TextClipboardChars != 5 {
+		t.Fatalf("counts %+v", c)
+	}
+	r.clip.mu.Lock()
+	writes := r.clip.writes
+	r.clip.mu.Unlock()
+	if writes != 1 || len(r.sender.take()) != 4 {
+		t.Fatal("clipboard text not written and pasted")
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
+	r.counts()
+	r.clip.mu.Lock()
+	defer r.clip.mu.Unlock()
+	if r.clip.cleared == 0 {
+		t.Fatal("clipboard not cleared at the end of screen sharing")
+	}
+}
+
+func TestPasswordScene(t *testing.T) {
+	var password atomic.Bool
+	r := newRig(t, func(c *Config) { c.PasswordFocused = password.Load })
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.expect(ipc.CtrlInputScene)
+	r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
+	password.Store(true)
+	const secret = "Pa55@word"
+	r.send(&ipc.Key{Code: "KeyQ", Down: true})
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.ScenePassword {
+		t.Fatalf("scene %+v", sc)
+	}
+	r.send(&ipc.Text{Text: secret})
+	r.send(&ipc.Text{Text: "パス"})
+	r.expect(ipc.CtrlSecureInputRefused)
+	r.send(&ipc.Text{Text: "x"})
+	c := r.counts()
+	if c != (ipc.InputCounts{SecureInputSends: 1}) {
+		t.Fatalf("counts in a password field: %+v", c)
+	}
+	ev := r.sender.take()
+	for _, e := range ev {
+		if e.Flags&input.KeyUnicode != 0 {
+			t.Fatal("Unicode key events used in a password field")
+		}
+	}
+	if len(ev) == 0 {
+		t.Fatal("nothing typed")
+	}
+	// back to normal: the scene is reported again and counting resumes
+	password.Store(false)
+	r.send(&ipc.Text{Text: "ok"})
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("scene %+v", sc)
+	}
+	logs := r.logs.String()
+	for _, bad := range []string{secret, "Pa55", "パス", "KeyQ", "TEXT seq=2", "TEXT seq=3", "bytes="} {
+		if strings.Contains(logs, bad) {
+			t.Fatalf("logs contain %q:\n%s", bad, logs)
+		}
+	}
+}
+
+func TestSecureDesktopHelper(t *testing.T) {
+	st := &desktop.State{}
+	st.Set(false)
+	r := newRig(t, func(c *Config) { c.Secure = true; c.Desktop = st; c.Clipboard = nil })
+	if !r.gw.Remote().Has(ipc.CapSecureDesktop) {
+		t.Fatal("secure_desktop not declared")
+	}
+	if d := r.expect(ipc.CtrlDesktop); d.Active == nil || *d.Active {
+		t.Fatalf("initial desktop %+v", d)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if tm := r.expect(ipc.CtrlTextMethod); !slices.Equal(tm.Methods, []string{ipc.TextMethodKeyEvent}) {
+		t.Fatalf("secure helper offers %v", tm.Methods)
+	}
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneLocked {
+		t.Fatalf("scene %+v", sc)
+	}
+	// not the input desktop: nothing is injected
+	r.send(&ipc.Text{Text: "abc"})
+	r.send(&ipc.Motion{X: 0.5, Y: 0.5})
+	r.counts()
+	if ev := r.sender.take(); len(ev) != 0 {
+		t.Fatalf("injected while the secure desktop is not active: %+v", ev)
+	}
+	st.Set(true)
+	if d := r.expect(ipc.CtrlDesktop); d.Active == nil || !*d.Active {
+		t.Fatalf("desktop %+v", d)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: ipc.TextMethodClipboard})
+	r.expect(ipc.CtrlTextMethod)
+	r.send(&ipc.Text{Text: "Secret1!"})
+	r.send(&ipc.Key{Code: "Enter", Down: true})
+	r.send(&ipc.Key{Code: "Enter", Down: false})
+	c := r.counts()
+	if c != (ipc.InputCounts{SecureInputSends: 1}) {
+		t.Fatalf("counts on the secure desktop: %+v", c)
+	}
+	for _, e := range r.sender.take() {
+		if e.Flags&input.KeyUnicode != 0 {
+			t.Fatal("Unicode key events used on the secure desktop")
+		}
+	}
+	if strings.Contains(r.logs.String(), "Secret") || strings.Contains(r.logs.String(), "KEY") {
+		t.Fatalf("secure input logged:\n%s", r.logs.String())
+	}
+}

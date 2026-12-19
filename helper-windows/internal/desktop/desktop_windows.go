@@ -1,0 +1,181 @@
+//go:build windows
+
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"runtime"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	user32                       = windows.NewLazySystemDLL("user32.dll")
+	procOpenInputDesktop         = user32.NewProc("OpenInputDesktop")
+	procCloseDesktop             = user32.NewProc("CloseDesktop")
+	procGetUserObjectInformation = user32.NewProc("GetUserObjectInformationW")
+	procSetThreadDesktop         = user32.NewProc("SetThreadDesktop")
+)
+
+const (
+	uoiName = 2
+	// desktopAll is every DESKTOP_* right (DESKTOP_READOBJECTS ... DESKTOP_SWITCHDESKTOP); SendInput and
+	// SetThreadDesktop on the Winlogon desktop need read, write and journal-playback rights
+	desktopAll  = 0x01ff
+	desktopRead = 0x0001 // DESKTOP_READOBJECTS (enough to read the name)
+)
+
+func openInput(access uint32) (windows.Handle, error) {
+	h, _, err := procOpenInputDesktop.Call(0, 0, uintptr(access))
+	if h == 0 {
+		return 0, fmt.Errorf("OpenInputDesktop: %w", err)
+	}
+	return windows.Handle(h), nil
+}
+
+func closeDesktop(h windows.Handle) { _, _, _ = procCloseDesktop.Call(uintptr(h)) }
+
+// objectName returns the name of a desktop handle.
+func objectName(h windows.Handle) (string, error) {
+	var buf [256]uint16
+	var need uint32
+	r, _, err := procGetUserObjectInformation.Call(uintptr(h), uoiName, uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)*2), uintptr(unsafe.Pointer(&need)))
+	if r == 0 {
+		return "", fmt.Errorf("GetUserObjectInformation: %w", err)
+	}
+	return windows.UTF16ToString(buf[:]), nil
+}
+
+// InputDesktopName returns the name of the desktop that receives input ("Default", "Winlogon", ...).
+func InputDesktopName() (string, error) {
+	h, err := openInput(desktopRead)
+	if err != nil {
+		return "", err
+	}
+	defer closeDesktop(h)
+	return objectName(h)
+}
+
+// Poll reads the input desktop every interval (100 ms in the design) and records whether it is the secure desktop in
+// st, until ctx ends. Changes are logged (only the desktop kind).
+func Poll(ctx context.Context, st *State, interval time.Duration, log *slog.Logger) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		name, err := InputDesktopName()
+		if secure, ok := Classify(name, err); ok {
+			if st.Set(secure) {
+				log.Info("input desktop changed", "secure_desktop", secure)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Thread is an OS thread that runs functions on the current input desktop. SetThreadDesktop applies to one OS thread,
+// and goroutines move between threads, so every injection of the secure helper goes through one locked thread. The
+// thread has no windows or hooks (SetThreadDesktop fails otherwise).
+type Thread struct {
+	work       chan job
+	onlySecure bool
+}
+
+type job struct {
+	f    func()
+	errc chan error
+}
+
+// ErrNotSecure means the input desktop is not the secure desktop, so a thread created with onlySecure did not run the
+// function (the SYSTEM helper never injects into the normal desktop).
+var ErrNotSecure = errors.New("the input desktop is not the secure desktop")
+
+// NewThread starts the thread. It runs until ctx ends. With onlySecure, functions run only while the input desktop is
+// the secure desktop (the secure helper).
+func NewThread(ctx context.Context, log *slog.Logger, onlySecure bool) *Thread {
+	t := &Thread{work: make(chan job), onlySecure: onlySecure}
+	go t.loop(ctx, log)
+	return t
+}
+
+func (t *Thread) loop(ctx context.Context, log *slog.Logger) {
+	runtime.LockOSThread()
+	// The thread is never unlocked: it ends with its desktop attached, and the runtime discards it
+	var cur windows.Handle
+	var curName string
+	for {
+		select {
+		case <-ctx.Done():
+			if cur != 0 {
+				closeDesktop(cur)
+			}
+			return
+		case j := <-t.work:
+			h, name, err := follow(cur, curName)
+			if err != nil {
+				log.Warn("cannot switch the injection thread to the input desktop", "err", err)
+				j.errc <- err
+				continue
+			}
+			if h != cur {
+				if cur != 0 {
+					closeDesktop(cur)
+				}
+				cur, curName = h, name
+			}
+			if t.onlySecure && !IsSecure(curName) {
+				j.errc <- ErrNotSecure
+				continue
+			}
+			j.f()
+			j.errc <- nil
+		}
+	}
+}
+
+// follow attaches the calling thread to the input desktop if it is not the one in cur (by name).
+func follow(cur windows.Handle, curName string) (windows.Handle, string, error) {
+	h, err := openInput(desktopAll)
+	if err != nil {
+		return cur, curName, err
+	}
+	name, err := objectName(h)
+	if err != nil {
+		closeDesktop(h)
+		return cur, curName, err
+	}
+	if cur != 0 && name == curName {
+		closeDesktop(h)
+		return cur, curName, nil
+	}
+	if r, _, err := procSetThreadDesktop.Call(uintptr(h)); r == 0 {
+		closeDesktop(h)
+		return cur, curName, fmt.Errorf("SetThreadDesktop: %w", err)
+	}
+	return h, name, nil
+}
+
+// ErrStopped means the thread has ended.
+var ErrStopped = errors.New("desktop thread stopped")
+
+// Do runs f on the thread, after attaching it to the current input desktop, and waits for it. It returns an error
+// (and does not run f) if the thread cannot attach to the input desktop, or with onlySecure if the input desktop is
+// not the secure desktop.
+func (t *Thread) Do(ctx context.Context, f func()) error {
+	j := job{f: f, errc: make(chan error, 1)}
+	select {
+	case t.work <- j:
+	case <-ctx.Done():
+		return ErrStopped
+	}
+	return <-j.errc
+}

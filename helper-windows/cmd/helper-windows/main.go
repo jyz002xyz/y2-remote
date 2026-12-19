@@ -1,15 +1,212 @@
-// helper-windows is the Windows helper (skeleton; design: docs/HELPER-WINDOWS.md). It is not implemented yet: it only
-// checks that the module builds and its tests run on the Windows CI runner.
+//go:build windows
+
+// helper-windows is the Windows helper (IPC v1 over a named pipe; design: docs/HELPER-WINDOWS.md).
+//
+// Two instances run per console session, started by the launcher service (cmd/y2-remote-launcher) with fixed command
+// lines (D6):
+//   - -role user: as the signed-in user, on winsta0\Default: capture, input, committed text, cursor
+//   - -role secure: as SYSTEM with a restricted token, only while the Winlogon desktop (lock screen, sign-in, UAC) is
+//     the input desktop; it never uses the clipboard and types committed text as keystrokes
+//
+// Each creates its pipe (\\.\pipe\y2-remote-<session>-<role>) and accepts only the gateway service account. Capture and
+// encoding run in y2-wincap.exe (capture-win/, D7) from the same directory.
+//
+// Logs go to standard error with key=value attributes.
+// TODO: write to the Windows Event Log (Application, source y2-remote) when started by the launcher.
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"log/slog"
 	"os"
-	"runtime"
+	"os/signal"
+	"path/filepath"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sys/windows"
+
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/clipboard"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/cursor"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/desktop"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/helper"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/keylayout"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/video"
+	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
+// gatewayAccount is the virtual service account of the gateway service.
+const gatewayAccount = `NT SERVICE\y2-remote-gateway`
+
 func main() {
-	fmt.Fprintf(os.Stderr, "helper-windows: not implemented yet (design: docs/HELPER-WINDOWS.md; built for %s/%s)\n",
-		runtime.GOOS, runtime.GOARCH)
-	os.Exit(2)
+	role := flag.String("role", ipc.PipeRoleUser, "user (the signed-in user's desktop) or secure (the Winlogon desktop; runs as SYSTEM)")
+	gatewaySID := flag.String("gateway-sid", "", "SID allowed to connect (default: the SID of "+gatewayAccount+")")
+	wincap := flag.String("wincap", "", "y2-wincap executable (default: y2-wincap.exe next to this program)")
+	fps := flag.Int("fps", 30, "video fps (1-60)")
+	bitrate := flag.Int("bitrate", 4000, "target bitrate (kbps)")
+	maxWidth := flag.Int("max-width", 0, "if greater than 0, wider frames are scaled down (keeping the aspect ratio)")
+	output := flag.String("output", "primary", "monitor to capture: primary or a DXGI output index")
+	debug := flag.Bool("debug", false, "write debug logs (input type and non-character key names; never text)")
+	flag.Parse()
+
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	if err := run(log, *role, *gatewaySID, *wincap, video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth,
+		Output: *output, FollowInputDesktop: *role == ipc.PipeRoleSecure}); err != nil {
+		log.Error("helper stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) error {
+	if role != ipc.PipeRoleUser && role != ipc.PipeRoleSecure {
+		return fmt.Errorf("-role must be user or secure (%q)", role)
+	}
+	if err := params.Validate(); err != nil {
+		return err
+	}
+	secure := role == ipc.PipeRoleSecure
+	sid, err := allowedSID(sidFlag)
+	if err != nil {
+		return err
+	}
+	var session uint32
+	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session); err != nil {
+		return fmt.Errorf("cannot get the session id: %w", err)
+	}
+	if wincap == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		wincap = filepath.Join(filepath.Dir(exe), "y2-wincap.exe")
+	}
+	if _, err := os.Stat(wincap); err != nil {
+		return fmt.Errorf("y2-wincap not found: %w", err)
+	}
+	name, err := ipc.PipeName(session, role)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	cfg := helper.Config{
+		Secure:   secure,
+		Log:      log,
+		FPS:      params.FPS,
+		MaxWidth: params.MaxWidth,
+		NewEncoder: func(onMeta func(cursor.Event)) helper.Encoder {
+			return &video.Encoder{Start: video.StartWincap(wincap), Params: params, Log: log, OnCursor: onMeta}
+		},
+		DetectLayout: keylayout.Detect,
+		PasteSettle:  300 * time.Millisecond,
+		// TODO: UI Automation (IUIAutomation::GetFocusedElement, UIA_IsPasswordPropertyId) for password fields on the
+		// normal desktop (docs/HELPER-WINDOWS.md section 5). Until then password fields are not detected and the
+		// key-input field of the client is the fallback.
+		PasswordFocused: nil,
+	}
+	if secure {
+		st := &desktop.State{}
+		go desktop.Poll(ctx, st, 100*time.Millisecond, log)
+		cfg.Desktop = st
+		cfg.Sender = &deskSender{ctx: ctx, t: desktop.NewThread(ctx, log, true)}
+	} else {
+		cfg.Sender = input.SystemSender{}
+		clip, err := clipboard.Open(ctx, nil)
+		if err != nil {
+			log.Warn("cannot open the clipboard; the clipboard text method is not available", "err", err)
+		} else {
+			cfg.Clipboard = clip
+		}
+	}
+
+	l, err := ipc.ListenPipe(name, sid)
+	if err != nil {
+		return err
+	}
+	go func() { <-ctx.Done(); l.Close() }()
+	log.Info("listening", "pipe", name, "role", role, "session", session, "gateway_sid", sid.String(), "wincap", wincap)
+
+	h := helper.New(cfg)
+	var busy atomic.Bool
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			if errors.Is(err, ipc.ErrPipePeer) {
+				log.Warn("connection rejected", "err", err)
+				continue
+			}
+			return err
+		}
+		if !busy.CompareAndSwap(false, true) {
+			log.Warn("a gateway is already connected; closing the new connection")
+			c.Close()
+			continue
+		}
+		go func() {
+			defer busy.Store(false)
+			_ = h.Serve(ctx, c)
+		}()
+	}
+	for i := 0; i < 50 && busy.Load(); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	log.Info("exited")
+	return nil
+}
+
+// allowedSID returns the SID of the gateway service (or the one given with -gateway-sid, for tests).
+func allowedSID(flagValue string) (*windows.SID, error) {
+	if flagValue != "" {
+		if !ipc.ValidSIDString(flagValue) {
+			return nil, fmt.Errorf("invalid -gateway-sid %q", flagValue)
+		}
+		return windows.StringToSid(flagValue)
+	}
+	sid, _, _, err := windows.LookupSID("", gatewayAccount)
+	if err != nil {
+		return nil, fmt.Errorf("cannot look up %s (is the gateway service installed?): %w", gatewayAccount, err)
+	}
+	return sid, nil
+}
+
+// deskSender injects on the desktop thread of the secure helper (only while the secure desktop is the input desktop).
+type deskSender struct {
+	ctx context.Context
+	t   *desktop.Thread
+}
+
+func (d *deskSender) Send(ev []input.Event) error {
+	var err error
+	if derr := d.t.Do(d.ctx, func() { err = input.SystemSender{}.Send(ev) }); derr != nil {
+		return derr
+	}
+	return err
+}
+
+func (d *deskSender) Screens() (input.Rect, input.Rect, error) {
+	var p, v input.Rect
+	var err error
+	if derr := d.t.Do(d.ctx, func() { p, v, err = input.SystemSender{}.Screens() }); derr != nil {
+		return p, v, derr
+	}
+	return p, v, err
+}
+
+func (d *deskSender) CapsLock() bool {
+	on := false
+	_ = d.t.Do(d.ctx, func() { on = input.SystemSender{}.CapsLock() })
+	return on
 }
