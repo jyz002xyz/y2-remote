@@ -216,4 +216,5 @@ Linux の開発用のホストの上の Windows 11 Enterprise の評価版の仮
 試験に使う実行ファイル（gateway.exe、y2-remotectl.exe、helper-windows.exe、y2-remote-launcher.exe、強化した
 y2-wincap.exe）は、CI の windows のジョブが成果物 `y2-remote-windows`（保存 7 日）として上げます。SHA256SUMS と
 BUILDINFO（Go のバージョンとコミット）を含み、同じ値をジョブのログにも出します。Go の部品は Makefile と同じ
-`-trimpath -buildvcs=false` で作るので、同じコミットと同じ Go から別の機械で作っても同じバイト列になります。
+`-trimpath -buildvcs=false` で作り、`.gitattributes` で Windows のチェックアウトでも改行を LF に保つ（埋め込むファイルと
+Go のビルド ID がソースのバイト列に依るため）ので、同じコミットと同じ Go から別の機械で作っても同じバイト列になります。

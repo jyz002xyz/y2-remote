@@ -1,0 +1,6 @@
+# Check out text files with LF on every platform, so that a Windows checkout (where core.autocrlf is often true) has
+# the same bytes as on Linux and macOS: files embedded with go:embed and the Go build IDs then match, and a build of
+# the same commit gives the same executables everywhere. Batch files keep CRLF, which cmd.exe expects.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
