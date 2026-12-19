@@ -1,10 +1,108 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 )
+
+// TestMain lets the tests run the gateway's main() in a child process (Y2_TEST_GATEWAY_MAIN=1).
+func TestMain(m *testing.M) {
+	if os.Getenv("Y2_TEST_GATEWAY_MAIN") == "1" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// runMain runs main() with args in a child process with temporary XDG directories and returns stdout and the exit code.
+func runMain(t *testing.T, args ...string) ([]byte, int, string) {
+	t.Helper()
+	d := t.TempDir()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), "Y2_TEST_GATEWAY_MAIN=1", "Y2_TEST_SANDBOX=1",
+		"XDG_RUNTIME_DIR="+filepath.Join(d, "run"), "XDG_CONFIG_HOME="+filepath.Join(d, "config"),
+		"XDG_STATE_HOME="+filepath.Join(d, "state"))
+	for _, s := range []string{"run", "config", "state"} {
+		if err := os.Mkdir(filepath.Join(d, s), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stderr []byte
+	out, err := cmd.Output()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+		stderr = ee.Stderr
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	// check-config must not create anything (no admin socket, audit log or settings state)
+	for _, s := range []string{"run", "state"} {
+		if ents, _ := os.ReadDir(filepath.Join(d, s)); len(ents) != 0 {
+			t.Errorf("check-config created files in %s: %v", s, ents)
+		}
+	}
+	return out, code, string(stderr)
+}
+
+type checkOutput struct {
+	Settings  map[string]any `json:"settings"`
+	Effective map[string]any `json:"effective"`
+	Error     string         `json:"error"`
+}
+
+// check-config prints the same settings for a configuration file and for the equivalent flags, and the flags
+// override the file
+func TestCheckConfig(t *testing.T) {
+	web, _ := filepath.Abs("../../../web")
+	conf := filepath.Join(t.TempDir(), "gateway.conf")
+	body := "listen = 127.0.0.1:18471\nice-port = 18472\nrp-id = localhost\nallow-host = a.example\nallow-host = b.example\n" +
+		"idle-timeout = 10m\nweb = " + web + "\n"
+	if err := os.WriteFile(conf, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parse := func(out []byte, code int, stderr string) checkOutput {
+		t.Helper()
+		var v checkOutput
+		if err := json.Unmarshal(out, &v); err != nil {
+			t.Fatalf("output (exit %d, %s): %v: %s", code, stderr, err, out)
+		}
+		return v
+	}
+	fromFile := parse(runMain(t, "check-config", "-config", conf))
+	fromFlags := parse(runMain(t, "check-config", "-config", "none", "-listen", "127.0.0.1:18471", "-ice-port", "18472",
+		"-rp-id", "localhost", "-allow-host", "a.example", "-allow-host", "b.example", "-idle-timeout", "10m", "-web", web))
+	if fromFile.Error != "" || fromFlags.Error != "" {
+		t.Fatalf("errors: %q %q", fromFile.Error, fromFlags.Error)
+	}
+	// socket paths differ only because each child has its own temporary directory
+	for _, v := range []checkOutput{fromFile, fromFlags} {
+		delete(v.Settings, "socket")
+		delete(v.Settings, "admin-socket")
+	}
+	if !reflect.DeepEqual(fromFile.Settings, fromFlags.Settings) || !reflect.DeepEqual(fromFile.Effective, fromFlags.Effective) {
+		t.Fatalf("file and flags differ:\n%v\n%v", fromFile, fromFlags)
+	}
+	if fromFile.Effective["idle_timeout"] != "10m0s" || fromFile.Effective["ice"] != "127.0.0.1:18472" {
+		t.Fatalf("effective: %v", fromFile.Effective)
+	}
+	// Flags override the file
+	over := parse(runMain(t, "check-config", "-config", conf, "-idle-timeout", "0"))
+	if over.Settings["idle-timeout"] != "0s" {
+		t.Fatalf("override: %v", over.Settings["idle-timeout"])
+	}
+	// A problem is reported with exit code 1 (here: a certificate that cannot be read)
+	out, code, stderr := runMain(t, "check-config", "-config", conf, "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
+	if v := parse(out, code, stderr); code != 1 || v.Error == "" {
+		t.Fatalf("unreadable certificate: exit %d %q", code, v.Error)
+	}
+}
 
 func TestTLSFiles(t *testing.T) {
 	const c, k = tlscert.DefaultCert, tlscert.DefaultKey

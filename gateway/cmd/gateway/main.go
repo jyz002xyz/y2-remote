@@ -6,6 +6,7 @@
 //	gateway [flags]                           start the gateway
 //	gateway enroll [--admin] [--label NAME]   ask the running gateway to issue an enrollment token
 //	gateway check-idle [-idle-timeout DUR]    check the idle disconnect timing
+//	gateway check-config [flags]              print the settings that would take effect, and check them
 //
 // Configuration files (docs/CONFIGURATION.md): /etc/y2-remote/gateway.conf and then ~/.config/y2-remote/gateway.conf
 // are read, and command-line flags override them. With -config <path> only that file is read; with -config none
@@ -15,13 +16,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -46,8 +50,18 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "check-idle" {
 		os.Exit(runCheckIdle(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "check-config" {
+		// The rest is parsed exactly like the gateway's own arguments
+		checkConfig = true
+		os.Args = append(os.Args[:1:1], os.Args[2:]...)
+	}
 	os.Exit(runGateway())
 }
+
+// checkConfig is set by "gateway check-config [flags]": read the configuration files and flags as the gateway would,
+// print the settings that would take effect (JSON) and exit, without listening, opening the admin socket or the audit
+// log, or touching the pending-settings state.
+var checkConfig bool
 
 func defaultPaths() (sock, adminSock string) {
 	sock, err := ipc.DefaultSocketPath()
@@ -137,6 +151,9 @@ func runGateway() int {
 	var mgr *settings.Manager
 	fail := func(code int, msg string, err error) int {
 		log.Error(msg, "err", err)
+		if checkConfig {
+			return code
+		}
 		if mgr == nil {
 			mgr = settings.New(mopt)
 			mgr.Begin()
@@ -148,7 +165,7 @@ func runGateway() int {
 	}
 	// openAudit uses its own error variable so that calling it does not overwrite the caller's err
 	openAudit := func() error {
-		if aud != nil {
+		if aud != nil || checkConfig {
 			return nil
 		}
 		p := *auditPath
@@ -189,6 +206,9 @@ func runGateway() int {
 	if err := settings.ValidateTrial(*trial); err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
 		return 2
+	}
+	if checkConfig {
+		return printConfig(confFiles, allowHosts)
 	}
 	if err := openAudit(); err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start (audit log):", err)
@@ -276,6 +296,82 @@ func runGateway() int {
 		return fail(1, "exiting", runErr)
 	}
 	return 0
+}
+
+// printConfig prints, as JSON, the settings the gateway would run with (after the configuration files and the command
+// line, with tailscale resolved and the effective TLS files, idle timing, ICE address and allowed Origins), and checks
+// them the way startup does, including reading the TLS certificate. It returns 0 if the gateway could start with them.
+func printConfig(confFiles []string, allowHosts []string) int {
+	values := map[string]any{}
+	flag.VisitAll(func(f *flag.Flag) {
+		if f.Name == conffile.FlagName {
+			return
+		}
+		values[f.Name] = f.Value.String()
+	})
+	if allowHosts == nil {
+		allowHosts = []string{}
+	}
+	values["allow-host"] = allowHosts
+	out := map[string]any{"config_files": confFiles, "settings": values}
+	code := 0
+	problem := func(err error) {
+		out["error"] = err.Error()
+		code = 1
+	}
+	get := func(k string) string { return flag.Lookup(k).Value.String() }
+	for _, k := range []string{"client-text-method", "client-language", "host-layout"} {
+		if err := settings.ValidateValue(k, get(k)); err != nil && code == 0 {
+			problem(fmt.Errorf("-%s: %w", k, err))
+		}
+	}
+	listen, err := resolveTailscale(get("listen"), true)
+	if err != nil && code == 0 {
+		problem(err)
+	}
+	iceIP, err := resolveTailscale(get("ice-ip"), false)
+	if err != nil && code == 0 {
+		problem(err)
+	}
+	explicit := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	cert, key := tlsFiles(listen, get("tls-cert"), get("tls-key"), explicit["tls-cert"] || explicit["tls-key"])
+	idleTimeout, _ := time.ParseDuration(get("idle-timeout"))
+	idleWarn, _ := time.ParseDuration(get("idle-warn"))
+	idleT, idleW, err := server.EffectiveIdle(idleTimeout, idleWarn)
+	if err != nil && code == 0 {
+		problem(err)
+	}
+	icePort, _ := strconv.Atoi(get("ice-port"))
+	eff := map[string]any{"listen": listen, "tls_cert": cert, "tls_key": key, "tls": cert != "",
+		"idle_timeout": idleT.String(), "idle_warn": idleW.String()}
+	if code == 0 {
+		plan, err := server.MakePlan(server.Config{Listen: listen, ICEPort: icePort, ICEIP: iceIP, AllowHosts: allowHosts,
+			RPID: get("rp-id"), TLSCert: cert, TLSKey: key})
+		if err != nil {
+			problem(err)
+		} else {
+			eff["ice"] = net.JoinHostPort(plan.ICEIP.String(), strconv.Itoa(icePort))
+			eff["origins"] = plan.Origins
+		}
+	}
+	if code == 0 && cert != "" {
+		c, err := tlscert.Load(cert, key, time.Now())
+		if err != nil {
+			problem(err)
+		} else if c.Leaf != nil {
+			eff["tls_names"] = c.Leaf.DNSNames
+			eff["tls_not_after"] = c.Leaf.NotAfter.UTC().Format(time.RFC3339)
+		}
+	}
+	if fi, err := os.Stat(get("web")); (err != nil || !fi.IsDir()) && code == 0 {
+		problem(fmt.Errorf("web directory not found: %s", get("web")))
+	}
+	out["effective"] = eff
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(out)
+	return code
 }
 
 // version is the version shown in status (packages override it with -ldflags "-X main.version=...").
