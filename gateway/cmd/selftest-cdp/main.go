@@ -347,6 +347,10 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 
 	args := []string{"--headless=new", "--disable-gpu", "--no-first-run",
 		"--no-default-browser-check", "--remote-debugging-port=0"}
+	if os.Geteuid() == 0 {
+		// root では Chrome がサンドボックスなしでないと起動しない（CI のコンテナなど）。試験の中だけで使う
+		args = append(args, "--no-sandbox")
+	}
 	args = append(args, chromeArgs...)
 	chrome, err := startChrome(ctx, chromePath, args)
 	if err != nil {

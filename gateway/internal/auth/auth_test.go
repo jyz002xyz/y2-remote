@@ -126,7 +126,12 @@ func TestStoreAtomicWrite(t *testing.T) {
 	if err := json.Unmarshal(b, &v); err != nil || len(v.Credentials) != 1 {
 		t.Fatalf("内容が不正: %v", err)
 	}
-	// 書けないとき（ディレクトリを読み取り専用にする）は失敗し、メモリ上の内容も元のまま
+	// 書けないとき（ディレクトリを読み取り専用にする）は失敗し、メモリ上の内容も元のまま。
+	// root はディレクトリの権限を無視して書けるので、この確かめは root では飛ばす（CI のコンテナなど）
+	if os.Geteuid() == 0 {
+		t.Log("root なので、書けないディレクトリの確かめを飛ばします")
+		return
+	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
