@@ -292,3 +292,15 @@ Reason for the change (docs/ARCHITECTURE.md): in v0, key and text were on separa
 - When making an incompatible change, raise `version`. Differing versions cause disconnection during the handshake.
 - Merely adding a capability is compatible (unknown capabilities are ignored).
 - CURSOR_SHAPE, CURSOR_STATE, and `cursor_mode` are sent only by helpers that declare `cursor_metadata`. They are not used when combining a gateway with a helper that does not declare it. An older gateway disconnects on them as unknown types, so a helper should not assume it can declare the capability regardless of the gateway's version (use the gateway and helper from the same release)
+
+## 9. Planned additions (design, not implemented)
+
+These are designed but not part of the protocol yet. Until they are implemented, sending them is an error as above.
+
+| Item | Design document | Summary |
+|---|---|---|
+| 0x0B CLIP_CONTROL, 0x0C CLIP_DATA; capability `clipboard` | [CLIPBOARD.md](CLIPBOARD.md) section 2 | Clipboard sharing: JSON offers, acceptance, policy and change notices; binary chunks (id, item, offset, data up to 64 KiB) |
+| Text method `keyevent` | [HELPER-MACOS.md](HELPER-MACOS.md) section 6 | A third value for `set_text_method` / `text_method`: committed text injected as Unicode key events (macOS, Windows) |
+| Capability `secure_desktop`; CONTROL `desktop` (helper → gateway) | [HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 1 | Windows: a second helper for the secure desktop reports whether its desktop is the input desktop; the gateway routes video and input accordingly |
+| Named pipes on Windows | [HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 2 | The transport of section 1 on Windows, with the peer checked through the pipe's process token instead of the UID |
+| Socket path on macOS | [HELPER-MACOS.md](HELPER-MACOS.md) section 2 | The per-user temporary directory instead of `XDG_RUNTIME_DIR` |

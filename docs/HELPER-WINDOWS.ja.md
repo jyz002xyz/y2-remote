@@ -1,0 +1,189 @@
+# helper-windows：Windows 版の設計
+
+[English](HELPER-WINDOWS.md)
+
+**状態：設計のみ、未実装。** macOS と Windows に共通の決定は [PLATFORMS.ja.md](PLATFORMS.ja.md) にあります。
+**（要確認）** と付けた項目は、試験用の仮想マシンで確かめる前提です。
+対象：Windows 11（x64）。ロック画面と UAC の確認画面（セキュアデスクトップ）は、最初の版から扱います。
+
+## 1. 部品と権限
+
+```
+                          (no channel between the gateway and the launcher)
+ Browser ── WebRTC ── gateway service ─────────── named pipes (IPC v1) ───────────┐
+                      NT SERVICE\y2-remote-gateway                                  │
+                                                                                    ▼
+                      launcher service (LocalSystem) ── starts/stops ──► per console session:
+                      session events only                                 ├ helper (user)   : Default desktop, runs as the logged-in user
+                                                                          └ helper (secure) : Winlogon desktop, runs as SYSTEM in that session
+```
+
+| 部品 | アカウント | 役割 | 通信の相手 |
+|---|---|---|---|
+| **ゲートウェイ**（サービス `y2-remote-gateway`） | 仮想アカウント `NT SERVICE\y2-remote-gateway`（管理者でも SYSTEM でもない） | WebRTC、WebAuthn、セッション、監査ログ。Linux と同じ Go のコード | ブラウザ（ネットワーク）、helper（helper のパイプに接続する） |
+| **ランチャー**（サービス `y2-remote-launcher`） | LocalSystem | コンソールセッションを追い（`SERVICE_CONTROL_SESSIONCHANGE`、`WTSGetActiveConsoleSessionId`）、そのセッションの 2 つの helper を、インストール先のディレクトリにある固定のコマンドラインで起動・停止し、終了したら起動し直すことだけ | なし。パイプもソケットも持たず、ゲートウェイから読む設定もない |
+| **helper（user）** | コンソールセッションの対話ユーザー（`WTSQueryUserToken`） | `winsta0\Default` での画面の取得と入力、確定文字列、クリップボード、カーソル | ゲートウェイ（helper がパイプを作る） |
+| **helper（secure）** | コンソールセッションの中の SYSTEM（ランチャーのトークンを複製し、`TokenSessionId` を設定）、特権を減らしたもの（6 章） | `winsta0\Winlogon` が入力のデスクトップである間だけの、画面の取得と入力：ロック画面、サインイン画面、UAC の確認画面、Ctrl+Alt+Del の画面 | ゲートウェイ（helper がパイプを作る） |
+
+- helper を 2 つにする理由：セキュアデスクトップには SYSTEM（と Winlogon）しか触れませんが、作業の大半（エンコード、
+  クリップボード、文字の入力、利用者のアプリ）は SYSTEM を必要としません。分けることで SYSTEM のコードを小さく保ち、
+  helper（user）を利用者自身の権限で動かせます。代わりの案は、入力のデスクトップを追う 1 つの helper を SYSTEM で動かす方法
+  （VNC 系の道具でよく使われる方法）です。こちらは単純ですが、すべてを SYSTEM で動かすことになります。**持ち主が決める（D6）。**
+- 誰もサインインしていないとき（再起動の後）は、helper（secure）だけが動きます（サインイン画面は Winlogon の
+  デスクトップにあるため）。これで、リモートからマシンにサインインできます
+- ゲートウェイは、誰かがサインインしているかどうかに関係なく動きます。インストール先のディレクトリ（`%ProgramFiles%\y2-remote`）は
+  管理者だけが書き込めるので、ランチャーが起動するのは管理者がインストールした実行ファイルだけです
+
+### デスクトップの切り替え
+
+- helper（secure）は、入力のデスクトップを 100 ms ごとに調べ（`OpenInputDesktop` + `GetUserObjectInformation(UOI_NAME)`）、
+  新しい CONTROL のメッセージ `desktop`（`{"type":"desktop","active":true|false}`）で知らせます
+- ゲートウェイは、そのセッションの 2 つの helper とのつながりを両方とも保ちます。映像と入力は、デスクトップが有効なほうの helper とやり取りし、
+  もう一方には `capture_stop` を送ります。切り替えのたびに、押下中のキーとボタンを解放します（`release_all`）
+- `set_video`、`keyframe_request`、クライアントの設定は、有効になったほうの helper に送ります。クライアントからは
+  1 本の続いた映像に見えます（切り替えのたびにキーフレームが続きます）
+- IPC に新しく加える項目（実装するときに IPC.ja.md に加える）：HELLO の能力 `secure_desktop`、CONTROL の `desktop`
+  （helper → ゲートウェイ）
+
+## 2. 名前付きパイプでの IPC
+
+- パイプの名前：`\\.\pipe\y2-remote-<session id>-user` と `…-secure`。各 helper は、自分のパイプを
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`（先に誰かがその名前を作っていれば失敗する）、`PIPE_REJECT_REMOTE_CLIENTS`、インスタンスは 1 つ、
+  ゲートウェイのサービス SID（`NT SERVICE\y2-remote-gateway` の `S-1-5-80-…`）と SYSTEM だけを許す DACL で作ります
+- **helper がゲートウェイを確かめる**：`GetNamedPipeClientProcessId` → `OpenProcessToken` → トークンのユーザーが
+  ゲートウェイのサービス SID であること。違えば切断します
+- **ゲートウェイが helper を確かめる**：`GetNamedPipeServerProcessId` → トークンのユーザーが想定のアカウント
+  （`-user` ならコンソールセッションのユーザー、`-secure` なら SYSTEM）であること、プロセスが想定のセッションにあること、
+  イメージのパス（`QueryFullProcessImageNameW`）がインストール先のディレクトリの中にあること。これで、ほかのローカルのユーザーが
+  パイプの名前を先に取ること（取られると、持ち主のキー入力を受け取られるおそれがある）を防ぎます
+- フレームの区切り、HELLO、上限、厳密な解析は、IPC v1 とまったく同じです。helper（secure）の IPC の解析部は、SYSTEM で動く
+  主な攻撃面なので、CI でファズテスト（`go test -fuzz`）を行います
+- ゲートウェイの管理用のパイプ（登録、設定）：DACL は Administrators と、コンソールセッションの対話ユーザー。
+  ゲートウェイは、接続の相手のトークンを同じ方法で確かめます
+
+## 3. 画面の取得とエンコード
+
+- 両方の helper で **DXGI Desktop Duplication**（`IDXGIOutput1::DuplicateOutput`）を使います。プロセスがセッションの中の
+  SYSTEM で動き、スレッドをそのデスクトップに切り替えていれば、セキュアデスクトップでも動きます。また、ポインタの形と位置
+  （`GetFramePointerShape`）も得られるので、カーソルのメタデータに使えます。`DXGI_ERROR_ACCESS_LOST`（デスクトップの切り替え、
+  画面モードの変更、全画面のアプリ）は、複製を作り直して扱います
+- Windows.Graphics.Capture は使いません：セキュアデスクトップを取得できず、WinRT のランタイムなしでは呼び出しにくいためです
+- 色の変換（BGRA → NV12）は GPU で行い（`ID3D11VideoProcessor`）、その後 **Media Foundation** の H.264 エンコーダーの MFT
+  （ハードウェアの MFT があれば使い、なければ Microsoft のソフトウェアエンコーダー）でエンコードします：Baseline プロファイル、低遅延のモード
+  （`CODECAPI_AVLowLatencyMode`）、B フレームなし、`keyframe_request` でキーフレームを強制。出力は、必要なら各 IDR の前に
+  SPS/PPS を付けた Annex-B に直します **（MFT が何を出すかを要確認）**
+- GPU のない仮想マシンでは、WARP（ソフトウェアの Direct3D）とソフトウェアエンコーダーを使います：遅くなりますが、試験には足ります
+
+## 4. 入力
+
+- `SendInput`：マウスは `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`（仮想デスクトップ全体で 0〜65535。helper は
+  取得しているモニターの正規化した座標をこれに直します）、ボタンは X1/X2 を含み、ホイールは
+  `MOUSEEVENTF_WHEEL` / `MOUSEEVENTF_HWHEEL`（1 目盛りで 120、IPC と同じ単位）
+- キーは **スキャンコード** で送ります（`KEYEVENTF_SCANCODE`、E0 のキーには `KEYEVENTF_EXTENDEDKEY`）：W3C の `code` は物理的な
+  位置なので、スキャンコードの表はキー配列に依存しません。JIS のキー：`IntlYen` 0x7D、`IntlRo` 0x73、`Lang1`/`Lang2`、
+  `Convert` 0x79、`NonConvert` 0x7B、`KanaMode` 0x70
+- helper（secure）は、注入の前にスレッドのデスクトップを入力のデスクトップにします（`SetThreadDesktop`）
+- **Ctrl+Alt+Del** は `SendInput` では作れません。クライアントが Ctrl+Alt+Delete を送ったときは、helper（secure）が
+  `SendSAS(FALSE)`（sas.dll）を呼びます。これには、インストーラーが設定するポリシー「ソフトウェアによる Secure Attention Sequence の生成を無効または有効にする」
+  （`SoftwareSASGeneration` = 1、サービス）が必要です **（要確認）**
+- 通常のデスクトップの **昇格したウィンドウ**：整合性レベルが中のプロセスは、整合性レベルが高のウィンドウに入力を送れません
+  （UIPI）。選択肢（**D9**）：(a) helper（user）に `uiAccess="true"` を付ける（マシンが信頼する Authenticode の署名と、
+  `%ProgramFiles%` の下へのインストールが必要）、(b) この制限を受け入れる（UAC の確認画面そのものはセキュアデスクトップにあり、
+  操作できる）、(c) helper（secure）に Default のデスクトップも扱わせる（SYSTEM で動くコードが増える）
+- キー配列：helper（user）は、前面のスレッドのキー配列（`GetKeyboardLayout`）から `host_layout` を知らせます（言語が 0x0411 で
+  日本語キーボードの種類なら `jp`、それ以外は `us` かキー配列の名前）
+
+## 5. 確定文字列（日本語）
+
+| 案 | 方法 | 補足 |
+|---|---|---|
+| A. Unicode の入力 | `SendInput` に `KEYEVENTF_UNICODE`（`VK_PACKET`/`WM_CHAR` として届く。サロゲートペアは 2 つのイベント） | インストール不要。Microsoft IME が有効かどうかに関係なく、ほとんどのアプリで動く **（IME が日本語のモードのとき、および Windows Terminal、Office、ブラウザで要確認）** |
+| B. クリップボードと Ctrl+V | 既存の `clipboard` 方式 | 予備の手段。後でクリップボードを元に戻す（CLIPBOARD.ja.md） |
+| C. TSF のテキストサービス | Linux の IBus のエンジンのように、文字を確定させる独自の入力プロセッサ | すべてのアプリに読み込まれる COM の DLL で、規模が大きく危険も大きい。予定しない |
+
+案：A（IPC の方式名は `keyevent`、macOS と共通）を使い、B を予備の手段とします。
+
+## 6. helper（secure）のトークン
+
+helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコードです。できることを減らすため、次のようにします。
+
+- ランチャーは、`SeChangeNotifyPrivilege` 以外のすべての特権を取り除いた SYSTEM のトークン
+  （`CreateRestrictedToken` に `DISABLE_MAX_PRIVILEGE`）で、System の整合性レベル（Winlogon のデスクトップに必要）で起動します
+  **（そのトークンでも、Winlogon のデスクトップで DXGI の複製と `SendInput` が動くことを要確認）**
+- ジョブオブジェクト：子プロセスを作れない、ジョブを閉じたら終了する、メモリーの上限
+- プロセスの緩和策のポリシー（ゲートウェイと同じ。9 章）
+- 自分の実行ファイルとシステムの DLL のほかはファイルを読まず、書かず、ネットワークのソケットも開きません
+- 調べる価値のある代わりの案：低い権限の専用のアカウントで動かし、ランチャーがそのセッションの `winsta0` と Winlogon の
+  デスクトップの DACL にそのアカウントを加える方法。helper から SYSTEM をなくせますが、デスクトップのセキュリティを変えるので、
+  第一の選択肢にはしません
+
+## 7. 脅威モデル（Windows で加わるもの）
+
+| 脅威 | できること | 対策 |
+|---|---|---|
+| W1：ゲートウェイが侵害される（ゲートウェイでのリモートからのコード実行） | ゲートウェイのサービスアカウントにできることすべて：自分のデータ（パスキーの公開鍵、監査ログ）を読む、ネットワークを使う。パイプを通じて：コンソールセッションに入力を送る（**セキュアデスクトップを含む**） | ゲートウェイはランチャーとの通信の経路を持たないので、何かを起動したり、何を動かすかを選んだりできない。helper のメモリーやファイルは読めない。helper は IPC v1 のメッセージだけを受け付け、厳密に解析する（ファズテスト済み）。結果は Linux と同じで、侵害されたゲートウェイは、認証を通ったリモートの利用者と同等 |
+| W2：ほかのローカルのアカウント（管理者でない） | パイプの名前を先に取る、パイプに接続する、ゲートウェイのポートを先に取る、ゲートウェイのファイルを読む | `FILE_FLAG_FIRST_PIPE_INSTANCE` と、ゲートウェイによるサーバー側のプロセスの確認。パイプの DACL。`SO_EXCLUSIVEADDRUSE`。`%ProgramData%\y2-remote` の DACL |
+| W3：同じユーザーの別のプロセス | Linux と同じく範囲外：その利用者として、すでに画面を読み、入力を送れる。helper（secure）とランチャーには、そこから届かない | 境界を弱めない：helper（user）は利用者の権限しか持たない |
+| W4：インストール先のディレクトリのファイルを起動・置き換えできる攻撃者 | すでに管理者 | 範囲外 |
+| W5：helper（secure）の不具合 | SYSTEM で動くコード | 役割を小さくする、制限したトークン、ジョブオブジェクト、ファイルとネットワークに触れない、ファズテストした解析部 |
+
+**想定どおりの動作（明記）：** パスキーの認証を通った人は、セキュアデスクトップを含め、コンソールセッションを操作できます。
+サインインしているユーザーが管理者なら、その人は UAC の確認画面で **「はい」** を押せるので、管理者の権限を得られます。
+ユーザーが標準ユーザーなら、管理者の資格情報を知っていれば、それを UAC の確認画面に入力できます。また、知っている資格情報で
+サインイン画面からサインインすることもできます。これはセキュアデスクトップに対応する目的そのものであり、脆弱性ではありません。
+アカウントが管理者の場合、持ち主は、Windows のホストのパスキーを管理者の資格情報として扱ってください。
+
+## 8. cgo を使わない Go
+
+| 分野 | 実現の可否 |
+|---|---|
+| サービス、イベント、回復 | `golang.org/x/sys/windows/svc`、`svc/mgr`、`svc/eventlog` |
+| トークン、セッション、プロセス | `x/sys/windows`：`WTSQueryUserToken`、`DuplicateTokenEx`、`SetTokenInformation`、`CreateProcessAsUser`、ジョブオブジェクト |
+| 名前付きパイプと確認 | `CreateNamedPipe`、`ConnectNamedPipe` は `x/sys/windows` にある。`GetNamedPipeClientProcessId` / `ServerProcessId`、`CreateRestrictedToken`、`SendSAS` は `windows.NewLazySystemDLL(...).NewProc` で呼ぶ |
+| `SendInput`、デスクトップ | user32 を `NewLazySystemDLL` で呼ぶ（cgo なし） |
+| DXGI、D3D11、Media Foundation（COM） | `syscall.SyscallN` で COM の vtable を呼べば Go からも可能。ただし、手で書く結び付けのコードが大量になり、参照カウントも手で管理する |
+
+案（**D7**）：ゲートウェイ、ランチャー、helper は cgo を使わない Go のままにし、画面の取得とエンコードは、helper が起動する
+小さな C++ のプログラム `y2-wincap.exe` に入れます（Go の helper が `gst-launch-1.0` と `y2-capture` を動かす Linux と同じ構造）。
+`y2-wincap.exe` は、helper から受け継いだパイプに、Annex-B のフレームとカーソルのメタデータを書きます。
+代わりの案は、Go だけで COM の結び付けを書く方法です（言語は 1 つで済むが、コードが壊れやすい）。
+
+## 9. 強化（Windows での SR の規則）
+
+| 規則 | Windows では |
+|---|---|
+| SR-01 ループバックの両方のアドレス | 共通のコードに加えて、待ち受けるすべてのソケットに `SO_EXCLUSIVEADDRUSE` を設定する（`net.ListenConfig.Control` で設定）。これで、ほかのアカウントが同じアドレスとポートを取れないようにする |
+| SR-02、04、05、07、08、11、25 | ゲートウェイとクライアントの共通のコード |
+| SR-03 Go の版の固定、govulncheck | CI の Windows のジョブは同じ Go の版を使い、Windows のモジュールに govulncheck を行う |
+| SR-06 停止中にポートを取られる | サービスの回復：1 秒後に再起動。衝突は Linux と同じくログと監査ログに残す |
+| SR-09 ファイルの安全な扱い | `%ProgramData%\y2-remote` は、インストーラーが明示的な DACL で、継承を切って作る。実行時には、ゲートウェイが所有者と DACL を確かめ（`GetSecurityInfo`）、リパースポイントを拒み（`FILE_FLAG_OPEN_REPARSE_POINT` + 属性の確認）、明示的なセキュリティ記述子でファイルを作り、`MoveFileEx(MOVEFILE_REPLACE_EXISTING \| MOVEFILE_WRITE_THROUGH)` で不可分に置き換える |
+| SR-13 来歴 | ビルドの来歴の証明（attestation）。リリースには Authenticode の署名 |
+| SR-14 サービスの強化 | ゲートウェイ：仮想アカウント。必要な特権の一覧は `SeChangeNotifyPrivilege` だけ。サービス SID の種類は restricted **（要確認）**。緩和策のポリシー（`ProcessDynamicCodePolicy`、`ProcessSignaturePolicy` は Microsoft の署名だけ、`ProcessImageLoadPolicy` はリモートと低いラベルのイメージを読まない、`ProcessChildProcessPolicy`、厳密なハンドルの確認、拡張ポイントの無効化）。ランチャー：ネットワークなし、IPC なし、同じ緩和策 |
+| SR-19 マークアップなし | 将来の設定の GUI に当てはめる |
+
+## 10. 配布と署名
+
+- WiX Toolset で作る **MSI**：`%ProgramFiles%\y2-remote` にインストールし、2 つのサービスを登録し（回復の動作と
+  必要な特権の一覧を付ける）、`%ProgramData%\y2-remote` を DACL つきで作り、ゲートウェイのファイアウォールの規則
+  （そのポートへの受信の TCP/UDP、ゲートウェイの実行ファイルに限る）を加え、SAS のポリシーを設定します
+- **コード署名**：署名のないインストーラーと実行ファイルは SmartScreen の警告を出し、`uiAccess`（選んだ場合）には信頼される署名が
+  必要です。試験には、試験用の仮想マシンのマシンの証明書ストアに取り込んだ自己署名の証明書で足ります。
+  リリースには Authenticode の証明書（OV か、クラウドの署名サービス。鍵はハードウェアに置く必要がある）**（D8）**
+
+## 11. 物理画面
+
+リモートで行うことはすべてホストのモニターに映り、ホストの前にいる人は誰でも同時に入力できます。
+
+| 案 | 規模 |
+|---|---|
+| 受け入れて文書に書く（最初の版） | なし |
+| 接続中はモニターを消す（`SC_MONITORPOWER` で画面を切る） | 小さい。ただし、電源の切れた出力の取得が止まるおそれがある **（要確認）**。確実ではない |
+| Indirect Display Driver（仮想モニター）を使い、物理モニターを切った状態でそのモニターを取得する | 大きい：ユーザーモードのドライバー（UMDF）、そのための署名（Windows のハードウェアのプログラムを通じた attestation signing）、インストールと保守 |
+| 別のセッションを使う（リモートデスクトップのように） | Windows のクライアントのエディションでは不可能（対話セッションは 1 つ） |
+
+## 12. 試験の環境
+
+Linux の開発用のホストの上の Windows 11 Enterprise の評価版の仮想マシン（libvirt、セキュアブートつきの UEFI、swtpm で
+エミュレートした TPM 2.0）。ほかの仮想ネットワークにもローカルのネットワークにも届かない専用の NAT のネットワークに置き、
+鍵の認証でログインできるよう OpenSSH サーバーを有効にします。評価期間（90 日）は開発には足ります。期限が切れたら、
+スクリプトから仮想マシンを作り直します。

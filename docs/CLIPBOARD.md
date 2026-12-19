@@ -1,0 +1,181 @@
+# Clipboard sharing (design)
+
+[日本語版](CLIPBOARD.ja.md)
+
+**Status: design, not implemented.** Text, images and files are exchanged between the client's clipboard and the host's
+clipboard in both directions, with the same mechanism on Linux, macOS and Windows.
+
+## 1. What is exchanged
+
+| Kind | Client → host | Host → client |
+|---|---|---|
+| Text | `text/plain` (UTF-8) | `text/plain` (UTF-8) |
+| Image | PNG (other image types from the browser are converted to PNG by the client) | PNG (the helper converts the host's image type to PNG) |
+| Files | Regular files (one or more) | Regular files (one or more), delivered as browser downloads |
+
+Not exchanged: HTML and rich text (they could carry scripts and remote references into the other side), directories
+(first version), symbolic links, special files.
+
+Both directions are **on by default**. The server settings can turn off each direction and kind; a device can only
+restrict further (section 6).
+
+## 2. Transport
+
+### DataChannel `clipboard`
+
+A new DataChannel, reliable and ordered, separate from `input` and `control`, so that a large transfer does not delay
+input. Messages:
+
+| Message | Direction | Content |
+|---|---|---|
+| `clip_offer` | both | `id`, `kind` (`text`/`image`/`file`), `items`: per item `size`, and for files `name` |
+| `clip_accept` / `clip_reject` | both | `id`, for a rejection `reason` (`disabled`, `too_large`, `busy`, `locked`, …) |
+| chunk (binary) | both | 4 bytes `id`, 2 bytes item index, 8 bytes offset, data (up to 16 KiB) |
+| `clip_done` | both | `id` |
+| `clip_abort` | both | `id`, `reason` |
+| `clip_available` | gateway → client | The host clipboard changed: `kind`, `items` (sizes, file names). No content |
+| `clip_fetch` | client → gateway | Ask for the current host content (`kind`) |
+
+- Text up to 16 KiB may be sent inline in `clip_offer` (no chunks)
+- One transfer at a time per direction; a new offer while one is running is rejected with `busy`
+- **Rate and amount in flight**: the sender keeps at most 256 KiB buffered on the DataChannel
+  (`bufferedAmountLowThreshold`) and the gateway paces chunks to the configured rate (default 8 MiB/s), so that video
+  (RTP) and the input channels keep their share of the connection
+- **Interruptions**: a transfer is aborted on disconnect, on `clip_abort`, when no chunk arrives for 30 s, when the size
+  is exceeded, or when the screen locks. Nothing partial reaches a clipboard: the receiver commits only after
+  `clip_done` and a size check. A partly written file is deleted
+
+### IPC (gateway ↔ helper)
+
+Two new message types, sent only to helpers that declare the `clipboard` capability (already reserved in IPC v1):
+
+| type | Name | Direction | payload |
+|---|---|---|---|
+| 0x0B | CLIP_CONTROL | both | JSON: the same `clip_*` messages as above, plus `clip_policy` (gateway → helper: what is enabled and the limits) |
+| 0x0C | CLIP_DATA | both | Binary: `id`, item index, offset, data (up to 64 KiB per frame) |
+
+The helper enforces the policy it received in addition to the gateway (defence in depth); the gateway enforces the
+server settings regardless of what the client asks for. Details go into [IPC.md](IPC.md) when implemented.
+
+## 3. Limits (defaults, configurable in the server settings)
+
+| Setting | Default | Range |
+|---|---|---|
+| `clipboard-to-host` | `text,image,file` | any subset, or empty (off) |
+| `clipboard-to-client` | `text,image,file` | any subset, or empty (off) |
+| `clipboard-max-text` | 1 MiB | 1 KiB – 16 MiB |
+| `clipboard-max-image` | 32 MiB | 64 KiB – 256 MiB |
+| `clipboard-max-file` | 256 MiB per file | 1 MiB – 4 GiB |
+| `clipboard-max-files` | 20 files, 1 GiB in total per transfer | 1 – 1000 |
+| `clipboard-rate` | 8 MiB/s | 256 KiB/s – 100 MiB/s |
+
+Before receiving files the helper checks the free space of the destination (keeping at least 1 GiB free).
+
+## 4. Client (browser)
+
+### Client → host
+
+- **Chrome and other desktop browsers**: while the video (the input sink) has focus, `Ctrl+V` / `⌘V` fires a `paste`
+  event; the client takes text, images and files from `clipboardData`, sends them, and then sends the paste key to the
+  host so that the host application pastes the new content
+- **Files** also by drag and drop onto the video and with a file picker button in the HUD
+- **Safari on iPhone and iPad**: the HUD button "Send clipboard to host" reads `navigator.clipboard.read()` inside the tap
+  (Safari shows its "Paste" confirmation); the Files picker button sends files
+
+### Host → client
+
+- When the host clipboard changes, the helper sends `clip_available` (no content)
+- **Chrome and other desktop browsers**: while the page has focus, the client fetches text and images and writes them with
+  `navigator.clipboard.write()`. If the page is not focused, it waits until focus returns (only the newest content)
+- **Safari**: the HUD shows "Host clipboard: text / image" and the button "Copy to this device". The tap calls
+  `navigator.clipboard.write([new ClipboardItem({type: fetchPromise})])` so that the content can be fetched after the
+  tap without losing the user activation
+- **Files** cannot be put on the device's clipboard by a web page. They are offered in the HUD ("3 files on the host
+  clipboard" → "Download"), and saved as browser downloads after the tap (no automatic downloads)
+
+### Notification
+
+Every exchange is shown on the screen, in both directions: what kind and, for files, the names, e.g.
+"Sent to host: image (PNG)", "Copied from host: text", "Downloaded from host: report.pdf, data.csv".
+Names and sizes are shown only on the screen; they are never logged.
+
+## 5. Host (helpers)
+
+| | Linux (Mutter) | macOS | Windows |
+|---|---|---|---|
+| API | RemoteDesktop session clipboard: `EnableClipboard`, `SelectionOwnerChanged`, `SelectionRead`, `SetSelection`, `SelectionTransfer` / `SelectionWrite` (already used for the committed-text `clipboard` method) | `NSPasteboard.general`, polled through `changeCount` (no change notification) | `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`), `GetClipboardData`/`SetClipboardData` |
+| Text | `text/plain;charset=utf-8` | `public.utf8-plain-text` | `CF_UNICODETEXT` |
+| Image | `image/png` | `public.png` (TIFF converted to PNG) | registered `PNG` format, or `CF_DIBV5` converted to PNG |
+| Files (host → client) | `text/uri-list` / `x-special/gnome-copied-files` (`file://` URIs) | `public.file-url` | `CF_HDROP` |
+| Files (client → host) | Saved, then offered as `x-special/gnome-copied-files` and `text/uri-list` so that paste in Files copies them | Saved, then written as file URLs | Saved, then offered as `CF_HDROP` |
+| Content marked secret by the source (password managers) | `x-kde-passwordManagerHint` = `secret` | `org.nspasteboard.ConcealedType` / `TransientType` | `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0 |
+| Lock screen | session locked (`org.gnome.ScreenSaver`) | screen locked (`CGSessionCopyCurrentDictionary`) | secure desktop active or session locked |
+
+- Content marked secret by the source is **never sent** to the client (only "clipboard content not shared: marked as
+  secret by the application" is shown)
+- On Windows, content written by the helper is marked `CanIncludeInClipboardHistory` = 0 and
+  `CanUploadToCloudClipboard` = 0, so that it does not go to clipboard history or other devices
+- **While the host is locked** (including Windows' secure desktop) nothing is exchanged: offers are rejected with
+  `locked`, changes are not announced, transfers in progress are aborted
+- The helper's own writes are not announced back to the client as a change
+
+## 6. Security
+
+### Contents never stored or logged
+
+- Contents, sizes, lengths, file names and types per transfer are not written to logs, the audit log or temporary files.
+  The audit log records, per connection, only counts per direction and kind:
+  `"clipboard": {"to_host": {"text": 2, "image": 0, "file": 1}, "to_client": {"text": 3, "image": 1, "file": 0}}`
+- Text and images stay in memory. Files received from the client are written directly into the destination folder
+  (below); files sent to the client are streamed from their place
+
+### Files from the client to the host
+
+- Saved in a dedicated folder readable and writable only by the user (0700): Linux `$XDG_DOWNLOAD_DIR/y2-remote`
+  (`~/Downloads/y2-remote`), macOS `~/Downloads/y2-remote`, Windows `%USERPROFILE%\Downloads\y2-remote` (DACL: the user,
+  SYSTEM, Administrators). With the helper's systemd sandbox drop-in, this folder is added to `ReadWritePaths`
+- File names: Unicode NFC; path separators (`/`, `\`), `..`, control characters and characters invalid on the host are
+  removed or replaced; a leading `.` becomes `_` (no hidden files); trailing dots and spaces and Windows reserved names
+  (`CON`, `NUL`, `COM1`, …) are changed; at most 200 bytes; an empty result becomes `file`
+- Never overwrite: if the name exists, `name (2).ext`, `name (3).ext`, …; created with `O_CREAT|O_EXCL|O_NOFOLLOW`
+  (Windows: `CREATE_NEW`) as a temporary name in the same folder, written, synced and renamed without replacing
+  (`renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on macOS, `MoveFileEx` without replace on Windows)
+- No execute permission (mode 0600). macOS: the quarantine attribute is set (`com.apple.quarantine`), so Gatekeeper
+  checks the file when opened. Windows: the Mark of the Web is added (`Zone.Identifier` with `ZoneId=3`)
+- The shared functions of SR-09 (`ipc/safefile`) are extended for this (exclusive creation in a checked folder,
+  no-replace rename); the Swift and Windows helpers follow the same rules
+
+### Files from the host to the client
+
+- Only regular files: opened with `O_NOFOLLOW` (Windows: reparse points refused), type checked on the open
+  descriptor, size checked before and while reading (a growing file is cut off and the transfer aborted)
+- Directories and special files are listed as "not sent" in the notification
+
+### Server settings and device settings
+
+- The server settings (section 3) decide what is allowed. The gateway rejects anything else, whatever the client sends,
+  and passes the policy to the helper, which checks it again
+- A device can turn off directions or kinds for itself (stored per device like the other device settings). It cannot
+  enable what the server disabled: the client shows such items as "disabled by the server"
+
+### Existing clipboard uses
+
+- **Committed text, `clipboard` method**: it writes the text, sends the paste key, and (unchanged) clears the clipboard
+  when screen sharing stops if its text is still there. With clipboard sharing, the helper keeps the previous clipboard
+  content (if it can be read and is within the limits) and restores it right after the paste, so that typing Japanese
+  does not destroy shared content. Its writes are not announced to the client
+- **Clearing on disconnect**: only content written for committed text is cleared (as now). Content the user sent
+  with clipboard sharing stays on the host clipboard after disconnect, because the user asked for it to be there.
+  The helper tracks the purpose of each write so that one is never mistaken for the other
+
+### Threat model additions
+
+| Threat | Mitigation |
+|---|---|
+| Malicious content from the host to the device (very large data, crafted images, file names) | Limits; only text, PNG and regular files; no HTML; file names shown as plain text; downloads only after a tap |
+| Malicious files from the device to the host (executables, path traversal, overwriting, filling the disk) | Dedicated folder, name sanitizing, no overwrite, no execute bit, quarantine / Mark of the Web, free-space check, limits |
+| Unintended leakage of the host clipboard (a password copied on the host) to the device | Content marked secret by the source is never sent; every exchange is announced; host → client can be disabled in the server settings or per device; nothing is exchanged while the host is locked; automatic copying only while the page has focus |
+| Unintended leakage of the device clipboard to the host | Client → host happens only on an explicit paste, drop, file choice or button tap; never automatically |
+| Content spreading further on the device (e.g. Apple's Universal Clipboard, clipboard managers) | Documented; on Safari the user copies explicitly with the button |
+| A compromised gateway reading the host clipboard | As before, a compromised gateway is equivalent to an authenticated user. The helper sends content only after `clip_fetch` while screen sharing is active and never while locked |
+| Disk or memory exhaustion | Per-kind limits, one transfer per direction, the 30 s stall timeout, free-space check |

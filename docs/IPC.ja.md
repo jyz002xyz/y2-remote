@@ -292,3 +292,15 @@ BUTTON・WHEEL・KEY・TEXT（入力系メッセージ）は、先頭 8 バイ�
 - 互換性のない変更をするときは `version` を上げる。バージョンが違えばハンドシェイクで切断される。
 - capability を追加するだけなら互換である（未知の capability は無視される）。
 - CURSOR_SHAPE・CURSOR_STATE・`cursor_mode` は、`cursor_metadata` を宣言したヘルパーだけが送る。宣言しないヘルパーとゲートウェイの組み合わせでは使われない。古いゲートウェイは未知の種別として切断するので、ヘルパーは、ゲートウェイの版を問わず宣言してよいとは限らない（ゲートウェイとヘルパーは同じリリースのものを使う）
+
+## 9. 追加の予定（設計のみ、未実装）
+
+次のものは設計したが、まだプロトコルには入っていない。実装されるまでは、送れば上のとおり誤りとして扱う。
+
+| 項目 | 設計の文書 | 要点 |
+|---|---|---|
+| 0x0B CLIP_CONTROL・0x0C CLIP_DATA、capability `clipboard` | [CLIPBOARD.ja.md](CLIPBOARD.ja.md) 2 章 | クリップボードの共有。JSON の申し出・受け入れ・方針・変化の通知と、分割したデータ（id、項目、位置、64 KiB までのデータ） |
+| 確定文字列の方式 `keyevent` | [HELPER-MACOS.ja.md](HELPER-MACOS.ja.md) 6 章 | `set_text_method`・`text_method` の 3 つめの値。確定文字列を Unicode のキーイベントで入れる（macOS・Windows） |
+| capability `secure_desktop`、CONTROL `desktop`（helper → gateway） | [HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 1 章 | Windows。セキュアデスクトップ用の 2 つめのヘルパーが、自分のデスクトップが入力のデスクトップかを知らせ、ゲートウェイが映像と入力の向き先を切り替える |
+| Windows の名前付きパイプ | [HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 2 章 | 1 章のトランスポートの Windows 版。相手は UID ではなくパイプの相手のプロセスのトークンで確かめる |
+| macOS のソケットの場所 | [HELPER-MACOS.ja.md](HELPER-MACOS.ja.md) 2 章 | `XDG_RUNTIME_DIR` の代わりに、利用者ごとの一時のディレクトリ |

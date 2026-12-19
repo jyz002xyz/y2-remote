@@ -1,0 +1,190 @@
+# helper-windows: design of the Windows version
+
+[日本語版](HELPER-WINDOWS.ja.md)
+
+**Status: design, not implemented.** Decisions common to macOS and Windows are in [PLATFORMS.md](PLATFORMS.md).
+Items marked **(verify)** are assumptions to be checked in the test virtual machine.
+Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop) are handled from the first version.
+
+## 1. Components and privileges
+
+```
+                          (no channel between the gateway and the launcher)
+ Browser ── WebRTC ── gateway service ─────────── named pipes (IPC v1) ───────────┐
+                      NT SERVICE\y2-remote-gateway                                  │
+                                                                                    ▼
+                      launcher service (LocalSystem) ── starts/stops ──► per console session:
+                      session events only                                 ├ helper (user)   : Default desktop, runs as the logged-in user
+                                                                          └ helper (secure) : Winlogon desktop, runs as SYSTEM in that session
+```
+
+| Component | Account | Role | Talks to |
+|---|---|---|---|
+| **gateway** (service `y2-remote-gateway`) | Virtual account `NT SERVICE\y2-remote-gateway` (not an administrator, not SYSTEM) | WebRTC, WebAuthn, sessions, audit log; the same Go code as on Linux | Browsers (network), helpers (connects to their pipes) |
+| **launcher** (service `y2-remote-launcher`) | LocalSystem | Only: follow the console session (`SERVICE_CONTROL_SESSIONCHANGE`, `WTSGetActiveConsoleSessionId`) and start/stop the two helpers of that session with fixed command lines from the installation directory; restart them if they exit | Nobody. It has no pipe, no socket, no configuration it reads from the gateway |
+| **helper (user)** | The interactive user of the console session (`WTSQueryUserToken`) | Capture and input on `winsta0\Default`, committed text, clipboard, cursor | The gateway (it creates its pipe) |
+| **helper (secure)** | SYSTEM in the console session (the launcher's token duplicated, `TokenSessionId` set), privileges reduced (section 6) | Capture and input on `winsta0\Winlogon` only while it is the input desktop: lock screen, sign-in screen, UAC prompt, Ctrl+Alt+Del screen | The gateway (it creates its pipe) |
+
+- Why two helpers: the secure desktop is accessible only to SYSTEM (and Winlogon), but most of the work (encoding,
+  clipboard, text input, the user's applications) does not need SYSTEM. Splitting keeps SYSTEM code small and lets the
+  user helper run with the user's own rights. An alternative is a single helper running as SYSTEM that follows the input
+  desktop (the common approach of VNC-type tools); it is simpler but runs everything as SYSTEM. **Owner decides (D6).**
+- When no user is signed in (after a reboot), only the secure helper runs (the sign-in screen is on the Winlogon
+  desktop), so the machine can be signed in to remotely
+- The gateway runs whether or not anyone is signed in. The installation directory (`%ProgramFiles%\y2-remote`) is
+  writable only by administrators, so the launcher starts only executables an administrator installed
+
+### Switching between the desktops
+
+- The secure helper polls the input desktop (`OpenInputDesktop` + `GetUserObjectInformation(UOI_NAME)`, every 100 ms)
+  and reports it with a new CONTROL message `desktop` (`{"type":"desktop","active":true|false}`)
+- The gateway keeps both helper links of the session. Video and input go to the helper whose desktop is active; the
+  other one is told `capture_stop`. Held keys and buttons are released (`release_all`) on every switch
+- `set_video`, `keyframe_request` and the client's settings are forwarded to whichever helper becomes active; the
+  client sees one continuous stream (a keyframe follows each switch)
+- New IPC items (to be added to IPC.md when implemented): HELLO capability `secure_desktop`; CONTROL `desktop`
+  (helper → gateway)
+
+## 2. IPC over named pipes
+
+- Pipe names: `\\.\pipe\y2-remote-<session id>-user` and `…-secure`. Each helper creates its pipe with
+  `FILE_FLAG_FIRST_PIPE_INSTANCE` (fails if someone created the name first), `PIPE_REJECT_REMOTE_CLIENTS`, one instance,
+  and a DACL that allows only the gateway service SID (`S-1-5-80-…` of `NT SERVICE\y2-remote-gateway`) and SYSTEM
+- **The helper checks the gateway**: `GetNamedPipeClientProcessId` → `OpenProcessToken` → the token user must be the
+  gateway service SID; otherwise disconnect
+- **The gateway checks the helper**: `GetNamedPipeServerProcessId` → the token user must be the expected account
+  (the console session's user for `-user`, SYSTEM for `-secure`), the process must be in the expected session, and its
+  image path (`QueryFullProcessImageNameW`) must be inside the installation directory. This defeats pipe-name squatting
+  by another local user, who could otherwise receive the owner's keystrokes
+- Framing, HELLO, limits and strict parsing are exactly IPC v1. The IPC parser in the secure helper is the main attack
+  surface that runs as SYSTEM, so it gets fuzz tests (`go test -fuzz`) in CI
+- The admin pipe of the gateway (enrollment, settings): DACL Administrators and the interactive user of the console
+  session; the gateway checks the client token in the same way
+
+## 3. Capture and encoding
+
+- **DXGI Desktop Duplication** (`IDXGIOutput1::DuplicateOutput`) for both helpers: it works on the secure desktop when
+  the process runs as SYSTEM in the session and has switched its thread to that desktop, and it also delivers the
+  pointer shape and position (`GetFramePointerShape`) for cursor metadata. `DXGI_ERROR_ACCESS_LOST` (desktop switch,
+  mode change, full-screen app) is handled by re-creating the duplication
+- Windows.Graphics.Capture is not used: it cannot capture the secure desktop and is harder to call without a WinRT runtime
+- Colour conversion BGRA → NV12 on the GPU (`ID3D11VideoProcessor`), then **Media Foundation** H.264 encoder MFT
+  (hardware MFT if present, otherwise the Microsoft software encoder): Baseline profile, low-latency mode
+  (`CODECAPI_AVLowLatencyMode`), no B-frames, forced keyframes on `keyframe_request`. Output converted to Annex-B with
+  SPS/PPS before every IDR if needed **(verify what the MFT emits)**
+- Virtual machines without a GPU use WARP (software Direct3D) and the software encoder: slower, enough for tests
+
+## 4. Input
+
+- `SendInput`: mouse with `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` (0–65535 over the virtual desktop; the
+  helper maps the normalized coordinates of the captured monitor into it), buttons including X1/X2, wheel
+  `MOUSEEVENTF_WHEEL` / `MOUSEEVENTF_HWHEEL` (120 per notch, the same unit as IPC)
+- Keys by **scan code** (`KEYEVENTF_SCANCODE`, with `KEYEVENTF_EXTENDEDKEY` for E0 keys): W3C `code` is a physical
+  position, so a scan code table is layout-independent. JIS keys: `IntlYen` 0x7D, `IntlRo` 0x73, `Lang1`/`Lang2`,
+  `Convert` 0x79, `NonConvert` 0x7B, `KanaMode` 0x70
+- The secure helper sets its thread desktop to the input desktop before injecting (`SetThreadDesktop`)
+- **Ctrl+Alt+Del** cannot be synthesized with `SendInput`. When the client sends Ctrl+Alt+Delete, the secure helper calls
+  `SendSAS(FALSE)` (sas.dll), which needs the policy "Disable or enable software Secure Attention Sequence"
+  (`SoftwareSASGeneration` = 1, services) set by the installer **(verify)**
+- **Elevated windows** on the normal desktop: a medium-integrity process cannot send input to a high-integrity window
+  (UIPI). Options (**D9**): (a) mark the user helper `uiAccess="true"` (requires an Authenticode signature trusted by the
+  machine and installation under `%ProgramFiles%`), (b) accept the limitation (the UAC prompt itself is on the secure
+  desktop and works), (c) let the secure helper also handle the Default desktop (more code as SYSTEM)
+- Keyboard layout: the user helper reports `host_layout` from the foreground thread's layout (`GetKeyboardLayout`,
+  language 0x0411 with the Japanese keyboard type → `jp`, otherwise `us` or the layout name)
+
+## 5. Committed text (Japanese)
+
+| Option | How | Notes |
+|---|---|---|
+| A. Unicode input | `SendInput` with `KEYEVENTF_UNICODE` (arrives as `VK_PACKET`/`WM_CHAR`; surrogate pairs as two events) | No installation; works in most apps whether or not the Microsoft IME is on **(verify with the IME in Japanese mode, and in Windows Terminal, Office, browsers)** |
+| B. Clipboard and Ctrl+V | The existing `clipboard` method | Fallback; the clipboard is restored afterwards (CLIPBOARD.md) |
+| C. A TSF text service | An own input processor that commits text, like the IBus engine on Linux | A COM DLL loaded into every application; large and risky. Not planned |
+
+Proposal: A (IPC method name `keyevent`, shared with macOS) with B as the fallback.
+
+## 6. The secure helper's token
+
+The secure helper is the only code that runs as SYSTEM besides the launcher. To reduce what it can do:
+
+- The launcher starts it with a SYSTEM token from which all privileges except `SeChangeNotifyPrivilege` are removed
+  (`CreateRestrictedToken` with `DISABLE_MAX_PRIVILEGE`), at System integrity (needed for the Winlogon desktop)
+  **(verify that DXGI duplication and `SendInput` on the Winlogon desktop still work with it)**
+- A job object: no child processes, kill on job close, memory limit
+- Process mitigation policies (as for the gateway, section 9)
+- It reads no files besides its executable and system DLLs, writes none, and opens no network sockets
+- Alternative to investigate: run it as a dedicated low-privileged account and have the launcher add that account to
+  the DACLs of `winsta0` and the Winlogon desktop for the session. This removes SYSTEM from the helper but changes
+  desktop security, so it is not the first choice
+
+## 7. Threat model (additions for Windows)
+
+| Threat | What it can do | Mitigation |
+|---|---|---|
+| W1: the gateway is compromised (remote code execution in the gateway) | Everything the gateway service account can do: read its own data (passkey public keys, audit log), use the network. Through the pipes: send input to the console session, **including the secure desktop** | The gateway has no channel to the launcher, so it cannot start anything or choose what runs. It cannot read the helpers' memory or files. The helpers accept only IPC v1 messages, parsed strictly (fuzzed). The result is the same as on Linux: a compromised gateway is equivalent to an authenticated remote user |
+| W2: another local account (not an administrator) | Squat the pipe names, connect to the pipes, bind the gateway's ports, read the gateway's files | `FILE_FLAG_FIRST_PIPE_INSTANCE` and the gateway's server-process check; pipe DACLs; `SO_EXCLUSIVEADDRUSE`; `%ProgramData%\y2-remote` DACLs |
+| W3: another process of the same user | As on Linux, out of scope: it can already read the screen and send input as that user. The secure helper and the launcher are not reachable from it | Not weakening the boundary: the user helper has only the user's rights |
+| W4: an attacker who can start or replace files in the installation directory | Already an administrator | Out of scope |
+| W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser |
+
+**Intended behaviour (explicit):** a person who has passed passkey authentication controls the console session,
+including the secure desktop. If the signed-in user is an administrator, they can press **Yes** on UAC prompts and so
+obtain administrator rights; if the user is a standard user, they can type an administrator's credentials into the UAC
+prompt if they know them. They can also sign in at the sign-in screen with credentials they know. This is the purpose of
+the secure desktop support, not a vulnerability. The owner should treat passkeys for a Windows host as administrator
+credentials when the account is an administrator.
+
+## 8. Go without cgo
+
+| Area | Feasibility |
+|---|---|
+| Services, events, recovery | `golang.org/x/sys/windows/svc`, `svc/mgr`, `svc/eventlog` |
+| Tokens, sessions, processes | `x/sys/windows`: `WTSQueryUserToken`, `DuplicateTokenEx`, `SetTokenInformation`, `CreateProcessAsUser`, job objects |
+| Named pipes and checks | `CreateNamedPipe`, `ConnectNamedPipe` are in `x/sys/windows`; `GetNamedPipeClientProcessId` / `ServerProcessId`, `CreateRestrictedToken`, `SendSAS` through `windows.NewLazySystemDLL(...).NewProc` |
+| `SendInput`, desktops | user32 through `NewLazySystemDLL` (no cgo) |
+| DXGI, D3D11, Media Foundation (COM) | Possible from Go by calling COM vtables with `syscall.SyscallN`, but a large amount of hand-written binding code with manual reference counting |
+
+Proposal (**D7**): keep the gateway, launcher and helpers in Go without cgo, and put capture + encoding into a small
+C++ program `y2-wincap.exe` started by the helper (the same structure as Linux, where the Go helper drives
+`gst-launch-1.0` and `y2-capture`). It writes Annex-B frames and cursor metadata to a pipe inherited from the helper.
+The alternative is pure Go COM bindings (one language, more fragile code).
+
+## 9. Hardening (the SR rules on Windows)
+
+| Rule | On Windows |
+|---|---|
+| SR-01 loopback on both addresses | Shared code, plus `SO_EXCLUSIVEADDRUSE` on every listening socket (set through `net.ListenConfig.Control`), so that no other account can bind the same address and port |
+| SR-02, 04, 05, 07, 08, 11, 25 | Shared gateway and client code |
+| SR-03 pinned Go, govulncheck | The CI Windows job uses the same Go version and runs govulncheck on the Windows modules |
+| SR-06 port taken while stopped | Service recovery: restart after 1 s; a conflict is logged and audited as on Linux |
+| SR-09 safe file handling | `%ProgramData%\y2-remote` created by the installer with explicit DACLs and inheritance off; at run time the gateway checks owner and DACL (`GetSecurityInfo`), refuses reparse points (`FILE_FLAG_OPEN_REPARSE_POINT` + attribute check), creates files with an explicit security descriptor, replaces atomically with `MoveFileEx(MOVEFILE_REPLACE_EXISTING \| MOVEFILE_WRITE_THROUGH)` |
+| SR-13 provenance | Build provenance attestations; Authenticode signatures on releases |
+| SR-14 service hardening | Gateway: virtual account; required-privileges list with only `SeChangeNotifyPrivilege`; service SID type restricted **(verify)**; mitigation policies (`ProcessDynamicCodePolicy`, `ProcessSignaturePolicy` Microsoft-signed only, `ProcessImageLoadPolicy` no remote / low-label images, `ProcessChildProcessPolicy`, strict handle checks, extension points disabled). Launcher: no network, no IPC, the same mitigations |
+| SR-19 no markup | Applies to a future settings GUI |
+
+## 10. Distribution and signing
+
+- **MSI** built with the WiX Toolset: installs to `%ProgramFiles%\y2-remote`, registers the two services (with
+  recovery actions and the required-privileges list), creates `%ProgramData%\y2-remote` with its DACLs, adds a firewall
+  rule for the gateway (inbound TCP/UDP on its ports, limited to the gateway executable), and sets the SAS policy
+- **Code signing**: unsigned installers and executables trigger SmartScreen warnings, and `uiAccess` (if chosen) requires a
+  trusted signature. For tests, a self-signed certificate imported into the test VM's machine store is enough. For
+  releases, an Authenticode certificate (OV or a cloud signing service; keys must be in hardware) **(D8)**
+
+## 11. The physical screen
+
+Everything done remotely is visible on the host's monitor, and anyone at the host can type at the same time.
+
+| Option | Scale |
+|---|---|
+| Accept and document it (first version) | None |
+| Blank the monitor while connected (turn the display off with `SC_MONITORPOWER`) | Small, but capture of a powered-off output may stop **(verify)**; not reliable |
+| An Indirect Display Driver (virtual monitor) and capture of that monitor while the physical one is off | Large: a user-mode driver (UMDF), its own signing (attestation signing through the Windows hardware program), installation and support |
+| Use a separate session (as Remote Desktop does) | Not possible on Windows client editions (one interactive session) |
+
+## 12. Test environment
+
+A Windows 11 Enterprise evaluation VM (libvirt, UEFI with Secure Boot, TPM 2.0 emulated by swtpm) on the Linux
+development host, on its own NAT network that cannot reach other virtual networks or the local network, with the
+OpenSSH server enabled for key-based login. The evaluation period (90 days) is enough for development; the VM is rebuilt
+from the script when it expires.
