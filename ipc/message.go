@@ -461,6 +461,12 @@ const (
 	// CtrlIMEReverted notifies that the host's input source (the IBus global engine) had been changed from outside,
 	// so the helper switched it back to y2-remote-commit (helper -> gateway, no fields, added 2026-12-19)
 	CtrlIMEReverted = "ime_reverted"
+	// Secure input (docs/SECURE-INPUT.md, added 2026-12-19)
+	CtrlInputScene         = "input_scene"          // helper -> gateway (secure_input): scene
+	CtrlSecureInputRefused = "secure_input_refused" // helper -> gateway (secure_input): text that cannot be typed was refused; no fields
+	CtrlHostLayout         = "host_layout"          // gateway -> helper (secure_input): layout
+	CtrlInputCountsRequest = "input_counts_request" // gateway -> helper (input_counts): no fields
+	CtrlInputCounts        = "input_counts"         // helper -> gateway (input_counts): counts since the previous request
 )
 
 // Control is a control message expressed in JSON. The fields used depend on Kind.
@@ -486,11 +492,35 @@ type Control struct {
 	Mode string `json:"mode,omitempty"`
 	// Modes is used by cursor_mode: the modes the helper can use (no duplicates, includes Mode)
 	Modes []string `json:"modes,omitempty"`
+	// Scene is used only by input_scene (required; Scene*)
+	Scene string `json:"scene,omitempty"`
+	// Layout is used only by host_layout (required; Layout*)
+	Layout string `json:"layout,omitempty"`
+	// Counts is used only by input_counts (required)
+	Counts *InputCounts `json:"counts,omitempty"`
 }
 
 func (*Control) Type() MsgType { return TypeControl }
 
 func (c *Control) Validate() error {
+	if (c.Kind == CtrlInputScene) != (c.Scene != "") || (c.Kind == CtrlHostLayout) != (c.Layout != "") ||
+		(c.Kind == CtrlInputCounts) != (c.Counts != nil) {
+		return invalid("scene / layout / counts are required for their kind and allowed only there (%s)", c.Kind)
+	}
+	switch c.Kind {
+	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest:
+		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
+			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
+			return invalid("%s has extra fields", c.Kind)
+		}
+		if c.Kind == CtrlInputScene && !IsScene(c.Scene) {
+			return invalid("invalid input_scene scene (%q)", c.Scene)
+		}
+		if c.Kind == CtrlHostLayout && c.Layout != LayoutUS && c.Layout != LayoutJP {
+			return invalid("invalid host_layout layout (%q)", c.Layout)
+		}
+		return nil
+	}
 	if (c.Kind == CtrlScrollPref) != (c.Natural != nil) {
 		return invalid("natural is required for scroll_pref and allowed only there (%s)", c.Kind)
 	}
@@ -634,6 +664,10 @@ func DecodePayload(t MsgType, p []byte) (Message, error) {
 		return decodeCursorShape(p)
 	case TypeCursorState:
 		return decodeCursorState(p)
+	case TypeClipControl:
+		return decodeClipControl(p)
+	case TypeClipData:
+		return ParseClipChunk(p)
 	}
 	return nil, ErrUnknownType
 }

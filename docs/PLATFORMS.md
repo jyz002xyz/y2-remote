@@ -2,9 +2,9 @@
 
 [日本語版](PLATFORMS.ja.md)
 
-**Status: design, not implemented.** The macOS and Windows versions are designed in
-[HELPER-MACOS.md](HELPER-MACOS.md) and [HELPER-WINDOWS.md](HELPER-WINDOWS.md), and clipboard sharing (all operating systems)
-in [CLIPBOARD.md](CLIPBOARD.md). Implementation starts after the owner has reviewed these designs.
+**Status: reviewed by the owner (2026-12-19); implementation in progress.** The macOS and Windows versions are designed
+in [HELPER-MACOS.md](HELPER-MACOS.md) and [HELPER-WINDOWS.md](HELPER-WINDOWS.md), and clipboard sharing (all operating
+systems) in [CLIPBOARD.md](CLIPBOARD.md). The open questions were decided as listed in section 5.
 
 ## 1. Decisions (2026-12-19)
 
@@ -62,22 +62,25 @@ For Windows, the IPC transport and `ipc/safefile` have no Windows implementation
    clipboard → packaging
 4. Windows secure desktop (lock screen, UAC) right after input works, because it shapes the process structure
 
-## 5. Open decisions (for the owner)
+## 5. Decisions on the open questions (2026-12-19, second review)
 
-| ID | Question | Options (proposal first) |
+| ID | Question | Decision |
 |---|---|---|
-| D1 | Minimum macOS version | macOS 14 / macOS 15 only |
-| D2 | macOS committed text | Unicode key events + clipboard fallback / own input method (InputMethodKit) / clipboard only |
-| D3 | Apple Developer Program (Developer ID, notarization) | Join before the first macOS release / only self-built copies |
-| D4 | Building for the test Mac | CI artifact re-signed on the Mac with a self-signed certificate / install the Command Line Tools on the Mac (system-wide) |
-| D5 | macOS lock screen | Not in the first version / investigate now |
-| D6 | Windows process structure | Two helpers (user + secure, SYSTEM limited to the secure desktop) / one helper as SYSTEM |
-| D7 | Windows capture and encoding | Small C++ child program / pure Go COM bindings |
-| D8 | Windows code signing for releases | Cloud signing service or OV certificate before release / self-signed only (personal use) |
-| D9 | Input to elevated windows on the normal desktop | Accept the limitation first, `uiAccess` later / `uiAccess` from the start / secure helper handles it |
-| D10 | Physical screen | Accept and document / investigate a virtual display driver (Windows) |
-| D11 | Clipboard limits | The defaults in CLIPBOARD.md section 3 / other values |
-| D12 | Shared content after disconnect | Keep it / clear it like committed text |
-| D13 | Host → client files | Download after a tap / automatic download |
-| D14 | Folder for received files | `~/Downloads/y2-remote` / a folder under the state directory |
-| D15 | Images | Pass PNG through / re-encode on the receiving helper (strips metadata, costs CPU) |
+| D1 | Minimum macOS version | **macOS 14** |
+| D2 | macOS committed text | **Unicode key events, with the clipboard as the fallback** |
+| D3 | Apple Developer Program (Developer ID, notarization) | **Deferred**: decided by the owner before the first macOS release |
+| D4 | Building for the test Mac | **CI artifact, re-signed ad hoc on the Mac with `codesign`** (no Command Line Tools on the test Mac) |
+| D5 | macOS lock screen | **Not in the first version** |
+| D6 | Windows process structure | **Two helpers**; the SYSTEM helper with a restricted token handles only the secure desktop |
+| D7 | Windows capture and encoding | **Small C++ child program**, under the same rules as `y2-capture`: input from the other process is validated, compiler hardening (`/GS`, `/guard:cf`, `/Qspectre`, CET shadow stack `/CETCOMPAT`, `/DYNAMICBASE`, `/HIGHENTROPYVA`, `/NXCOMPAT`), tests under AddressSanitizer, fuzzing |
+| D8 | Windows code signing for releases | **Deferred**: decided by the owner before the first Windows release |
+| D9 | Input to elevated windows on the normal desktop | **Accepted as a limitation and documented**; `uiAccess` is considered after D8 |
+| D10 | Physical screen | **Accepted and documented** |
+| D11 | Clipboard limits | **The defaults in CLIPBOARD.md section 3** (text 1 MiB, image 32 MiB, file 256 MiB, 20 files and 1 GiB per transfer, 8 MiB/s) |
+| D12 | Shared content after disconnect | **Cleared only if y2-remote wrote it and is still the clipboard owner**; if something else was copied on the host since, it is left alone |
+| D13 | Host → client files | **Downloaded after a tap (click)** |
+| D14 | Folder for received files | **`~/Downloads/y2-remote`** (directory 0700, files 0600) |
+| D15 | Images | **PNG passed through** |
+
+Secure input (typing on the lock screen and into password fields without the input method) is designed in
+[SECURE-INPUT.md](SECURE-INPUT.md).

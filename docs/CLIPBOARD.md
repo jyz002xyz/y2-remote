@@ -2,8 +2,9 @@
 
 [日本語版](CLIPBOARD.ja.md)
 
-**Status: design, not implemented.** Text, images and files are exchanged between the client's clipboard and the host's
-clipboard in both directions, with the same mechanism on Linux, macOS and Windows.
+**Status: decided by the owner (2026-12-19, decisions D11–D15 in [PLATFORMS.md](PLATFORMS.md)); implemented on
+Linux.** Text, images and files are exchanged between the client's clipboard and the host's clipboard in both
+directions, with the same mechanism on Linux, macOS and Windows.
 
 ## 1. What is exchanged
 
@@ -23,21 +24,29 @@ restrict further (section 6).
 
 ### DataChannel `clipboard`
 
-A new DataChannel, reliable and ordered, separate from `input` and `control`, so that a large transfer does not delay
-input. Messages:
+A new DataChannel `clipboard`, reliable and ordered, separate from `input` and `control`, so that a large transfer does
+not delay input. The client creates it. JSON messages are text messages; chunks are binary messages.
 
-| Message | Direction | Content |
+A transfer has a sender and a receiver. Client → host: the client is the sender and the helper the receiver. Host →
+client: the client asks with `clip_fetch`, then the helper is the sender.
+
+| Message | From | Content |
 |---|---|---|
-| `clip_offer` | both | `id`, `kind` (`text`/`image`/`file`), `items`: per item `size`, and for files `name` |
-| `clip_accept` / `clip_reject` | both | `id`, for a rejection `reason` (`disabled`, `too_large`, `busy`, `locked`, …) |
-| chunk (binary) | both | 4 bytes `id`, 2 bytes item index, 8 bytes offset, data (up to 16 KiB) |
-| `clip_done` | both | `id` |
-| `clip_abort` | both | `id`, `reason` |
-| `clip_available` | gateway → client | The host clipboard changed: `kind`, `items` (sizes, file names). No content |
-| `clip_fetch` | client → gateway | Ask for the current host content (`kind`) |
+| `clip_policy` | gateway → client, gateway → helper | What is allowed and the limits (section 3): `to_host`, `to_client` (lists of kinds), `max_text`, `max_image`, `max_file`, `max_files`, `max_total`, `rate` (bytes/s). Sent when the channel opens and whenever it changes. To the helper it is the effective policy (server settings ∩ device restriction) |
+| `clip_restrict` | client → gateway | The device's own restriction: `to_host`, `to_client` (lists of kinds). The gateway takes the intersection with the server settings; kinds the server disabled stay disabled |
+| `clip_offer` | sender | `id` (1–2^31−1, chosen by the sender of the offer; for host → client the `id` of the `clip_fetch`), `kind` (`text` / `image` / `file`), `items`: per item `size` (bytes) and, for files, `name` |
+| `clip_accept` / `clip_reject` | receiver | `id`; for a rejection `reason`: `disabled`, `too_large`, `busy`, `locked`, `no_space`, `invalid`, `empty`, `secret` |
+| chunk (binary) | sender | 4 bytes `id`, 2 bytes item index, 8 bytes offset (big-endian), then up to 16 KiB of data. Items are sent in order, each from offset 0 without gaps |
+| `clip_end` | sender | `id`: all chunks were sent |
+| `clip_done` | receiver | `id`: the content was checked and committed (put on the clipboard, files saved). For files: `names`, the names as saved on the host (for the notification only) |
+| `clip_abort` | either | `id`, `reason` (`canceled`, `timeout`, `too_large`, `locked`, `disconnected`, `error`) |
+| `clip_available` | helper → client | The host clipboard changed: `kind` (`text` / `image` / `file`, or empty when there is nothing that can be shared), `items` (sizes, file names), `secret` (true when the content was marked secret by the application and is not shared). No content |
+| `clip_fetch` | client → helper | `id`, `kind`: send the current host content of that kind |
 
-- Text up to 16 KiB may be sent inline in `clip_offer` (no chunks)
+- No content is sent inline: every kind goes through chunks
 - One transfer at a time per direction; a new offer while one is running is rejected with `busy`
+- The gateway checks every message against the effective policy before passing it on (kinds, sizes, number of items,
+  the total, ids, chunk order, the rate), and the helper checks again (defence in depth)
 - **Rate and amount in flight**: the sender keeps at most 256 KiB buffered on the DataChannel
   (`bufferedAmountLowThreshold`) and the gateway paces chunks to the configured rate (default 8 MiB/s), so that video
   (RTP) and the input channels keep their share of the connection
@@ -47,15 +56,15 @@ input. Messages:
 
 ### IPC (gateway ↔ helper)
 
-Two new message types, sent only to helpers that declare the `clipboard` capability (already reserved in IPC v1):
+Two new message types, used only with helpers that declare the `clipboard` capability (already reserved in IPC v1):
 
 | type | Name | Direction | payload |
 |---|---|---|---|
-| 0x0B | CLIP_CONTROL | both | JSON: the same `clip_*` messages as above, plus `clip_policy` (gateway → helper: what is enabled and the limits) |
-| 0x0C | CLIP_DATA | both | Binary: `id`, item index, offset, data (up to 64 KiB per frame) |
+| 0x0B | CLIP_CONTROL | both | JSON: the `clip_*` messages above except `clip_restrict` (the gateway sends the effective `clip_policy`) |
+| 0x0C | CLIP_DATA | both | Binary, the same layout as a chunk: `id`, item index, offset, data (up to 16 KiB) |
 
-The helper enforces the policy it received in addition to the gateway (defence in depth); the gateway enforces the
-server settings regardless of what the client asks for. Details go into [IPC.md](IPC.md) when implemented.
+The gateway passes chunks through one to one. The helper enforces the policy it received in addition to the gateway;
+the gateway enforces the server settings regardless of what the client asks for. See [IPC.md](IPC.md) section 9.
 
 ## 3. Limits (defaults, configurable in the server settings)
 
@@ -66,7 +75,8 @@ server settings regardless of what the client asks for. Details go into [IPC.md]
 | `clipboard-max-text` | 1 MiB | 1 KiB – 16 MiB |
 | `clipboard-max-image` | 32 MiB | 64 KiB – 256 MiB |
 | `clipboard-max-file` | 256 MiB per file | 1 MiB – 4 GiB |
-| `clipboard-max-files` | 20 files, 1 GiB in total per transfer | 1 – 1000 |
+| `clipboard-max-files` | 20 files per transfer | 1 – 1000 |
+| `clipboard-max-total` | 1 GiB per transfer (all files together) | 1 MiB – 16 GiB |
 | `clipboard-rate` | 8 MiB/s | 256 KiB/s – 100 MiB/s |
 
 Before receiving files the helper checks the free space of the destination (keeping at least 1 GiB free).
@@ -160,13 +170,15 @@ Names and sizes are shown only on the screen; they are never logged.
 
 ### Existing clipboard uses
 
-- **Committed text, `clipboard` method**: it writes the text, sends the paste key, and (unchanged) clears the clipboard
-  when screen sharing stops if its text is still there. With clipboard sharing, the helper keeps the previous clipboard
-  content (if it can be read and is within the limits) and restores it right after the paste, so that typing Japanese
-  does not destroy shared content. Its writes are not announced to the client
-- **Clearing on disconnect**: only content written for committed text is cleared (as now). Content the user sent
-  with clipboard sharing stays on the host clipboard after disconnect, because the user asked for it to be there.
-  The helper tracks the purpose of each write so that one is never mistaken for the other
+- **Committed text, `clipboard` method**: it writes the text and sends the paste key. If the clipboard held content that
+  clipboard sharing put there (y2-remote is still its owner), the helper puts that content back right after the paste,
+  so that typing Japanese does not destroy shared content. Content owned by another application is not read for this
+  (it is overwritten, as before). These writes are not announced to the client
+- **Clearing on disconnect (D12)**: when screen sharing stops, the clipboard is cleared **only if y2-remote wrote the
+  current content and is still the clipboard owner**, whether it was committed text or content sent with clipboard
+  sharing. If something else was copied on the host since, it is left alone
+- **Marker**: everything y2-remote puts on the clipboard also offers the MIME type `application/x-y2-remote`, so that
+  tests (and the user) can see whether the current content came from y2-remote without reading it
 
 ### Threat model additions
 

@@ -32,9 +32,12 @@ const (
 	// Cursor shape and state (helper -> gateway, cursor_metadata capability, added 2026-12-15)
 	TypeCursorShape MsgType = 0x09
 	TypeCursorState MsgType = 0x0a
+	// Clipboard sharing (both directions, clipboard capability, added 2026-12-19; docs/CLIPBOARD.md)
+	TypeClipControl MsgType = 0x0b
+	TypeClipData    MsgType = 0x0c
 
 	typeMin = TypeHello
-	typeMax = TypeCursorState
+	typeMax = TypeClipData
 )
 
 func (t MsgType) String() string {
@@ -59,6 +62,10 @@ func (t MsgType) String() string {
 		return "CURSOR_SHAPE"
 	case TypeCursorState:
 		return "CURSOR_STATE"
+	case TypeClipControl:
+		return "CLIP_CONTROL"
+	case TypeClipData:
+		return "CLIP_DATA"
 	}
 	return fmt.Sprintf("UNKNOWN(0x%02x)", uint8(t))
 }
@@ -98,7 +105,44 @@ const (
 	// Helpers that declare it report the current mode and the available modes with CONTROL cursor_mode when
 	// screen sharing starts and whenever it changes, and accept set_cursor_mode (added 2026-12-15)
 	CapCursorMetadata = "cursor_metadata"
+	// CapSecureInput means the helper detects secure input scenes (the lock screen, password fields), reports them
+	// with CONTROL input_scene, types committed text as keystrokes there and accepts host_layout (added 2026-12-19,
+	// docs/SECURE-INPUT.md)
+	CapSecureInput = "secure_input"
+	// CapInputCounts means the helper counts keys and committed text itself and reports them on
+	// input_counts_request; the gateway then does not count them (added 2026-12-19, docs/SECURE-INPUT.md)
+	CapInputCounts = "input_counts"
 )
+
+// Secure input scenes (CONTROL input_scene)
+const (
+	SceneNormal   = "normal"
+	SceneLocked   = "locked"
+	ScenePassword = "password"
+	SceneUnknown  = "unknown" // the lock state cannot be determined
+)
+
+// IsScene reports whether s is a known input scene.
+func IsScene(s string) bool {
+	return s == SceneNormal || s == SceneLocked || s == ScenePassword || s == SceneUnknown
+}
+
+// Host keyboard layouts (CONTROL host_layout)
+const (
+	LayoutUS = "us"
+	LayoutJP = "jp"
+)
+
+// InputCounts are counts of input injected by the helper (CONTROL input_counts). No content, no times, no key
+// identities; input in secure scenes is counted only as SecureInputSends.
+type InputCounts struct {
+	Keys               uint64 `json:"keys"`
+	TextIBus           uint64 `json:"text_ibus"`
+	TextIBusChars      uint64 `json:"text_ibus_chars"`
+	TextClipboard      uint64 `json:"text_clipboard"`
+	TextClipboardChars uint64 `json:"text_clipboard_chars"`
+	SecureInputSends   uint64 `json:"secure_input_sends"`
+}
 
 // Cursor drawing modes (the mode of CONTROL cursor_mode / set_cursor_mode)
 const (

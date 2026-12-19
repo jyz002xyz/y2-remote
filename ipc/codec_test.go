@@ -58,7 +58,35 @@ func validMessages() []Message {
 		&CursorState{Visible: true, ID: 0xa294cad2, X: 0.25, Y: 1},
 		&CursorState{Visible: true, HostMoved: true, ID: 1, X: 0, Y: 0},
 		&CursorState{X: 0.5, Y: 0.5},
+		&Control{Kind: CtrlInputScene, Scene: ScenePassword},
+		&Control{Kind: CtrlInputScene, Scene: SceneUnknown},
+		&Control{Kind: CtrlSecureInputRefused},
+		&Control{Kind: CtrlHostLayout, Layout: LayoutJP},
+		&Control{Kind: CtrlInputCountsRequest},
+		&Control{Kind: CtrlInputCounts, Counts: &InputCounts{Keys: 3, TextIBus: 1, TextIBusChars: 5, SecureInputSends: 1}},
+		&ClipControl{Kind: ClipPolicyKind, Policy: testPolicy()},
+		&ClipControl{Kind: ClipPolicyKind, Policy: &ClipPolicy{ToHost: []string{}, ToClient: []string{ClipText},
+			MaxText: 1, MaxImage: 1, MaxFile: 1, MaxFiles: 1, MaxTotal: 1, Rate: MinClipRate}},
+		&ClipControl{Kind: ClipOffer, ID: 7, ClipKind: ClipText, Items: []ClipItem{{Size: 12}}},
+		&ClipControl{Kind: ClipOffer, ID: MaxClipID, ClipKind: ClipFile, Items: []ClipItem{{Size: 0, Name: "empty.txt"}, {Size: 3, Name: "報告書.pdf"}}},
+		&ClipControl{Kind: ClipAccept, ID: 7},
+		&ClipControl{Kind: ClipReject, ID: 7, Reason: "too_large"},
+		&ClipControl{Kind: ClipEnd, ID: 7},
+		&ClipControl{Kind: ClipDone, ID: 7},
+		&ClipControl{Kind: ClipDone, ID: 8, Names: []string{"a (2).txt"}},
+		&ClipControl{Kind: ClipAbort, ID: 7, Reason: "timeout"},
+		&ClipControl{Kind: ClipAvailable},
+		&ClipControl{Kind: ClipAvailable, Secret: true},
+		&ClipControl{Kind: ClipAvailable, ClipKind: ClipImage, Items: []ClipItem{{Size: 1 << 20}}},
+		&ClipControl{Kind: ClipFetch, ID: 9, ClipKind: ClipFile},
+		&ClipData{ID: 7, Item: 0, Offset: 0, Data: []byte("hello")},
+		&ClipData{ID: MaxClipID, Item: MaxClipItems - 1, Offset: MaxClipTotal, Data: make([]byte, MaxClipChunk)},
 	}
+}
+
+func testPolicy() *ClipPolicy {
+	return &ClipPolicy{ToHost: []string{ClipText, ClipImage, ClipFile}, ToClient: []string{ClipText, ClipImage, ClipFile},
+		MaxText: 1 << 20, MaxImage: 32 << 20, MaxFile: 256 << 20, MaxFiles: 20, MaxTotal: 1 << 30, Rate: 8 << 20}
 }
 
 // fakePNG is an n-byte "PNG" where only the signature and the IHDR size are correct (ipc does not read pixels, so
@@ -196,7 +224,7 @@ func TestReadRejects(t *testing.T) {
 		{"type 0", frame(0x00, nil), ErrUnknownType},
 		{"truncated header", []byte{0, 0, 0}, io.ErrUnexpectedEOF},
 		{"truncated payload", frame(TypeText, append(seq1(), "abcdef"...))[:12], io.ErrUnexpectedEOF},
-		{"unknown type (0x0b)", frame(0x0b, []byte{1}), ErrUnknownType},
+		{"unknown type (0x0d)", frame(0x0d, []byte{1}), ErrUnknownType},
 		{"truncated after max length declared", append(maxLen, 0, 0, 0), io.ErrUnexpectedEOF},
 		{"v0 POINTER length (13)", frame(TypeMotion, make([]byte, 13)), ErrInvalidPayload},
 		{"MOTION out of range", frame(TypeMotion, mustPayload(t, &Motion{X: 0.5, Y: 0.5}, func(b []byte) { b[0] = 0x40 })), ErrInvalidPayload},
