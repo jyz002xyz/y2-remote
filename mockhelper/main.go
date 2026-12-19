@@ -41,6 +41,15 @@ var naturalScroll bool
 // hostLayout is -host-layout (the keyboard layout reported in HELLO).
 var hostLayout string
 
+// clipboardOn is -clipboard (declare the clipboard capability and share clipboard content in memory).
+// inputScene is -input-scene (declare secure_input and report this scene; empty: not declared).
+// inputCounts is -input-counts (declare input_counts and count keys and text).
+var (
+	clipboardOn bool
+	inputScene  string
+	inputCounts bool
+)
+
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
 // declared).
 // cursorHostMove is -cursor-host-move (the interval at which the cursor pretends to move on the host side).
@@ -67,7 +76,14 @@ func main() {
 	cursorFlag := flag.String("cursor", "client,embedded", "cursor drawing modes to report (the first is the initial mode; none means cursor_metadata is not declared)")
 	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "interval at which the cursor pretends to move on the host side (0 disables)")
 	flag.StringVar(&hostLayout, "host-layout", "", "host keyboard layout to report in HELLO (us, jp, another xkb name; empty reports none)")
+	flag.BoolVar(&clipboardOn, "clipboard", true, "declare the clipboard capability (content received from the client becomes the mock host clipboard, in memory only)")
+	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
+	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.Parse()
+	if inputScene != "" && !ipc.IsScene(inputScene) {
+		fmt.Fprintln(os.Stderr, "-input-scene must be normal, locked, password or unknown")
+		os.Exit(2)
+	}
 	if *cursorFlag != "none" {
 		cursorModes = strings.Split(*cursorFlag, ",")
 		if err := (&ipc.Control{Kind: ipc.CtrlCursorMode, Mode: cursorModes[0], Modes: cursorModes}).Validate(); err != nil {
@@ -136,6 +152,15 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if cursorModes != nil {
 		caps = append(caps, ipc.CapCursorMetadata)
 	}
+	if clipboardOn {
+		caps = append(caps, ipc.CapClipboard)
+	}
+	if inputScene != "" {
+		caps = append(caps, ipc.CapSecureInput)
+	}
+	if inputCounts {
+		caps = append(caps, ipc.CapInputCounts)
+	}
 	hello := ipc.Hello{Role: ipc.RoleHelper, Platform: ipc.PlatformMock, Capabilities: caps}
 	if hostLayout != "" {
 		hello.HostLayout, hello.HostLayoutFrom = hostLayout, "mockhelper -host-layout"
@@ -169,6 +194,15 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if err := c.Send(&ipc.Control{Kind: ipc.CtrlScrollPref, Natural: &naturalScroll}); err != nil {
 		return
 	}
+	if inputScene != "" {
+		if err := c.Send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: inputScene}); err != nil {
+			return
+		}
+	}
+	secure := inputScene == ipc.SceneLocked || inputScene == ipc.ScenePassword
+	var counts ipc.InputCounts
+	keyField := false // key_source: keys from the key-input field are not counted as keys
+	clip := newMockClip(c.Send)
 	var cur *mockCursor
 	if cursorModes != nil {
 		cur = newMockCursor(c.Send, cursorModes, params.Width, params.Height)
@@ -238,12 +272,46 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			s := fmt.Sprintf("WHEEL #%d x=%.3f y=%.3f delta=(%d,%d)", v.N, v.X, v.Y, v.DX, v.DY)
 			fmt.Println(s)
 			echo.now(s)
+		case *ipc.ClipControl:
+			if clipboardOn {
+				clip.handle(v)
+			}
+		case *ipc.ClipData:
+			if clipboardOn {
+				clip.data(v)
+			}
 		case *ipc.Key:
 			held.key(v.Code, v.Down)
+			if secure {
+				// Like the real helper: nothing about input in a secure scene is shown
+				if v.Down && counts.SecureInputSends == 0 {
+					counts.SecureInputSends = 1
+				}
+				continue
+			}
+			if v.Down && !keyField {
+				counts.Keys++
+			}
 			s := describeKey(v)
 			fmt.Println(s)
 			echo.now(s)
 		case *ipc.Text:
+			if secure {
+				if !printableASCII(v.Text) {
+					fmt.Println("SECURE_INPUT_REFUSED")
+					_ = c.Send(&ipc.Control{Kind: ipc.CtrlSecureInputRefused})
+				} else if counts.SecureInputSends == 0 {
+					counts.SecureInputSends = 1
+				}
+				continue
+			}
+			if textMethod == ipc.TextMethodClipboard {
+				counts.TextClipboard++
+				counts.TextClipboardChars += uint64(utf8.RuneCountInString(v.Text))
+			} else {
+				counts.TextIBus++
+				counts.TextIBusChars += uint64(utf8.RuneCountInString(v.Text))
+			}
 			s := fmt.Sprintf("TEXT #%d %q method=%s", v.N, v.Text, textMethod)
 			fmt.Println(s)
 			echo.now(s)
@@ -253,6 +321,16 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			}
 		case *ipc.Control:
 			switch v.Kind {
+			case ipc.CtrlInputCountsRequest:
+				if inputCounts {
+					cnt := counts
+					counts = ipc.InputCounts{}
+					_ = c.Send(&ipc.Control{Kind: ipc.CtrlInputCounts, Counts: &cnt})
+				}
+			case ipc.CtrlKeySource:
+				keyField = v.Source == ipc.KeySourceKeyField
+			case ipc.CtrlHostLayout:
+				log.Info("host layout received", "layout", v.Layout)
 			case ipc.CtrlSetCursorMode:
 				if cur != nil {
 					mode := cur.setMode(v.Mode)
@@ -293,6 +371,17 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			}
 		}
 	}
+}
+
+// printableASCII reports whether s has only printable ASCII, newline and tab (what the mock pretends it can type in
+// a secure scene).
+func printableASCII(s string) bool {
+	for _, r := range s {
+		if (r < 0x20 && r != '\n' && r != '\t') || r > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- Input display and echo ----

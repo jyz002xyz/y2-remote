@@ -332,3 +332,64 @@ test('app.js sends a keydown keyAsText chose as TEXT (src keydown.text) and does
   assert.ok(body.indexOf('keyAsText') < body.indexOf('sendKey(ev.code'));
   assert.match(body, /!pressed\.has\(ev\.code\)/);
 });
+
+test('the symbol table comes from the generated keychars.js, which matches ipc/keychars/keychars.json', () => {
+  const KC = require('../keychars.js');
+  assert.equal(K.SYMBOLS, KC.SYMBOLS);
+  assert.ok(Object.isFrozen(KC.SYMBOLS) && Object.isFrozen(KC.SYMBOLS.jp));
+  const json = JSON.parse(fs.readFileSync(path.join(__dirname, '../../ipc/keychars/keychars.json'), 'utf8'));
+  assert.deepEqual(Object.keys(KC.SYMBOLS).sort(), Object.keys(json.layouts).sort());
+  for (const [layout, table] of Object.entries(json.layouts)) {
+    const want = {};
+    for (const [ch, e] of Object.entries(table)) want[ch] = [e.code, e.shift];
+    assert.deepEqual({ ...KC.SYMBOLS[layout] }, want, layout);
+  }
+});
+
+test('secure input scenes: a quiet notice for locked, password and unknown, nothing for normal', () => {
+  const I = require('../i18n.js');
+  assert.equal(K.sceneNotice('normal'), null);
+  assert.equal(K.sceneNotice('bogus'), null);
+  assert.equal(K.sceneNotice(undefined), null);
+  assert.equal(I.text(K.sceneNotice('password'), true), 'Password field: sent as keystrokes');
+  assert.equal(I.text(K.sceneNotice('locked'), true), 'Lock screen: sent as keystrokes');
+  assert.equal(I.text(K.sceneNotice('locked', 'linux-wayland'), true), 'Lock screen: sent as keystrokes');
+  // The macOS helper does not type on the lock screen (D5)
+  assert.equal(I.text(K.sceneNotice('locked', 'macos'), true), 'Lock screen: input cannot be sent (unlock it on the Mac)');
+  assert.equal(I.text(K.sceneNotice('password', 'macos'), true), 'Password field: sent as keystrokes');
+  assert.equal(I.text(K.sceneNotice('unknown'), true), 'Lock state unknown: use the key-input field for passwords');
+  assert.match(I.text(K.refusedNotice(), true), /^This field cannot take these characters .*Japanese keyboard/);
+  assert.deepEqual(K.SCENES, ['normal', 'locked', 'password', 'unknown']);
+});
+
+test('capture_closed: notices for external and repeated, nothing for unknown reasons', () => {
+  const I = require('../i18n.js');
+  assert.equal(I.text(K.captureClosedNotice('external'), true), 'Screen sharing was stopped on the host. Reconnect to start it again.');
+  assert.match(I.text(K.captureClosedNotice('repeated'), true), /several times in a row/);
+  assert.equal(K.captureClosedNotice('other'), null);
+  assert.equal(K.captureClosedNotice(undefined), null);
+});
+
+// app.js is not loaded in Node: check the wiring of the control messages in its source
+test('app.js handles input_scene, secure_input_refused and capture_closed (no automatic reconnect after capture_closed)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  const on = src.slice(src.indexOf('function onControl('), src.indexOf('// ---------------- Host cursor'));
+  assert.match(on, /m\.type === 'input_scene'\) \{\s*showScene\(m\.scene\)/);
+  assert.match(on, /m\.type === 'secure_input_refused'\) \{[^}]*refusedNotice\(\)/);
+  assert.match(on, /m\.type === 'capture_closed'\) \{\s*onCaptureClosed\(m\.reason\)/);
+  // The WebSocket close handler stops before scheduling a reconnect when screen sharing was stopped on the host
+  const close = src.slice(src.indexOf('ws.onclose = async'), src.indexOf('reconnecting in 2 s'));
+  assert.match(close, /if \(captureClosed\) \{[^}]*return;/);
+  assert.match(src, /!idleClosed && !captureClosed\) \{\s*connect\('pageshow'\)/);
+  // "Reconnect" clears it
+  const btn = src.slice(src.indexOf("reconnectBtn.addEventListener('click'"));
+  assert.match(btn, /captureClosed = null;/);
+  // A scene notice never shows typed content: showScene takes only the scene name
+  assert.match(src, /function showScene\(s\) \{/);
+});
+
+test('index.html loads keychars.js before keyinput.js', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  const a = html.indexOf('src="/keychars.js"');
+  assert.ok(a > 0 && a < html.indexOf('src="/keyinput.js"'));
+});

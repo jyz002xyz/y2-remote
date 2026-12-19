@@ -166,3 +166,208 @@ func TestSetTextMethodSent(t *testing.T) {
 		t.Fatalf("got %s", k)
 	}
 }
+
+func waitConnected(t *testing.T, l *Link) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !l.Status().Connected && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Clipboard messages, host_layout and input_counts_request go only to helpers that declared the capability
+func TestSendNeedsCapability(t *testing.T) {
+	pol := proto.ClipPolicy{ToHost: []string{}, ToClient: []string{}, MaxText: 1, MaxImage: 1, MaxFile: 1, MaxFiles: 1,
+		MaxTotal: 1, Rate: proto.MinClipRate}
+	msgs := []struct {
+		m    proto.Message
+		need string
+		err  error
+	}{
+		{&proto.ClipControl{Kind: proto.ClipPolicyKind, Policy: &pol}, proto.CapClipboard, ErrNoClipboard},
+		{&proto.ClipData{ID: 1, Data: []byte("x")}, proto.CapClipboard, ErrNoClipboard},
+		{&proto.Control{Kind: proto.CtrlHostLayout, Layout: proto.LayoutJP}, proto.CapSecureInput, ErrNoSecureInput},
+		{&proto.Control{Kind: proto.CtrlInputCountsRequest}, proto.CapInputCounts, ErrNoInputCounts},
+	}
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	_, stopHelper := fakeHelper(t, path, []string{proto.CapTextInput})
+	defer stopHelper()
+	l, stop := runLink(t, path)
+	defer stop()
+	waitConnected(t, l)
+	for _, c := range msgs {
+		if err := l.Send(c.m); err != c.err {
+			t.Errorf("%T without %s: %v", c.m, c.need, err)
+		}
+		if err := capabilityFor(c.m, proto.Hello{Capabilities: []string{c.need}}); err != nil {
+			t.Errorf("%T with %s: %v", c.m, c.need, err)
+		}
+	}
+}
+
+// recordingHelper is a helper that accepts a single connection and reports each message it receives as a short
+// label: "key", "key_source:<source>" or the CONTROL kind.
+func recordingHelper(t *testing.T, path string, caps []string) (<-chan string, func()) {
+	t.Helper()
+	l, err := proto.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 64)
+	conns := make(chan *proto.Conn, 1)
+	go func() {
+		nc, err := proto.AcceptChecked(l)
+		if err != nil {
+			return
+		}
+		c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleHelper, Platform: proto.PlatformMock, Capabilities: caps}, 3*time.Second)
+		if err != nil {
+			nc.Close()
+			return
+		}
+		conns <- c
+		for {
+			m, err := c.Recv()
+			if err != nil {
+				close(got)
+				return
+			}
+			switch v := m.(type) {
+			case *proto.Key:
+				got <- "key"
+			case *proto.Control:
+				if v.Kind == proto.CtrlKeySource {
+					got <- "key_source:" + v.Source
+				} else {
+					got <- v.Kind
+				}
+			}
+		}
+	}()
+	return got, func() {
+		l.Close()
+		select {
+		case c := <-conns:
+			c.Close()
+		default:
+		}
+	}
+}
+
+// expectSeq reads len(want) labels from ch and compares them in order, then checks nothing else arrives.
+func expectSeq(t *testing.T, ch <-chan string, want ...string) {
+	t.Helper()
+	for i, w := range want {
+		if g := next(t, ch); g != w {
+			t.Fatalf("message %d: got %s, want %s", i, g, w)
+		}
+	}
+	none(t, ch)
+}
+
+// A KEY whose source differs from the last one sent is preceded by key_source; repeats are not sent again
+func TestSendKeySource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	got, stopHelper := recordingHelper(t, path, []string{proto.CapInputCounts, proto.CapCaptureOnDemand})
+	defer stopHelper()
+	l, stop := runLink(t, path)
+	defer stop()
+	waitConnected(t, l)
+	key := &proto.Key{Seq: proto.Seq{N: 1}, Code: "KeyA", Down: true}
+
+	// A new connection starts at direct: the first direct key needs no key_source
+	for _, src := range []string{proto.KeySourceDirect, proto.KeySourceKeyField, proto.KeySourceKeyField,
+		proto.KeySourceDirect, proto.KeySourceDirect} {
+		if err := l.SendKey(key, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectSeq(t, got, "key", "key_source:keyfield", "key", "key", "key_source:direct", "key", "key")
+
+	// capture_start resets the source to direct on both sides
+	if err := l.SendKey(key, proto.KeySourceKeyField); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, got, "key_source:keyfield", "key")
+	l.SetCapture(true)
+	expectSeq(t, got, proto.CtrlCaptureStart)
+	if err := l.SendKey(key, proto.KeySourceDirect); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SendKey(key, proto.KeySourceKeyField); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, got, "key", "key_source:keyfield", "key")
+}
+
+// A helper without input_counts never gets key_source, and Send refuses it
+func TestSendKeySourceNeedsInputCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	got, stopHelper := recordingHelper(t, path, []string{proto.CapTextInput})
+	defer stopHelper()
+	l, stop := runLink(t, path)
+	defer stop()
+	waitConnected(t, l)
+	key := &proto.Key{Seq: proto.Seq{N: 1}, Code: "KeyA", Down: true}
+	for _, src := range []string{proto.KeySourceKeyField, proto.KeySourceDirect, proto.KeySourceKeyField} {
+		if err := l.SendKey(key, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectSeq(t, got, "key", "key", "key")
+	if err := l.Send(&proto.Control{Kind: proto.CtrlKeySource, Source: proto.KeySourceKeyField}); err != ErrNoInputCounts {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The source resets to direct when the helper reconnects
+func TestSendKeySourceResetOnReconnect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	got, stopHelper := recordingHelper(t, path, []string{proto.CapInputCounts})
+	l, stop := runLink(t, path)
+	defer stop()
+	waitConnected(t, l)
+	key := &proto.Key{Seq: proto.Seq{N: 1}, Code: "KeyA", Down: true}
+	if err := l.SendKey(key, proto.KeySourceKeyField); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, got, "key_source:keyfield", "key")
+	stopHelper()
+	deadline := time.Now().Add(3 * time.Second)
+	for l.Status().Connected && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	got2, stopHelper2 := recordingHelper(t, path, []string{proto.CapInputCounts})
+	defer stopHelper2()
+	waitConnected(t, l)
+	if err := l.SendKey(key, proto.KeySourceKeyField); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SendKey(key, proto.KeySourceDirect); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, got2, "key_source:keyfield", "key", "key_source:direct", "key")
+}
+
+// After capture_closed the next SetCapture(true) sends capture_start again; nothing is sent by itself
+func TestCaptureClosedRestartsOnNextConnection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	kinds, stopHelper := fakeHelper(t, path, []string{proto.CapCaptureOnDemand, proto.CapCaptureRecreate})
+	defer stopHelper()
+	l, stop := runLink(t, path)
+	defer stop()
+	l.SetCapture(true)
+	if k := next(t, kinds); k != proto.CtrlCaptureStart {
+		t.Fatalf("got %s", k)
+	}
+	l.CaptureClosed()
+	none(t, kinds)
+	l.SetCapture(true) // a new client connection while the old one is still counted
+	if k := next(t, kinds); k != proto.CtrlCaptureStart {
+		t.Fatalf("got %s", k)
+	}
+	l.SetCapture(true)
+	none(t, kinds)
+	var nl *Link
+	nl.CaptureClosed() // must not panic
+}

@@ -48,7 +48,7 @@ func (h *Hello) Validate() error {
 		}
 	case RoleHelper:
 		switch h.Platform {
-		case PlatformMacOS, PlatformLinuxWayland, PlatformLinuxX11, PlatformMock:
+		case PlatformMacOS, PlatformLinuxWayland, PlatformLinuxX11, PlatformWindows, PlatformMock:
 		default:
 			return invalid("unknown platform %q", h.Platform)
 		}
@@ -467,6 +467,29 @@ const (
 	CtrlHostLayout         = "host_layout"          // gateway -> helper (secure_input): layout
 	CtrlInputCountsRequest = "input_counts_request" // gateway -> helper (input_counts): no fields
 	CtrlInputCounts        = "input_counts"         // helper -> gateway (input_counts): counts since the previous request
+	// CtrlDesktop reports whether the helper's desktop is the input desktop (helper -> gateway, secure_desktop;
+	// Windows; added 2026-12-19): active
+	CtrlDesktop = "desktop"
+	// CtrlCaptureClosed reports that the screen sharing session was closed from outside (e.g. the stop button in
+	// GNOME's top bar) and the capture has ended; the helper keeps running and creates a new session on the next
+	// capture_start (helper -> gateway, capture_recreate; added 2026-12-19): reason
+	CtrlCaptureClosed = "capture_closed"
+	// CtrlKeySource tells the helper where the following KEY messages come from (gateway -> helper, input_counts;
+	// added 2026-12-19): source. The gateway sends it only when the source changes, on the same ordered stream as
+	// the KEY messages, so the helper can leave keys typed in the key-input field out of its counts.
+	CtrlKeySource = "key_source"
+)
+
+// Sources of CONTROL key_source
+const (
+	KeySourceDirect   = "direct"   // keys pressed on the client's keyboard (counted outside secure scenes)
+	KeySourceKeyField = "keyfield" // keys generated from the key-input field (never counted)
+)
+
+// Reasons of CONTROL capture_closed
+const (
+	CaptureClosedExternal = "external" // closed from outside; the next capture_start creates a new session
+	CaptureClosedRepeated = "repeated" // closed from outside repeatedly; capture_start is refused for a while
 )
 
 // Control is a control message expressed in JSON. The fields used depend on Kind.
@@ -498,17 +521,25 @@ type Control struct {
 	Layout string `json:"layout,omitempty"`
 	// Counts is used only by input_counts (required)
 	Counts *InputCounts `json:"counts,omitempty"`
+	// Active is used only by desktop (required)
+	Active *bool `json:"active,omitempty"`
+	// Reason is used only by capture_closed (required; CaptureClosed*)
+	Reason string `json:"reason,omitempty"`
+	// Source is used only by key_source (required; KeySource*)
+	Source string `json:"source,omitempty"`
 }
 
 func (*Control) Type() MsgType { return TypeControl }
 
 func (c *Control) Validate() error {
 	if (c.Kind == CtrlInputScene) != (c.Scene != "") || (c.Kind == CtrlHostLayout) != (c.Layout != "") ||
-		(c.Kind == CtrlInputCounts) != (c.Counts != nil) {
-		return invalid("scene / layout / counts are required for their kind and allowed only there (%s)", c.Kind)
+		(c.Kind == CtrlInputCounts) != (c.Counts != nil) || (c.Kind == CtrlDesktop) != (c.Active != nil) ||
+		(c.Kind == CtrlCaptureClosed) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
+		return invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (%s)", c.Kind)
 	}
 	switch c.Kind {
-	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest:
+	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest, CtrlDesktop,
+		CtrlCaptureClosed, CtrlKeySource:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
 			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
 			return invalid("%s has extra fields", c.Kind)
@@ -518,6 +549,12 @@ func (c *Control) Validate() error {
 		}
 		if c.Kind == CtrlHostLayout && c.Layout != LayoutUS && c.Layout != LayoutJP {
 			return invalid("invalid host_layout layout (%q)", c.Layout)
+		}
+		if c.Kind == CtrlCaptureClosed && c.Reason != CaptureClosedExternal && c.Reason != CaptureClosedRepeated {
+			return invalid("invalid capture_closed reason (%q)", c.Reason)
+		}
+		if c.Kind == CtrlKeySource && c.Source != KeySourceDirect && c.Source != KeySourceKeyField {
+			return invalid("invalid key_source source (%q)", c.Source)
 		}
 		return nil
 	}
@@ -551,7 +588,7 @@ func (c *Control) Validate() error {
 			}
 			break
 		}
-		if len(c.Methods) == 0 || len(c.Methods) > 2 {
+		if len(c.Methods) == 0 || len(c.Methods) > 3 {
 			return invalid("invalid text_method methods")
 		}
 		seen := map[string]bool{}

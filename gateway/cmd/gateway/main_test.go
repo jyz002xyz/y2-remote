@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
@@ -97,8 +99,18 @@ func TestCheckConfig(t *testing.T) {
 	if over.Settings["idle-timeout"] != "0s" {
 		t.Fatalf("override: %v", over.Settings["idle-timeout"])
 	}
+	// The clipboard policy the client receives
+	clip := parse(runMain(t, "check-config", "-config", conf, "-clipboard-to-client", "none", "-clipboard-max-file", "1GiB"))
+	cp, _ := clip.Effective["client"].(map[string]any)["clipboard"].(map[string]any)
+	if clip.Error != "" || cp == nil || len(cp["to_client"].([]any)) != 0 || len(cp["to_host"].([]any)) != 3 || cp["max_file"] != float64(1<<30) {
+		t.Fatalf("clipboard: %v %q", cp, clip.Error)
+	}
+	out, code, stderr := runMain(t, "check-config", "-config", conf, "-clipboard-to-host", "html")
+	if v := parse(out, code, stderr); code != 1 || !strings.Contains(v.Error, "clipboard-to-host") {
+		t.Fatalf("invalid clipboard kind: exit %d %q", code, v.Error)
+	}
 	// A problem is reported with exit code 1 (here: a certificate that cannot be read)
-	out, code, stderr := runMain(t, "check-config", "-config", conf, "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
+	out, code, stderr = runMain(t, "check-config", "-config", conf, "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
 	if v := parse(out, code, stderr); code != 1 || v.Error == "" {
 		t.Fatalf("unreadable certificate: exit %d %q", code, v.Error)
 	}
@@ -132,6 +144,9 @@ func TestTLSFiles(t *testing.T) {
 }
 
 func TestResolveTailscale(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses printf, true and false as stand-ins for the tailscale command")
+	}
 	old := tailscaleCmd
 	defer func() { tailscaleCmd = old }()
 	tailscaleCmd = []string{"printf", "100.64.1.2\n100.64.9.9\n"}

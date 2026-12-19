@@ -75,7 +75,7 @@ the gateway enforces the server settings regardless of what the client asks for.
 | `clipboard-max-text` | 1 MiB | 1 KiB – 16 MiB |
 | `clipboard-max-image` | 32 MiB | 64 KiB – 256 MiB |
 | `clipboard-max-file` | 256 MiB per file | 1 MiB – 4 GiB |
-| `clipboard-max-files` | 20 files per transfer | 1 – 1000 |
+| `clipboard-max-files` | 20 files per transfer | 1 – 100 |
 | `clipboard-max-total` | 1 GiB per transfer (all files together) | 1 MiB – 16 GiB |
 | `clipboard-rate` | 8 MiB/s | 256 KiB/s – 100 MiB/s |
 

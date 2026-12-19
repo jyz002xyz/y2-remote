@@ -12,12 +12,13 @@
 # Then checks the idle disconnect (a gateway with short times) (2026-12-19), in English and in Japanese (browser
 # language ja: the warning and the disconnect reason must be shown in Japanese).
 #
-# Usage: ./scripts/selftest-chrome.sh [time limit in seconds (default 120; raised from 40 when the Japanese input check was added)]
+# Usage: ./scripts/selftest-chrome.sh [time limit in seconds (default 160; raised from 40 when the Japanese input check
+# was added, and from 120 when the clipboard check was added)]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib/test-sandbox.sh
 y2_sandbox_init
-secs=${1:-120}
+secs=${1:-160}
 port=${Y2_SELFTEST_PORT:-18443}
 ice_port=$((port + 1))
 
@@ -107,7 +108,9 @@ status=0
 gw_pid=${pids[1]}
 faults=${Y2_TOUCH_FAULTS-capture-throws,buttons-zero}
 # host keyboard layout: -host-layout jp is configured and the mock reports none -> "jp config false"
-"$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -lang-switch -text-methods ibus,clipboard -ime -touch-url "http://localhost:$port/?touch#selftest-touch" \
+# -clipboard: clipboard sharing with the mock (text, image, files both ways, downloads, device restriction, notices in
+# English and Japanese) and the secure input / capture_closed notices (2026-12-19)
+"$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -lang-switch -text-methods ibus,clipboard -ime -clipboard -touch-url "http://localhost:$port/?touch#selftest-touch" \
   -touch-faults "$faults" -timeout "${secs}s" -linger 10s -expect-layout "jp config false" \
   >"$tmp/cdp.log" 2>&1 &
 cdp_pid=$!
@@ -181,6 +184,14 @@ if ((status == 0)); then
   if grep 'msg="input path"' "$tmp/gateway.log" | grep -qE '日本語|かな|KeyZ|abc'; then
     echo "  ✘ [path] the input path log contains the typed content" >&2
     status=1
+  fi
+  # Clipboard sharing leaves no content and no file names in the gateway log or the audit log (the markers are in the
+  # test data of selftest-cdp -clipboard), and the audit log counts completed transfers only
+  if grep -qF -e y2clipTEXTmarker -e y2clipFILEmarker "$tmp/gateway.log" "$tmp/state/y2-remote/audit.log"; then
+    echo "  ✘ [clipboard] the gateway log or the audit log contains clipboard content or file names" >&2
+    status=1
+  else
+    echo "  ✔ [clipboard] no clipboard content or file names in the gateway log and the audit log"
   fi
   # Disconnect reasons (added 2026-12-15): client_connected / client_disconnected in the audit log come in pairs, and
   # the reasons of the "Reconnect" button, leaving the page (reload) and stopping the gateway (TERM) are recorded
@@ -366,7 +377,7 @@ spki1=$("$bin"/selftest-cdp gencert -dir "$t2/certs" -name "*.$rp" -serial 1)
 env "${envs2[@]}" "$bin"/mockhelper -text-methods clipboard -host-layout jp >"$t2/mock.log" 2>&1 &
 pids+=($!)
 env "${envs2[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$tls_port" -ice-port "$tls_ice" -rp-id "$rp" -allow-host "$host" \
-  -tls-cert "$t2/certs/fullchain.pem" -tls-key "$t2/certs/privkey.pem" >"$t2/gateway.log" 2>&1 &
+  -tls-cert "$t2/certs/fullchain.pem" -tls-key "$t2/certs/privkey.pem" -clipboard-to-host text -clipboard-to-client none >"$t2/gateway.log" 2>&1 &
 pids+=($!)
 # Succeeds only when the certificate with the given public key is served (-k skips the CA check; the public key is pinned)
 curl_tls() {
@@ -399,8 +410,10 @@ if [[ -z $url ]]; then
   tls_ng "no enrollment URL was issued at https://$host:$tls_port/: $enroll_out"
 else
   url=${url/\#token=/#selftest\&token=}
+  # The direct TLS gateway restricts clipboard sharing to text towards the host: the other kinds are "disabled by the
+  # server" in the client and the gateway rejects them even when the device claims to allow them
   "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -text-methods clipboard -timeout "${secs}s" -expect-layout "jp helper false" \
-    -chrome-arg "--host-resolver-rules=MAP $host 127.0.0.1" -chrome-arg "--ignore-certificate-errors-spki-list=$spki1" ||
+    -clipboard-server "to_host=text to_client=" -chrome-arg "--host-resolver-rules=MAP $host 127.0.0.1" -chrome-arg "--ignore-certificate-errors-spki-list=$spki1" ||
     tls_ng "the browser check (enrollment, login, video, input round trip) failed"
 fi
 if [[ -f $t2/state/y2-remote/audit.log ]] && grep -q '"event":"login_success"' "$t2/state/y2-remote/audit.log"; then

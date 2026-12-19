@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -23,7 +24,8 @@ func GuardDefaultPath(what string) {
 }
 
 // TestSandbox points XDG_RUNTIME_DIR, XDG_CONFIG_HOME and XDG_STATE_HOME at new temporary directories (0700),
-// sets HOME to a temporary directory as well (so the ~/.y2-remote and ~/.config fallbacks are sandboxed too),
+// sets HOME to a temporary directory as well (so the ~/.y2-remote and ~/.config fallbacks are sandboxed too; on
+// Windows also USERPROFILE, APPDATA and LOCALAPPDATA),
 // sets SandboxEnv=1, and returns a function that removes the directories. Use it from TestMain:
 //
 //	func TestMain(m *testing.M) {
@@ -37,7 +39,12 @@ func TestSandbox() (cleanup func()) {
 	if err != nil {
 		panic(err)
 	}
-	for _, k := range []string{"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME"} {
+	vars := []string{"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME"}
+	if runtime.GOOS == "windows" {
+		// the Windows fallbacks (DefaultConfigDir, DefaultStateDir, os.UserHomeDir) read these instead of HOME
+		vars = append(vars, "USERPROFILE", "APPDATA", "LOCALAPPDATA")
+	}
+	for _, k := range vars {
 		d := filepath.Join(dir, k)
 		if err := os.Mkdir(d, 0o700); err != nil {
 			panic(err)

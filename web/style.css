@@ -195,6 +195,22 @@ html:lang(en) #hud .label { width: 5em; }
 #hud .lowlat label { margin-right: 4px; }
 #kf-status { font-size: 11px; min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* Clipboard sharing: the row in Details (buttons, progress, the device settings on their own lines) */
+#hud-details > #clip-row { white-space: normal; margin-top: 4px; }
+#hud .clip button { margin: 0 4px 4px 0; }
+#hud .clip-status { font-size: 11px; color: #bdf; }
+#hud .clip-device { font-size: 12px; }
+#hud .clip-dir { white-space: nowrap; overflow-x: auto; }
+#hud .clip-dirname { display: inline-block; min-width: 7em; color: #9ab; }
+#hud .clip-dir label { margin-right: 6px; }
+#hud .clip-off { margin-left: 2px; color: #fc6; }
+/* The bar line that offers the host clipboard after a tap ("Copy to this device", "Download") */
+#hud .clip-bar { margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hud .clip-bar button { min-height: 32px; padding: 4px 10px; margin-left: 6px; font-size: 14px; }
+/* Secure input scene (lock screen, password field): quiet, next to the connection status */
+#hud .scene { margin-left: 6px; font-size: 12px; color: #9cf; }
+#hud .scene.warn { color: #fc6; }
+
 /* Display language */
 #hud .lang { margin-top: 4px; }
 #hud .lang select { font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }

@@ -1,0 +1,143 @@
+//go:build windows
+
+package ipc
+
+import (
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+func TestDefaultPathsWindows(t *testing.T) {
+	rt := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+	t.Setenv(SandboxEnv, "1")
+	if p, err := DefaultAdminSocketPath(); err != nil || p != filepath.Join(rt, "y2-remote", "admin.sock") {
+		t.Fatalf("admin with XDG_RUNTIME_DIR: %q %v", p, err)
+	}
+	if p, err := DefaultSocketPath(); err != nil || p != filepath.Join(rt, "y2-remote", "helper.sock") {
+		t.Fatalf("helper with XDG_RUNTIME_DIR: %q %v", p, err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	if p, err := DefaultSocketPath(); err != nil || p != HelperAuto {
+		t.Fatalf("helper: %q %v", p, err)
+	}
+	p, err := DefaultAdminSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sid, name, err := ParseUserPipeName(p); err != nil || sid != selfUser(t).String() || name != "admin" {
+		t.Fatalf("admin: %q %q %q %v", p, sid, name, err)
+	}
+	env := map[string]string{"APPDATA": `C:\Users\u\AppData\Roaming`, "LOCALAPPDATA": `C:\Users\u\AppData\Local`}
+	getenv := func(k string) string { return env[k] }
+	if d, err := defaultUserDir("windows", false, getenv); err != nil || d != `C:\Users\u\AppData\Roaming\y2-remote` {
+		t.Fatalf("config: %q %v", d, err)
+	}
+	if d, err := defaultUserDir("windows", true, getenv); err != nil || d != `C:\Users\u\AppData\Local\y2-remote` {
+		t.Fatalf("state: %q %v", d, err)
+	}
+}
+
+// roundTrip accepts one connection on l, dials it with dial and passes a line through.
+func roundTrip(t *testing.T, l net.Listener, dial func() (net.Conn, error)) {
+	t.Helper()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := AcceptSameUser(l)
+		if err != nil {
+			t.Errorf("Accept: %v", err)
+			close(accepted)
+			return
+		}
+		accepted <- c
+	}()
+	c, err := dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s := <-accepted
+	if s == nil {
+		t.Fatal("no server connection")
+	}
+	defer s.Close()
+	if _, err := c.Write([]byte("ping\n")); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 5)
+	if _, err := io.ReadFull(s, b); err != nil || string(b) != "ping\n" {
+		t.Fatalf("%q %v", b, err)
+	}
+}
+
+// Same-user pipes by name and by a filesystem-style path; one instance at a time, each request gets the next one.
+func TestSameUserPipeRoundTrip(t *testing.T) {
+	name, err := UserPipeName(selfUser(t).String(), "t"+strconv.Itoa(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{name, filepath.Join(t.TempDir(), "run", "admin.sock")} {
+		l, err := ListenSameUser(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l2, err := ListenSameUser(p); err == nil {
+			l2.Close()
+			t.Fatalf("%s: a second listener on the same name succeeded", p)
+		}
+		for range 3 {
+			roundTrip(t, l, func() (net.Conn, error) { return DialSameUser(p) })
+		}
+		// A helper started by hand as the same user: DialHelper with a same-user endpoint
+		roundTrip(t, l, func() (net.Conn, error) { return DialHelper(p) })
+		l.Close()
+	}
+}
+
+func TestSameUserRefusesOtherPipes(t *testing.T) {
+	other, err := AdminPipeName("S-1-5-18")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{other, `\\.\pipe\something-else`, `\\.\pipe\y2-remote-0-user`} {
+		if l, err := ListenSameUser(name); err == nil {
+			l.Close()
+			t.Errorf("%s: listening was allowed", name)
+		}
+		if name == `\\.\pipe\y2-remote-0-user` {
+			continue // a helper pipe name: Dial refuses it too, DialHelper treats it as a helper
+		}
+		if c, err := DialSameUser(name); err == nil {
+			c.Close()
+			t.Errorf("%s: dialling was allowed", name)
+		}
+	}
+}
+
+// DialHelper checks the server process: a secure-role pipe served by this (non-SYSTEM) test process is refused.
+func TestDialHelperChecksTheServer(t *testing.T) {
+	name := testPipeName(t, PipeRoleSecure)
+	l, err := ListenPipe(name, selfUser(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			c.Close()
+		}
+	}()
+	c, err := DialHelper(name)
+	if err == nil {
+		c.Close()
+		t.Fatal("a helper pipe served by a non-SYSTEM process was accepted for the secure role")
+	}
+	if !errors.Is(err, ErrPipePeer) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

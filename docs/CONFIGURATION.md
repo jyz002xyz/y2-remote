@@ -16,6 +16,9 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 2. Per-user configuration: `~/.config/y2-remote/gateway.conf`, `~/.config/y2-remote/helper.conf` (under `$XDG_CONFIG_HOME` if it is set)
 3. Command-line flags
 
+- The paths above are for Linux. On macOS and Windows the default locations of the configuration, credentials, audit
+  log and sockets differ (`$XDG_*` still overrides them on every operating system); see
+  [PLATFORMS.md, section 3](PLATFORMS.md#3-gateway-differences-between-operating-systems)
 - With `-config <path>`, only that file is read instead of 1 and 2. `-config none` reads no configuration file (for testing)
 - The format is one `key = value` per line. Keys are the flag names (without the leading `-`). Lines starting with `#` and empty lines are ignored.
   The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines
@@ -39,6 +42,10 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `host-layout` | not set (`us`) | Host keyboard layout (`us`, `jp`). Used to convert characters into keys in the key-input field, and to decide which keys are sent as characters. When not set, the layout helper-linux finds on the host is used (`us` if none). When set and different from the host's, a warning is logged and shown in the client ([ARCHITECTURE.md](ARCHITECTURE.md) "Host keyboard layout") |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and how long before that the client is warned (capped at half of `idle-timeout`) |
 | `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | Defaults for per-device settings (low-latency playback, drawing the host cursor on the client, keeping the HUD details open, committed-text input method, UI language: `auto`, `en` or `ja`). A value changed on a device takes precedence on that device ([SETTINGS.md](SETTINGS.md)) |
+| `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | Clipboard sharing: the kinds a device may send to the host, and receive from the host. A comma-separated list of `text`, `image`, `file`, or `none` to turn the direction off (an empty value is refused; write `none`). A device can only restrict further ([CLIPBOARD.md](CLIPBOARD.md)) |
+| `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | Largest text (`1KiB`–`16MiB`), image (`64KiB`–`256MiB`) and file (`1MiB`–`4GiB`). Sizes are an integer with `B`, `KiB`, `MiB` or `GiB` (no unit: bytes) |
+| `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | Most files per transfer (1–100), and most bytes per transfer, all files together (`1MiB`–`16GiB`) |
+| `clipboard-rate` | `8MiB/s` | Transfer rate of clipboard content (`256KiB/s`–`100MiB/s`; `/s` may be left out) |
 | `settings-trial` | `2m` | When a setting that needs a restart is changed while running, how long to wait for confirmation before reverting (3 seconds to 30 minutes) |
 | `cred-dir` | `~/.config/y2-remote/credentials` | Location of credentials |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | Audit log |

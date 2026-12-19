@@ -2,9 +2,9 @@
 
 [English](PLATFORMS.md)
 
-**状態：設計のみ、未実装。** macOS 版と Windows 版の設計は
+**状態：持ち主が確認済み（2026-12-19）。実装中。** macOS 版と Windows 版の設計は
 [HELPER-MACOS.md](HELPER-MACOS.ja.md) と [HELPER-WINDOWS.md](HELPER-WINDOWS.ja.md) に、クリップボードの共有（すべての OS）の設計は
-[CLIPBOARD.md](CLIPBOARD.ja.md) にあります。実装は、持ち主がこれらの設計を確かめてから始めます。
+[CLIPBOARD.md](CLIPBOARD.ja.md) にあります。決めてほしい点は、5 章のとおりに決まりました。
 
 ## 1. 決定事項（2026-12-19）
 
@@ -33,8 +33,8 @@
 
 ## 3. ゲートウェイ：OS ごとの差
 
-ゲートウェイ（Go、cgo なし）は、`y2-remotectl` の端末の確認 1 か所（`TCGETS`）を除けば、すでに macOS 向けにビルドできます。
-Windows 向けには、IPC のトランスポートと `ipc/safefile` の Windows の実装がまだありません。
+ゲートウェイ（Go、cgo なし）、`y2-remotectl`、`ipc` モジュールは macOS と Windows 向けにビルドでき、単体テストは
+macOS と Windows の CI のランナーで動きます。表は設計です。いま実装されているものと、設計との違いは 3.1 にあります。
 
 | 項目 | Linux（現在） | macOS（設計） | Windows（設計） |
 |---|---|---|---|
@@ -52,6 +52,64 @@ Windows 向けには、IPC のトランスポートと `ipc/safefile` の Window
 | ファイルの安全（SR-09） | `O_NOFOLLOW`、開いた記述子での確認、アトミックな rename | 同じコード（darwin にも同じ呼び出しがある） | `FILE_FLAG_OPEN_REPARSE_POINT` を付けた `CreateFile` と再解析ポイントの確認、`GetSecurityInfo` での所有者と DACL の確認、明示的なセキュリティ記述子でのファイルの作成、アトミックな置き換えには `MoveFileEx` |
 | プロセスの強化（SR-14） | `NoNewPrivileges`、seccomp、`UMask=0077`、任意で `ProtectSystem`… | Hardened Runtime、LaunchAgent での `Umask` 0077、必要以上の entitlement を付けない。ゲートウェイの App Sandbox は要検討 | 仮想サービスアカウント、最小限の必要な特権の一覧、制限付きのサービス SID（要確認）、プロセスの緩和策のポリシー（動的なコードなし、子プロセスなし、Microsoft の署名付きの DLL のみ、リモートのイメージなし） |
 
+### 3.1 ゲートウェイの実装の状況（2026-12-19）
+
+ゲートウェイと `ipc` モジュールに実装したもの（単体テストは Linux・macOS・Windows で動く）：
+
+- **ヘルパーへの接続（Linux と macOS）**：Unix ソケットと、相手の UID の確認（`SO_PEERCRED`。macOS では
+  `getpeereid` と同じ情報源の `LOCAL_PEERCRED`）。macOS の既定のソケットは、ヘルパーと同じ
+  `<利用者ごとの一時ディレクトリ>/y2-remote/helper.sock`。cgo なしの Go からは `confstr(3)` を呼べず、
+  `golang.org/x/sys/unix` にもないため、ゲートウェイは `/usr/bin/getconf DARWIN_USER_TEMP_DIR` を 1 回だけ実行し
+  （絶対パスで、`PATH` からは探さない）、結果が利用者の持ち物で、シンボリックリンクでなく、グループとほかの人に権限の
+  ないディレクトリのときだけ使う。`$TMPDIR` は使わない。`sun_path` に入らないソケットのパス（macOS は 103 バイト、
+  Linux は 108 バイトまで）は、分かる文言で断る
+- **ヘルパーへの接続（Windows）**：`-socket auto`（既定）は、アクティブなコンソールセッションの利用者用ヘルパーを
+  意味し、接続を試みるたびに調べ直す。ゲートウェイは `\\.\pipe\y2-remote-<session>-user` を
+  `SECURITY_IDENTIFICATION` で開き、サーバーのプロセスが、そのセッションにサインインしている利用者
+  （`WTSQuerySessionInformation` と `LookupAccountName`）として、そのセッションで、ゲートウェイ自身の実行ファイルと
+  同じディレクトリ（インストール先）の実行ファイルから動いているときだけ受け入れる。ヘルパーのパイプの名前を明示
+  してもよく、`…-secure` のパイプではサーバーが SYSTEM でなければならない。入力デスクトップに応じて利用者用と
+  セキュアデスクトップ用のヘルパーを切り替える処理は、まだない
+- **管理用の窓口（Windows）**：名前付きパイプ `\\.\pipe\y2-remote-u-<利用者の SID>-admin`。
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`、`PIPE_REJECT_REMOTE_CLIENTS` と、ネットワークログオンを拒み、ゲートウェイ自身の
+  利用者だけを許す保護された DACL で作る。両端が、相手が同じ利用者で動いていることを確かめる（Unix の管理用ソケット
+  と同じ規則）。**上の表の設計（Administrators とコンソールの利用者）とは違う**：ゲートウェイと `y2-remotectl` が
+  同じ利用者で動くときは使えるが、ゲートウェイをサービスアカウントで動かす形にはまだ対応していない（未決）
+- **Windows での同じ利用者の窓口**：`-socket`・`-admin-socket` にそれ以外の値（Unix と同じくパスなど）を与えると、
+  パスのハッシュで名付けた、同じ利用者用のパイプを表す。`$XDG_RUNTIME_DIR` があるときの既定は、Unix と同じく
+  `$XDG_RUNTIME_DIR\y2-remote\helper.sock` と `admin.sock` になり、試験が動いているゲートウェイのパイプに届かない
+- **既定のディレクトリ**（`$XDG_CONFIG_HOME`・`$XDG_STATE_HOME`・`$XDG_RUNTIME_DIR` での上書きはどの OS でも効き、
+  試験の歯止め `Y2_TEST_SANDBOX` もどの OS でも同じに働く）：
+
+  | | Linux | macOS | Windows |
+  |---|---|---|---|
+  | 設定、パスキー | `~/.config/y2-remote` | `~/Library/Application Support/y2-remote` | `%APPDATA%\y2-remote` |
+  | 状態、監査ログ | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%LOCALAPPDATA%\y2-remote` |
+  | システムの設定 | `/etc/y2-remote` | `/etc/y2-remote` | `%ProgramData%\y2-remote` |
+
+  Windows のものは、ゲートウェイを利用者として動かすときの既定。設計のサービスの配置
+  （`%ProgramData%\y2-remote\gateway`）は、サービスの動作ができるまでは `-cred-dir` と `-audit-log` で指定する（未決）
+- **ファイルの安全（SR-09、Windows）**：ファイルとディレクトリは必ず `FILE_FLAG_OPEN_REPARSE_POINT` を付けて開き、
+  ハンドルで確かめる（`GetFileInformationByHandle`：再解析ポイントでない、想定した種類。`GetFileType`：ディスクの
+  ファイル）。所有者（`GetSecurityInfo`）は、今の利用者か、トークンの既定の所有者（昇格した管理者なら
+  Administrators グループ）でなければならない。「0700/0600」は今の利用者だけを許す保護された DACL で、それより
+  広い DACL は置き換え（Unix の `chmod` にあたる）、新しいファイルとディレクトリはその DACL（と所有者 = 利用者）で
+  作る。書き直しは一時ファイルを `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` で置き換える
+- **設定ファイル（Windows）**：「root」は SYSTEM・Administrators・TrustedInstaller。DACL がほかのアカウントに
+  書き込みを許しているファイルと、信頼できないアカウントが持ち主のファイルは断る。ディレクトリが書き込めるときは、
+  Unix と同じく警告にとどめる
+- **ループバックでの待ち受け（SR-01）**：どの OS でも同じコードで 127.0.0.1 と ::1 を持つ。Windows では、
+  ゲートウェイが待ち受けるすべてのソケット（HTTP、ICE の TCP と UDP）に `bind` の前に `SO_EXCLUSIVEADDRUSE` を付け
+  （Go は Windows では既定で何も付けない）、`WSAEADDRINUSE`・`WSAEACCES` を「ポートが使われている」として扱う。
+  Linux と macOS は変えていない（Go が付ける `SO_REUSEADDR` は、そこでは `TIME_WAIT` のポートの再利用だけを許す）
+- **`y2-remotectl` の端末の確認**：Linux は `TCGETS`、macOS は `TIOCGETA`、Windows は `GetConsoleMode`
+
+まだないもの：Windows のサービスとしての動作（サービスコントロールマネージャー、イベントログ、設計の `%ProgramData%`
+の配置と管理用パイプの DACL）、セキュアデスクトップ用ヘルパーのパイプへの切り替え、macOS でのコード署名の確認、
+CLI を使わない Tailscale のアドレスの取得、macOS と Windows の TLS の既定のパス（どの OS でも `/etc/y2-remote/tls`
+を使うので、`-tls-cert` と `-tls-key` を指定する）。設定の変更の後の再起動は、Linux と macOS では自分を実行し直し、
+Windows では終了コード 75 で終わり、サービスの管理の側に起動し直してもらう。
+
 ## 4. 作業の順番（案）
 
 1. 最初に Linux のクリップボード（[CLIPBOARD.md](CLIPBOARD.ja.md)）：DataChannel、IPC のメッセージ、ゲートウェイのポリシー、クライアントの
@@ -62,22 +120,25 @@ Windows 向けには、IPC のトランスポートと `ipc/safefile` の Window
    クリップボード → パッケージ化
 4. Windows のセキュアデスクトップ（ロック画面、UAC）は、入力が動いた直後に行う。プロセスの構成を左右するため
 
-## 5. 決めてほしい点（持ち主向け）
+## 5. 決めてほしい点の決定（2026-12-19、2 回目の確認）
 
-| ID | 問い | 選択肢（最初が案） |
+| ID | 問い | 決定 |
 |---|---|---|
-| D1 | macOS の最低の版 | macOS 14 / macOS 15 のみ |
-| D2 | macOS の確定文字列 | Unicode のキーイベント + クリップボードでの代替 / 独自の入力メソッド（InputMethodKit） / クリップボードのみ |
-| D3 | Apple Developer Program（Developer ID、公証） | macOS 版の最初のリリースの前に加入する / 自分でビルドしたものだけにする |
-| D4 | 試験用の Mac 向けのビルド | CI の成果物を Mac の上で自己署名の証明書で署名し直す / Mac に Command Line Tools を入れる（システム全体） |
-| D5 | macOS のロック画面 | 最初の版では扱わない / 今すぐ調べる |
-| D6 | Windows のプロセスの構成 | ヘルパーを 2 つ（利用者用とセキュア用。SYSTEM はセキュアデスクトップに限る） / SYSTEM で動くヘルパーを 1 つ |
-| D7 | Windows の取得とエンコード | 小さな C++ の子プログラム / 純粋な Go での COM のバインディング |
-| D8 | リリース用の Windows のコード署名 | リリースの前にクラウドの署名サービスか OV 証明書 / 自己署名のみ（個人での利用） |
-| D9 | 通常のデスクトップでの昇格したウィンドウへの入力 | 最初は制限として受け入れ、後で `uiAccess` / 最初から `uiAccess` / セキュア用のヘルパーで扱う |
-| D10 | 物理画面 | 受け入れて文書に書く / 仮想ディスプレイのドライバーを調べる（Windows） |
-| D11 | クリップボードの上限 | CLIPBOARD.md の 3 章の既定値 / ほかの値 |
-| D12 | 切断の後の共有した内容 | 残す / 確定文字列と同じように消す |
-| D13 | ホスト → クライアントのファイル | タップの後にダウンロード / 自動でダウンロード |
-| D14 | 受け取ったファイルのフォルダー | `~/Downloads/y2-remote` / 状態のディレクトリの下のフォルダー |
-| D15 | 画像 | PNG をそのまま渡す / 受け取る側のヘルパーで再エンコードする（メタデータを取り除くが、CPU を使う） |
+| D1 | macOS の最低の版 | **macOS 14** |
+| D2 | macOS の確定文字列 | **Unicode のキーイベント。代わりの手段はクリップボード** |
+| D3 | Apple Developer Program（Developer ID、公証） | **保留**：macOS 版の最初のリリースの前に持ち主が決める |
+| D4 | 試験用の Mac 向けのビルド | **CI の成果物を、Mac の上で `codesign` でアドホックに署名し直す**（試験用の Mac には Command Line Tools を入れない） |
+| D5 | macOS のロック画面 | **最初の版では扱わない** |
+| D6 | Windows のプロセスの構成 | **ヘルパーを 2 つ**。制限付きのトークンで動く SYSTEM のヘルパーは、セキュアデスクトップだけを扱う |
+| D7 | Windows の取得とエンコード | **小さな C++ の子プログラム**。`y2-capture` と同じ規則に従う：ほかのプロセスからの入力を検証し、コンパイラーでの強化（`/GS`、`/guard:cf`、`/Qspectre`、CET のシャドウスタック `/CETCOMPAT`、`/DYNAMICBASE`、`/HIGHENTROPYVA`、`/NXCOMPAT`）、AddressSanitizer でのテスト、ファジング |
+| D8 | リリース用の Windows のコード署名 | **保留**：Windows 版の最初のリリースの前に持ち主が決める |
+| D9 | 通常のデスクトップでの昇格したウィンドウへの入力 | **制限として受け入れ、文書に書く**。`uiAccess` は D8 の後に検討する |
+| D10 | 物理画面 | **受け入れて文書に書く** |
+| D11 | クリップボードの上限 | **CLIPBOARD.md の 3 章の既定値**（文字 1 MiB、画像 32 MiB、ファイル 256 MiB、1 回のやり取りで 20 ファイルと 1 GiB、8 MiB/s） |
+| D12 | 切断の後の共有した内容 | **y2-remote が書き、今もクリップボードの持ち主である場合だけ消す**。その後にホストでほかのものをコピーしていれば、そのままにする |
+| D13 | ホスト → クライアントのファイル | **タップ（クリック）の後にダウンロード** |
+| D14 | 受け取ったファイルのフォルダー | **`~/Downloads/y2-remote`**（ディレクトリは 0700、ファイルは 0600） |
+| D15 | 画像 | **PNG をそのまま渡す** |
+
+安全な入力（入力メソッドを使わずに、ロック画面とパスワードの欄に入力すること）の設計は
+[SECURE-INPUT.md](SECURE-INPUT.ja.md) にあります。

@@ -117,9 +117,11 @@ each inside a container of its distribution ([.github/workflows/release.yml](.gi
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): configuration and usage
 - [docs/SETTINGS.md](docs/SETTINGS.md): changing settings while running (`y2-remotectl` CLI and `y2-remote-settings` GUI)
 - [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
-- Designs, not implemented yet: [docs/PLATFORMS.md](docs/PLATFORMS.md) (macOS and Windows: decisions and differences),
-  [docs/HELPER-MACOS.md](docs/HELPER-MACOS.md), [docs/HELPER-WINDOWS.md](docs/HELPER-WINDOWS.md),
-  [docs/CLIPBOARD.md](docs/CLIPBOARD.md) (clipboard sharing)
+- macOS and Windows (in progress, not usable yet): [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and
+  differences), [docs/HELPER-MACOS.md](docs/HELPER-MACOS.md), [docs/HELPER-WINDOWS.md](docs/HELPER-WINDOWS.md)
+- [docs/CLIPBOARD.md](docs/CLIPBOARD.md): clipboard sharing (implemented on Linux, designed for macOS and Windows)
+- [docs/SECURE-INPUT.md](docs/SECURE-INPUT.md): secure input on the lock screen and in password fields (implemented on
+  Linux, designed for macOS and Windows)
 - [SECURITY.md](SECURITY.md): threat model and how to report vulnerabilities
 - [contrib/system/README.md](contrib/system/README.md): optional procedures that change system settings, such as the headless session
 

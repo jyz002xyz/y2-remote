@@ -37,6 +37,19 @@ In the "Applies" column, **live** means the change takes effect while the gatewa
 | `idle-timeout` | duration | `30m` | `0` (never disconnect) or `4s`–`24h` | Live |
 | `idle-warn` | duration | `1m` | Longer than 0 and shorter than `idle-timeout` (capped at half of it) | Live |
 | `host-layout` | `us`・`jp` | `us` (when not set, the layout found on the host is used if it is us or jp) | ― | Live |
+| `clipboard-to-host`・`clipboard-to-client` | kinds | `text,image,file` | A comma-separated list of `text`, `image`, `file` (any order, no duplicates; stored in that order), or `none` (off). An empty value is refused | Live (at once, also for the connected client; a transfer of a kind no longer allowed is aborted) |
+| `clipboard-max-text` | size | `1MiB` | `1KiB`–`16MiB` | Live (at once) |
+| `clipboard-max-image` | size | `32MiB` | `64KiB`–`256MiB` | Live (at once) |
+| `clipboard-max-file` | size | `256MiB` | `1MiB`–`4GiB` | Live (at once) |
+| `clipboard-max-files` | integer | `20` | 1–100 | Live (at once) |
+| `clipboard-max-total` | size | `1GiB` | `1MiB`–`16GiB` | Live (at once) |
+| `clipboard-rate` | rate | `8MiB/s` | `256KiB/s`–`100MiB/s` | Live (at once) |
+
+Sizes are an integer with the unit `B`, `KiB`, `MiB` or `GiB` (no unit means bytes; no decimals). They are stored with the
+largest unit that divides them exactly (`1048576` → `1MiB`). A rate is a size per second, written with or without `/s`
+(stored with `/s`). Example: `y2-remotectl config set clipboard-to-client=none clipboard-max-file=1GiB`.
+The clipboard settings are what the server allows: a device can restrict them further for itself, never widen them
+([CLIPBOARD.md](CLIPBOARD.md) section 6).
 
 ### Device defaults
 
@@ -169,7 +182,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 
 - A separate Python and GTK4 (libadwaita) application (no cgo in the gateway or the helper). It talks to the admin socket with the same messages as the CLI
   (and also checks the peer UID)
-- Pages "Connection", "Authentication and certificates", "Session", and "Device defaults" edit server settings and device defaults together; "Apply" validates before sending
+- Pages "Connection", "Authentication and certificates", "Session", "Device defaults" and "Clipboard" edit server settings and device defaults together; "Apply" validates before sending
 - Changes that need a restart show a confirmation dialog; after the restart, the remaining time and "Keep these settings" / "Revert" are shown
 - When the gateway is not running, it says so and shows how to start it (`systemctl --user start y2-remote-gateway.service`)
 - `io.github.jyz002xyz.Y2RemoteSettings.desktop` is installed so that it can be started from the application list

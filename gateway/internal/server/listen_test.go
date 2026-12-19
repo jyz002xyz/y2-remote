@@ -1,16 +1,16 @@
 package server
 
 import (
-	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 )
 
 // freePort returns a TCP port that is free on 127.0.0.1 (and, if available, on ::1) at the time of the call.
@@ -26,7 +26,7 @@ func freePort(t *testing.T) int {
 		if l6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(p))); err == nil {
 			l6.Close()
 			return p
-		} else if !errors.Is(err, syscall.EADDRINUSE) {
+		} else if !netutil.IsAddrInUse(err) {
 			return p // no IPv6 loopback
 		}
 	}
@@ -101,7 +101,7 @@ func TestLoopbackRefusesWhenOtherAddressIsTaken(t *testing.T) {
 	}
 	defer other.Close()
 	s := listenServer(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
-	if _, err := s.listen(); !errors.Is(err, syscall.EADDRINUSE) {
+	if _, err := s.listen(); !netutil.IsAddrInUse(err) {
 		t.Fatalf("should refuse to start: %v", err)
 	}
 	// 127.0.0.1 was released again

@@ -33,8 +33,9 @@ systems) in [CLIPBOARD.md](CLIPBOARD.md). The open questions were decided as lis
 
 ## 3. Gateway: differences between operating systems
 
-The gateway (Go, no cgo) already builds for macOS except for one terminal check in `y2-remotectl` (`TCGETS`).
-For Windows, the IPC transport and `ipc/safefile` have no Windows implementation yet.
+The gateway (Go, no cgo), `y2-remotectl` and the `ipc` module build for macOS and Windows, and their unit tests run on
+the macOS and Windows CI runners. The table is the design; what is implemented so far, and where it differs, is in
+[3.1](#31-implementation-status-of-the-gateway-2026-12-19).
 
 | Item | Linux (now) | macOS (design) | Windows (design) |
 |---|---|---|---|
@@ -51,6 +52,64 @@ For Windows, the IPC transport and `ipc/safefile` have no Windows implementation
 | Tailscale address (`listen = tailscale`) | `tailscale ip -4` | The Tailscale CLI inside the app bundle, or the interface address in 100.64.0.0/10 | The interface address in 100.64.0.0/10 (no child process, so that the gateway can forbid child processes) |
 | File safety (SR-09) | `O_NOFOLLOW`, checks on the open descriptor, atomic rename | Same code (darwin has the same calls) | `CreateFile` with `FILE_FLAG_OPEN_REPARSE_POINT` and a reparse-point check, owner and DACL checks with `GetSecurityInfo`, files created with an explicit security descriptor, `MoveFileEx` for atomic replacement |
 | Process hardening (SR-14) | `NoNewPrivileges`, seccomp, `UMask=0077`, optional `ProtectSystem`… | Hardened Runtime, `Umask` 0077 in the LaunchAgent, no entitlements beyond what is needed; App Sandbox for the gateway to be evaluated | Virtual service account, a minimal required-privileges list, restricted service SID (to be verified), process mitigation policies (no dynamic code, no child processes, Microsoft-signed DLLs only, no remote images) |
+
+### 3.1 Implementation status of the gateway (2026-12-19)
+
+Implemented in the gateway and the `ipc` module (unit tests on Linux, macOS and Windows):
+
+- **Helper connection, Linux and macOS**: Unix socket with the peer UID check (`SO_PEERCRED`; on macOS
+  `LOCAL_PEERCRED`, the source of `getpeereid`). The default socket on macOS is
+  `<per-user temporary directory>/y2-remote/helper.sock`, the same as the helper's. Go without cgo cannot call
+  `confstr(3)` and `golang.org/x/sys/unix` does not wrap it, so the gateway runs `/usr/bin/getconf
+  DARWIN_USER_TEMP_DIR` once (absolute path, never looked up in `PATH`) and accepts the result only if it is a
+  directory owned by the user, not a symbolic link, with no group or other access. `$TMPDIR` is not used. A socket path
+  that does not fit in `sun_path` (103 bytes on macOS, 108 on Linux) is refused with a clear message
+- **Helper connection, Windows**: `-socket auto` (the default) means the user helper of the active console session,
+  looked up again on every connection attempt. The gateway opens `\\.\pipe\y2-remote-<session>-user` with
+  `SECURITY_IDENTIFICATION` and accepts the server only if it runs as the user signed in to that session
+  (`WTSQuerySessionInformation` and `LookupAccountName`), in that session, from an executable in the directory of the
+  gateway's own executable (the installation directory). An explicit helper pipe name may be given; for a `…-secure`
+  pipe the server must be SYSTEM. Choosing between the user and the secure helper by the input desktop is not implemented yet
+- **Admin endpoint, Windows**: the named pipe `\\.\pipe\y2-remote-u-<user SID>-admin`, created with
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS` and a protected DACL that denies network logons and
+  allows only the gateway's own user; both ends check that the other end runs as that user (the rule of the Unix admin
+  socket). **This differs from the design above** (Administrators and the console user): it works when the gateway and
+  `y2-remotectl` run as the same user, but not yet with the gateway as a service account (open)
+- **Same-user endpoints on Windows**: any other `-socket` or `-admin-socket` value (for example a path, as on Unix)
+  stands for a same-user pipe named after a hash of the path. When `$XDG_RUNTIME_DIR` is set, the defaults become
+  `$XDG_RUNTIME_DIR\y2-remote\helper.sock` and `admin.sock` as on Unix, so tests never reach the pipes of a running
+  gateway
+- **Default directories** (`$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_RUNTIME_DIR` override them on every
+  operating system; the test guard `Y2_TEST_SANDBOX` works the same everywhere):
+
+  | | Linux | macOS | Windows |
+  |---|---|---|---|
+  | Configuration, passkeys | `~/.config/y2-remote` | `~/Library/Application Support/y2-remote` | `%APPDATA%\y2-remote` |
+  | State, audit log | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%LOCALAPPDATA%\y2-remote` |
+  | System configuration | `/etc/y2-remote` | `/etc/y2-remote` | `%ProgramData%\y2-remote` |
+
+  On Windows these are the per-user defaults for a gateway run as a user. The service layout of the design
+  (`%ProgramData%\y2-remote\gateway`) is set with `-cred-dir` and `-audit-log` until the service mode exists (open)
+- **File safety (SR-09), Windows**: every file and directory is opened with `FILE_FLAG_OPEN_REPARSE_POINT` and checked on
+  the handle (`GetFileInformationByHandle`: no reparse point, the expected kind; `GetFileType`: a disk file). The owner
+  (`GetSecurityInfo`) must be the current user, or the token's default owner (the Administrators group for an elevated
+  administrator). "0700/0600" is a protected DACL that allows only the current user; a looser DACL is replaced with it
+  (as `chmod` does on Unix), new files and directories are created with it (and with the user as owner), and a rewrite is
+  a temporary file replaced with `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`
+- **Configuration files, Windows**: "root" is SYSTEM, Administrators or TrustedInstaller; a file is refused if another
+  account is granted write access by its DACL or if it is owned by an untrusted account; a writable directory gives a
+  warning, as on Unix
+- **Loopback listening (SR-01)**: the same code holds 127.0.0.1 and ::1 on every operating system. On Windows every
+  listening socket of the gateway (HTTP, ICE TCP and UDP) gets `SO_EXCLUSIVEADDRUSE` before `bind` (Go sets no option
+  there by default), and `WSAEADDRINUSE` / `WSAEACCES` count as "port in use". On Linux and macOS nothing changed (Go sets
+  `SO_REUSEADDR`, which there only allows reuse of ports in `TIME_WAIT`)
+- **`y2-remotectl` terminal check**: `TCGETS` on Linux, `TIOCGETA` on macOS, `GetConsoleMode` on Windows
+
+Not implemented yet: the Windows service mode (Service Control Manager, Event Log, the `%ProgramData%` layout and the
+admin pipe DACL of the design), the switch to the secure helper's pipe, the code-signature check on macOS, the
+Tailscale address without the CLI, and TLS default paths for macOS and Windows (`/etc/y2-remote/tls` is used
+everywhere; give `-tls-cert` and `-tls-key`). Restarting after a settings change re-executes the gateway on Linux and
+macOS; on Windows it exits with code 75 so that the service manager starts it again.
 
 ## 4. Order of work (proposal)
 

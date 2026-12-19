@@ -392,6 +392,41 @@ msgstr "絶対パスで書いてください"
 msgid "Cannot be empty"
 msgstr "空にはできません"
 
+msgid "Write a size as an integer with B, KiB, MiB or GiB (e.g. 32MiB)"
+msgstr "大きさは整数と B・KiB・MiB・GiB で書いてください（例：32MiB）"
+
+msgid "Write none, or a comma-separated list of text, image, file"
+msgstr "none か、text・image・file をコンマで区切って書いてください"
+
+msgid "Enter a value from {min} to {max}"
+msgstr "{min} から {max} までの値にしてください"
+
+# ---- Clipboard ----
+
+msgid "Device to host (text, image, file or none)"
+msgstr "手元からホストへ（text・image・file または none）"
+
+msgid "Host to device (text, image, file or none)"
+msgstr "ホストから手元へ（text・image・file または none）"
+
+msgid "Largest text"
+msgstr "文字の上限"
+
+msgid "Largest image"
+msgstr "画像の上限"
+
+msgid "Largest file"
+msgstr "ファイル 1 つの上限"
+
+msgid "Files per transfer"
+msgstr "1 回で送れるファイルの数"
+
+msgid "Total per transfer"
+msgstr "1 回の合計の上限"
+
+msgid "Transfer rate"
+msgstr "転送の速さ"
+
 # ---- Admin socket ----
 
 msgid "Cannot connect to the admin socket {path} ({error})"

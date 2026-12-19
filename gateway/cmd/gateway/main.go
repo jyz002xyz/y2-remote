@@ -105,6 +105,16 @@ func runGateway() int {
 	flag.Bool("client-hud-details", server.DefaultClientDefaults.HUDDetails, "device default: keep the HUD details open")
 	flag.String("client-text-method", server.DefaultClientDefaults.TextMethod, "device default: how committed text is entered (ibus or clipboard; reset to this on each connection)")
 	flag.String("client-language", server.DefaultClientDefaults.Language, "device default: UI language of the browser client (auto = follow the browser, en or ja)")
+	// Clipboard sharing (docs/CLIPBOARD.md section 3; applied without a restart)
+	clipDefaults := settings.ClipDefaults()
+	flag.String("clipboard-to-host", clipDefaults["clipboard-to-host"], "clipboard kinds the device may send to the host: comma-separated text,image,file, or none (off)")
+	flag.String("clipboard-to-client", clipDefaults["clipboard-to-client"], "clipboard kinds the device may receive from the host: comma-separated text,image,file, or none (off)")
+	flag.String("clipboard-max-text", clipDefaults["clipboard-max-text"], "largest clipboard text (1KiB to 16MiB; units B, KiB, MiB, GiB)")
+	flag.String("clipboard-max-image", clipDefaults["clipboard-max-image"], "largest clipboard image (64KiB to 256MiB)")
+	flag.String("clipboard-max-file", clipDefaults["clipboard-max-file"], "largest file shared through the clipboard (1MiB to 4GiB)")
+	flag.String("clipboard-max-files", clipDefaults["clipboard-max-files"], "most files per clipboard transfer (1 to 100)")
+	flag.String("clipboard-max-total", clipDefaults["clipboard-max-total"], "most bytes per clipboard transfer, all files together (1MiB to 16GiB)")
+	flag.String("clipboard-rate", clipDefaults["clipboard-rate"], "clipboard transfer rate (256KiB/s to 100MiB/s)")
 	trial := flag.Duration("settings-trial", settings.DefaultTrial, "how long before a settings change that needs a restart is reverted unless confirmed ("+settings.MinTrial.String()+" to "+settings.MaxTrial.String()+")")
 
 	// The log level is decided after reading the configuration files and flags (the logger is created first so
@@ -237,7 +247,7 @@ func runGateway() int {
 	if mgr.Begin() == settings.StartRestart {
 		return reexec(log)
 	}
-	for _, k := range []string{"client-text-method", "client-language", "host-layout"} {
+	for _, k := range validatedKeys() {
 		if err := settings.ValidateValue(k, flag.Lookup(k).Value.String()); err != nil {
 			return fail(2, "refusing to start", fmt.Errorf("-%s: %w", k, err))
 		}
@@ -323,7 +333,7 @@ func printConfig(confFiles []string, allowHosts []string) int {
 		code = 1
 	}
 	get := func(k string) string { return flag.Lookup(k).Value.String() }
-	for _, k := range []string{"client-text-method", "client-language", "host-layout"} {
+	for _, k := range validatedKeys() {
 		if err := settings.ValidateValue(k, get(k)); err != nil && code == 0 {
 			problem(fmt.Errorf("-%s: %w", k, err))
 		}
@@ -380,12 +390,23 @@ func printConfig(confFiles []string, allowHosts []string) int {
 	if !explicit["host-layout"] {
 		client["host_layout_source"] = "helper if found, otherwise default"
 	}
+	// The server's clipboard policy as the client receives it (clip_policy; both lists are sent empty while the helper
+	// cannot share the clipboard)
+	if pol, err := settings.ClipPolicyFrom(get); err == nil {
+		client["clipboard"] = pol
+	}
 	eff["client"] = client
 	out["effective"] = eff
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(out)
 	return code
+}
+
+// validatedKeys are the settings whose flag values are checked at startup (and by check-config) with the same rules
+// as a change through the admin socket.
+func validatedKeys() []string {
+	return append([]string{"client-text-method", "client-language", "host-layout"}, settings.ClipKeys...)
 }
 
 // version is the version shown in status (packages override it with -ldflags "-X main.version=...").

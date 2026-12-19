@@ -31,6 +31,11 @@ type Handlers struct {
 	// Cursor shape and state (sent only by helpers with cursor_metadata; added 2026-12-15)
 	OnCursorShape func(*proto.CursorShape)
 	OnCursorState func(*proto.CursorState)
+	// Clipboard sharing (sent only by helpers with clipboard; added 2026-12-19)
+	OnClipControl func(*proto.ClipControl)
+	OnClipData    func(*proto.ClipData)
+	// OnCaptureStart is called after capture_start was sent (the helper then gets its per-capture settings)
+	OnCaptureStart func()
 }
 
 // Link maintains the connection to the helper.
@@ -53,6 +58,12 @@ type Link struct {
 	// there are clients); sentCapture is the state last sent on the current connection
 	wantCapture bool
 	sentCapture bool
+
+	// keyMu orders KEY messages with the CONTROL key_source before them and with capture_start (taken before mu).
+	// keySource is the source last sent on the current connection (input_counts helpers only); a new connection and
+	// capture_start reset it to direct, as the helper does.
+	keyMu     sync.Mutex
+	keySource string
 }
 
 // SetCapture sets whether screen capture is wanted (whether there are clients). If the helper declared
@@ -68,8 +79,23 @@ func (l *Link) SetCapture(want bool) {
 	l.syncCapture()
 }
 
+// CaptureClosed records that the helper's capture was closed from outside (CONTROL capture_closed): capturing is no
+// longer running, so the next SetCapture(true) (a new client connection) sends capture_start again even though
+// clients were connected all along. Nothing is sent now: a client that stays connected does not restart capturing by
+// itself (the user decides by reconnecting).
+func (l *Link) CaptureClosed() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.sentCapture = false
+	l.mu.Unlock()
+}
+
 // syncCapture brings the state sent on the current connection in line with the wanted state.
 func (l *Link) syncCapture() {
+	l.keyMu.Lock()
+	defer l.keyMu.Unlock()
 	l.mu.Lock()
 	c := l.conn
 	if c == nil || !c.Remote().Has(proto.CapCaptureOnDemand) || l.sentCapture == l.wantCapture {
@@ -78,6 +104,9 @@ func (l *Link) syncCapture() {
 	}
 	want := l.wantCapture
 	l.sentCapture = want
+	if want {
+		l.keySource = proto.KeySourceDirect
+	}
 	kind := proto.CtrlCaptureStop
 	if want {
 		kind = proto.CtrlCaptureStart
@@ -90,6 +119,9 @@ func (l *Link) syncCapture() {
 		return
 	}
 	l.log.Info("asked the helper to "+map[bool]string{true: "start", false: "stop"}[want]+" screen capture", "type", kind)
+	if want && l.h.OnCaptureStart != nil {
+		l.h.OnCaptureStart()
+	}
 }
 
 // NewLink creates a Link that connects to the helper at path. Run starts connecting.
@@ -119,7 +151,7 @@ func (l *Link) Run(ctx context.Context) {
 	backoff := 200 * time.Millisecond
 	warned := false
 	for ctx.Err() == nil {
-		nc, err := proto.Dial(l.path)
+		nc, err := proto.DialHelper(l.path) // Unix socket, or the helper's named pipe on Windows
 		if err != nil {
 			if !warned {
 				l.log.Info("cannot connect to the helper; retrying", "socket", l.path, "err", err)
@@ -154,6 +186,7 @@ func (l *Link) serve(ctx context.Context, c *proto.Conn) {
 	l.mu.Lock()
 	l.conn = c
 	l.sentCapture = false
+	l.keySource = proto.KeySourceDirect
 	l.statusCache = Status{Connected: true, Hello: remote}
 	l.mu.Unlock()
 	l.notify()
@@ -193,6 +226,14 @@ recv:
 			if l.h.OnCursorState != nil {
 				l.h.OnCursorState(v)
 			}
+		case *proto.ClipControl:
+			if l.h.OnClipControl != nil && remote.Has(proto.CapClipboard) {
+				l.h.OnClipControl(v)
+			}
+		case *proto.ClipData:
+			if l.h.OnClipData != nil && remote.Has(proto.CapClipboard) {
+				l.h.OnClipData(v)
+			}
 		}
 	}
 
@@ -220,6 +261,31 @@ var ErrNoTextMethodSelect = errors.New("the helper does not support text_method_
 
 var ErrNoCursorMetadata = errors.New("the helper does not support cursor_metadata")
 
+// Errors when sending a message the helper did not declare the capability for (added 2026-12-19)
+var (
+	ErrNoClipboard   = errors.New("the helper does not support clipboard")
+	ErrNoSecureInput = errors.New("the helper does not support secure_input")
+	ErrNoInputCounts = errors.New("the helper does not support input_counts")
+)
+
+// capabilityFor checks the capability needed to send m to a helper that sent hello.
+func capabilityFor(m proto.Message, hello proto.Hello) error {
+	switch v := m.(type) {
+	case *proto.ClipControl, *proto.ClipData:
+		if !hello.Has(proto.CapClipboard) {
+			return ErrNoClipboard
+		}
+	case *proto.Control:
+		if v.Kind == proto.CtrlHostLayout && !hello.Has(proto.CapSecureInput) {
+			return ErrNoSecureInput
+		}
+		if (v.Kind == proto.CtrlInputCountsRequest || v.Kind == proto.CtrlKeySource) && !hello.Has(proto.CapInputCounts) {
+			return ErrNoInputCounts
+		}
+	}
+	return nil
+}
+
 // Send sends a message to the helper.
 func (l *Link) Send(m proto.Message) error {
 	l.mu.Lock()
@@ -237,7 +303,36 @@ func (l *Link) Send(m proto.Message) error {
 	if ctl, ok := m.(*proto.Control); ok && ctl.Kind == proto.CtrlSetCursorMode && !c.Remote().Has(proto.CapCursorMetadata) {
 		return ErrNoCursorMetadata
 	}
+	if err := capabilityFor(m, c.Remote()); err != nil {
+		return err
+	}
 	return c.Send(m)
+}
+
+// SendKey sends a KEY that came from source (proto.KeySource*). For a helper with input_counts, a CONTROL key_source
+// is sent first when source differs from the one last sent on this connection, so the helper can leave keys from the
+// key-input field out of its counts. Other helpers get the KEY only.
+func (l *Link) SendKey(k *proto.Key, source string) error {
+	l.keyMu.Lock()
+	defer l.keyMu.Unlock()
+	l.mu.Lock()
+	c := l.conn
+	last := l.keySource
+	l.mu.Unlock()
+	if c == nil {
+		return ErrNotConnected
+	}
+	if c.Remote().Has(proto.CapInputCounts) && source != last {
+		if err := c.Send(&proto.Control{Kind: proto.CtrlKeySource, Source: source}); err != nil {
+			return err
+		}
+		l.mu.Lock()
+		if l.conn == c {
+			l.keySource = source
+		}
+		l.mu.Unlock()
+	}
+	return c.Send(k)
 }
 
 // RequestKeyframe sends a keyframe request. Repeated requests within a short time are merged into one.

@@ -12,8 +12,9 @@
 //
 // Read order (later ones override earlier ones; flags that accept multiple values accumulate):
 //
-//  1. System configuration /etc/y2-remote/<name>.conf
-//  2. Per-user configuration $XDG_CONFIG_HOME/y2-remote/<name>.conf (default ~/.config/y2-remote/<name>.conf)
+//  1. System configuration SystemDir/<name>.conf (/etc/y2-remote; on Windows %ProgramData%\y2-remote)
+//  2. Per-user configuration $XDG_CONFIG_HOME/y2-remote/<name>.conf (default ~/.config/y2-remote/<name>.conf; on
+//     macOS and Windows see ipc.DefaultConfigDir)
 //  3. Command-line flags
 //
 // If the command line has -config <path>, only that file is read instead of 1 and 2. With -config none no
@@ -23,6 +24,9 @@
 //   - an unknown key, -config itself, or a line without a value
 //   - the file is writable by someone other than its owner (group or other write permission)
 //   - the file's owner is neither root nor the user running this process
+//
+// On Windows "root" is SYSTEM or the Administrators group, and "writable by someone other than its owner" means a DACL
+// entry that grants write access to any other account (conffile_windows.go).
 //
 // A directory holding a loaded file that others could write to is reported by DirWarnings (logged, not refused).
 package conffile
@@ -36,13 +40,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
-
-// SystemDir is the location of the system configuration.
-const SystemDir = "/etc/y2-remote"
 
 // FlagName is the name of the flag that specifies the configuration file.
 const FlagName = "config"
@@ -54,21 +54,19 @@ const None = "none"
 func Paths(name string) []string {
 	ps := []string{filepath.Join(SystemDir, name+".conf")}
 	if dir, err := userConfigDir(); err == nil {
-		ps = append(ps, filepath.Join(dir, "y2-remote", name+".conf"))
+		ps = append(ps, filepath.Join(dir, name+".conf"))
 	}
 	return ps
 }
 
+// userConfigDir returns the per-user y2-remote configuration directory: $XDG_CONFIG_HOME/y2-remote if it is set to
+// an absolute path, otherwise the operating system's default (ipc.DefaultConfigDir).
 func userConfigDir() (string, error) {
 	ipc.GuardDefaultPath("user configuration directory")
 	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" && filepath.IsAbs(d) {
-		return d, nil
+		return filepath.Join(d, "y2-remote"), nil
 	}
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(h, ".config"), nil
+	return ipc.DefaultConfigDir()
 }
 
 // ExplicitPath returns the value of -config (--config, -config=...) if args contain it.
@@ -134,15 +132,7 @@ func checkOwner(f *os.File, path string) error {
 	if !st.Mode().IsRegular() {
 		return fmt.Errorf("config file %s is not a regular file", path)
 	}
-	if st.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("config file %s is writable by users other than its owner (mode %v); fix it with chmod go-w", path, st.Mode().Perm())
-	}
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-		if uid := int(sys.Uid); uid != 0 && uid != os.Getuid() {
-			return fmt.Errorf("config file %s is owned by uid %d, which is neither root nor this user (uid %d)", path, uid, os.Getuid())
-		}
-	}
-	return nil
+	return checkFileSecurity(f, path, st)
 }
 
 // DirWarnings returns a warning for each loaded file whose directory others could use to replace it: the directory
@@ -157,14 +147,7 @@ func DirWarnings(files []string) []string {
 		if err != nil {
 			continue
 		}
-		if di.Mode().Perm()&0o022 != 0 && di.Mode()&os.ModeSticky == 0 {
-			out = append(out, fmt.Sprintf("the directory %s of config file %s is writable by users other than its owner (mode %v); fix it with chmod go-w %s", dir, path, di.Mode().Perm(), dir))
-		}
-		if sys, ok := di.Sys().(*syscall.Stat_t); ok {
-			if uid := int(sys.Uid); uid != 0 && uid != os.Getuid() {
-				out = append(out, fmt.Sprintf("the directory %s of config file %s is owned by uid %d, which is neither root nor this user (uid %d)", dir, path, uid, os.Getuid()))
-			}
-		}
+		out = append(out, dirWarnings(dir, path, di)...)
 	}
 	return out
 }

@@ -2,7 +2,8 @@
 
 [日本語版](HELPER-MACOS.ja.md)
 
-**Status: design, not implemented.** Decisions common to macOS and Windows are in [PLATFORMS.md](PLATFORMS.md).
+**Status: reviewed by the owner (2026-12-19); implementation in progress (skeleton).** Minimum version: macOS 14 (D1).
+Decisions common to macOS and Windows are in [PLATFORMS.md](PLATFORMS.md).
 Items marked **(verify)** are assumptions to be checked on a real Mac before or during implementation.
 
 ## 1. Components
@@ -30,7 +31,9 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
 - Socket: `<per-user temporary directory>/y2-remote/helper.sock`. The directory comes from
   `confstr(_CS_DARWIN_USER_TEMP_DIR)` (under `/var/folders/…/T/`, 0700, owned by the user). The gateway (Go, no cgo)
   gets the same path by running `/usr/bin/getconf DARWIN_USER_TEMP_DIR` once at startup. The full path must fit in
-  `sun_path` (104 bytes on macOS); otherwise both refuse to start with a clear message
+  `sun_path` (104 bytes on macOS); otherwise both refuse to start with a clear message. In short:
+  `confstr(_CS_DARWIN_USER_TEMP_DIR)/y2-remote/helper.sock` (helper: `SocketPaths.defaultHelperSocket()` in the
+  `Y2IPC` module; `-socket PATH` overrides it)
 - Directory 0700, socket 0600, no symbolic links, a stale socket is removed only if it is a socket (same as Linux)
 - Peer check: `getpeereid()` on the accepted socket; disconnect if the UID differs.
   Optional hardening **(verify)**: also check the peer's code signature from its audit token
@@ -83,6 +86,10 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
   the keyboard type (ANSI, ISO, JIS). The helper reports `host_layout` = `jp` when the keyboard type is JIS
   (`KBGetLayoutType(LMGetKbdType()) == kKeyboardJIS`), otherwise `us`, and sets the same keyboard type
   (`kCGKeyboardEventKeyboardType`) on injected key events so that the result matches the reported layout **(verify)**
+- **Mac JIS keyboards differ from PC JIS keyboards** for `\`, `_` and `¥`: the shared table `ipc/keychars` (`jp`)
+  follows the PC (xkb) layout, where `\` is the Ro key and `_` is Shift+Ro, while on a Mac JIS keyboard the Ro key
+  types `_` without Shift and the Yen key types `¥` (or `\`, depending on the input source setting). These positions
+  must be checked on the device **(verify)**; if they differ, the helper needs a Mac variant of the `jp` entries
 - `release_all`: posts releases for every key and button the helper has pressed, as on Linux
 
 ## 6. Committed text (Japanese)
@@ -95,16 +102,42 @@ Linux inserts committed text through IBus (an engine that commits the text). Opt
 | B. Own input method | An InputMethodKit bundle installed in `~/Library/Input Methods`; the helper hands text to it (XPC) and it calls `insertText` on the client | The same path as real Japanese input; works wherever input methods work | The user must enable it once in System Settings; a second bundle to sign and maintain; switching to it programmatically |
 | C. Clipboard and ⌘V | The existing `clipboard` method | Works almost everywhere | Overwrites the clipboard (restored afterwards, CLIPBOARD.md) |
 
-Proposal: **A with C as the fallback** for the first version; B is evaluated after real-device tests. The owner decides.
+Decision (D2): **A with C as the fallback**; B may be evaluated after real-device tests.
 IPC's text methods are named after the Linux mechanism (`ibus`, `clipboard`); A gets its own name, `keyevent`, added to
 the allowed values of `set_text_method` and `text_method` (the client shows it as "direct input"). Windows uses the same
 name for its Unicode `SendInput` method.
+
+Implementation (helper-macos):
+
+- Methods offered: `keyevent` first, `clipboard` selectable (`-text-method auto`, the default); `-text-method keyevent`
+  or `clipboard` offers only that one. A request for `ibus` (the gateway's default) keeps the current method
+- `keyevent` text is counted in `input_counts` as `text_keyevent` / `text_keyevent_chars` (omitted when zero)
+- `clipboard`: the text is written with the pasteboard marker type `io.github.y2remote.marker` (the macOS counterpart
+  of `application/x-y2-remote` on Linux) plus `org.nspasteboard.TransientType` and `org.nspasteboard.ConcealedType`, so
+  that clipboard managers skip it; the helper clears it only if the pasteboard's change count is still that of its own
+  write (D12). The same marker is used for clipboard sharing (CLIPBOARD.md)
+- The input source switch with `TISSelectInputSource` described for A is not implemented yet; it is added if the
+  real-device test shows that a Japanese input method intercepts the events
+
+### Secure input ([SECURE-INPUT.md](SECURE-INPUT.md))
+
+- Password fields turn on Secure Event Input; the helper checks `IsSecureEventInputEnabled()` at every injection
+  (scene `password`). While the screen is locked (`CGSessionCopyCurrentDictionary` → `CGSSessionScreenIsLocked`) the scene
+  is `locked`; with D5 the first version refuses input there instead of typing into the login window
+- In the `password` scene committed text is typed as key codes for the host's layout (JIS/US, the shared table
+  `ipc/keychars` mapped to `kVK_*`), never as Unicode string events and never through the clipboard; untypable
+  characters are refused with `secure_input_refused`. Counting and logging follow SECURE-INPUT.md (no content, no
+  counts of characters or keys)
 
 ## 7. Starting: LaunchAgents, files
 
 - `~/Library/LaunchAgents/io.github.y2remote.gateway.plist` and `…helper.plist`, loaded with
   `launchctl bootstrap gui/<uid>`. `LimitLoadToSessionType = Aqua` for the helper (only in a GUI login session),
   `KeepAlive` (restart after a crash), `ThrottleInterval = 1`, `Umask = 63` (0077), `ProcessType = Interactive` for the helper
+- Templates: `helper-macos/launchd/io.github.y2remote.helper.plist` and `…gateway.plist` (replace `@HOME@`; create
+  `~/Library/Logs/y2-remote/` first). The app bundle is built by `helper-macos/scripts/make-app.sh` (Info.plist and
+  entitlements in `helper-macos/Resources/`; `keychars.json` is copied into `Contents/Resources`); CI runs it on the
+  macOS runner and uploads `Y2RemoteHelper.zip` as an artifact
 - Files: settings and passkeys in `~/Library/Application Support/y2-remote/` (0700), state and audit log in
   `…/y2-remote/state/`, logs in `~/Library/Logs/y2-remote/` (stdout/stderr of the agents)
 - TLS (direct TLS setup): certificate and key paths in the gateway settings, by default
@@ -124,8 +157,9 @@ Everything done remotely is visible on a display attached to the Mac.
   create a virtual display (`CGVirtualDisplay` is private; using it would be fragile and rules out notarization review).
   The first version accepts this and documents it; dimming the built-in display is not an option because capture follows
   the display state
-- The lock screen is not handled in the first version: injected events do not reach the login window, and capture of the
-  lock screen is restricted **(verify)**. Recommendation: do not use while the Mac is locked
+- Decision (D10): the physical screen is accepted and documented
+- Decision (D5): the lock screen is not handled in the first version: injected events do not reach the login window,
+  and capture of the lock screen is restricted **(verify)**. Recommendation: do not use while the Mac is locked
 
 ## 9. Testing on a Mac that belongs to someone else
 
@@ -160,10 +194,11 @@ cat ~/.ssh/y2test_mac.pub                                   # the public key to 
 
 - The app is built by GitHub Actions (macOS runner) and downloaded as an artifact, then copied with `scp` to
   `~y2test/Applications/` (not `/Applications`). Files copied with scp have no quarantine attribute
-- TCC ties permissions to the signature. An ad-hoc signature changes with every build, so permissions would have to be
-  granted again each time. Instead the app is re-signed on the Mac with a self-signed code-signing certificate kept in
-  `y2test`'s login keychain (created once with Keychain Access → Certificate Assistant; `/usr/bin/codesign` is part of
-  macOS): `codesign --force --options runtime --sign "y2test code signing" ~/Applications/Y2RemoteHelper.app`
+- Decision (D4): the app is re-signed on the Mac **ad hoc** with `/usr/bin/codesign` (part of macOS, no Command Line
+  Tools): `codesign --force --deep --options runtime --sign - ~/Applications/Y2RemoteHelper.app`.
+  TCC ties permissions to the signature, and an ad hoc signature changes with every build, so Screen Recording and
+  Accessibility must be granted again at the Mac after each new build (remove the old entry first). Test builds are
+  therefore batched
 - Granting Screen Recording and Accessibility happens at the Mac, in `y2test`'s session, and may require the
   administrator's password **(verify)**. It cannot be done over SSH
 - During tests `y2test` must be the active console user (section 7)

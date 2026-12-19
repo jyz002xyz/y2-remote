@@ -1,0 +1,341 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/inject"
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/scene"
+	"github.com/jyz002xyz/y2-remote/ipc"
+)
+
+// fakeLock is a lock state source whose state the test sets.
+type fakeLock struct {
+	mu   sync.Mutex
+	l    scene.Lock
+	fn   func(scene.Lock)
+	done bool
+}
+
+func (f *fakeLock) Read(context.Context) scene.Lock {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.l
+}
+func (f *fakeLock) Watch(fn func(scene.Lock)) {
+	f.mu.Lock()
+	f.fn = fn
+	f.mu.Unlock()
+}
+func (f *fakeLock) Close() {
+	f.mu.Lock()
+	f.done = true
+	f.mu.Unlock()
+}
+
+// set changes the state without a signal (the helper only sees it when it reads the state).
+func (f *fakeLock) set(l scene.Lock) {
+	f.mu.Lock()
+	f.l = l
+	f.mu.Unlock()
+}
+
+// signal changes the state and reports it like a D-Bus signal.
+func (f *fakeLock) signal(l scene.Lock) {
+	f.set(l)
+	f.mu.Lock()
+	fn := f.fn
+	f.mu.Unlock()
+	fn(l)
+}
+
+// sentMsgs records messages the helper sends to the gateway.
+type sentMsgs struct {
+	mu   sync.Mutex
+	msgs []ipc.Message
+}
+
+func (s *sentMsgs) send(m ipc.Message) error {
+	if err := m.Validate(); err != nil {
+		panic(err)
+	}
+	s.mu.Lock()
+	s.msgs = append(s.msgs, m)
+	s.mu.Unlock()
+	return nil
+}
+
+// controls returns and forgets the CONTROL kinds sent (with the scene for input_scene).
+func (s *sentMsgs) controls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, m := range s.msgs {
+		if c, ok := m.(*ipc.Control); ok {
+			k := c.Kind
+			if c.Scene != "" {
+				k += ":" + c.Scene
+			}
+			out = append(out, k)
+		}
+	}
+	s.msgs = nil
+	return out
+}
+
+type secureEnv struct {
+	h    *helper
+	cp   *capture
+	l    *link
+	s    *fakeSession
+	lock *fakeLock
+	sent *sentMsgs
+	logs *bytes.Buffer
+}
+
+func newSecureEnv(t *testing.T, layout string) *secureEnv {
+	t.Helper()
+	e := &secureEnv{s: &fakeSession{}, lock: &fakeLock{l: scene.Unlocked}, sent: &sentMsgs{}, logs: &bytes.Buffer{}}
+	h := newTestHelper(t, "clipboard", nil, nil)
+	h.log = slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h.openLock = func() scene.LockSource { return e.lock }
+	h.downloadDir = t.TempDir()
+	e.h = h
+	e.l = &link{send: e.sent.send, layout: layout, detected: ipc.LayoutJP}
+	e.cp = &capture{sess: e.s, in: inject.New(e.s, h.log, h.paste)}
+	h.setupText(e.cp)
+	h.startClipboard(e.cp, e.l)
+	t.Cleanup(func() { e.cp.scene.Close(); e.cp.clip.Close() })
+	e.logs.Reset() // only what input writes is checked
+	return e
+}
+
+func (e *secureEnv) key(code string, down bool) {
+	e.h.handle(e.l, e.cp, &ipc.Key{Seq: ipc.Seq{N: 1}, Code: code, Down: down})
+}
+
+func (e *secureEnv) text(s string) {
+	e.h.handle(e.l, e.cp, &ipc.Text{Seq: ipc.Seq{N: 1}, Text: s})
+}
+
+// The scene is reported at capture start and on every change, in order
+func TestSceneReported(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	e.cp.scene.SetPassword(true)
+	e.lock.signal(scene.Locked)
+	e.lock.signal(scene.Unlocked)
+	e.cp.scene.SetPassword(false)
+	e.lock.signal(scene.LockUnknown)
+	want := []string{"input_scene:normal", "input_scene:password", "input_scene:locked", "input_scene:password",
+		"input_scene:normal", "input_scene:unknown"}
+	if got := e.sent.controls(); !slices.Equal(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	if strings.Contains(e.logs.String(), "scene") {
+		t.Fatalf("scene changes were logged:\n%s", e.logs)
+	}
+}
+
+// In a password field, committed text is typed as keystrokes on the host layout; nothing is logged, the clipboard is
+// not used, and only secure_input_sends is counted
+func TestPasswordFieldTypesKeystrokes(t *testing.T) {
+	for _, c := range []struct {
+		layout string
+		want   []string // evdev keys for "a@B"
+	}{
+		// jp: @ is the key right of P (BracketLeft, 26) without Shift
+		{ipc.LayoutJP, []string{"30 true", "30 false", "26 true", "26 false", "42 true", "48 true", "48 false", "42 false"}},
+		// us: @ is Shift+2 (Digit2, 3)
+		{ipc.LayoutUS, []string{"30 true", "30 false", "42 true", "3 true", "3 false", "42 false", "42 true", "48 true", "48 false", "42 false"}},
+	} {
+		t.Run(c.layout, func(t *testing.T) {
+			e := newSecureEnv(t, c.layout)
+			e.cp.scene.SetPassword(true)
+			e.sent.controls()
+			e.text("a@B")
+			if got := e.s.takeKeys(); !slices.Equal(got, c.want) {
+				t.Fatalf("keys %v want %v", got, c.want)
+			}
+			e.text("a")
+			e.key("KeyX", true)
+			e.key("KeyX", false)
+			if len(e.s.clip) != 0 {
+				t.Fatal("the clipboard was used in a password field")
+			}
+			if e.l.counts != (ipc.InputCounts{SecureInputSends: 1}) {
+				t.Fatalf("counts %+v", e.l.counts)
+			}
+			// A new secure period counts again
+			e.lock.signal(scene.Locked)
+			e.text("b")
+			if e.l.counts.SecureInputSends != 2 {
+				t.Fatalf("counts %+v", e.l.counts)
+			}
+			if e.logs.Len() != 0 {
+				t.Fatalf("logged in a secure scene:\n%s", e.logs)
+			}
+		})
+	}
+}
+
+// Text that cannot be typed on the host layout (kana, kanji) is refused as a whole
+func TestSecureRefusesUntypeable(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	e.lock.signal(scene.Locked)
+	e.sent.controls()
+	for _, s := range []string{"あ", "pass漢字", "ｐａｓｓ"} {
+		e.text(s)
+	}
+	if k := e.s.takeKeys(); len(k) != 0 {
+		t.Fatalf("typed %v", k)
+	}
+	if got := e.sent.controls(); !slices.Equal(got, []string{"secure_input_refused", "secure_input_refused", "secure_input_refused"}) {
+		t.Fatalf("sent %v", got)
+	}
+	if e.l.counts != (ipc.InputCounts{}) || e.logs.Len() != 0 {
+		t.Fatalf("counts %+v logs %s", e.l.counts, e.logs)
+	}
+}
+
+// A lock that happened just before the text (no signal yet) is honoured: the state is read again for text
+func TestSceneChangeJustBeforeText(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	e.lock.set(scene.Locked)
+	e.text("pw")
+	if k := e.s.takeKeys(); len(k) != 4 {
+		t.Fatalf("keys %v", k)
+	}
+	if len(e.s.clip) != 0 || e.l.counts.TextClipboard != 0 || e.l.counts.SecureInputSends != 1 {
+		t.Fatalf("clip %v counts %+v", e.s.clip, e.l.counts)
+	}
+	// Unlocking returns to the normal path at once
+	e.lock.signal(scene.Unlocked)
+	e.text("日本語")
+	if !slices.Equal(e.s.clip, []string{"日本語"}) || e.l.counts.TextClipboard != 1 || e.l.counts.TextClipboardChars != 3 {
+		t.Fatalf("clip %v counts %+v", e.s.clip, e.l.counts)
+	}
+	e.s.takeKeys() // the paste keys
+	// A password field focused just before the text
+	e.cp.scene.SetPassword(true)
+	e.text("x")
+	if len(e.s.clip) != 1 || len(e.s.takeKeys()) != 2 {
+		t.Fatal("password field ignored")
+	}
+}
+
+// With the lock state unknown the clipboard text method is not used (keystrokes instead); keys are injected but not
+// counted
+func TestUnknownLockAvoidsClipboard(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	e.lock.signal(scene.LockUnknown)
+	e.text("ab")
+	if len(e.s.clip) != 0 || len(e.s.takeKeys()) != 4 {
+		t.Fatalf("clip %v", e.s.clip)
+	}
+	e.key("KeyA", true)
+	if len(e.s.takeKeys()) != 1 || e.l.counts.Keys != 0 {
+		t.Fatalf("counts %+v", e.l.counts)
+	}
+}
+
+// key_source: keys from the key-input field are never counted as keys; direct keys only in the normal scene. The
+// source applies exactly from the message that follows it
+func TestKeySourceCounting(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	src := func(s string) { e.h.handleLink(e.l, e.cp, &ipc.Control{Kind: ipc.CtrlKeySource, Source: s}) }
+	press := func() { e.key("KeyA", true); e.key("KeyA", false) }
+	press() // direct, normal: counted
+	src(ipc.KeySourceKeyField)
+	press()
+	press()
+	src(ipc.KeySourceDirect)
+	press() // counted
+	if e.l.counts.Keys != 2 {
+		t.Fatalf("normal scene: %+v", e.l.counts)
+	}
+	// Secure scenes: never keys; one secure_input_sends per scene, from either source
+	e.logs.Reset()
+	e.cp.scene.SetPassword(true)
+	press()
+	src(ipc.KeySourceKeyField)
+	press()
+	e.lock.signal(scene.Locked)
+	press()
+	src(ipc.KeySourceDirect)
+	press()
+	if e.l.counts.Keys != 2 || e.l.counts.SecureInputSends != 2 {
+		t.Fatalf("secure scenes: %+v", e.l.counts)
+	}
+	if e.logs.Len() != 0 {
+		t.Fatalf("secure keys logged:\n%s", e.logs)
+	}
+}
+
+// Normal scene: keys and text are counted per path; input_counts_request returns and resets them
+func TestInputCounts(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	e.key("KeyA", true)
+	e.key("KeyA", false)
+	e.text("日本語")
+	e.sent.controls()
+	if !e.h.handleLink(e.l, e.cp, &ipc.Control{Kind: ipc.CtrlInputCountsRequest}) {
+		t.Fatal("not handled")
+	}
+	e.sent.mu.Lock()
+	c := e.sent.msgs[0].(*ipc.Control).Counts
+	e.sent.msgs = nil
+	e.sent.mu.Unlock()
+	if *c != (ipc.InputCounts{Keys: 1, TextClipboard: 1, TextClipboardChars: 3}) {
+		t.Fatalf("counts %+v", *c)
+	}
+	if e.l.counts != (ipc.InputCounts{}) {
+		t.Fatal("not reset")
+	}
+	// Debug lines in the normal scene: masked key names, the text length but never the text
+	if !strings.Contains(e.logs.String(), "msg=KEY") || strings.Contains(e.logs.String(), "日本語") ||
+		strings.Contains(e.logs.String(), "KeyA") {
+		t.Fatalf("logs:\n%s", e.logs)
+	}
+}
+
+// host_layout from the gateway overrides the detected layout
+func TestHostLayoutControl(t *testing.T) {
+	e := newSecureEnv(t, "")
+	e.h.handleLink(e.l, e.cp, &ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
+	e.cp.scene.SetPassword(true)
+	e.text("@")
+	if got := e.s.takeKeys(); !slices.Equal(got, []string{"42 true", "3 true", "3 false", "42 false"}) {
+		t.Fatalf("keys %v", got)
+	}
+}
+
+// Clipboard offers are refused while the screen is not shared, and handled by the manager while it is
+func TestClipMessagesRouting(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	e.h.handleLink(e.l, nil, &ipc.ClipControl{Kind: ipc.ClipOffer, ID: 1, ClipKind: "text", Items: []ipc.ClipItem{{Size: 1}}})
+	p := &ipc.ClipPolicy{ToHost: []string{"text"}, ToClient: []string{}, MaxText: 1024, MaxImage: 1 << 20,
+		MaxFile: 1 << 20, MaxFiles: 1, MaxTotal: 1 << 20, Rate: 1 << 20}
+	e.h.handleLink(e.l, e.cp, &ipc.ClipControl{Kind: ipc.ClipPolicyKind, Policy: p})
+	e.h.handleLink(e.l, e.cp, &ipc.ClipControl{Kind: ipc.ClipOffer, ID: 2, ClipKind: "text", Items: []ipc.ClipItem{{Size: 1}}})
+	// A secure scene pauses clipboard sharing
+	e.cp.scene.SetPassword(true)
+	e.h.handleLink(e.l, e.cp, &ipc.ClipControl{Kind: ipc.ClipOffer, ID: 3, ClipKind: "text", Items: []ipc.ClipItem{{Size: 1}}})
+	var got []string
+	e.sent.mu.Lock()
+	for _, m := range e.sent.msgs {
+		if c, ok := m.(*ipc.ClipControl); ok {
+			got = append(got, c.Kind+" "+c.Reason)
+		}
+	}
+	e.sent.mu.Unlock()
+	// (a password field pauses new transfers; only the lock screen aborts running ones)
+	want := []string{"clip_reject disabled", "clip_accept ", "clip_reject locked"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}

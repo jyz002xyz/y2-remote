@@ -43,6 +43,9 @@
     delete window.__y2SelftestView;
     delete window.__y2SelftestIme;
     delete window.__y2SelftestCursorToggle;
+    delete window.__y2SelftestControl;
+    delete window.__y2SelftestClipRaw;
+    delete window.__y2SelftestClipAuto;
   }
 
   // Static texts (data-i18n) in the current language
@@ -69,6 +72,9 @@
   let retryTimer = null;
   let replaced = false; // replaced by another client: do not reconnect automatically
   let idleClosed = false; // disconnected for inactivity: do not reconnect automatically (the gateway ended the login session, so the "Reconnect" button goes back to the login page)
+  // Screen sharing was stopped on the host from outside (capture_closed): the notice, kept until "Reconnect" is
+  // pressed. Do not reconnect automatically (the user decides when to start sharing again)
+  let captureClosed = null;
   let imeNoticeShown = false; // whether "the host input source cannot be used" was shown on this connection (once per connection)
   let videoRejected = false;
   // Why this connection was started (when control opens, the gateway is told with client_event connect_* and records it
@@ -113,6 +119,10 @@
         setStatus(ui.conn, msg('Another client connected ("Reconnect" takes the connection back)'), 'bad');
         return;
       }
+      if (captureClosed) {
+        setStatus(ui.conn, captureClosed, 'bad');
+        return;
+      }
       if (!(await stillLoggedIn())) return;
       if (ws || retryTimer) return; // while waiting, another path (page shown again, the button) reconnected
       setStatus(ui.conn, msg('Disconnected (reconnecting in 2 s)'), 'bad');
@@ -152,6 +162,8 @@
   function teardown(closeEvent) {
     releaseAll('disconnect');
     hideIdleWarning();
+    clip.detach(); // running transfers end; nothing partial is kept
+    showScene(null);
     if (closeEvent) sendClientEvent(closeEvent);
     if (ws) {
       ws.onclose = null;
@@ -268,6 +280,9 @@
     // cursor: host cursor state (gateway -> client only; ordered, no retransmission; added 2026-12-15)
     ch.cursor = pc.createDataChannel('cursor', { ordered: true, maxRetransmits: 0 });
     ch.cursor.onmessage = (ev) => onCursorState(JSON.parse(ev.data));
+    // clipboard: clipboard sharing (reliable, ordered; JSON as text, chunks as binary; web/clipboard.js, docs/CLIPBOARD.md)
+    ch.clipboard = pc.createDataChannel('clipboard', { ordered: true });
+    clip.attach(ch.clipboard);
     ch.control.onopen = () => {
       sendClientEvent('connect_' + connectReason);
       flushErrorReports();
@@ -381,18 +396,20 @@
   function onControl(m) {
     if (m.type === 'helper') {
       if (m.connected) {
+        hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
         setStatus(ui.platform, m.platform + caps, 'ok');
-        ui.alert.hidden = true;
+        ui.alert.hidden = !captureClosed; // the capture_closed notice stays until "Reconnect"
         applyHostLayout(m.host_layout_info);
       } else {
         // The gateway runs permanently (decided 2026-12-15), so a missing helper usually means that no headless session
         // is running on the host (for example, someone is logged in locally)
         setStatus(ui.platform, msg('Helper not connected (the headless session may not be running on the host)'), 'bad');
         // Show it in the bar too (visible even with Details closed)
-        I.setText(ui.alert, msg('Helper not connected'));
+        I.setText(ui.alert, captureClosed || msg('Helper not connected'));
         ui.alert.hidden = false;
         if (selftest) console.log('SELFTEST helper disconnected');
+        showScene(null);
         resetCursor();
         I.setText(ui.size, '');
       }
@@ -410,6 +427,14 @@
       if (selftest) console.log('SELFTEST echo ' + m.text);
     } else if (m.type === 'ime_reverted') {
       onImeReverted();
+    } else if (m.type === 'input_scene') {
+      showScene(m.scene);
+    } else if (m.type === 'secure_input_refused') {
+      // Text that cannot be typed on the host's layout in a secure input scene: nothing of it was typed
+      showToast(window.Y2KeyInput.refusedNotice(), REFUSED_NOTICE_MS, 'refused');
+      if (selftest) console.log('SELFTEST secure_input_refused shown');
+    } else if (m.type === 'capture_closed') {
+      onCaptureClosed(m.reason);
     } else if (m.type === 'idle_warning') {
       showIdleWarning(m);
     } else if (m.type === 'idle_cleared') {
@@ -1357,7 +1382,7 @@
     // A connection closed on page exit (pagehide) is re-established when the page comes back from the back/forward
     // cache (pageshow). Not on a visibilitychange that arrives during exit (after pagehide)
     if (pageGone) return;
-    if (!ws && !retryTimer && !replaced && !idleClosed) {
+    if (!ws && !retryTimer && !replaced && !idleClosed && !captureClosed) {
       connect('pageshow');
       return;
     }
@@ -1420,6 +1445,13 @@
     // actions are handled in beforeinput
     if (!CODE_RE.test(ev.code)) {
       noteKeyEvent(msg('{type} (no code)', { type: ev.type }));
+      return;
+    }
+    // Ctrl+V / Cmd+V with clipboard sharing: the key is not sent and its default action is kept, so that the browser
+    // fires the paste event; the content goes to the host first and the paste key follows (web/clipboard.js)
+    if (isPasteShortcut(ev)) {
+      if (down) armPasteFallback();
+      noteKeyEvent(msg('{type} {code} (paste: clipboard sharing)', { type: ev.type, code: ev.code }));
       return;
     }
     ev.preventDefault(); // stop the default text input (no beforeinput follows), so nothing is sent twice
@@ -1723,6 +1755,7 @@
     teardown('close_reconnect');
     replaced = false;
     idleClosed = false;
+    captureClosed = null;
     lastDecoded = null;
     I.setText(ui.platform, '–');
     ui.platform.className = '';
@@ -1741,6 +1774,115 @@
     teardown('close_logout');
     await backToLogin();
   });
+
+  // ---------------- Secure input scenes, capture_closed and clipboard sharing ----------------
+
+  let hostPlatform = ''; // the helper's platform (the paste key is Cmd+V on macOS, Ctrl+V elsewhere)
+  let scene = 'normal';  // the helper's input_scene (docs/SECURE-INPUT.md)
+  const sceneEl = $('st-scene');
+  const REFUSED_NOTICE_MS = 8000;
+  const CAPTURE_NOTICE_MS = 12000;
+  const CLIP_NOTICE_MS = 6000;
+
+  // The quiet indicator in the bar: "Password field: sent as keystrokes" and so on; nothing when normal
+  function showScene(s) {
+    const K = window.Y2KeyInput;
+    scene = K.SCENES.includes(s) ? s : 'normal';
+    const n = K.sceneNotice(scene, hostPlatform);
+    I.setText(sceneEl, n || '');
+    sceneEl.hidden = !n;
+    sceneEl.className = scene === 'unknown' ? 'scene warn' : 'scene';
+    if (selftest && s !== null) console.log('SELFTEST input_scene ' + scene + ' shown=' + !sceneEl.hidden);
+  }
+
+  // Screen sharing was stopped on the host from outside. The notice stays in the bar until "Reconnect"; the client
+  // does not reconnect by itself
+  function onCaptureClosed(reason) {
+    const n = window.Y2KeyInput.captureClosedNotice(reason);
+    if (!n) return;
+    captureClosed = n;
+    I.setText(ui.alert, n);
+    ui.alert.hidden = false;
+    showToast(n, CAPTURE_NOTICE_MS, 'capture');
+    if (selftest) console.log('SELFTEST capture_closed ' + reason);
+  }
+
+  // Ctrl+V / Cmd+V (without other modifiers) goes to the paste event when clipboard sharing to the host is on
+  function isPasteShortcut(ev) {
+    if (ev.code !== 'KeyV' || ev.altKey || ev.shiftKey || ev.ctrlKey === ev.metaKey) return false;
+    return !!clip.ctrl.server() && clip.ctrl.effective().to_host.length > 0;
+  }
+
+  // If no paste event follows the shortcut (e.g. the browser fired none), the paste key is sent as before, so that the
+  // host application pastes the host's own clipboard
+  let pasteFallback = 0;
+  function armPasteFallback() {
+    clearTimeout(pasteFallback);
+    pasteFallback = setTimeout(() => {
+      pasteFallback = 0;
+      sendPasteKey();
+      if (selftest) console.log('SELFTEST clip paste fallback');
+    }, 400);
+  }
+  function pasteSeen() {
+    clearTimeout(pasteFallback);
+    pasteFallback = 0;
+  }
+
+  // The paste key combination on the host, after the content was put on the host clipboard. Modifiers still held are
+  // released first, so that only Ctrl (Cmd) is held with V
+  function sendPasteKey() {
+    const mac = /^mac/i.test(hostPlatform);
+    const mod = mac ? 'MetaLeft' : 'ControlLeft';
+    const bit = mac ? 8 : 2;
+    const src = 'clipboard.paste';
+    for (const code of [...pressed]) {
+      if (/^(Control|Meta|Alt|Shift)(Left|Right)$/.test(code)) sendKey(code, false, 0, src);
+    }
+    sendKey(mod, true, bit, src);
+    sendKey('KeyV', true, bit, src);
+    sendKey('KeyV', false, bit, src);
+    sendKey(mod, false, 0, src);
+    if (selftest) console.log('SELFTEST clip paste key sent');
+  }
+
+  const safeStorage = {
+    getItem(k) { try { return localStorage.getItem(k); } catch (_) { return null; } },
+    setItem(k, v) { localStorage.setItem(k, v); },
+  };
+  const clip = window.Y2Clipboard.createBrowser({
+    I, video, storage: safeStorage,
+    dom: {
+      bar: $('clip-bar'), avail: $('clip-avail'), copy: $('clip-copy'), download: $('clip-download'), row: $('clip-row'),
+      send: $('clip-send'), files: $('clip-files'), fileInput: $('clip-file-input'), status: $('clip-status'), device: $('clip-device'),
+    },
+    // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),
+    // not at the HUD's own fields
+    isInputTarget: (t) => !t || t === sink || t === video || t === document.body || t === document.documentElement,
+    pasteKey: sendPasteKey,
+    onPaste: pasteSeen,
+    scene: () => scene,
+    typeText: (t) => sendText(t, 'paste.secure'),
+    // Names appear only on the screen; the self-test log gets the message template (no names)
+    notify: (m) => {
+      showToast(m, CLIP_NOTICE_MS, 'clip');
+      if (selftest) console.log('SELFTEST clip notice ' + m.key);
+    },
+    log: (s) => { if (selftest) console.log('SELFTEST ' + s); },
+    noteError,
+  });
+  if (selftest) {
+    // For selftest-cdp: deliver a control message as if the gateway had sent it (input_scene, secure_input_refused,
+    // capture_closed), and send a raw message on the clipboard channel (checks that the gateway enforces the policy)
+    window.__y2SelftestControl = (m) => { onControl(m); return 'ok'; };
+    window.__y2SelftestClipRaw = (m) => {
+      const c = ch.clipboard;
+      if (!c || c.readyState !== 'open') return 'closed';
+      c.send(JSON.stringify(m));
+      return 'sent';
+    };
+    window.__y2SelftestClipAuto = () => clip.auto;
+  }
 
   // ---------------- Self-test (#selftest; for checks with a headless browser) ----------------
 

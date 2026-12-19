@@ -2,7 +2,8 @@
 
 [日本語版](HELPER-WINDOWS.ja.md)
 
-**Status: design, not implemented.** Decisions common to macOS and Windows are in [PLATFORMS.md](PLATFORMS.md).
+**Status: reviewed by the owner (2026-12-19); implementation in progress (skeleton).** Decisions common to macOS and
+Windows are in [PLATFORMS.md](PLATFORMS.md).
 Items marked **(verify)** are assumptions to be checked in the test virtual machine.
 Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop) are handled from the first version.
 
@@ -28,7 +29,8 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
 - Why two helpers: the secure desktop is accessible only to SYSTEM (and Winlogon), but most of the work (encoding,
   clipboard, text input, the user's applications) does not need SYSTEM. Splitting keeps SYSTEM code small and lets the
   user helper run with the user's own rights. An alternative is a single helper running as SYSTEM that follows the input
-  desktop (the common approach of VNC-type tools); it is simpler but runs everything as SYSTEM. **Owner decides (D6).**
+  desktop (the common approach of VNC-type tools); it is simpler but runs everything as SYSTEM. **Decision (D6): two
+  helpers**; the SYSTEM helper, with a restricted token, handles only the secure desktop.
 - When no user is signed in (after a reboot), only the secure helper runs (the sign-in screen is on the Winlogon
   desktop), so the machine can be signed in to remotely
 - The gateway runs whether or not anyone is signed in. The installation directory (`%ProgramFiles%\y2-remote`) is
@@ -87,9 +89,11 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
   `SendSAS(FALSE)` (sas.dll), which needs the policy "Disable or enable software Secure Attention Sequence"
   (`SoftwareSASGeneration` = 1, services) set by the installer **(verify)**
 - **Elevated windows** on the normal desktop: a medium-integrity process cannot send input to a high-integrity window
-  (UIPI). Options (**D9**): (a) mark the user helper `uiAccess="true"` (requires an Authenticode signature trusted by the
+  (UIPI). Options: (a) mark the user helper `uiAccess="true"` (requires an Authenticode signature trusted by the
   machine and installation under `%ProgramFiles%`), (b) accept the limitation (the UAC prompt itself is on the secure
-  desktop and works), (c) let the secure helper also handle the Default desktop (more code as SYSTEM)
+  desktop and works), (c) let the secure helper also handle the Default desktop (more code as SYSTEM).
+  **Decision (D9): (b)**, documented for users ("input does not reach windows of programs running as administrator;
+  the UAC prompt works"). `uiAccess` is considered after the signing decision (D8)
 - Keyboard layout: the user helper reports `host_layout` from the foreground thread's layout (`GetKeyboardLayout`,
   language 0x0411 with the Japanese keyboard type → `jp`, otherwise `us` or the layout name)
 
@@ -102,6 +106,18 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
 | C. A TSF text service | An own input processor that commits text, like the IBus engine on Linux | A COM DLL loaded into every application; large and risky. Not planned |
 
 Proposal: A (IPC method name `keyevent`, shared with macOS) with B as the fallback.
+
+### Secure input ([SECURE-INPUT.md](SECURE-INPUT.md))
+
+- **Secure desktop** (lock screen, sign-in screen, UAC prompt): handled by the secure helper, which never uses Unicode
+  input or the clipboard: committed text is converted with the shared table `ipc/keychars` into scan codes for the
+  host's layout (JIS/US) and typed with `SendInput`; untypable characters are refused with `secure_input_refused`.
+  Scene `locked`
+- **Password fields on the normal desktop**: the user helper asks UI Automation for the focused element
+  (`IUIAutomation::GetFocusedElement`, `UIA_IsPasswordPropertyId`) at each committed text; when it is a password field
+  the scene is `password` and the same conversion is used. UI Automation is COM: it is called from the C++ program of
+  D7 or through a small COM binding in Go; if it fails, the scene is `normal` and the key-input field is the fallback
+- Counting and logging follow SECURE-INPUT.md (no content, no counts of characters or keys)
 
 ## 6. The secure helper's token
 
@@ -144,10 +160,20 @@ credentials when the account is an administrator.
 | `SendInput`, desktops | user32 through `NewLazySystemDLL` (no cgo) |
 | DXGI, D3D11, Media Foundation (COM) | Possible from Go by calling COM vtables with `syscall.SyscallN`, but a large amount of hand-written binding code with manual reference counting |
 
-Proposal (**D7**): keep the gateway, launcher and helpers in Go without cgo, and put capture + encoding into a small
+**Decision (D7)**: keep the gateway, launcher and helpers in Go without cgo, and put capture + encoding into a small
 C++ program `y2-wincap.exe` started by the helper (the same structure as Linux, where the Go helper drives
 `gst-launch-1.0` and `y2-capture`). It writes Annex-B frames and cursor metadata to a pipe inherited from the helper.
-The alternative is pure Go COM bindings (one language, more fragile code).
+Conditions (the same rules as `y2-capture`):
+
+- Everything it reads from the helper (commands on its standard input) is validated strictly; the helper validates its
+  output in turn (frame lengths, start codes, cursor sizes) as it does for `y2-capture`
+- Compiler and linker hardening with MSVC: `/GS`, `/guard:cf`, `/Qspectre`, `/sdl`, `/W4 /WX`, `/DYNAMICBASE`,
+  `/HIGHENTROPYVA`, `/NXCOMPAT`, `/CETCOMPAT` (CET shadow stack), `/guard:ehcont`; checked on the built binary in CI
+  (e.g. with `dumpbin /headers /loadconfig`)
+- Tests under AddressSanitizer (`/fsanitize=address`) in CI, and fuzzing of its parsers (libFuzzer with
+  `/fsanitize=fuzzer`)
+- It runs with the helper's token (and, under the secure helper, the restricted SYSTEM token and job object of
+  section 6)
 
 ## 9. Hardening (the SR rules on Windows)
 
@@ -169,7 +195,8 @@ The alternative is pure Go COM bindings (one language, more fragile code).
   rule for the gateway (inbound TCP/UDP on its ports, limited to the gateway executable), and sets the SAS policy
 - **Code signing**: unsigned installers and executables trigger SmartScreen warnings, and `uiAccess` (if chosen) requires a
   trusted signature. For tests, a self-signed certificate imported into the test VM's machine store is enough. For
-  releases, an Authenticode certificate (OV or a cloud signing service; keys must be in hardware) **(D8)**
+  releases, an Authenticode certificate (OV or a cloud signing service; keys must be in hardware). **Decision (D8):
+  deferred**; the owner decides before the first Windows release
 
 ## 11. The physical screen
 
@@ -177,7 +204,7 @@ Everything done remotely is visible on the host's monitor, and anyone at the hos
 
 | Option | Scale |
 |---|---|
-| Accept and document it (first version) | None |
+| Accept and document it (**decision D10**) | None |
 | Blank the monitor while connected (turn the display off with `SC_MONITORPOWER`) | Small, but capture of a powered-off output may stop **(verify)**; not reliable |
 | An Indirect Display Driver (virtual monitor) and capture of that monitor while the physical one is off | Large: a user-mode driver (UMDF), its own signing (attestation signing through the Windows hardware program), installation and support |
 | Use a separate session (as Remote Desktop does) | Not possible on Windows client editions (one interactive session) |

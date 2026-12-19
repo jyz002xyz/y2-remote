@@ -13,6 +13,7 @@ import (
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
@@ -52,11 +53,12 @@ func NewEngine(ip net.IP, port int) (*Engine, error) {
 		udpNet, tcpNet = "udp6", "tcp6"
 		types = []webrtc.NetworkType{webrtc.NetworkTypeUDP6, webrtc.NetworkTypeTCP6}
 	}
-	udp, err := net.ListenPacket(udpNet, addr)
+	// exclusive on Windows (SO_EXCLUSIVEADDRUSE), like the HTTP listeners
+	udp, err := netutil.ListenPacket(udpNet, addr)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open ICE UDP: %w", err)
 	}
-	tcp, err := net.Listen(tcpNet, addr)
+	tcp, err := netutil.Listen(tcpNet, addr)
 	if err != nil {
 		udp.Close()
 		return nil, fmt.Errorf("cannot open ICE TCP: %w", err)

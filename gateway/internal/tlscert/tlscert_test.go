@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -218,8 +219,8 @@ func TestNewRejectsUnreadable(t *testing.T) {
 	}
 	replace(t, cp, a.cert)
 	replace(t, kp, a.key)
-	if os.Geteuid() == 0 {
-		t.Skip("permission checks do not work as root")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("permission checks do not work as root, and need Unix modes")
 	}
 	if err := os.Chmod(kp, 0); err != nil {
 		t.Fatal(err)

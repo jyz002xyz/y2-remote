@@ -59,6 +59,22 @@ else
   echo "note: the packages needed to build y2-capture are missing (README, \"Building from source\"); the cursor is drawn into the video" >&2
 fi
 
+# Folder for files received from the client with clipboard sharing (D14; docs/CLIPBOARD.md section 6). It must exist
+# before the helper starts so that the sandbox drop-in can make it writable. A symbolic link or a folder of another
+# user is left alone (the helper then refuses to receive files)
+downloads=$HOME/Downloads/y2-remote
+if [[ -L $downloads || (-e $downloads && ! -d $downloads) ]]; then
+  echo "warning: $downloads is not a plain folder; files from the client will not be received" >&2
+elif [[ ! -d $downloads ]]; then
+  (umask 077 && mkdir -p "$downloads")
+  chmod 0700 "$downloads"
+  echo "created: $downloads"
+elif [[ -O $downloads ]]; then
+  chmod 0700 "$downloads"
+else
+  echo "warning: $downloads is not owned by $(id -un); files from the client will not be received" >&2
+fi
+
 changed=0
 for u in "${units[@]}"; do
   sed -e "s|@WORKDIR@|$repo|g" -e "s|@GATEWAY@|$repo/bin/gateway -web $repo/web|g" \

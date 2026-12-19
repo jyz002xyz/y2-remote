@@ -1,7 +1,9 @@
 // Package admin handles the admin Unix socket of a running gateway (issuing enrollment tokens and reading/writing
 // settings; see docs/SETTINGS.md).
-// The socket is $XDG_RUNTIME_DIR/y2-remote/admin.sock (0600, directory 0700).
-// Both sides check the peer process's UID (the same mechanism as y2-remote/ipc). It also works over SSH as the same user.
+// The socket is $XDG_RUNTIME_DIR/y2-remote/admin.sock (0600, directory 0700; see ipc.DefaultAdminSocketPath for
+// macOS). On Windows it is the named pipe \\.\pipe\y2-remote-admin-<user SID> with a DACL for that user only.
+// Both sides check that the other end runs as the same user (the same mechanism as y2-remote/ipc). It also works over
+// SSH as the same user.
 package admin
 
 import (
@@ -140,11 +142,13 @@ type HandlerFunc func(req Request) Response
 const (
 	maxRequest = 4 << 10
 	ioTimeout  = 5 * time.Second
+	// acceptRetry is the pause after an accept error that is not a rejected peer
+	acceptRetry = 250 * time.Millisecond
 )
 
 // Server listens on the admin socket.
 type Server struct {
-	l      *net.UnixListener
+	l      net.Listener
 	enroll EnrollFunc
 	log    *slog.Logger
 
@@ -152,9 +156,10 @@ type Server struct {
 	other HandlerFunc
 }
 
-// Listen listens on path (directory 0700, socket 0600; a stale socket that does not respond is removed).
+// Listen listens on path (directory 0700, socket 0600; a stale socket that does not respond is removed). On Windows
+// path is the admin pipe of the current user (ipc.DefaultAdminSocketPath), open to that user only.
 func Listen(path string, enroll EnrollFunc, log *slog.Logger) (*Server, error) {
-	l, err := ipc.Listen(path)
+	l, err := ipc.ListenSameUser(path)
 	if err != nil {
 		return nil, fmt.Errorf("admin socket: %w", err)
 	}
@@ -173,12 +178,21 @@ func (s *Server) Serve(ctx context.Context) {
 	stop := context.AfterFunc(ctx, func() { s.l.Close() })
 	defer stop()
 	for {
-		c, err := ipc.AcceptChecked(s.l)
+		c, err := ipc.AcceptSameUser(s.l)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
 			s.log.Warn("rejected a connection to the admin socket", "err", err)
+			if !ipc.IsPeerRejected(err) {
+				// not a rejected peer but a failing listener (on Windows: the pipe name could not be created
+				// again); do not spin
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(acceptRetry):
+				}
+			}
 			continue
 		}
 		go s.handle(c)
@@ -250,7 +264,7 @@ var ErrUnavailable = errors.New("cannot connect to the gateway")
 // Call sends a request to the admin socket and returns the response. If the response has Error, it also returns
 // an error with that text (along with the response).
 func Call(path string, req Request) (Response, error) {
-	c, err := ipc.Dial(path)
+	c, err := ipc.DialSameUser(path)
 	if err != nil {
 		return Response{}, fmt.Errorf("%w (admin socket %s; is the gateway running?): %v", ErrUnavailable, path, err)
 	}

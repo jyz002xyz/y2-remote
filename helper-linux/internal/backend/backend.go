@@ -7,6 +7,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 )
@@ -51,19 +52,68 @@ type Session interface {
 	AxisSmooth(dx, dy float64) error
 	// Key presses or releases a key (evdev KEY_*).
 	Key(keycode uint32, down bool) error
-	// SetClipboardText sets the clipboard content to text (the caller pastes with keys).
+	// ClipboardEnabled reports whether the session's clipboard could be enabled.
+	ClipboardEnabled() bool
+	// SetClipboard makes this session the clipboard owner with the content (the marker type MarkerMIME is added).
 	// The returned channel is closed once this content has been handed to some application at least once.
-	SetClipboardText(text string) (served <-chan struct{}, err error)
-	// ClearClipboard overwrites the clipboard with empty content if the content this session wrote is still in use
-	// (this session is still the owner), and waits up to wait for it to be handed out (GNOME keeps the last content
-	// even after the clipboard owner goes away, so leaving it would keep it after a disconnect). Returns true if it
-	// overwrote the content.
-	ClearClipboard(wait time.Duration) (cleared bool, err error)
+	SetClipboard(c ClipContent) (served <-chan struct{}, err error)
+	// OwnedClipboard returns the content this session wrote, if it is still the clipboard owner.
+	OwnedClipboard() (ClipContent, bool)
+	// ReadClipboard reads the current content of type mime from another clipboard owner. More than limit bytes is
+	// ErrTooLarge. It gives up when ctx ends.
+	ReadClipboard(ctx context.Context, mime string, limit int64) ([]byte, error)
+	// WatchClipboard sets fn to be called (from another goroutine, in order) whenever the clipboard owner changes:
+	// own is true when this session became the owner; otherwise mimes are the types the new owner offers.
+	WatchClipboard(fn func(own bool, mimes []string))
+	// ClearClipboard overwrites the clipboard with empty content if this session wrote the current content and is
+	// still the owner (D12), and waits up to wait for it to be handed out (GNOME keeps the last content even after the
+	// clipboard owner goes away, so leaving it would keep it after a disconnect). With all false, only committed text
+	// is cleared (content from clipboard sharing is left). Returns true if it overwrote the content.
+	ClearClipboard(wait time.Duration, all bool) (cleared bool, err error)
 	// Done is closed when the session is closed from outside (the stop button in the top bar, a change of the monitor
 	// configuration, etc.).
 	Done() <-chan struct{}
 	// Close stops the session. It may be called any number of times.
 	Close() error
+}
+
+// MarkerMIME is offered with everything y2-remote puts on the clipboard, so that whether the current content came from
+// y2-remote can be seen without reading it (docs/CLIPBOARD.md section 6).
+const MarkerMIME = "application/x-y2-remote"
+
+// TextMIMEs are the MIME types offered for text. X11 types are included for Xwayland applications.
+var TextMIMEs = []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"}
+
+// ErrTooLarge means clipboard content was larger than the limit.
+var ErrTooLarge = errors.New("clipboard content is larger than the limit")
+
+// ClipContent is content y2-remote puts on the clipboard.
+type ClipContent struct {
+	// Types maps MIME types to their content (the same bytes may be shared by several types).
+	Types map[string][]byte
+	// Shared means it came from clipboard sharing (not committed text). Committed text pasted through the clipboard
+	// puts shared content back afterwards.
+	Shared bool
+}
+
+// TextContent returns text offered under TextMIMEs.
+func TextContent(text string, shared bool) ClipContent {
+	b := []byte(text)
+	m := make(map[string][]byte, len(TextMIMEs))
+	for _, t := range TextMIMEs {
+		m[t] = b
+	}
+	return ClipContent{Types: m, Shared: shared}
+}
+
+// Empty reports whether every type except the marker is empty.
+func (c ClipContent) Empty() bool {
+	for t, b := range c.Types {
+		if len(b) > 0 && t != MarkerMIME {
+			return false
+		}
+	}
+	return true
 }
 
 // Opener creates sessions.

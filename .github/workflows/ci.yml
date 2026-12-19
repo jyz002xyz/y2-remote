@@ -148,7 +148,7 @@ jobs:
           have=$(GOTOOLCHAIN=$want go env GOVERSION)
           echo "go $have (pinned $want)"
           test "$have" = "$want"
-      - name: Go on darwin (ipc tests, gateway build)
+      - name: Go on darwin (ipc and gateway, vet and unit tests)
         env:
           CGO_ENABLED: "0"
           # short socket paths: sun_path is 104 bytes on macOS
@@ -157,14 +157,37 @@ jobs:
           export GOTOOLCHAIN
           GOTOOLCHAIN=$(sed -n 's/^toolchain[[:space:]]*\(go[0-9.]*\)[[:space:]]*$/\1/p' go.work)
           test "$(go env GOVERSION)" = "$GOTOOLCHAIN"
+          # temporary XDG directories, as in make test-go (the tests never use the default paths)
+          t=$(mktemp -d /tmp/y2t.XXXXXX)
+          mkdir -m 700 "$t/run" "$t/config" "$t/state"
+          export XDG_RUNTIME_DIR="$t/run" XDG_CONFIG_HOME="$t/config" XDG_STATE_HOME="$t/state"
           (cd ipc && go vet ./... && go test -count=1 ./...)
-          (cd gateway && go vet ./cmd/gateway ./internal/... && go build -o "$RUNNER_TEMP/gateway" ./cmd/gateway)
-      - name: helper-macos skeleton (Swift)
+          (cd gateway && go vet ./... && go test -count=1 ./...)
+          (cd gateway && go build -o "$RUNNER_TEMP/gateway" ./cmd/gateway && go build -o "$RUNNER_TEMP/y2-remotectl" ./cmd/y2-remotectl)
+      - name: helper-macos (Swift build and unit tests)
         working-directory: helper-macos
+        env:
+          Y2_TEST_SANDBOX: "1"
+          # short socket paths: sun_path is 104 bytes on macOS
+          TMPDIR: /tmp
         run: |
           swift --version
           swift build
           swift test
+      - name: helper-macos LaunchAgent templates
+        working-directory: helper-macos
+        run: plutil -lint launchd/*.plist Resources/Info.plist Resources/helper.entitlements
+      - name: helper-macos app bundle (ad hoc signed)
+        env:
+          BUILD: ${{ github.run_number }}
+        run: helper-macos/scripts/make-app.sh "$RUNNER_TEMP/app"
+      - name: Upload the app bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Y2RemoteHelper-app
+          path: ${{ runner.temp }}/app/Y2RemoteHelper.zip
+          if-no-files-found: error
+          retention-days: 5
   windows:
     permissions:
       contents: read
@@ -178,7 +201,7 @@ jobs:
           persist-credentials: false
       - name: Check the Go toolchain
         run: ./scripts/check-go-toolchain.sh
-      - name: helper-windows skeleton (Go, no cgo)
+      - name: helper-windows (Go, no cgo)
         working-directory: helper-windows
         env:
           CGO_ENABLED: "0"
@@ -186,3 +209,50 @@ jobs:
           go vet ./...
           go test -count=1 ./...
           go build -o "$RUNNER_TEMP/helper-windows.exe" ./cmd/helper-windows
+          go build -o "$RUNNER_TEMP/y2-remote-launcher.exe" ./cmd/y2-remote-launcher
+      - name: ipc and gateway on Windows (Go, no cgo; vet and unit tests)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          # temporary XDG directories, as in make test-go (on Windows they also redirect the admin and helper
+          # endpoints to same-user pipes of their own; the tests never use the default paths)
+          t="$RUNNER_TEMP/y2-test"
+          mkdir -p "$t/run" "$t/config" "$t/state"
+          export XDG_RUNTIME_DIR="$t/run" XDG_CONFIG_HOME="$t/config" XDG_STATE_HOME="$t/state"
+          # named pipes, safefile (reparse points, owner, private DACLs, MoveFileEx) and conffile (DACL checks)
+          (cd ipc && go vet ./... && go test -count=1 ./...)
+          (cd gateway && go vet ./... && go test -count=1 ./...)
+          (cd gateway && go build -o "$RUNNER_TEMP/gateway.exe" ./cmd/gateway && go build -o "$RUNNER_TEMP/y2-remotectl.exe" ./cmd/y2-remotectl)
+      - name: helper-windows fuzz (parsers of the capture program's output and of clipboard data)
+        working-directory: helper-windows
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -run='^$' -fuzz='^FuzzCheck$' -fuzztime=15s ./internal/h264
+          go test -run='^$' -fuzz='^FuzzRead$' -fuzztime=15s ./internal/cursor
+          go test -run='^$' -fuzz='^FuzzPump$' -fuzztime=15s ./internal/video
+          go test -run='^$' -fuzz='^FuzzDecodeHDROP$' -fuzztime=15s ./internal/clipboard
+          go test -run='^$' -fuzz='^FuzzDecodeText$' -fuzztime=15s ./internal/clipboard
+      - name: y2-wincap (C++, hardened build and unit tests)
+        working-directory: capture-win
+        shell: cmd
+        run: call build.cmd release
+      - name: y2-wincap hardening flags (dumpbin)
+        working-directory: capture-win
+        shell: cmd
+        run: call build.cmd check
+      - name: y2-wincap probe (capture and encoder; the runner may have no usable output)
+        working-directory: capture-win
+        shell: cmd
+        continue-on-error: true
+        run: out\y2-wincap.exe --check
+      - name: y2-wincap unit tests under AddressSanitizer
+        working-directory: capture-win
+        shell: cmd
+        run: call build.cmd asan
+      - name: y2-wincap fuzz (libFuzzer and AddressSanitizer)
+        working-directory: capture-win
+        shell: cmd
+        env:
+          FUZZ_SECONDS: "60"
+        run: call build.cmd fuzz

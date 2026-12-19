@@ -2,7 +2,7 @@
 
 [English](HELPER-WINDOWS.md)
 
-**状態：設計のみ、未実装。** macOS と Windows に共通の決定は [PLATFORMS.ja.md](PLATFORMS.ja.md) にあります。
+**状態：持ち主が確認済み（2026-12-19）。実装中（骨組み）。** macOS と Windows に共通の決定は [PLATFORMS.ja.md](PLATFORMS.ja.md) にあります。
 **（要確認）** と付けた項目は、試験用の仮想マシンで確かめる前提です。
 対象：Windows 11（x64）。ロック画面と UAC の確認画面（セキュアデスクトップ）は、最初の版から扱います。
 
@@ -28,7 +28,8 @@
 - helper を 2 つにする理由：セキュアデスクトップには SYSTEM（と Winlogon）しか触れませんが、作業の大半（エンコード、
   クリップボード、文字の入力、利用者のアプリ）は SYSTEM を必要としません。分けることで SYSTEM のコードを小さく保ち、
   helper（user）を利用者自身の権限で動かせます。代わりの案は、入力のデスクトップを追う 1 つの helper を SYSTEM で動かす方法
-  （VNC 系の道具でよく使われる方法）です。こちらは単純ですが、すべてを SYSTEM で動かすことになります。**持ち主が決める（D6）。**
+  （VNC 系の道具でよく使われる方法）です。こちらは単純ですが、すべてを SYSTEM で動かすことになります。**決定（D6）：helper を 2 つにする。**
+  制限付きのトークンで動く SYSTEM の helper は、セキュアデスクトップだけを扱います。
 - 誰もサインインしていないとき（再起動の後）は、helper（secure）だけが動きます（サインイン画面は Winlogon の
   デスクトップにあるため）。これで、リモートからマシンにサインインできます
 - ゲートウェイは、誰かがサインインしているかどうかに関係なく動きます。インストール先のディレクトリ（`%ProgramFiles%\y2-remote`）は
@@ -87,9 +88,11 @@
   `SendSAS(FALSE)`（sas.dll）を呼びます。これには、インストーラーが設定するポリシー「ソフトウェアによる Secure Attention Sequence の生成を無効または有効にする」
   （`SoftwareSASGeneration` = 1、サービス）が必要です **（要確認）**
 - 通常のデスクトップの **昇格したウィンドウ**：整合性レベルが中のプロセスは、整合性レベルが高のウィンドウに入力を送れません
-  （UIPI）。選択肢（**D9**）：(a) helper（user）に `uiAccess="true"` を付ける（マシンが信頼する Authenticode の署名と、
+  （UIPI）。選択肢：(a) helper（user）に `uiAccess="true"` を付ける（マシンが信頼する Authenticode の署名と、
   `%ProgramFiles%` の下へのインストールが必要）、(b) この制限を受け入れる（UAC の確認画面そのものはセキュアデスクトップにあり、
-  操作できる）、(c) helper（secure）に Default のデスクトップも扱わせる（SYSTEM で動くコードが増える）
+  操作できる）、(c) helper（secure）に Default のデスクトップも扱わせる（SYSTEM で動くコードが増える）。
+  **決定（D9）：(b)**。利用者向けに文書に記します（「管理者として動いているプログラムのウィンドウには入力が届きません。
+  UAC の確認画面は操作できます」）。`uiAccess` は、署名の決定（D8）の後に検討します
 - キー配列：helper（user）は、前面のスレッドのキー配列（`GetKeyboardLayout`）から `host_layout` を知らせます（言語が 0x0411 で
   日本語キーボードの種類なら `jp`、それ以外は `us` かキー配列の名前）
 
@@ -102,6 +105,17 @@
 | C. TSF のテキストサービス | Linux の IBus のエンジンのように、文字を確定させる独自の入力プロセッサ | すべてのアプリに読み込まれる COM の DLL で、規模が大きく危険も大きい。予定しない |
 
 案：A（IPC の方式名は `keyevent`、macOS と共通）を使い、B を予備の手段とします。
+
+### 安全な入力（[SECURE-INPUT.md](SECURE-INPUT.ja.md)）
+
+- **セキュアデスクトップ**（ロック画面、サインイン画面、UAC の確認画面）：helper（secure）が扱います。helper（secure）は、
+  Unicode の入力もクリップボードも使いません。確定文字列は、共通の表 `ipc/keychars` でホストの配列（JIS/US）のスキャンコードに
+  変え、`SendInput` で入力します。打てない文字は `secure_input_refused` で拒否します。場面は `locked` です
+- **通常のデスクトップのパスワードの欄**：helper（user）は、確定文字列のたびに、フォーカスのある要素を UI Automation に
+  たずねます（`IUIAutomation::GetFocusedElement`、`UIA_IsPasswordPropertyId`）。パスワードの欄なら場面は `password` で、
+  同じ変換を使います。UI Automation は COM なので、D7 の C++ のプログラムから呼ぶか、Go の小さな COM の結び付けで呼びます。
+  失敗したら場面は `normal` で、キー入力の欄が代わりの手段です
+- 数えることと記録することは SECURE-INPUT.md に従います（中身も、文字やキーの数も残さない）
 
 ## 6. helper（secure）のトークン
 
@@ -143,10 +157,18 @@ helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコ
 | `SendInput`、デスクトップ | user32 を `NewLazySystemDLL` で呼ぶ（cgo なし） |
 | DXGI、D3D11、Media Foundation（COM） | `syscall.SyscallN` で COM の vtable を呼べば Go からも可能。ただし、手で書く結び付けのコードが大量になり、参照カウントも手で管理する |
 
-案（**D7**）：ゲートウェイ、ランチャー、helper は cgo を使わない Go のままにし、画面の取得とエンコードは、helper が起動する
+**決定（D7）**：ゲートウェイ、ランチャー、helper は cgo を使わない Go のままにし、画面の取得とエンコードは、helper が起動する
 小さな C++ のプログラム `y2-wincap.exe` に入れます（Go の helper が `gst-launch-1.0` と `y2-capture` を動かす Linux と同じ構造）。
 `y2-wincap.exe` は、helper から受け継いだパイプに、Annex-B のフレームとカーソルのメタデータを書きます。
-代わりの案は、Go だけで COM の結び付けを書く方法です（言語は 1 つで済むが、コードが壊れやすい）。
+条件（`y2-capture` と同じ規則）：
+
+- helper から読むもの（標準入力のコマンド）はすべて厳密に検証します。helper も、`y2-capture` のときと同じく、その出力
+  （フレームの長さ、開始コード、カーソルの大きさ）を検証します
+- MSVC でのコンパイラーとリンカーの強化：`/GS`、`/guard:cf`、`/Qspectre`、`/sdl`、`/W4 /WX`、`/DYNAMICBASE`、
+  `/HIGHENTROPYVA`、`/NXCOMPAT`、`/CETCOMPAT`（CET のシャドウスタック）、`/guard:ehcont`。CI で、ビルドしたバイナリについて
+  確かめます（例：`dumpbin /headers /loadconfig`）
+- CI での AddressSanitizer（`/fsanitize=address`）の下でのテストと、解析部のファジング（`/fsanitize=fuzzer` での libFuzzer）
+- helper のトークンで動きます（helper（secure）の下では、6 章の制限した SYSTEM のトークンとジョブオブジェクト）
 
 ## 9. 強化（Windows での SR の規則）
 
@@ -168,7 +190,8 @@ helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコ
   （そのポートへの受信の TCP/UDP、ゲートウェイの実行ファイルに限る）を加え、SAS のポリシーを設定します
 - **コード署名**：署名のないインストーラーと実行ファイルは SmartScreen の警告を出し、`uiAccess`（選んだ場合）には信頼される署名が
   必要です。試験には、試験用の仮想マシンのマシンの証明書ストアに取り込んだ自己署名の証明書で足ります。
-  リリースには Authenticode の証明書（OV か、クラウドの署名サービス。鍵はハードウェアに置く必要がある）**（D8）**
+  リリースには Authenticode の証明書（OV か、クラウドの署名サービス。鍵はハードウェアに置く必要がある）。**決定（D8）：
+  保留**。Windows 版の最初のリリースの前に持ち主が決めます
 
 ## 11. 物理画面
 
@@ -176,7 +199,7 @@ helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコ
 
 | 案 | 規模 |
 |---|---|
-| 受け入れて文書に書く（最初の版） | なし |
+| 受け入れて文書に書く（**決定 D10**） | なし |
 | 接続中はモニターを消す（`SC_MONITORPOWER` で画面を切る） | 小さい。ただし、電源の切れた出力の取得が止まるおそれがある **（要確認）**。確実ではない |
 | Indirect Display Driver（仮想モニター）を使い、物理モニターを切った状態でそのモニターを取得する | 大きい：ユーザーモードのドライバー（UMDF）、そのための署名（Windows のハードウェアのプログラムを通じた attestation signing）、インストールと保守 |
 | 別のセッションを使う（リモートデスクトップのように） | Windows のクライアントのエディションでは不可能（対話セッションは 1 つ） |

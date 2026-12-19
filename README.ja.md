@@ -116,9 +116,11 @@ make selftest           # ヘッドレス Chrome とモックヘルパーの通�
 - [docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md)：設定と使い方
 - [docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)：起動したまま設定を変える（CLI の `y2-remotectl` と GUI の `y2-remote-settings`）
 - [docs/IPC.ja.md](docs/IPC.ja.md)：ゲートウェイとヘルパーの間の IPC の仕様
-- 設計のみ（未実装）：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（macOS と Windows の決定事項と OS ごとの差）、
-  [docs/HELPER-MACOS.ja.md](docs/HELPER-MACOS.ja.md)、[docs/HELPER-WINDOWS.ja.md](docs/HELPER-WINDOWS.ja.md)、
-  [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)（クリップボードの共有）
+- macOS と Windows（作業中、まだ使えません）：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決定事項と OS ごとの差）、
+  [docs/HELPER-MACOS.ja.md](docs/HELPER-MACOS.ja.md)、[docs/HELPER-WINDOWS.ja.md](docs/HELPER-WINDOWS.ja.md)
+- [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux は実装済み、macOS と Windows は設計のみ）
+- [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面とパスワードの欄での安全な入力（Linux は実装済み、macOS と
+  Windows は設計のみ）
 - [SECURITY.ja.md](SECURITY.ja.md)：脅威モデルと、脆弱性の報告の方法
 - [contrib/system/README.ja.md](contrib/system/README.ja.md)：ヘッドレスセッションなど、システムの設定を変える任意の手順
 

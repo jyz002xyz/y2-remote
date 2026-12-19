@@ -82,6 +82,25 @@ type Sink interface {
 	RequestKeyframe()
 }
 
+// KeySink is implemented by a Sink that tells the helper where each KEY comes from (CONTROL key_source; ipc.Link).
+type KeySink interface {
+	SendKey(k *ipc.Key, source string) error
+}
+
+// sendInput sends an input message to the helper; a KEY goes with its source when the sink supports it.
+func (p *Peer) sendInput(src string, m ipc.Message) error {
+	if k, ok := m.(*ipc.Key); ok {
+		if ks, ok := p.sink.(KeySink); ok {
+			source := ipc.KeySourceDirect
+			if isKeyField(src) {
+				source = ipc.KeySourceKeyField
+			}
+			return ks.SendKey(k, source)
+		}
+	}
+	return p.sink.Send(m)
+}
+
 // Hooks receive notifications of peer events. Any of them may be nil.
 type Hooks struct {
 	OnCandidate   func(webrtc.ICECandidateInit)         // gateway-side ICE candidate
@@ -93,6 +112,12 @@ type Hooks struct {
 	OnClientEvent func(event string)                    // client event notification (client_event; one of ClientEvents)
 	OnCursorOpen  func()                                // cursor channel opened (to send the last cursor state)
 	TextMethod    func() string                         // how the helper currently enters committed text (ipc.TextMethod*; "" if unknown)
+	// HelperCounts reports whether the helper counts keys and committed text itself (capability input_counts). Then
+	// the peer neither counts them nor writes its per-input debug line for them (docs/SECURE-INPUT.md section 2)
+	HelperCounts func() bool
+	// ClipPolicy returns the server's clipboard policy (both lists empty when the helper cannot share the clipboard).
+	// nil means clipboard sharing is off
+	ClipPolicy func() ipc.ClipPolicy
 }
 
 // SrcKeyField and SrcKeyFieldStart are the src of keys from the field that sends its content as key input
@@ -161,6 +186,27 @@ type Peer struct {
 	// input channel). Used to decide the idle disconnect (server idle). Input dropped by the rate limit still
 	// counts as activity
 	lastInput atomic.Int64
+
+	// clip follows clipboard transfers (clipboard.go). clipDone is closed when the peer closes (stops the stall
+	// check); clipSleep waits for the pacing of client -> host chunks (replaced in tests)
+	clip      *ClipTracker
+	clipDone  chan struct{}
+	clipSleep func(time.Duration)
+}
+
+// offClipPolicy is the policy when the server gives none: nothing is shared.
+func offClipPolicy() ipc.ClipPolicy {
+	return ipc.ClipPolicy{ToHost: []string{}, ToClient: []string{}, MaxText: 1, MaxImage: 1, MaxFile: 1, MaxFiles: 1,
+		MaxTotal: 1, Rate: ipc.MinClipRate}
+}
+
+// newClipTracker creates the peer's clipboard tracker from the server's policy.
+func newClipTracker(hooks Hooks) *ClipTracker {
+	pol := offClipPolicy()
+	if hooks.ClipPolicy != nil {
+		pol = hooks.ClipPolicy()
+	}
+	return NewClipTracker(pol, nil)
 }
 
 // NewPeer calls NewPeerH264 with DefaultProfileLevelID.
@@ -199,6 +245,8 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		heldKeys: map[string]bool{},
 		logAt:    map[string]time.Time{},
 		plid:     profileLevelID,
+		clip:     newClipTracker(hooks),
+		clipDone: make(chan struct{}),
 	}
 	p.lastInput.Store(time.Now().UnixNano())
 	p.video = newVideoQueue(track, sink.RequestKeyframe)
@@ -356,6 +404,12 @@ func (p *Peer) Close() {
 	p.mu.Unlock()
 
 	p.releaseAll("peer closed")
+	if p.clip != nil {
+		p.flushClip(p.clip.Close()) // running transfers are aborted towards the helper (disconnected)
+	}
+	if p.clipDone != nil {
+		close(p.clipDone)
+	}
 	if n := p.errorRL.Dropped(); n > 0 {
 		p.log.Info("client exception reports dropped by rate limit", "count", n)
 	}
@@ -414,7 +468,7 @@ func expectedReliability(dc *webrtc.DataChannel) error {
 		if mr == nil || *mr != 0 {
 			return fmt.Errorf("%s requires maxRetransmits=0", dc.Label())
 		}
-	case LabelInput, LabelControl:
+	case LabelInput, LabelControl, LabelClipboard:
 		if mr != nil {
 			return errors.New("maxRetransmits cannot be set on a reliable channel")
 		}
@@ -460,6 +514,12 @@ func (p *Peer) acceptDataChannel(dc *webrtc.DataChannel) {
 				p.hooks.OnCursorOpen()
 			}
 		})
+	case LabelClipboard:
+		p.clip.setBuffered(dc.BufferedAmount)
+		dc.OnOpen(func() {
+			p.flushClip(p.clip.Open())
+			go p.watchClipStall()
+		})
 	}
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		first.Do(func() { p.log.Info("first DataChannel message received", "label", label) })
@@ -487,6 +547,10 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 	if label == LabelCursor {
 		return errors.New("the cursor channel is send-only from the gateway")
 	}
+	if label == LabelClipboard {
+		// Its errors are the fixed ErrClip* values: nothing about the transfer reaches the log
+		return p.handleClip(msg.Data, msg.IsString)
+	}
 	if !msg.IsString {
 		return errors.New("only text messages are accepted")
 	}
@@ -510,9 +574,12 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		// client sends it automatically, e.g. when the page is hidden
 		p.lastInput.Store(time.Now().UnixNano())
 	}
-	if meta.Src != "" && !isKeyField(meta.Src) {
+	helperCounts := p.hooks.HelperCounts != nil && p.hooks.HelperCounts()
+	if meta.Src != "" && !isKeyField(meta.Src) && !(helperCounts && isKeyOrText(m)) {
 		// For diagnosing the text input path (only with -debug). Input content (keys or characters) is not logged.
-		// Input from the key-input field (passwords etc.) is not written, so that no per-event timestamps remain
+		// Input from the key-input field (passwords etc.) is not written, so that no per-event timestamps remain.
+		// When the helper counts input (input_counts), keys and text are not written either: only the helper knows
+		// whether they went to a secure input scene (docs/SECURE-INPUT.md)
 		p.log.Debug("input path", "seq", meta.Seq, "t", inputKind(m), "src", meta.Src)
 	}
 	switch label {
@@ -528,7 +595,15 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		}
 		return p.sendIfOpen(m)
 	}
-	return p.handleInput(meta.Seq, meta.Src, m)
+	return p.handleInput(meta.Seq, meta.Src, m, helperCounts)
+}
+
+func isKeyOrText(m ipc.Message) bool {
+	switch m.(type) {
+	case *ipc.Key, *ipc.Text:
+		return true
+	}
+	return false
 }
 
 // reportClientError logs the name of an exception raised in the client's input handling (to diagnose the cause
@@ -584,7 +659,7 @@ func (p *Peer) sendIfOpen(m ipc.Message) error {
 
 // handleInput checks an input channel message for sequence number, rate limit and pressed state, in that order,
 // and sends it to the helper.
-func (p *Peer) handleInput(seq uint64, src string, m ipc.Message) error {
+func (p *Peer) handleInput(seq uint64, src string, m ipc.Message, helperCounts bool) error {
 	if c, ok := m.(*ipc.Control); ok && c.Kind == ipc.CtrlReleaseAll {
 		if err := p.checkSeq(seq); err != nil {
 			return err
@@ -625,16 +700,20 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message) error {
 	}
 	p.dirty = true
 	// Send involves an IPC write (up to 2 seconds), but it is done with the lock held to keep input in order
-	if err := p.sink.Send(m); err != nil {
+	if err := p.sendInput(src, m); err != nil {
 		return err
 	}
-	p.count(src, m, prevButtons)
+	p.count(src, m, prevButtons, helperCounts)
 	return nil
 }
 
 // count counts input sent to the helper per path (call with mu held). Content is only counted, never kept.
-func (p *Peer) count(src string, m ipc.Message, prevButtons uint8) {
+// With helperCounts, keys (other than sends of the key-input field) and committed text are counted by the helper.
+func (p *Peer) count(src string, m ipc.Message, prevButtons uint8, helperCounts bool) {
 	c := &p.counts
+	if helperCounts && !isKeyField(src) && isKeyOrText(m) {
+		return
+	}
 	switch v := m.(type) {
 	case *ipc.Key:
 		if isKeyField(src) {

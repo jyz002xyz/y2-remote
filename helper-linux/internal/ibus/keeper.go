@@ -41,10 +41,11 @@ type Keeper struct {
 	// FocusWait is the maximum time to wait for focus before delivering committed text.
 	FocusWait time.Duration
 
-	mu     sync.Mutex
-	conn   Registered
-	sw     *Switcher
-	active bool
+	mu      sync.Mutex
+	conn    Registered
+	sw      *Switcher
+	active  bool
+	pwWatch func(bool)
 }
 
 // Recover restores, with a non-registering connection, the engine that a previous abnormal exit failed to restore
@@ -74,6 +75,9 @@ func (k *Keeper) openLocked() error {
 		k.Log.Warn("IBus connection had dropped; reconnecting (ibus-daemon restart, etc.)")
 		k.conn.Close()
 		k.conn, k.sw = nil, nil
+		if k.pwWatch != nil {
+			k.pwWatch(false) // the fields of the old connection are gone
+		}
 	}
 	c, err := k.Connect(k.onChanged)
 	if err != nil {
@@ -81,8 +85,30 @@ func (k *Keeper) openLocked() error {
 	}
 	k.conn = c
 	k.sw = &Switcher{API: c, State: k.State, Log: k.Log}
+	if pb, ok := c.(PasswordBus); ok {
+		pb.WatchPassword(k.pwWatch)
+	}
 	k.Log.Info("registered engine y2-remote-commit with IBus (kept registered until helper-linux exits)")
 	return nil
+}
+
+// PasswordBus reports whether the focused input field is a password or PIN field (implemented by *Bus).
+type PasswordBus interface {
+	Password() bool
+	WatchPassword(fn func(bool))
+}
+
+// WatchPassword sets fn to be called whenever the focused field becomes or stops being a password or PIN field (also
+// on later reconnections; nil stops), and returns the current state (false if not connected).
+func (k *Keeper) WatchPassword(fn func(bool)) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.pwWatch = fn
+	if pb, ok := k.conn.(PasswordBus); ok && k.conn != nil {
+		pb.WatchPassword(fn)
+		return pb.Password()
+	}
+	return false
 }
 
 func (k *Keeper) onChanged(name string) {

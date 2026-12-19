@@ -67,6 +67,8 @@ The gateway's admin socket (`admin.sock`, used by `gateway enroll`) follows the 
 | 0x08 | WHEEL | gateway | **Yes** | Binary, 20 bytes |
 | 0x09 | CURSOR_SHAPE | helper | No | Binary (20 bytes + PNG). Added 2026-12-15 |
 | 0x0A | CURSOR_STATE | helper | No | Binary, 13 bytes. Added 2026-12-15 |
+| 0x0B | CLIP_CONTROL | Both (direction fixed per subtype) | No | JSON. Added 2026-12-19 (section 9.1) |
+| 0x0C | CLIP_DATA | Both | No | Binary (14 bytes + 1–16384 bytes). Added 2026-12-19 (section 9.1) |
 
 The receiver checks the sender's role. Receiving a type that the sender's role may not send causes a disconnect. Examples: a KEY arriving from the helper, a VIDEO_FRAME arriving from the gateway, etc.
 
@@ -89,7 +91,7 @@ Coordinates (x, y) are float32 BE, normalized relative to the video (top-left is
 | host_layout | string (optional) | Helper only (added 2026-12-19). The host's keyboard layout found by the helper: `us`, `jp`, another xkb name (`gb`, `us+dvorak`, ...) or omitted if unknown. Printable ASCII, up to 64 bytes. The gateway uses it when `host-layout` is not configured (docs/CONFIGURATION.md) |
 | host_layout_from | string (optional) | Helper only. Where `host_layout` was found, for logs (for example `mru-sources ibus:anthy -> sources xkb:jp`). Printable ASCII, up to 200 bytes |
 
-Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (reserved, not implemented), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10).
+Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (added 2026-12-19; clipboard sharing, section 9.1), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10), `secure_input` and `input_counts` (added 2026-12-19; section 9.2), `capture_recreate` (added 2026-12-19; section 9.3), `secure_desktop` (added 2026-12-19; section 9.4).
 
 `capture_on_demand`: the helper does not start screen capture and input injection merely on connection; it starts on receiving CONTROL `capture_start` and stops on `capture_stop` (or disconnect). The gateway sends `capture_start` when the number of authenticated clients (screen-sharing WebSockets) becomes one or more, and `capture_stop` when it becomes zero. When the helper reconnects, the gateway resends `capture_start` if there are clients. Input the helper receives while not capturing is discarded. These messages are not sent to helpers that do not declare it (such as the mock), which keep receiving video for the whole connection as before.
 
@@ -293,14 +295,113 @@ Reason for the change (docs/ARCHITECTURE.md): in v0, key and text were on separa
 - Merely adding a capability is compatible (unknown capabilities are ignored).
 - CURSOR_SHAPE, CURSOR_STATE, and `cursor_mode` are sent only by helpers that declare `cursor_metadata`. They are not used when combining a gateway with a helper that does not declare it. An older gateway disconnects on them as unknown types, so a helper should not assume it can declare the capability regardless of the gateway's version (use the gateway and helper from the same release)
 
-## 9. Planned additions (design, not implemented)
+## 9. Additions of 2026-12-19
 
-These are designed but not part of the protocol yet. Until they are implemented, sending them is an error as above.
+These are part of protocol v1 (compatible additions: each is used only with a helper that declares its capability;
+use the gateway and the helper from the same release, as in section 8).
+
+### 9.1 Clipboard sharing: CLIP_CONTROL (0x0B) and CLIP_DATA (0x0C), capability `clipboard`
+
+Design: [CLIPBOARD.md](CLIPBOARD.md). Both types go in both directions; the gateway sends them only to a helper that
+declares `clipboard` and accepts them only from such a helper.
+
+**CLIP_CONTROL** is JSON (strict as in section 4, at most 60 KiB). `type` selects the kind; a field that does not belong
+to the kind makes the message invalid.
+
+| type | Direction | Fields | Description |
+|---|---|---|---|
+| `clip_policy` | gateway → helper | `policy` (required) | The effective policy: the server settings intersected with the connected device's restriction. Sent when the helper connects, after `capture_start`, when the settings change and when the device's restriction changes |
+| `clip_offer` | sender → receiver | `id`, `kind`, `items` (required) | A transfer: client → host (the gateway passes on the client's offer) or host → client (the helper answers a `clip_fetch` with the same `id`) |
+| `clip_accept` | receiver → sender | `id` | The receiver takes the offer; chunks may follow |
+| `clip_reject` | receiver → sender | `id`, `reason` | `disabled`, `too_large`, `busy`, `locked`, `no_space`, `invalid`, `empty`, `secret` |
+| `clip_end` | sender → receiver | `id` | All chunks were sent |
+| `clip_done` | receiver → sender | `id`, `names` (optional) | Checked and committed. `names`: for files from the client, the names as saved on the host (at most 100) |
+| `clip_abort` | either | `id`, `reason` | `canceled`, `timeout`, `too_large`, `locked`, `disconnected`, `error` |
+| `clip_available` | helper → gateway | `kind`, `items`, `secret` (all optional) | The host clipboard changed. Without `kind` (and without `items`): nothing that can be shared. `secret: true`: the content was marked secret and is not shared. No content |
+| `clip_fetch` | gateway → helper | `id`, `kind` | Send the current host content of that kind (answered with `clip_offer` or `clip_reject`) |
+
+- `id`: 1 to 2^31−1. `kind`: `text`, `image` (PNG) or `file`
+- `items`: a list of `{"size": bytes, "name": "..."}`. Text and images have exactly one item without a name and a size of
+  at least 1; files have 1 to 100 items, each with a name (valid UTF-8, 1 to 255 bytes, no control characters; the
+  receiving helper still sanitizes it) and a size of 0 or more
+- `policy`: `to_host`, `to_client` (lists of kinds without duplicates; empty = off; both required), `max_text`
+  (1 B–16 MiB), `max_image` (1 B–256 MiB), `max_file` (1 B–4 GiB), `max_files` (1–100), `max_total` (1 B–16 GiB),
+  `rate` (256 KiB/s–100 MiB/s)
+
+**CLIP_DATA** is binary: `id` (uint32 BE), item index (uint16 BE, below 100), offset within the item (uint64 BE), then
+1 to 16384 bytes of data. The same layout is used for binary messages on the client's DataChannel `clipboard`.
+
+Rules the gateway enforces (and the helper checks again):
+
+- One transfer per direction; a second offer or fetch in the same direction is rejected with `busy`, an `id` already in
+  use in the other direction with `invalid`
+- An offer from the client is checked against the effective policy (kind allowed, sizes, number of files, total) and
+  rejected by the gateway itself (`disabled`, `too_large`) when it fails. An offer from the helper must answer the
+  client's pending `clip_fetch` (same `id` and `kind`) and fit the client's limits; otherwise both sides get `clip_reject`
+- Chunks only after `clip_accept`, item by item, each from offset 0 without gaps or overlaps, never past the announced
+  size (empty files have no chunks); `clip_end` only when every byte was sent. A violation aborts the transfer towards
+  both sides (`error`, or `too_large` for data past the size)
+- No progress for 30 s: `clip_abort` `timeout` to both sides. When the client disconnects, running transfers are aborted
+  towards the helper with `disconnected`. If more than 4 MiB would be buffered towards the client, the transfer is aborted
+  (`error`)
+- Client → host chunks are paced by the gateway to the policy's `rate`; the helper paces host → client chunks itself
+- Nothing about transfers is logged. The audit log records, per connection, only the counts of completed transfers
+  (`clip_done`) per direction and kind (`"clipboard"` in `client_disconnected`)
+
+Examples:
+
+```json
+{"type":"clip_policy","policy":{"to_host":["text","image","file"],"to_client":["text"],"max_text":1048576,"max_image":33554432,"max_file":268435456,"max_files":20,"max_total":1073741824,"rate":8388608}}
+{"type":"clip_offer","id":7,"kind":"file","items":[{"size":1200,"name":"a.txt"},{"size":0,"name":"empty.txt"}]}
+{"type":"clip_fetch","id":8,"kind":"image"}
+{"type":"clip_available","kind":"text","items":[{"size":12}]}
+{"type":"clip_available","secret":true}
+{"type":"clip_abort","id":7,"reason":"timeout"}
+```
+
+### 9.2 Secure input: capabilities `secure_input` and `input_counts`
+
+Design: [SECURE-INPUT.md](SECURE-INPUT.md). New CONTROL kinds (the other fields of section 4.8 must be absent):
+
+| type | Direction | Fields | Description |
+|---|---|---|---|
+| `input_scene` | helper → gateway | `scene` (required): `normal`, `locked`, `password`, `unknown` | `secure_input`. Sent when capturing starts and on every change. The gateway passes `{"type":"input_scene","scene":...}` to the client, sends the last one again when the control channel opens, and forgets it when the helper disconnects or capturing stops. Never logged |
+| `secure_input_refused` | helper → gateway | none | `secure_input`. Text that cannot be typed on the host layout was refused (no content, no count). Passed to the client as `{"type":"secure_input_refused"}`; never logged |
+| `host_layout` | gateway → helper | `layout` (required): `us`, `jp` | `secure_input`. The host keyboard layout in use (the `host-layout` setting, or the layout the helper found). Sent when the helper connects, after `capture_start` and when the setting changes |
+| `input_counts_request` | gateway → helper | none | `input_counts`. Asks for the counts since the previous request |
+| `input_counts` | helper → gateway | `counts` (required): `keys`, `text_ibus`, `text_ibus_chars`, `text_clipboard`, `text_clipboard_chars`, `secure_input_sends` | `input_counts`. The reply, in the order of the requests |
+| `key_source` | gateway → helper | `source` (required): `direct`, `keyfield` | `input_counts`. Where the following KEY messages come from: `direct` for keys pressed on the client's keyboard, `keyfield` for keys generated from the key-input field. Sent only when the source changes, on the same ordered stream just before the KEY. Both sides start at `direct` on each connection and after each `capture_start`. The helper never counts `keyfield` keys |
+
+With a helper that declares `input_counts`, the gateway does not count keys or committed text itself and does not write
+its per-input debug line for them. It sends `input_counts_request` when a client connects (the reply is discarded, so
+that the counts start at zero; not when the connection replaces another one) and when the client disconnects; it then
+waits up to 500 ms for the reply and adds it to the `"input"` object of `client_disconnected`. Without a reply in time
+the record has no helper counts and `"helper_counts": "missing"`. Helpers without the capability (the mock) keep the
+gateway's own counting.
+
+### 9.3 Screen sharing closed on the host: capability `capture_recreate`
+
+| type | Direction | Fields | Description |
+|---|---|---|---|
+| `capture_closed` | helper → gateway | `reason` (required): `external`, `repeated` | The screen sharing session was closed from outside (for example the stop button in GNOME's top bar); the helper keeps running. `external`: the next `capture_start` creates a new session. `repeated`: it was closed repeatedly and the helper refuses `capture_start` for a while |
+
+The gateway passes `{"type":"capture_closed","reason":...}` to the client and logs the reason only. It marks the capture
+as not running: the next client connection sends `capture_start` again, even when it replaces a connected client
+(the number of clients never reached zero). A client that stays connected does not restart capturing by itself.
+
+### 9.4 Windows and macOS: platform `windows`, text method `keyevent`, capability `secure_desktop`
+
+- HELLO `platform` may be `windows`
+- `set_text_method` / `text_method` may use the method `keyevent`: committed text sent as Unicode key events (macOS
+  `CGEventKeyboardSetUnicodeString`, Windows `SendInput` with `KEYEVENTF_UNICODE`; no clipboard). `methods` may then
+  have up to 3 entries. It is not a value of the gateway's `client-text-method` setting
+- CONTROL `desktop` (helper → gateway, capability `secure_desktop`, field `active`: boolean, required): whether the
+  helper's desktop (Windows: the Winlogon secure desktop with the lock screen and UAC prompts) is the input desktop
+  ([HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 1). The gateway does not use it yet and ignores it
+
+### 9.5 Still planned (design only)
 
 | Item | Design document | Summary |
 |---|---|---|
-| 0x0B CLIP_CONTROL, 0x0C CLIP_DATA; capability `clipboard` | [CLIPBOARD.md](CLIPBOARD.md) section 2 | Clipboard sharing: JSON offers, acceptance, policy and change notices; binary chunks (id, item, offset, data up to 64 KiB) |
-| Text method `keyevent` | [HELPER-MACOS.md](HELPER-MACOS.md) section 6 | A third value for `set_text_method` / `text_method`: committed text injected as Unicode key events (macOS, Windows) |
-| Capability `secure_desktop`; CONTROL `desktop` (helper → gateway) | [HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 1 | Windows: a second helper for the secure desktop reports whether its desktop is the input desktop; the gateway routes video and input accordingly |
 | Named pipes on Windows | [HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 2 | The transport of section 1 on Windows, with the peer checked through the pipe's process token instead of the UID |
 | Socket path on macOS | [HELPER-MACOS.md](HELPER-MACOS.md) section 2 | The per-user temporary directory instead of `XDG_RUNTIME_DIR` |

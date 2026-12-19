@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -83,6 +84,46 @@ func TestEngineKeysPassThroughAndFocus(t *testing.T) {
 	b.engines[e2.path] = e2
 	if v, _ := (engineProps{}).Get(engineIface, "FocusId"); v.Value() != false {
 		t.Error("FocusId must be false")
+	}
+}
+
+// The password state follows the focused engine's content type purpose (8 password, 9 PIN)
+func TestPasswordPurpose(t *testing.T) {
+	b := &Bus{engines: map[dbus.ObjectPath]*Engine{}, focusCh: make(chan struct{}, 1)}
+	var got []bool
+	b.WatchPassword(func(p bool) { got = append(got, p) })
+	e1 := &Engine{path: "/e/1", b: b}
+	e2 := &Engine{path: "/e/2", b: b}
+	e1.SetContentType(PurposePassword, 0) // not focused yet
+	if b.Password() {
+		t.Fatal("password without focus")
+	}
+	e1.FocusIn()
+	e1.SetContentType(0, 0) // free form
+	e1.SetContentType(PurposePIN, 0)
+	e2.FocusIn() // another field (free form) gets the focus
+	e2.SetContentType(PurposePassword, 0)
+	e2.FocusOut()
+	want := []bool{true, false, true, false, true, false}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	// Destroying the focused engine ends the password state
+	e1.FocusIn()
+	e1.SetContentType(PurposePassword, 0)
+	b.mu.Lock()
+	b.engines[e1.path] = e1
+	b.mu.Unlock()
+	if !b.Password() {
+		t.Fatal("password expected")
+	}
+	b.mu.Lock()
+	delete(b.engines, e1.path)
+	b.focused = nil
+	b.mu.Unlock()
+	b.updatePassword()
+	if b.Password() {
+		t.Fatal("password after the engine went away")
 	}
 }
 

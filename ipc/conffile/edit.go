@@ -101,7 +101,7 @@ func UserPath(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "y2-remote", name+".conf"), nil
+	return filepath.Join(dir, name+".conf"), nil
 }
 
 // Edit returns the configuration file content src with the lines for the keys in set rewritten.

@@ -2,7 +2,8 @@
 
 [English](HELPER-MACOS.md)
 
-**状態：設計のみ、未実装。** macOS と Windows に共通の決定は [PLATFORMS.md](PLATFORMS.ja.md) にあります。
+**状態：持ち主が確認済み（2026-12-19）。実装中（骨組み）。** 最低の版：macOS 14（D1）。
+macOS と Windows に共通の決定は [PLATFORMS.md](PLATFORMS.ja.md) にあります。
 **（要確認）** の付いた項目は、実装の前か途中に実機の Mac で確かめる前提です。
 
 ## 1. 部品
@@ -30,7 +31,9 @@
 - ソケット：`<per-user temporary directory>/y2-remote/helper.sock`。ディレクトリは
   `confstr(_CS_DARWIN_USER_TEMP_DIR)` で得ます（`/var/folders/…/T/` の下、0700、持ち主は利用者）。ゲートウェイ（Go、cgo なし）は、
   起動時に一度 `/usr/bin/getconf DARWIN_USER_TEMP_DIR` を実行して同じパスを得ます。パス全体が
-  `sun_path`（macOS では 104 バイト）に収まらなければ、どちらも分かりやすいメッセージを出して起動しません
+  `sun_path`（macOS では 104 バイト）に収まらなければ、どちらも分かりやすいメッセージを出して起動しません。まとめると
+  `confstr(_CS_DARWIN_USER_TEMP_DIR)/y2-remote/helper.sock` です（ヘルパーでは `Y2IPC` モジュールの
+  `SocketPaths.defaultHelperSocket()`。`-socket PATH` で変えられる）
 - ディレクトリは 0700、ソケットは 0600、シンボリックリンクは不可、古いソケットはソケットである場合だけ消す（Linux と同じ）
 - 相手の確認：受け付けたソケットで `getpeereid()` を使い、UID が違えば切断します。
   任意の強化 **（要確認）**：相手の監査トークンからコード署名も確かめる
@@ -83,6 +86,10 @@
   ヘルパーは、キーボードの種類が JIS のとき（`KBGetLayoutType(LMGetKbdType()) == kKeyboardJIS`）は `host_layout` = `jp`、
   それ以外は `us` と知らせ、注入するキーのイベントに同じキーボードの種類（`kCGKeyboardEventKeyboardType`）を設定して、
   結果が知らせた配列と合うようにします **（要確認）**
+- **Mac の JIS キーボードは、PC の JIS キーボードと `\`・`_`・`¥` の位置が違います**：共通の表 `ipc/keychars`（`jp`）は
+  PC（xkb）の配列に従い、`\` は「ろ」のキー、`_` は Shift＋「ろ」です。一方 Mac の JIS キーボードでは、「ろ」のキーは Shift なしで
+  `_` を打ち、円記号のキーは `¥`（入力ソースの設定によっては `\`）を打ちます。これらの位置は実機で確かめる必要があります
+  **（要確認）**。違っていれば、ヘルパーには `jp` の項目の Mac 版が要ります
 - `release_all`：Linux と同じく、ヘルパーが押したすべてのキーとボタンの解放を送ります
 
 ## 6. 確定文字列（日本語）
@@ -95,16 +102,41 @@ Linux では、確定文字列を IBus（文字列を確定するエンジン）
 | B. 独自の入力メソッド | `~/Library/Input Methods` に入れる InputMethodKit のバンドル。ヘルパーが文字列を（XPC で）渡し、入力メソッドがクライアントの `insertText` を呼ぶ | 本物の日本語入力と同じ経路。入力メソッドが動くところならどこでも動く | 利用者がシステム設定で一度有効にする必要がある。署名と保守の対象のバンドルが 1 つ増える。プログラムからの切り替え |
 | C. クリップボードと ⌘V | 既存の `clipboard` 方式 | ほぼどこでも動く | クリップボードを上書きする（後で戻す。CLIPBOARD.md） |
 
-提案：最初の版は **A、予備として C**。B は実機での試験の後に評価します。決めるのは持ち主です。
+決定（D2）：**A、代わりの手段として C**。B は実機での試験の後に評価することがあります。
 IPC の文字列の入れ方の名前は Linux の仕組みにちなんでいます（`ibus`、`clipboard`）。A には独自の名前 `keyevent` を付け、
 `set_text_method` と `text_method` の許される値に加えます（クライアントは「直接入力」と表示します）。Windows も、Unicode の `SendInput` の方式に
 同じ名前を使います。
+
+実装（helper-macos）：
+
+- 提供する方式：`keyevent` を先頭に、`clipboard` を選べるようにします（`-text-method auto`、既定）。`-text-method keyevent`
+  または `clipboard` では、その 1 つだけを提供します。`ibus`（ゲートウェイの既定）を求められたら、今の方式のままにします
+- `keyevent` の文字列は、`input_counts` で `text_keyevent`・`text_keyevent_chars` として数えます（0 のときは省く）
+- `clipboard`：文字列は、ペーストボードの印の型 `io.github.y2remote.marker`（Linux の `application/x-y2-remote` に当たる）と、
+  `org.nspasteboard.TransientType`・`org.nspasteboard.ConcealedType` を付けて書き、クリップボードの管理ソフトが残さないようにします。
+  ヘルパーが消すのは、ペーストボードの変更の回数が自分の書き込みのときのままの場合だけです（D12）。クリップボードの共有
+  （CLIPBOARD.md）でも同じ印を使います
+- A で述べた `TISSelectInputSource` での入力ソースの切り替えは、まだ実装していません。実機での試験で、日本語の入力メソッドが
+  イベントを横取りするとわかれば加えます
+
+### 安全な入力（[SECURE-INPUT.md](SECURE-INPUT.ja.md)）
+
+- パスワードの欄は Secure Event Input を有効にします。ヘルパーは、注入のたびに `IsSecureEventInputEnabled()` を確かめます
+  （場面 `password`）。画面がロックされている間（`CGSessionCopyCurrentDictionary` → `CGSSessionScreenIsLocked`）は、場面は
+  `locked` です。D5 により、最初の版では、ログインウインドウに入力する代わりに、そこでの入力を拒否します
+- `password` の場面では、確定文字列をホストの配列（JIS/US。共通の表 `ipc/keychars` を `kVK_*` に対応づける）のキーコードとして
+  入力します。Unicode の文字列のイベントも、クリップボードも使いません。打てない文字は `secure_input_refused` で拒否します。
+  数えることと記録することは SECURE-INPUT.md に従います（中身も、文字やキーの数も残さない）
 
 ## 7. 起動：LaunchAgent、ファイル
 
 - `~/Library/LaunchAgents/io.github.y2remote.gateway.plist` と `…helper.plist` を、
   `launchctl bootstrap gui/<uid>` で読み込みます。ヘルパーには `LimitLoadToSessionType = Aqua`（GUI のログインセッションでだけ）、
   `KeepAlive`（異常終了の後に再起動）、`ThrottleInterval = 1`、`Umask = 63`（0077）、ヘルパーには `ProcessType = Interactive`
+- 雛形：`helper-macos/launchd/io.github.y2remote.helper.plist` と `…gateway.plist`（`@HOME@` を置き換える。
+  先に `~/Library/Logs/y2-remote/` を作る）。アプリのバンドルは `helper-macos/scripts/make-app.sh` で作ります（Info.plist と
+  entitlements は `helper-macos/Resources/`。`keychars.json` は `Contents/Resources` に写す）。CI は macOS のランナーでこれを実行し、
+  `Y2RemoteHelper.zip` を成果物として上げます
 - ファイル：設定とパスキーは `~/Library/Application Support/y2-remote/`（0700）、状態と監査ログは
   `…/y2-remote/state/`、ログは `~/Library/Logs/y2-remote/`（エージェントの stdout/stderr）
 - TLS（TLS を直接使う構成）：証明書と鍵のパスはゲートウェイの設定で指定し、既定は
@@ -123,7 +155,8 @@ IPC の文字列の入れ方の名前は Linux の仕組みにちなんでいま
 - ディスプレイのある Mac（例：MacBook）：取得している物理画面を消す公開の API も、仮想ディスプレイを作る公開の API もありません
   （`CGVirtualDisplay` は非公開です。使うと壊れやすく、公証の審査も通せなくなります）。
   最初の版はこれを受け入れて文書に記します。内蔵ディスプレイを暗くするのは選択肢になりません。取得がディスプレイの状態に従うためです
-- 最初の版はロック画面を扱いません：注入したイベントはログインウインドウに届かず、
+- 決定（D10）：物理画面は受け入れて文書に記します
+- 決定（D5）：最初の版はロック画面を扱いません：注入したイベントはログインウインドウに届かず、
   ロック画面の取得も制限されています **（要確認）**。推奨：Mac がロックされている間は使わない
 
 ## 9. ほかの人の Mac での試験
@@ -159,10 +192,10 @@ cat ~/.ssh/y2test_mac.pub                                   # Mac に置く公�
 
 - アプリは GitHub Actions（macOS のランナー）でビルドし、成果物としてダウンロードしてから、`scp` で
   `~y2test/Applications/`（`/Applications` ではない）にコピーします。scp でコピーしたファイルには検疫（quarantine）の属性が付きません
-- TCC は権限を署名に結び付けます。アドホック署名はビルドのたびに変わるため、毎回権限を与え直すことになります。
-  そこで、`y2test` のログインキーチェーンに置いた自己署名のコード署名の証明書で、Mac の上でアプリに署名し直します
-  （「キーチェーンアクセス」→「証明書アシスタント」（Keychain Access → Certificate Assistant）で一度作る。`/usr/bin/codesign` は
-  macOS に含まれています）：`codesign --force --options runtime --sign "y2test code signing" ~/Applications/Y2RemoteHelper.app`
+- 決定（D4）：アプリは、Mac の上で `/usr/bin/codesign`（macOS に含まれる。Command Line Tools は不要）で**アドホックに**
+  署名し直します：`codesign --force --deep --options runtime --sign - ~/Applications/Y2RemoteHelper.app`。
+  TCC は権限を署名に結び付け、アドホック署名はビルドのたびに変わるため、新しいビルドのたびに、Mac の前で画面収録と
+  アクセシビリティの権限を与え直す必要があります（先に古い項目を消す）。そのため、試験用のビルドはまとめて行います
 - 画面収録とアクセシビリティの権限は、Mac の前で `y2test` のセッションで与えます。管理者のパスワードが要ることがあります
   **（要確認）**。SSH 越しにはできません
 - 試験の間は、`y2test` がコンソールの利用者である必要があります（7 章）

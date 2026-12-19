@@ -16,8 +16,20 @@
 // shared and restored afterwards.
 // A client operation (CONTROL set_text_method) can switch to the clipboard method for the rest of that session.
 // If IBus is not available, only the clipboard method is used.
-// If the session is closed from outside (for example with the stop button in the top bar), the user's intent is
-// respected: the helper exits without restarting (exit code 3).
+//
+// If the session is closed from outside (for example with the stop button in the top bar, or Mutter removing the
+// virtual monitor), only that screen sharing period ends: the helper sends CONTROL capture_closed (external), keeps
+// the gateway connection and keeps running, and the next capture_start creates a new session (capability
+// capture_recreate, added 2026-12-19). If sessions are closed from outside externalCloseLimit times within
+// externalCloseWindow, capture_start is refused (capture_closed repeated) until externalCloseWindow has passed since
+// the last close, so that a session is not created and closed again without end.
+//
+// Clipboard sharing (docs/CLIPBOARD.md, capability clipboard): text, PNG images and files in both directions through
+// the Mutter session clipboard; files from the client are saved in ~/Downloads/y2-remote.
+//
+// Secure input (docs/SECURE-INPUT.md, capabilities secure_input and input_counts): on the lock screen and in password
+// fields, committed text is typed as keystrokes on the host's layout, the clipboard is not used, and nothing about
+// the input is logged or counted except the number of secure scenes with input.
 //
 // Cursor (-cursor; decided 2026-12-15, docs/ARCHITECTURE.md): with auto (the default), if y2-capture (capture/; in the
 // same directory as helper-linux, or -capture-bin) is usable, the cursor is not drawn into the video (Mutter's
@@ -46,21 +58,29 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend/mutter"
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/clipboard"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/cursor"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/ibus"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/inject"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/keylayout"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/keymap"
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/scene"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/video"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
+	"github.com/jyz002xyz/y2-remote/ipc/keychars"
 )
 
-// exitClosedByUser is the exit code used when the session was closed from outside.
-const exitClosedByUser = 3
+// Limits for recreating the screen sharing session after it was closed from outside: after externalCloseLimit closes
+// within externalCloseWindow, capture_start is refused until externalCloseWindow has passed since the last close.
+const (
+	externalCloseLimit  = 3
+	externalCloseWindow = 5 * time.Minute
+)
 
 func main() {
 	defSock, err := ipc.DefaultSocketPath()
@@ -145,14 +165,20 @@ func main() {
 		capPath = findCapture(*captureBin, log)
 	}
 
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Error("cannot determine the home directory (needed for files received from the client)", "err", err)
+		os.Exit(1)
+	}
 	h := &helper{
 		log: log,
 		opener: &mutter.Opener{Capture: *capture, Monitor: *monitor, Log: log,
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
-		paste:      paste,
-		textMethod: *textMethod,
+		paste:       paste,
+		textMethod:  *textMethod,
+		downloadDir: filepath.Join(home, "Downloads", "y2-remote"),
 	}
 	if *textMethod != "clipboard" {
 		state, err := ibus.StatePath()
@@ -184,11 +210,6 @@ func main() {
 	go func() { <-ctx.Done(); l.Close() }()
 
 	var busy atomic.Bool
-	closedByUser := make(chan struct{})
-	go func() {
-		<-closedByUser
-		stop()
-	}()
 	for {
 		c, err := ipc.AcceptChecked(l)
 		if err != nil {
@@ -205,13 +226,7 @@ func main() {
 		}
 		go func() {
 			defer busy.Store(false)
-			if err := h.serve(ctx, c); errors.Is(err, errClosedByUser) {
-				close(closedByUser)
-				return
-			} else if err != nil {
-				log.Error("cannot start the session; accepting the next connection in 3 seconds", "err", err)
-				time.Sleep(3 * time.Second)
-			}
+			h.serve(ctx, c)
 		}()
 	}
 	// Wait for serve's cleanup (release everything and stop the session) to finish
@@ -224,12 +239,6 @@ func main() {
 		if err := h.keeper.Close(); err != nil {
 			log.Warn("could not restore the IBus engine; please select the input source again", "err", err)
 		}
-	}
-	select {
-	case <-closedByUser:
-		log.Warn("exiting because the screen sharing session was closed from outside (start the helper again to resume)")
-		os.Exit(exitClosedByUser)
-	default:
 	}
 	log.Info("exited")
 }
@@ -296,6 +305,54 @@ type helper struct {
 	paste         []uint32
 	textMethod    string       // -text-method
 	keeper        *ibus.Keeper // connection that registered the IBus engine (nil with -text-method clipboard)
+	downloadDir   string       // where files from the client are saved (D14: ~/Downloads/y2-remote)
+
+	// Replaceable for tests (nil means the real implementation)
+	openLock   func() scene.LockSource                                                                                // lock state source (D-Bus)
+	runVideo   func(ctx context.Context, st backend.Stream, info func(video.Info), out func(video.Frame) error) error // encoder
+	scrollPref func() (natural bool, err error)                                                                       // host scroll setting
+	readLayout keylayout.Reader                                                                                       // host input sources
+	now        func() time.Time
+
+	cmu    sync.Mutex
+	closes []time.Time // recent external closes (within externalCloseWindow)
+	until  time.Time   // capture_start is refused until then (after too many external closes)
+}
+
+func (h *helper) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// recordExternalClose records that the session was closed from outside and reports whether that reached the limit
+// (capture_start is then refused for externalCloseWindow).
+func (h *helper) recordExternalClose() (limited bool, closes int) {
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	now := h.clock()
+	kept := h.closes[:0]
+	for _, t := range h.closes {
+		if now.Sub(t) < externalCloseWindow {
+			kept = append(kept, t)
+		}
+	}
+	h.closes = append(kept, now)
+	if len(h.closes) >= externalCloseLimit {
+		closes = len(h.closes)
+		h.until = now.Add(externalCloseWindow)
+		h.closes = nil
+		return true, closes
+	}
+	return false, len(h.closes)
+}
+
+// recreateBlocked reports whether capture_start is refused because of repeated external closes.
+func (h *helper) recreateBlocked() bool {
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	return h.clock().Before(h.until)
 }
 
 func newKeeper(state string, log *slog.Logger) *ibus.Keeper {
@@ -335,6 +392,10 @@ type capture struct {
 	method    string
 	methods   []string
 	committer inject.TextCommitter // destination used by the IBus method
+
+	clip         *clipboard.Manager // clipboard sharing
+	scene        *scene.Tracker     // secure input scene
+	securePeriod uint64             // last scene period counted in secure_input_sends
 
 	// Host cursor (cursor_metadata). cursorModes are the drawing modes usable in this session (ipc.CursorMode*)
 	cursorModes []string
@@ -380,12 +441,21 @@ func (cp *capture) onCursor(c *ipc.Conn, log *slog.Logger, ev cursor.Event) {
 	}
 }
 
-// errClosedByUser means the session was closed from outside.
-var errClosedByUser = errors.New("session was closed from outside")
+// link is the state of one gateway connection (used only by the serve goroutine).
+type link struct {
+	c        *ipc.Conn
+	send     func(ipc.Message) error // c.Send (replaceable in tests)
+	layout   string                  // host_layout from the gateway ("" until received)
+	detected string                  // layout found in the GNOME input sources ("" if unknown)
+	policy   *ipc.ClipPolicy         // effective clipboard policy from the gateway (nil until received)
+	counts   ipc.InputCounts         // since the previous input_counts_request
+	keyField bool                    // key_source: the following KEY messages come from the key-input field (never counted)
+}
 
-// startCapture starts screen sharing: the Mutter session, the encoder and the IBus engine.
-// closedByUser is called when the session is closed from outside.
-func (h *helper) startCapture(ctx context.Context, c *ipc.Conn, closedByUser func()) (*capture, error) {
+// startCapture starts screen sharing: the Mutter session, the encoder, the IBus engine, clipboard sharing and the
+// secure input scene. When the session is closed from outside, sess.Done is closed (handled by serve).
+func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
+	c := l.c
 	if mo, ok := h.opener.(*mutter.Opener); ok {
 		mo.CursorMode = mutter.CursorEmbedded
 		if h.enc.Capture != "" && !h.captureBroken.Load() {
@@ -421,11 +491,29 @@ func (h *helper) startCapture(ctx context.Context, c *ipc.Conn, closedByUser fun
 	}
 	h.enc.OnCursor = func(ev cursor.Event) { cp.onCursor(c, h.log, ev) }
 
+	h.startClipboard(cp, l)
+
 	cctx, cancel := context.WithCancel(ctx)
 	cp.cancel = cancel
 	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-cctx.Done():
+				return
+			case <-t.C:
+				cp.clip.Tick()
+			}
+		}
+	}()
+	run := h.runVideo
+	if run == nil {
+		run = h.enc.Run
+	}
+	go func() {
 		defer close(cp.encDone)
-		err := h.enc.Run(cctx, st, func(i video.Info) {
+		err := run(cctx, st, func(i video.Info) {
 			h.log.Info("video parameters", "encoder", i.Encoder, "size", fmt.Sprintf("%dx%d", i.Width, i.Height), "fps", i.FPS)
 			_ = c.Send(&ipc.Control{Kind: ipc.CtrlVideoInfo, Width: i.Width, Height: i.Height, FPS: i.FPS, Encoder: i.Encoder})
 		}, func(f video.Frame) error {
@@ -444,14 +532,31 @@ func (h *helper) startCapture(ctx context.Context, c *ipc.Conn, closedByUser fun
 			c.Close()
 		}
 	}()
-	go func() {
-		select {
-		case <-sess.Done():
-			closedByUser()
-		case <-cctx.Done():
-		}
-	}()
 	return cp, nil
+}
+
+// startClipboard starts clipboard sharing and the secure input scene for a capture. The scene is reported to the
+// gateway (input_scene) at once and on every change; clipboard sharing is paused in secure scenes.
+func (h *helper) startClipboard(cp *capture, l *link) {
+	cp.clip = &clipboard.Manager{Host: cp.sess, Send: l.send, Dir: h.downloadDir, Log: h.log}
+	if l.policy != nil {
+		cp.clip.SetPolicy(l.policy)
+	}
+	cp.sess.WatchClipboard(cp.clip.OwnerChanged)
+	open := h.openLock
+	if open == nil {
+		open = func() scene.LockSource { return scene.OpenDBusLock() }
+	}
+	// Nothing about scene changes is logged (only sent to the gateway)
+	cp.scene = scene.NewTracker(open(), false, func(s string) {
+		cp.clip.SetScene(s != ipc.SceneNormal, s == ipc.SceneLocked || s == ipc.SceneUnknown)
+		if err := l.send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: s}); err != nil {
+			h.log.Debug("cannot send input_scene", "err", err)
+		}
+	})
+	if h.keeper != nil {
+		cp.scene.SetPassword(h.keeper.WatchPassword(cp.scene.SetPassword))
+	}
 }
 
 // setupText decides how committed text is entered. The default is the IBus method. If IBus is not usable, only the
@@ -495,7 +600,7 @@ func (h *helper) setTextMethod(cp *capture, method string) {
 	if method == ipc.TextMethodIBus {
 		cp.in.SetTextCommitter(cp.committer)
 		h.log.Info("text input method: IBus (the clipboard is not used)")
-		h.clearClipboard(cp, "switched back to IBus")
+		h.clearClipboard(cp, "switched back to IBus", false)
 		return
 	}
 	cp.in.SetTextCommitter(nil)
@@ -513,26 +618,48 @@ func sendTextMethod(c *ipc.Conn, cp *capture) {
 // physical devices).
 // If it cannot be read, nothing is sent (the client uses its default direction)
 func (h *helper) sendScrollPref(c *ipc.Conn) {
+	read := h.scrollPref
+	if read == nil {
+		read = gsettingsNaturalScroll
+	}
+	natural, err := read()
+	if err != nil {
+		h.log.Warn("cannot read the host scroll direction setting (the client uses its default direction)", "err", err)
+		return
+	}
+	h.log.Info("host scroll direction (touchpad natural scrolling)", "natural", natural)
+	_ = c.Send(&ipc.Control{Kind: ipc.CtrlScrollPref, Natural: &natural})
+}
+
+// gsettingsNaturalScroll reads the touchpad's natural-scroll setting with gsettings.
+func gsettingsNaturalScroll() (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.peripherals.touchpad", "natural-scroll").Output()
 	v := strings.TrimSpace(string(out))
-	if err != nil || (v != "true" && v != "false") {
-		h.log.Warn("cannot read the host scroll direction setting (the client uses its default direction)", "err", err, "value", v)
-		return
+	if err != nil {
+		return false, err
 	}
-	natural := v == "true"
-	h.log.Info("host scroll direction (touchpad natural scrolling)", "natural", natural)
-	_ = c.Send(&ipc.Control{Kind: ipc.CtrlScrollPref, Natural: &natural})
+	if v != "true" && v != "false" {
+		return false, fmt.Errorf("unexpected value %q", v)
+	}
+	return v == "true", nil
 }
 
 type failCommitter struct{ err error }
 
 func (f failCommitter) CommitText(string) error { return f.err }
 
-// stopCapture stops screen sharing: releases pressed inputs, stops the encoder, restores the IBus engine and closes
-// the Mutter session.
-func (h *helper) stopCapture(cp *capture, reason string) {
+// Who ended a screen sharing period (the "by" of the log line)
+const (
+	endedByHelper   = "helper"   // the helper stopped it (capture_stop, disconnect, shutdown)
+	endedByExternal = "external" // closed from outside (the stop button in the top bar, Mutter removing the monitor)
+)
+
+// stopCapture stops screen sharing: releases pressed inputs, stops the encoder, restores the IBus engine, ends
+// clipboard sharing, clears the clipboard if y2-remote's content is still there (D12) and closes the Mutter session.
+// by and reason only say who ended it and why (no content).
+func (h *helper) stopCapture(cp *capture, by, reason string) {
 	h.log.Info("released all pressed inputs", "reason", reason, "released", cp.in.ReleaseAll())
 	cp.cancel()
 	select {
@@ -540,42 +667,59 @@ func (h *helper) stopCapture(cp *capture, reason string) {
 	case <-time.After(5 * time.Second):
 		h.log.Warn("timed out waiting for the encoder to stop")
 	}
+	if cp.scene != nil {
+		if h.keeper != nil {
+			h.keeper.WatchPassword(nil)
+		}
+		cp.scene.Close()
+	}
+	if cp.clip != nil {
+		cp.sess.WatchClipboard(nil)
+		cp.clip.Close()
+	}
 	if cp.ibusOn {
 		// Restore the global engine. Do not close the registering connection (closing it would unset the engine)
 		if err := h.keeper.Stop(); err != nil {
 			h.log.Warn("cannot restore the IBus engine", "err", err)
 		}
 	}
-	h.clearClipboard(cp, "stopping screen sharing")
+	h.clearClipboard(cp, "stopping screen sharing", true)
 	if err := cp.sess.Close(); err != nil {
 		h.log.Warn("error while stopping the session", "err", err)
 	}
-	h.log.Info("screen sharing session stopped")
+	h.log.Info("screen sharing session ended", "by", by, "reason", reason)
 }
 
-// clearClipboard overwrites the clipboard with empty content if what was written there for committed text is still
-// in use. Neither the content nor its length is logged.
-func (h *helper) clearClipboard(cp *capture, why string) {
-	cleared, err := cp.in.ClearClipboard()
+// clearClipboard overwrites the clipboard with empty content if y2-remote wrote the current content and is still the
+// owner (all: also content from clipboard sharing, D12; otherwise only committed text). Neither the content nor its
+// length is logged.
+func (h *helper) clearClipboard(cp *capture, why string, all bool) {
+	cleared, err := cp.in.ClearClipboard(all)
 	switch {
 	case err != nil:
-		h.log.Warn("cannot clear the clipboard written for committed text", "when", why, "err", err)
+		h.log.Warn("cannot clear the clipboard written by y2-remote", "when", why, "err", err)
 	case cleared:
-		h.log.Info("cleared the clipboard written for committed text", "when", why)
+		h.log.Info("cleared the clipboard written by y2-remote", "when", why)
 	}
 }
 
 // serve handles one gateway connection. It holds a screen sharing session only between capture_start and
 // capture_stop.
-func (h *helper) serve(ctx context.Context, nc net.Conn) error {
+func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	defer nc.Close()
-	caps := []string{ipc.CapTextInput, ipc.CapCaptureOnDemand, ipc.CapTextMethodSelect}
+	// clipboard is declared always: if the Mutter clipboard cannot be enabled, transfers are refused with "disabled"
+	caps := []string{ipc.CapTextInput, ipc.CapCaptureOnDemand, ipc.CapTextMethodSelect, ipc.CapClipboard,
+		ipc.CapSecureInput, ipc.CapInputCounts, ipc.CapCaptureRecreate}
 	if h.enc.Capture != "" && !h.captureBroken.Load() {
 		// y2-capture is usable (if it becomes unusable the connection is closed, and the next one does not declare it)
 		caps = append(caps, ipc.CapCursorMetadata)
 	}
 	// The host's keyboard layout (GNOME input sources), checked on every gateway connection
-	layout, layoutFrom, lerr := keylayout.Detect(keylayout.Gsettings)
+	readLayout := h.readLayout
+	if readLayout == nil {
+		readLayout = keylayout.Gsettings
+	}
+	layout, layoutFrom, lerr := keylayout.Detect(readLayout)
 	if lerr != nil {
 		h.log.Warn("cannot determine the host keyboard layout", "err", lerr)
 	} else {
@@ -590,37 +734,75 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) error {
 	}, 3*time.Second)
 	if err != nil {
 		h.log.Error("handshake failed; disconnecting", "err", err)
-		return nil
+		return
 	}
 	h.log.Info("gateway connected (screen sharing does not start until a client connects)")
 	defer h.log.Info("gateway connection ended")
 	stop := context.AfterFunc(ctx, func() { c.Close() }) // stop Recv when exiting on a signal
 	defer stop()
 
+	l := &link{c: c, send: c.Send}
+	if layout == ipc.LayoutUS || layout == ipc.LayoutJP {
+		l.detected = layout
+	}
 	var cp *capture
-	var closed atomic.Bool
 	defer func() {
 		if cp != nil {
 			reason := "ipc_disconnect"
 			if ctx.Err() != nil {
 				reason = "shutdown"
 			}
-			h.stopCapture(cp, reason)
+			h.stopCapture(cp, endedByHelper, reason)
+		}
+	}()
+
+	// Messages are read in a goroutine so that a session closed from outside is handled while waiting for messages
+	msgs := make(chan ipc.Message)
+	recvErr := make(chan error, 1)
+	quit := make(chan struct{})
+	defer close(quit)
+	go func() {
+		for {
+			m, err := c.Recv()
+			if err != nil {
+				recvErr <- err
+				return
+			}
+			select {
+			case msgs <- m:
+			case <-quit:
+				return
+			}
 		}
 	}()
 	for {
-		m, err := c.Recv()
-		if err != nil {
-			if ctx.Err() == nil && !closed.Load() && !ipc.IsClosed(err) && !errors.Is(err, io.EOF) {
+		var closedOutside <-chan struct{}
+		if cp != nil {
+			closedOutside = cp.sess.Done()
+		}
+		var m ipc.Message
+		select {
+		case m = <-msgs:
+		case err := <-recvErr:
+			if ctx.Err() == nil && !ipc.IsClosed(err) && !errors.Is(err, io.EOF) {
 				h.log.Error("received an invalid message; disconnecting", "err", err)
 			}
-			break
+			return
+		case <-closedOutside:
+			h.endClosedOutside(c, cp)
+			cp = nil
+			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && (ctl.Kind == ipc.CtrlCaptureStart || ctl.Kind == ipc.CtrlCaptureStop) {
 			switch {
+			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil && h.recreateBlocked():
+				h.log.Warn("screen sharing start refused (the session was closed from outside repeatedly)")
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedRepeated})
 			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil:
 				h.log.Info("screen sharing start requested (a client connected)")
-				cp, err = h.startCapture(ctx, c, func() { closed.Store(true); c.Close() })
+				var err error
+				l.keyField = false // key_source starts as direct in every screen sharing period
+				cp, err = h.startCapture(ctx, l)
 				if err != nil {
 					h.log.Error("cannot start the screen sharing session", "err", err)
 					cp = nil
@@ -631,9 +813,12 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) error {
 				}
 			case ctl.Kind == ipc.CtrlCaptureStop && cp != nil:
 				h.log.Info("screen sharing stop requested (no client left)")
-				h.stopCapture(cp, "capture_stop")
+				h.stopCapture(cp, endedByHelper, "capture_stop")
 				cp = nil
 			}
+			continue
+		}
+		if h.handleLink(l, cp, m) {
 			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && ctl.Kind == ipc.CtrlSetTextMethod {
@@ -659,12 +844,68 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) error {
 			}
 			continue
 		}
-		h.handle(cp, m)
+		h.handle(l, cp, m)
 	}
-	if closed.Load() {
-		return errClosedByUser
+}
+
+// endClosedOutside ends a screen sharing period whose session was closed from outside: the same cleanup as a normal
+// stop, then capture_closed to the gateway. The helper keeps running; the next capture_start creates a new session,
+// unless the limit of external closes was reached.
+func (h *helper) endClosedOutside(c *ipc.Conn, cp *capture) {
+	h.stopCapture(cp, endedByExternal, "session_closed")
+	limited, closes := h.recordExternalClose()
+	reason := ipc.CaptureClosedExternal
+	if limited {
+		reason = ipc.CaptureClosedRepeated
+		h.log.Warn("screen sharing closed from outside repeatedly; not recreating for a while",
+			"closes", closes, "window", externalCloseWindow.String())
 	}
-	return nil
+	if err := c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason}); err != nil {
+		h.log.Debug("cannot send capture_closed", "err", err)
+	}
+}
+
+// handleLink handles messages that concern the gateway connection or clipboard sharing rather than input: host_layout,
+// input_counts_request, CLIP_CONTROL and CLIP_DATA. It reports whether m was one of them.
+func (h *helper) handleLink(l *link, cp *capture, m ipc.Message) bool {
+	switch v := m.(type) {
+	case *ipc.Control:
+		switch v.Kind {
+		case ipc.CtrlHostLayout:
+			l.layout = v.Layout
+			return true
+		case ipc.CtrlKeySource:
+			// Sent on the same ordered stream as KEY: applies to the KEY messages that follow
+			l.keyField = v.Source == ipc.KeySourceKeyField
+			return true
+		case ipc.CtrlInputCountsRequest:
+			counts := l.counts
+			l.counts = ipc.InputCounts{}
+			if err := l.send(&ipc.Control{Kind: ipc.CtrlInputCounts, Counts: &counts}); err != nil {
+				h.log.Debug("cannot send input_counts", "err", err)
+			}
+			return true
+		}
+	case *ipc.ClipControl:
+		if v.Kind == ipc.ClipPolicyKind {
+			p := *v.Policy
+			l.policy = &p
+		}
+		switch {
+		case cp != nil:
+			cp.clip.HandleControl(v)
+		case v.Kind == ipc.ClipOffer || v.Kind == ipc.ClipFetch:
+			// Not sharing the screen: nothing is exchanged
+			_ = l.send(&ipc.ClipControl{Kind: ipc.ClipReject, ID: v.ID, Reason: "disabled"})
+		}
+		return true
+	case *ipc.ClipData:
+		if cp != nil {
+			cp.clip.HandleData(v)
+		}
+		return true
+	}
+	return false
 }
 
 // sendCursorMode tells the gateway the cursor drawing mode (only on connections that declared cursor_metadata).
@@ -708,29 +949,69 @@ func (h *helper) setCursorMode(c *ipc.Conn, cp *capture, mode string) {
 	}
 }
 
-func (h *helper) handle(cp *capture, m ipc.Message) {
+// handle injects input. The secure input scene is decided here, at the time of injection, before anything is logged
+// or counted (docs/SECURE-INPUT.md): in the locked and password scenes no per-input debug line is written (not for
+// keys, text, buttons or wheels), committed text is typed as keystrokes on the host layout, and only
+// secure_input_sends is counted.
+func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 	in := cp.in
 	var err error
+	secure := false
 	switch v := m.(type) {
 	case *ipc.Motion:
 		cp.moves.Injected(v.X, v.Y)
 		err = in.Motion(v.X, v.Y)
 	case *ipc.Button:
-		h.log.Debug("BUTTON", "seq", v.N, "buttons", v.Buttons)
+		sc, _ := cp.scene.Scene()
+		if secure = scene.Secure(sc); !secure {
+			h.log.Debug("BUTTON", "seq", v.N, "buttons", v.Buttons)
+		}
 		cp.moves.Injected(v.X, v.Y)
 		err = in.Button(v.X, v.Y, v.Buttons)
 	case *ipc.Wheel:
-		h.log.Debug("WHEEL", "seq", v.N, "dx", v.DX, "dy", v.DY)
+		sc, _ := cp.scene.Scene()
+		if secure = scene.Secure(sc); !secure {
+			h.log.Debug("WHEEL", "seq", v.N, "dx", v.DX, "dy", v.DY)
+		}
 		cp.moves.Injected(v.X, v.Y)
 		err = in.Wheel(v.X, v.Y, v.DX, v.DY)
 	case *ipc.Key:
+		sc, period := cp.scene.Scene()
+		if secure = scene.Secure(sc); secure {
+			err = in.KeyQuiet(v.Code, v.Down)
+			if err == nil && v.Down {
+				cp.countSecure(l, period)
+			}
+			break
+		}
 		// Character keys are masked (so passwords typed as key input do not end up in the log)
 		h.log.Debug("KEY", "seq", v.N, "code", keymap.LogName(v.Code), "down", v.Down)
 		err = in.Key(v.Code, v.Down)
+		// Only keys pressed on the client's keyboard in the normal scene are counted (not the key-input field, not
+		// with the lock state unknown)
+		if err == nil && v.Down && sc == ipc.SceneNormal && !l.keyField {
+			l.counts.Keys++
+		}
 	case *ipc.Text:
+		sc, period := cp.scene.SceneForText()
+		// With the lock state unknown the clipboard is never used, so the clipboard method types keystrokes too
+		if secure = scene.Secure(sc) || (sc == ipc.SceneUnknown && cp.method == ipc.TextMethodClipboard); secure {
+			err = h.typeSecure(l, cp, v.Text, period)
+			break
+		}
 		// The content is never logged (only the length)
 		h.log.Debug("TEXT", "seq", v.N, "bytes", len(v.Text))
 		err = in.Text(v.Text)
+		if err == nil {
+			n := uint64(utf8.RuneCountInString(v.Text))
+			if cp.method == ipc.TextMethodClipboard {
+				l.counts.TextClipboard++
+				l.counts.TextClipboardChars += n
+			} else {
+				l.counts.TextIBus++
+				l.counts.TextIBusChars += n
+			}
+		}
 	case *ipc.Control:
 		switch v.Kind {
 		case ipc.CtrlKeyframeRequest:
@@ -745,7 +1026,43 @@ func (h *helper) handle(cp *capture, m ipc.Message) {
 				"size", fmt.Sprintf("%dx%d", v.Width, v.Height), "fps", v.FPS)
 		}
 	}
-	if err != nil {
+	switch {
+	case err != nil && secure:
+		// Nothing about the input (not even its type)
+		h.log.Warn("input injection failed in a secure input scene")
+	case err != nil:
 		h.log.Warn("input injection failed", "type", fmt.Sprintf("%T", m), "err", err)
+	}
+}
+
+// typeSecure types committed text as keystrokes on the host layout (the gateway's host_layout, or the detected
+// layout). Text with a character that cannot be typed is not typed at all; the gateway is told with
+// secure_input_refused (no content, no count). The clipboard is never used.
+func (h *helper) typeSecure(l *link, cp *capture, text string, period uint64) error {
+	layout := l.layout
+	if layout == "" {
+		layout = l.detected
+	}
+	err := cp.in.TypeText(text, func(r rune) (string, bool, bool) {
+		k, ok := keychars.Lookup(layout, r)
+		return k.Code, k.Shift, ok
+	})
+	if errors.Is(err, inject.ErrUntypeable) {
+		if serr := l.send(&ipc.Control{Kind: ipc.CtrlSecureInputRefused}); serr != nil {
+			h.log.Debug("cannot send secure_input_refused", "err", serr)
+		}
+		return nil
+	}
+	if err == nil {
+		cp.countSecure(l, period)
+	}
+	return err
+}
+
+// countSecure counts input in a secure scene: only the number of secure scene periods with input.
+func (cp *capture) countSecure(l *link, period uint64) {
+	if cp.securePeriod != period {
+		cp.securePeriod = period
+		l.counts.SecureInputSends++
 	}
 }

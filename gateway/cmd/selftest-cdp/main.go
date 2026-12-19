@@ -52,6 +52,8 @@ func main() {
 	flag.StringVar(&browserLang, "lang", "", "browser UI language: en or ja (Chrome --lang/--accept-lang and the navigator.languages / Accept-Language override); also checks that the client shows that language. Empty: Chrome's default, not checked")
 	flag.BoolVar(&langSwitch, "lang-switch", false, "also switch the HUD \"Language\" select to the other language and back to auto, and check that the texts change without reconnecting (needs -lang)")
 	flag.StringVar(&webDir, "web-dir", "web", "directory of the web client (the Japanese texts expected on the page are read from <dir>/i18n/ja.js)")
+	flag.BoolVar(&checkClipboard, "clipboard", false, "also check clipboard sharing with the mock helper (text, image, files both ways, downloads, the device restriction, notices in English and Japanese) and the secure input and capture_closed notices (not with -video-only)")
+	flag.StringVar(&clipServer, "clipboard-server", "", "also check a restricted server clipboard policy: the kinds the gateway allows, e.g. \"to_host=text to_client=\" (start the gateway with the matching -clipboard-to-host/-clipboard-to-client)")
 	flag.Var(&chromeArgs, "chrome-arg", "extra argument for Chrome (repeatable; e.g. name resolution and certificate handling for the direct TLS check)")
 	flag.Parse()
 	if *chrome == "" || *url == "" {
@@ -134,6 +136,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-settings-cmd and -settings-url go together and are used with -video-only")
 		os.Exit(2)
 	}
+	if checkClipboard && *videoOnly {
+		fmt.Fprintln(os.Stderr, "-clipboard cannot be used with -video-only (it sends input)")
+		os.Exit(2)
+	}
+	if clipServer != "" {
+		if _, _, err := parseClipServer(clipServer); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
 	checkIME, checkIdle = *imeFlag, *idleFlag
 	if err := run(*chrome, *url, *touchURL, fs, *timeout, *linger); err != nil {
 		fmt.Println("result: FAILED:", err)
@@ -151,6 +163,12 @@ func main() {
 	}
 	if checkIME {
 		msg += ", Japanese input (input field position, composition text, notice)"
+	}
+	if checkClipboard {
+		msg += ", clipboard sharing (text, image, files both ways, downloads, device restriction, notices en/ja), secure input and capture_closed notices"
+	}
+	if clipServer != "" {
+		msg += ", restricted server clipboard policy (" + clipServer + ")"
 	}
 	if settingsCmd != "" {
 		msg += ", settings change (login on the new port without re-enrolling, device defaults, confirmed from the pending-confirmation banner)"
@@ -475,6 +493,17 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	}
 	if checkIME {
 		if err := runIME(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if checkClipboard {
+		if err := runClipboard(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if clipServer != "" {
+		toHost, toClient, _ := parseClipServer(clipServer)
+		if err := runClipboardServer(ctx, cdp, lines, toHost, toClient); err != nil {
 			return err
 		}
 	}

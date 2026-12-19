@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,12 +25,14 @@ func TestAuditAppendsJSONLinesWithPrivatePermissions(t *testing.T) {
 	l.Write("logout", nil)
 	l.Close()
 
-	fi, _ := os.Stat(path)
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("file %v", fi.Mode())
-	}
-	if di, _ := os.Stat(filepath.Dir(path)); di.Mode().Perm() != 0o700 {
-		t.Fatalf("directory %v", di.Mode())
+	if runtime.GOOS != "windows" { // Windows: private DACLs, tested in ipc/safefile
+		fi, _ := os.Stat(path)
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("file %v", fi.Mode())
+		}
+		if di, _ := os.Stat(filepath.Dir(path)); di.Mode().Perm() != 0o700 {
+			t.Fatalf("directory %v", di.Mode())
+		}
 	}
 	f, _ := os.Open(path)
 	defer f.Close()

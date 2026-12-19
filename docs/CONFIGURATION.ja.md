@@ -16,6 +16,8 @@
 2. 利用者ごとの設定：`~/.config/y2-remote/gateway.conf`、`~/.config/y2-remote/helper.conf`（`$XDG_CONFIG_HOME` があればその下）
 3. コマンドラインのフラグ
 
+- 上のパスは Linux のものです。macOS と Windows では、設定・資格情報・監査ログ・ソケットの既定の置き場所が違います
+  （`$XDG_*` での上書きは、どの OS でも効きます）。[PLATFORMS.ja.md](PLATFORMS.ja.md) の 3 節を見てください
 - `-config <パス>` を付けると、1 と 2 の代わりにそのファイルだけを読みます。`-config none` なら設定ファイルを読みません（試験用）
 - 書き方は 1 行に 1 つ、`キー = 値`。キーはフラグの名前（先頭の `-` なし）です。`#` で始まる行と空行は読み飛ばします。
   値の全体を `"…"` で囲んでもかまいません。何度も指定できるキー（`allow-host`）は行を重ねます
@@ -39,6 +41,10 @@
 | `host-layout` | 未設定（`us`） | ホストのキー配列（`us`・`jp`）。鍵入力の欄で文字をキーに直すときと、どのキーを文字として送るかを決めるときに使う。未設定なら helper-linux がホストで見つけた配列を使う（見つからなければ `us`）。設定していてホストと違うときは、ログに警告を出し、クライアントにも表示する（[ARCHITECTURE.ja.md](ARCHITECTURE.ja.md)「ホストのキー配列」） |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間（`0` で切らない。最小 `4s`）と、何分前に予告するか（`idle-timeout` の半分まで） |
 | `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | 端末ごとの設定の既定値（低遅延の再生、ホストのカーソルを手元で描く、HUD の詳細を開いておく、確定文字列の入れ方、表示の言語：`auto`・`en`・`ja`）。端末で変えた値は、その端末で優先する（[SETTINGS.ja.md](SETTINGS.ja.md)） |
+| `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | クリップボードの共有：端末からホストへ送れる種類と、ホストから受け取れる種類。`text`・`image`・`file` をコンマで区切って書く。向きを止めるときは `none`（空の値は受け付けない。`none` と書く）。端末の側では、さらに絞ることだけができる（[CLIPBOARD.ja.md](CLIPBOARD.ja.md)） |
+| `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | 文字（`1KiB`〜`16MiB`）・画像（`64KiB`〜`256MiB`）・ファイル 1 つ（`1MiB`〜`4GiB`）の上限。大きさは整数と `B`・`KiB`・`MiB`・`GiB` で書く（単位なしはバイト） |
+| `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | 1 回で送れるファイルの数（1〜100）と、1 回の合計（すべてのファイルの合計。`1MiB`〜`16GiB`） |
+| `clipboard-rate` | `8MiB/s` | クリップボードの中身を送る速さ（`256KiB/s`〜`100MiB/s`。`/s` は省ける） |
 | `settings-trial` | `2m` | 起動中に再起動が要る設定を変えたとき、確定を待ってから元に戻すまでの時間（3 秒〜30 分） |
 | `cred-dir` | `~/.config/y2-remote/credentials` | 資格情報の置き場所 |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ |

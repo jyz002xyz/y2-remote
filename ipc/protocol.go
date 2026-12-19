@@ -79,6 +79,7 @@ const (
 // Platforms
 const (
 	PlatformMacOS        = "macos"
+	PlatformWindows      = "windows"
 	PlatformLinuxWayland = "linux-wayland"
 	PlatformLinuxX11     = "linux-x11"
 	PlatformMock         = "mock"
@@ -112,6 +113,14 @@ const (
 	// CapInputCounts means the helper counts keys and committed text itself and reports them on
 	// input_counts_request; the gateway then does not count them (added 2026-12-19, docs/SECURE-INPUT.md)
 	CapInputCounts = "input_counts"
+	// CapSecureDesktop means the helper handles a secure desktop (Windows: the Winlogon desktop with the lock screen
+	// and UAC prompts) and reports with CONTROL desktop whether that desktop is the input desktop (added 2026-12-19,
+	// docs/HELPER-WINDOWS.md)
+	CapSecureDesktop = "secure_desktop"
+	// CapCaptureRecreate means that when the screen sharing session is closed from outside, the helper sends CONTROL
+	// capture_closed and keeps running; the gateway then sends capture_start again for the next client connection
+	// even if other clients are counted (added 2026-12-19)
+	CapCaptureRecreate = "capture_recreate"
 )
 
 // Secure input scenes (CONTROL input_scene)
@@ -142,6 +151,10 @@ type InputCounts struct {
 	TextClipboard      uint64 `json:"text_clipboard"`
 	TextClipboardChars uint64 `json:"text_clipboard_chars"`
 	SecureInputSends   uint64 `json:"secure_input_sends"`
+	// TextKeyEvent and TextKeyEventChars count committed text sent with the keyevent method (macOS, Windows; added
+	// 2026-12-19). Omitted when zero, so helpers without that method send the same JSON as before.
+	TextKeyEvent      uint64 `json:"text_keyevent,omitempty"`
+	TextKeyEventChars uint64 `json:"text_keyevent_chars,omitempty"`
 }
 
 // Cursor drawing modes (the mode of CONTROL cursor_mode / set_cursor_mode)
@@ -157,10 +170,15 @@ func IsCursorMode(m string) bool { return m == CursorModeClient || m == CursorMo
 const (
 	TextMethodIBus      = "ibus"      // pass committed text through the input method (an IBus engine); does not use the clipboard
 	TextMethodClipboard = "clipboard" // put the text on the clipboard and inject the paste key; overwrites the clipboard
+	// TextMethodKeyEvent sends the text as Unicode key events (macOS CGEventKeyboardSetUnicodeString, Windows
+	// SendInput KEYEVENTF_UNICODE); does not use the clipboard (added 2026-12-19)
+	TextMethodKeyEvent = "keyevent"
 )
 
 // IsTextMethod reports whether m is a known method for inserting committed text.
-func IsTextMethod(m string) bool { return m == TextMethodIBus || m == TextMethodClipboard }
+func IsTextMethod(m string) bool {
+	return m == TextMethodIBus || m == TextMethodClipboard || m == TextMethodKeyEvent
+}
 
 // Limits
 const (

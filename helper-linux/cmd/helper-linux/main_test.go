@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -16,10 +18,15 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// fakeSession is a fake screen sharing session (it records only clipboard writes).
+// fakeSession is a fake screen sharing session (it records clipboard writes and keys).
 type fakeSession struct {
-	mu   sync.Mutex
-	clip []string
+	mu     sync.Mutex
+	clip   []string // text written to the clipboard, in order
+	owned  backend.ClipContent
+	own    bool
+	keys   []string
+	done   chan struct{} // closed to simulate a session closed from outside
+	closed bool
 }
 
 func (f *fakeSession) Stream() backend.Stream {
@@ -29,25 +36,54 @@ func (f *fakeSession) MotionAbs(x, y float64) error           { return nil }
 func (f *fakeSession) Button(int32, bool) error               { return nil }
 func (f *fakeSession) AxisDiscrete(backend.Axis, int32) error { return nil }
 func (f *fakeSession) AxisSmooth(dx, dy float64) error        { return nil }
-func (f *fakeSession) Key(uint32, bool) error                 { return nil }
-func (f *fakeSession) Done() <-chan struct{}                  { return nil }
-func (f *fakeSession) Close() error                           { return nil }
-func (f *fakeSession) ClearClipboard(time.Duration) (bool, error) {
+func (f *fakeSession) Key(k uint32, down bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.clip) == 0 || f.clip[len(f.clip)-1] == "" {
-		return false, nil
-	}
-	f.clip = append(f.clip, "")
-	return true, nil
+	f.keys = append(f.keys, fmt.Sprintf("%d %v", k, down))
+	return nil
 }
-func (f *fakeSession) SetClipboardText(t string) (<-chan struct{}, error) {
+func (f *fakeSession) takeKeys() []string {
 	f.mu.Lock()
-	f.clip = append(f.clip, t)
+	defer f.mu.Unlock()
+	k := f.keys
+	f.keys = nil
+	return k
+}
+func (f *fakeSession) Done() <-chan struct{} { return f.done }
+func (f *fakeSession) Close() error {
+	f.mu.Lock()
+	f.closed = true
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeSession) ClipboardEnabled() bool { return true }
+func (f *fakeSession) SetClipboard(c backend.ClipContent) (<-chan struct{}, error) {
+	f.mu.Lock()
+	f.clip = append(f.clip, string(c.Types["text/plain"]))
+	f.owned, f.own = c, true
 	f.mu.Unlock()
 	ch := make(chan struct{})
 	close(ch)
 	return ch, nil
+}
+func (f *fakeSession) OwnedClipboard() (backend.ClipContent, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.owned, f.own
+}
+func (f *fakeSession) ReadClipboard(context.Context, string, int64) ([]byte, error) {
+	return nil, errors.New("nothing")
+}
+func (f *fakeSession) WatchClipboard(func(bool, []string)) {}
+func (f *fakeSession) ClearClipboard(_ time.Duration, all bool) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.own || f.owned.Empty() || (f.owned.Shared && !all) {
+		return false, nil
+	}
+	f.clip = append(f.clip, "")
+	f.owned = backend.TextContent("", false)
+	return true, nil
 }
 
 // fakeReg is a fake connection that registered the IBus engine (it records committed text).
@@ -142,7 +178,7 @@ func TestStopCaptureClearsClipboard(t *testing.T) {
 		done := make(chan struct{})
 		close(done)
 		cp.cancel, cp.encDone, cp.sess = func() {}, done, s
-		h.stopCapture(cp, "test")
+		h.stopCapture(cp, endedByHelper, "test")
 		want := []string{}
 		if wrote {
 			want = []string{"secret", ""}

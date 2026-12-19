@@ -236,6 +236,35 @@ class HelpersTest(BothLanguages):
         self.assertIsNone(local_check(dur, "10m"))
         self.assertIsNotNone(local_check(dur, "10"))
 
+    def test_local_check_clipboard(self):
+        kinds = Item.from_dict({"key": "clipboard-to-host", "kind": "server", "type": "kinds", "value": "text,image,file"})
+        for ok in ("none", "text", "file, text", "text,image,file"):
+            self.assertIsNone(local_check(kinds, ok), ok)
+        for bad in ("", "html", "text,text", "none,text", "text,"):
+            self.assertIsNotNone(local_check(kinds, bad), bad)
+        size = Item.from_dict({"key": "clipboard-max-text", "kind": "server", "type": "size", "value": "1MiB",
+                               "min": "1KiB", "max": "16MiB"})
+        for ok in ("1KiB", "16MiB", "1048576", "2048B"):
+            self.assertIsNone(local_check(size, ok), ok)
+        for bad in ("1023", "17MiB", "1.5MiB", "1 MiB", "1MB", ""):
+            self.assertIsNotNone(local_check(size, bad), bad)
+        rate = Item.from_dict({"key": "clipboard-rate", "kind": "server", "type": "rate", "value": "8MiB/s",
+                               "min": "256KiB/s", "max": "100MiB/s"})
+        for ok in ("8MiB/s", "8MiB", "256KiB/s"):
+            self.assertIsNone(local_check(rate, ok), ok)
+        for bad in ("255KiB/s", "101MiB/s", "fast"):
+            self.assertIsNotNone(local_check(rate, bad), bad)
+        count = Item.from_dict({"key": "clipboard-max-files", "kind": "server", "type": "int", "value": "20",
+                                "min": "1", "max": "100"})
+        self.assertIsNone(local_check(count, "100"))
+        for bad in ("0", "101", "x", "-1"):
+            self.assertIsNotNone(local_check(count, bad), bad)
+        for lang in self.each_language():
+            self.assertEqual(local_check(count, "0"),
+                             expected(lang, "Enter a value from {min} to {max}").format(min="1", max="100"))
+            self.assertEqual(Item.from_dict({"key": "clipboard-rate", "kind": "server", "type": "rate"}).display_label(),
+                             expected(lang, "Transfer rate"))
+
     def test_restart_outcome(self):
         now = time.time()
         self.assertEqual(restart_outcome({"trial": {"phase": "trial"}}, 0, now), "trial")

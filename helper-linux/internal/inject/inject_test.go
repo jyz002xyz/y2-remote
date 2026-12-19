@@ -1,12 +1,14 @@
 package inject
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +23,9 @@ type fake struct {
 	calls   []string
 	serve   bool // treat SetClipboardText content as "handed out" immediately
 	clip    string
+	shared  bool
+	owned   backend.ClipContent
+	foreign bool // another application owns the clipboard
 	failKey bool
 	stream  *backend.Stream
 }
@@ -68,21 +73,34 @@ func (f *fake) Key(k uint32, down bool) error {
 	f.rec(fmt.Sprintf("key %d %v", k, down))
 	return nil
 }
-func (f *fake) SetClipboardText(t string) (<-chan struct{}, error) {
-	f.rec("clip " + t)
-	f.clip = t
+func (f *fake) ClipboardEnabled() bool { return true }
+func (f *fake) SetClipboard(c backend.ClipContent) (<-chan struct{}, error) {
+	t := string(c.Types["text/plain"])
+	if c.Shared {
+		f.rec("clip shared " + t)
+	} else {
+		f.rec("clip " + t)
+	}
+	f.clip, f.shared, f.owned = t, c.Shared, c
 	ch := make(chan struct{})
 	if f.serve {
 		close(ch)
 	}
 	return ch, nil
 }
-func (f *fake) ClearClipboard(time.Duration) (bool, error) {
-	if f.clip == "" {
+func (f *fake) OwnedClipboard() (backend.ClipContent, bool) {
+	return f.owned, f.owned.Types != nil && !f.foreign
+}
+func (f *fake) ReadClipboard(context.Context, string, int64) ([]byte, error) {
+	return nil, errors.New("not used")
+}
+func (f *fake) WatchClipboard(func(bool, []string)) {}
+func (f *fake) ClearClipboard(_ time.Duration, all bool) (bool, error) {
+	if f.clip == "" || f.foreign || (f.shared && !all) {
 		return false, nil
 	}
 	f.rec("clear")
-	f.clip = ""
+	f.clip, f.shared = "", false
 	return true, nil
 }
 func (f *fake) Done() <-chan struct{} { return nil }
@@ -232,6 +250,97 @@ func TestTextPaste(t *testing.T) {
 	eq(t, f.take(), []string{"clip a", "key 47 true", "key 47 false"})
 	if got := in.ReleaseAll(); got != "keys=[ControlLeft] buttons=[]" {
 		t.Fatalf("Ctrl should still be down: %s", got)
+	}
+}
+
+// Content put there by clipboard sharing is put back right after a committed-text paste; content of another owner is
+// not read or restored
+func TestTextPasteRestoresSharedContent(t *testing.T) {
+	in, f := newInj(t)
+	if _, err := f.SetClipboard(backend.TextContent("shared", true)); err != nil {
+		t.Fatal(err)
+	}
+	f.take()
+	if err := in.Text("x"); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, f.take(), []string{"clip x", "key 29 true", "key 47 true", "key 47 false", "key 29 false", "clip shared shared"})
+	// Committed text itself is not restored
+	_ = in.Text("y")
+	eq(t, f.take()[0:1], []string{"clip y"})
+	if f.clip != "shared" {
+		// the previous content was the restored shared content, so it is put back again
+		t.Fatalf("clipboard %q", f.clip)
+	}
+	f.owned = backend.TextContent("committed", false)
+	f.clip, f.shared = "committed", false
+	_ = in.Text("z")
+	if c := f.take(); c[len(c)-1] != "key 29 false" {
+		t.Fatalf("committed text was restored: %q", c)
+	}
+	// Another application's content: not restored
+	f.owned, f.foreign = backend.TextContent("shared", true), true
+	_ = in.Text("w")
+	if c := f.take(); c[len(c)-1] != "key 29 false" {
+		t.Fatalf("restored although another application owns the clipboard: %q", c)
+	}
+}
+
+func TestClearClipboardRules(t *testing.T) {
+	in, f := newInj(t)
+	_, _ = f.SetClipboard(backend.TextContent("shared", true))
+	if ok, _ := in.ClearClipboard(false); ok {
+		t.Fatal("switching methods cleared shared content")
+	}
+	if ok, _ := in.ClearClipboard(true); !ok {
+		t.Fatal("stopping did not clear shared content (D12)")
+	}
+	_, _ = f.SetClipboard(backend.TextContent("x", false))
+	f.foreign = true
+	if ok, _ := in.ClearClipboard(true); ok {
+		t.Fatal("cleared content of another owner")
+	}
+}
+
+var testKeys = map[rune]struct {
+	code  string
+	shift bool
+}{'a': {"KeyA", false}, 'A': {"KeyA", true}, '@': {"BracketLeft", false}, '"': {"Digit2", true}}
+
+func testLookup(r rune) (string, bool, bool) {
+	k, ok := testKeys[r]
+	return k.code, k.shift, ok
+}
+
+func TestTypeText(t *testing.T) {
+	in, f := newInj(t)
+	if err := in.TypeText("aA@\"\n\t", testLookup); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, f.take(), []string{
+		"key 30 true", "key 30 false",
+		"key 42 true", "key 30 true", "key 30 false", "key 42 false",
+		"key 26 true", "key 26 false",
+		"key 42 true", "key 3 true", "key 3 false", "key 42 false",
+		"key 28 true", "key 28 false",
+		"key 15 true", "key 15 false",
+	})
+	// One untypeable character: nothing is typed
+	if err := in.TypeText("aあa", testLookup); !errors.Is(err, ErrUntypeable) {
+		t.Fatalf("err %v", err)
+	}
+	eq(t, f.take(), nil)
+	if strings.Contains(ErrUntypeable.Error(), "あ") {
+		t.Fatal("error carries the text")
+	}
+	// A Shift the user holds is released around unshifted characters and kept for shifted ones
+	_ = in.Key("ShiftLeft", true)
+	f.take()
+	_ = in.TypeText("aA", testLookup)
+	eq(t, f.take(), []string{"key 42 false", "key 30 true", "key 30 false", "key 42 true", "key 30 true", "key 30 false"})
+	// Keys typed this way are not left pressed
+	if got := in.ReleaseAll(); got != "keys=[ShiftLeft] buttons=[]" {
+		t.Fatalf("held %s", got)
 	}
 }
 

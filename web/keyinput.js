@@ -22,42 +22,11 @@
   const result = (kind, m, extra) => ({ kind, text: m, message: format(m), ...extra });
 
   // Characters other than letters and digits, per host keyboard layout ([code, whether Shift is needed]).
-  // jp: Japanese layout (xkb jp, jp(common) and jp(106); /usr/share/X11/xkb/symbols/jp).
-  //   code is the physical position (US layout names). The Yen key (AE13) = IntlYen, the Ro key (AB11) = IntlRo,
-  //   the ] key (AC12, evdev BKSL) = Backslash. ~ is on both Shift+0 and Shift+^; we use Shift+^, which also works on
-  //   OADG109A (where Shift+0 is empty). \ is on both Ro and Yen; we use Ro
-  // us: US layout (xkb us)
-  const SYMBOLS = {
-    jp: {
-      ' ': ['Space', false],
-      '!': ['Digit1', true], '"': ['Digit2', true], '#': ['Digit3', true], '$': ['Digit4', true],
-      '%': ['Digit5', true], '&': ['Digit6', true], "'": ['Digit7', true], '(': ['Digit8', true],
-      ')': ['Digit9', true],
-      '-': ['Minus', false], '=': ['Minus', true], '^': ['Equal', false], '~': ['Equal', true],
-      '|': ['IntlYen', true],
-      '@': ['BracketLeft', false], '`': ['BracketLeft', true],
-      '[': ['BracketRight', false], '{': ['BracketRight', true],
-      ';': ['Semicolon', false], '+': ['Semicolon', true],
-      ':': ['Quote', false], '*': ['Quote', true],
-      ']': ['Backslash', false], '}': ['Backslash', true],
-      ',': ['Comma', false], '<': ['Comma', true], '.': ['Period', false], '>': ['Period', true],
-      '/': ['Slash', false], '?': ['Slash', true],
-      '\\': ['IntlRo', false], '_': ['IntlRo', true],
-    },
-    us: {
-      ' ': ['Space', false],
-      '!': ['Digit1', true], '@': ['Digit2', true], '#': ['Digit3', true], '$': ['Digit4', true],
-      '%': ['Digit5', true], '^': ['Digit6', true], '&': ['Digit7', true], '*': ['Digit8', true],
-      '(': ['Digit9', true], ')': ['Digit0', true],
-      '-': ['Minus', false], '_': ['Minus', true], '=': ['Equal', false], '+': ['Equal', true],
-      '[': ['BracketLeft', false], '{': ['BracketLeft', true], ']': ['BracketRight', false], '}': ['BracketRight', true],
-      '\\': ['Backslash', false], '|': ['Backslash', true],
-      ';': ['Semicolon', false], ':': ['Semicolon', true], "'": ['Quote', false], '"': ['Quote', true],
-      '`': ['Backquote', false], '~': ['Backquote', true],
-      ',': ['Comma', false], '<': ['Comma', true], '.': ['Period', false], '>': ['Period', true],
-      '/': ['Slash', false], '?': ['Slash', true],
-    },
-  };
+  // The table lives in ipc/keychars/keychars.json and is shared with the helpers' secure input; web/keychars.js is
+  // generated from it (loaded before this file by index.html; required here in Node)
+  const KC = (typeof module !== 'undefined' && module.exports) ? require('./keychars.js') : root.Y2KeyChars;
+  if (!KC || !KC.SYMBOLS) throw new Error('keychars.js must be loaded before keyinput.js');
+  const SYMBOLS = KC.SYMBOLS;
   // The host's keyboard layout. Default us. After login, the gateway's -host-layout (host-layout in the config file)
   // arrives as host_layout in /api/session and is set with setHostLayout (web/app.js)
   let HOST_LAYOUT = 'us';
@@ -169,7 +138,41 @@
     return key;
   }
 
-  const api = { SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText };
+  // Secure input scenes (docs/SECURE-INPUT.md): the helper reports with input_scene whether input goes to the lock
+  // screen or a password field, where it types committed text as keystrokes on the host's layout. sceneNotice returns
+  // the quiet HUD text for a scene (null for normal and unknown values); refusedNotice the notice for
+  // secure_input_refused (text that cannot be typed on the host's layout; nothing of it was typed)
+  const SCENES = ['normal', 'locked', 'password', 'unknown'];
+  // platform is the helper's platform: the macOS helper does not type on the lock screen (D5), so it gets its own text
+  function sceneNotice(scene, platform) {
+    switch (scene) {
+      case 'password': return msg('Password field: sent as keystrokes');
+      case 'locked':
+        if (platform === 'macos') return msg('Lock screen: input cannot be sent (unlock it on the Mac)');
+        return msg('Lock screen: sent as keystrokes');
+      case 'unknown': return msg('Lock state unknown: use the key-input field for passwords');
+      default: return null;
+    }
+  }
+  function refusedNotice() {
+    return msg('This field cannot take these characters (the Japanese keyboard or IME of this device may be on)');
+  }
+
+  // capture_closed (gateway): screen sharing was stopped on the host from outside. external: once (reconnecting
+  // starts it again); repeated: several times in a row, so the helper stopped recreating it for a while. Returns the
+  // notice, or null for an unknown reason. The client does not reconnect by itself
+  function captureClosedNotice(reason) {
+    switch (reason) {
+      case 'external': return msg('Screen sharing was stopped on the host. Reconnect to start it again.');
+      case 'repeated': return msg('Screen sharing was stopped on the host several times in a row. It will be possible to reconnect again in a few minutes.');
+      default: return null;
+    }
+  }
+
+  const api = {
+    SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText,
+    SCENES, sceneNotice, refusedNotice, captureClosedNotice,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2KeyInput = api;
 })(typeof window !== 'undefined' ? window : this);

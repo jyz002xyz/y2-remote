@@ -138,6 +138,8 @@ func testPeer(sink Sink, inputRate float64) *Peer {
 		channels: map[string]*webrtc.DataChannel{},
 		heldKeys: map[string]bool{},
 		logAt:    map[string]time.Time{},
+		clip:     NewClipTracker(offClipPolicy(), frozen),
+		clipDone: make(chan struct{}),
 	}
 }
 

@@ -67,6 +67,8 @@ v0 からの変更点は [7 章](#7-v0-との差分) にまとめた。v0 と v1
 | 0x08 | WHEEL | gateway | **あり** | バイナリ 20 バイト |
 | 0x09 | CURSOR_SHAPE | helper | なし | バイナリ（20 バイト + PNG）。2026-12-15 追加 |
 | 0x0A | CURSOR_STATE | helper | なし | バイナリ 13 バイト。2026-12-15 追加 |
+| 0x0B | CLIP_CONTROL | 両方（向きは種別ごとに決まる） | なし | JSON。2026-12-19 追加（9.1 節） |
+| 0x0C | CLIP_DATA | 両方 | なし | バイナリ（14 バイト＋1〜16384 バイト）。2026-12-19 追加（9.1 節） |
 
 受信側は送信者の役割を確認する。役割が送れない種別を受け取ったら切断する。例：ヘルパーから KEY が届いた、ゲートウェイから VIDEO_FRAME が届いた、など。
 
@@ -89,7 +91,7 @@ JSON の payload はすべて厳格に解釈する。具体的には、UTF-8 と
 | host_layout | string（省略可） | helper だけ（2026-12-19 追加）。helper が調べたホストのキー配列：`us`、`jp`、ほかの xkb の名前（`gb`、`us+dvorak` など）、わからなければ省略。印字できる ASCII で 64 バイトまで。ゲートウェイは `host-layout` が設定されていないときに使う（docs/CONFIGURATION.ja.md） |
 | host_layout_from | string（省略可） | helper だけ。`host_layout` をどこから調べたか（ログ用。例：`mru-sources ibus:anthy -> sources xkb:jp`）。印字できる ASCII で 200 バイトまで |
 
-既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（予約、未実装）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）。
+既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）。
 
 `capture_on_demand`：ヘルパーは、接続しただけでは画面の取得と入力の注入を始めず、CONTROL の `capture_start` を受けてから始め、`capture_stop`（または切断）で止める。ゲートウェイは、認証済みのクライアント（画面共有の WebSocket）が 1 つ以上になったときに `capture_start` を、0 になったときに `capture_stop` を送る。ヘルパーが再接続したときは、クライアントがいれば `capture_start` を送り直す。画面の取得をしていない間にヘルパーが受け取った入力は捨てる。宣言しないヘルパー（モックなど）には送らず、従来どおり接続中ずっと映像を受け取る。
 
@@ -293,14 +295,108 @@ BUTTON・WHEEL・KEY・TEXT（入力系メッセージ）は、先頭 8 バイ�
 - capability を追加するだけなら互換である（未知の capability は無視される）。
 - CURSOR_SHAPE・CURSOR_STATE・`cursor_mode` は、`cursor_metadata` を宣言したヘルパーだけが送る。宣言しないヘルパーとゲートウェイの組み合わせでは使われない。古いゲートウェイは未知の種別として切断するので、ヘルパーは、ゲートウェイの版を問わず宣言してよいとは限らない（ゲートウェイとヘルパーは同じリリースのものを使う）
 
-## 9. 追加の予定（設計のみ、未実装）
+## 9. 2026-12-19 の追加
 
-次のものは設計したが、まだプロトコルには入っていない。実装されるまでは、送れば上のとおり誤りとして扱う。
+次のものはプロトコル v1 の一部である（互換の追加。どれも、その capability を宣言したヘルパーとだけ使う。8 章のとおり、
+ゲートウェイとヘルパーは同じリリースのものを使う）。
+
+### 9.1 クリップボードの共有：CLIP_CONTROL（0x0B）と CLIP_DATA（0x0C）、capability `clipboard`
+
+設計：[CLIPBOARD.ja.md](CLIPBOARD.ja.md)。どちらも両方向に流れる。ゲートウェイは、`clipboard` を宣言したヘルパーにだけ送り、
+そのヘルパーからだけ受け取る。
+
+**CLIP_CONTROL** は JSON（4 章と同じく厳格。60 KiB まで）。`type` で種別を選ぶ。種別に属さないフィールドがあれば無効。
+
+| type | 向き | フィールド | 内容 |
+|---|---|---|---|
+| `clip_policy` | gateway → helper | `policy`（必須） | 実際に効く方針：サーバーの設定と、つないでいる端末の制限の共通部分。ヘルパーの接続、`capture_start` の後、設定の変更、端末の制限の変更のときに送る |
+| `clip_offer` | 送る側 → 受ける側 | `id`・`kind`・`items`（必須） | 転送の申し出。手元 → ホスト（ゲートウェイがクライアントの申し出を渡す）か、ホスト → 手元（ヘルパーが `clip_fetch` に同じ `id` で答える） |
+| `clip_accept` | 受ける側 → 送る側 | `id` | 申し出を受ける。このあとデータが続く |
+| `clip_reject` | 受ける側 → 送る側 | `id`・`reason` | `disabled`・`too_large`・`busy`・`locked`・`no_space`・`invalid`・`empty`・`secret` |
+| `clip_end` | 送る側 → 受ける側 | `id` | データをすべて送った |
+| `clip_done` | 受ける側 → 送る側 | `id`・`names`（任意） | 確かめて確定した。`names` は、手元からのファイルをホストで保存した名前（100 個まで） |
+| `clip_abort` | どちらも | `id`・`reason` | `canceled`・`timeout`・`too_large`・`locked`・`disconnected`・`error` |
+| `clip_available` | helper → gateway | `kind`・`items`・`secret`（どれも任意） | ホストのクリップボードが変わった。`kind`（と `items`）がなければ、共有できるものがない。`secret: true` は、秘密の印があって共有しない。中身は含まない |
+| `clip_fetch` | gateway → helper | `id`・`kind` | ホストの今の中身のうち、その種類を送る（`clip_offer` か `clip_reject` で答える） |
+
+- `id`：1〜2^31−1。`kind`：`text`・`image`（PNG）・`file`
+- `items`：`{"size": バイト数, "name": "..."}` の並び。文字と画像は名前のない項目がちょうど 1 つで、大きさは 1 以上。ファイルは
+  1〜100 個で、どれも名前（正しい UTF-8、1〜255 バイト、制御文字なし。受け取るヘルパーは、それでも名前を整える）があり、
+  大きさは 0 以上
+- `policy`：`to_host`・`to_client`（重複のない種類の並び。空なら止める。どちらも必須）、`max_text`（1 B〜16 MiB）、
+  `max_image`（1 B〜256 MiB）、`max_file`（1 B〜4 GiB）、`max_files`（1〜100）、`max_total`（1 B〜16 GiB）、
+  `rate`（256 KiB/s〜100 MiB/s）
+
+**CLIP_DATA** はバイナリ：`id`（uint32 BE）、項目の番号（uint16 BE、100 未満）、項目の中の位置（uint64 BE）、続けて
+1〜16384 バイトのデータ。クライアントの DataChannel `clipboard` のバイナリのメッセージも同じ形。
+
+ゲートウェイが守らせる決まり（ヘルパーももう一度確かめる）：
+
+- 向きごとに転送は 1 つ。同じ向きの 2 つめの申し出や取得は `busy`、もう一方の向きで使っている `id` は `invalid` で断る
+- クライアントの申し出は、実際に効く方針（種類、大きさ、ファイルの数、合計）で確かめ、外れればゲートウェイ自身が断る
+  （`disabled`・`too_large`）。ヘルパーの申し出は、クライアントの待っている `clip_fetch`（同じ `id` と `kind`）への答えで、
+  クライアントの上限に収まらなければならない。外れれば両方に `clip_reject` を送る
+- データは `clip_accept` の後だけ。項目の順に、どれも位置 0 から隙間も重なりもなく、申し出た大きさを超えない（空のファイルには
+  データがない）。`clip_end` はすべてのバイトを送った後だけ。外れれば両方に向けて転送を中断する（`error`。大きさを超えたデータは
+  `too_large`）
+- 30 秒進まなければ、両方に `clip_abort` `timeout`。クライアントが切れたら、動いている転送をヘルパーに向けて `disconnected` で
+  中断する。クライアントに向けて 4 MiB を超えてたまりそうなら、転送を中断する（`error`）
+- 手元 → ホストのデータは、ゲートウェイが方針の `rate` に合わせて送る。ホスト → 手元は、ヘルパーが自分で速さを合わせる
+- 転送のことはログに書かない。監査ログには、接続ごとに、終わった転送（`clip_done`）の数を向きと種類ごとに残すだけ
+  （`client_disconnected` の `"clipboard"`）
+
+例：
+
+```json
+{"type":"clip_policy","policy":{"to_host":["text","image","file"],"to_client":["text"],"max_text":1048576,"max_image":33554432,"max_file":268435456,"max_files":20,"max_total":1073741824,"rate":8388608}}
+{"type":"clip_offer","id":7,"kind":"file","items":[{"size":1200,"name":"a.txt"},{"size":0,"name":"empty.txt"}]}
+{"type":"clip_fetch","id":8,"kind":"image"}
+{"type":"clip_available","kind":"text","items":[{"size":12}]}
+{"type":"clip_available","secret":true}
+{"type":"clip_abort","id":7,"reason":"timeout"}
+```
+
+### 9.2 安全な入力の場面：capability `secure_input` と `input_counts`
+
+設計：[SECURE-INPUT.ja.md](SECURE-INPUT.ja.md)。CONTROL に次の種別を加える（4.8 節のほかのフィールドはあってはならない）。
+
+| type | 向き | フィールド | 内容 |
+|---|---|---|---|
+| `input_scene` | helper → gateway | `scene`（必須）：`normal`・`locked`・`password`・`unknown` | `secure_input`。取り込みの始まりと、変わるたびに送る。ゲートウェイはクライアントに `{"type":"input_scene","scene":...}` を渡し、control チャネルが開いたときに最後のものをもう一度送る。ヘルパーが切れたときと取り込みが止まったときに忘れる。ログには書かない |
+| `secure_input_refused` | helper → gateway | なし | `secure_input`。ホストの配列で打てない文字を断った（中身も数もない）。クライアントに `{"type":"secure_input_refused"}` を渡す。ログには書かない |
+| `host_layout` | gateway → helper | `layout`（必須）：`us`・`jp` | `secure_input`。使っているホストのキー配列（設定の `host-layout`、またはヘルパーが見つけた配列）。ヘルパーの接続、`capture_start` の後、設定の変更のときに送る |
+| `input_counts_request` | gateway → helper | なし | `input_counts`。前の要求からの数を求める |
+| `input_counts` | helper → gateway | `counts`（必須）：`keys`・`text_ibus`・`text_ibus_chars`・`text_clipboard`・`text_clipboard_chars`・`secure_input_sends` | `input_counts`。要求の順に答える |
+| `key_source` | gateway → helper | `source`（必須）：`direct`・`keyfield` | `input_counts`。続く KEY の出どころ。`direct` はクライアントのキーボードで押したキー、`keyfield` は鍵入力の欄から作ったキー。出どころが変わったときだけ、同じ順序の流れで KEY の直前に送る。どちらの側も、接続ごとと `capture_start` の後は `direct` から始める。ヘルパーは `keyfield` のキーを数えない |
+
+`input_counts` を宣言したヘルパーとは、ゲートウェイはキーと確定文字列を自分では数えず、入力ごとの debug の行も書かない。
+クライアントがつないだとき（数を 0 から始めるため。答えは捨てる。ほかの接続を置き換える接続では送らない）と、切れたときに
+`input_counts_request` を送り、切れたときは答えを 500 ms まで待って、`client_disconnected` の `"input"` に加える。間に合わなければ、
+ヘルパーの数を入れずに `"helper_counts": "missing"` を加える。宣言しないヘルパー（モック）とは、これまでどおりゲートウェイが数える。
+
+### 9.3 ホストで画面共有が止められた：capability `capture_recreate`
+
+| type | 向き | フィールド | 内容 |
+|---|---|---|---|
+| `capture_closed` | helper → gateway | `reason`（必須）：`external`・`repeated` | 画面共有のセッションが外から閉じられた（例：GNOME のトップバーの停止のボタン）。ヘルパーは動き続ける。`external`：次の `capture_start` で新しいセッションを作る。`repeated`：繰り返し閉じられたので、しばらく `capture_start` を断る |
+
+ゲートウェイは、クライアントに `{"type":"capture_closed","reason":...}` を渡し、ログには理由だけを書く。取り込みが動いていない
+ものとして扱い、次のクライアントの接続で、つないでいるクライアントを置き換える場合でも（クライアントの数が 0 にならなくても）
+`capture_start` をもう一度送る。つないだままのクライアントのために、ひとりでに取り込みを始め直すことはしない。
+
+### 9.4 Windows と macOS：platform `windows`、確定文字列の方式 `keyevent`、capability `secure_desktop`
+
+- HELLO の `platform` に `windows` を使える
+- `set_text_method`・`text_method` で方式 `keyevent` を使える：確定文字列を Unicode のキーイベントで送る（macOS
+  `CGEventKeyboardSetUnicodeString`、Windows `SendInput` の `KEYEVENTF_UNICODE`。クリップボードは使わない）。このとき `methods` は
+  3 つまで。ゲートウェイの設定 `client-text-method` の値にはしない
+- CONTROL `desktop`（helper → gateway、capability `secure_desktop`、フィールド `active`：真偽、必須）：ヘルパーのデスクトップ
+  （Windows のロック画面と UAC の Winlogon のセキュアデスクトップ）が入力のデスクトップかどうか
+  （[HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 1 章）。ゲートウェイはまだ使わず、受け取っても無視する
+
+### 9.5 引き続き予定（設計のみ）
 
 | 項目 | 設計の文書 | 要点 |
 |---|---|---|
-| 0x0B CLIP_CONTROL・0x0C CLIP_DATA、capability `clipboard` | [CLIPBOARD.ja.md](CLIPBOARD.ja.md) 2 章 | クリップボードの共有。JSON の申し出・受け入れ・方針・変化の通知と、分割したデータ（id、項目、位置、64 KiB までのデータ） |
-| 確定文字列の方式 `keyevent` | [HELPER-MACOS.ja.md](HELPER-MACOS.ja.md) 6 章 | `set_text_method`・`text_method` の 3 つめの値。確定文字列を Unicode のキーイベントで入れる（macOS・Windows） |
-| capability `secure_desktop`、CONTROL `desktop`（helper → gateway） | [HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 1 章 | Windows。セキュアデスクトップ用の 2 つめのヘルパーが、自分のデスクトップが入力のデスクトップかを知らせ、ゲートウェイが映像と入力の向き先を切り替える |
 | Windows の名前付きパイプ | [HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 2 章 | 1 章のトランスポートの Windows 版。相手は UID ではなくパイプの相手のプロセスのトークンで確かめる |
 | macOS のソケットの場所 | [HELPER-MACOS.ja.md](HELPER-MACOS.ja.md) 2 章 | `XDG_RUNTIME_DIR` の代わりに、利用者ごとの一時のディレクトリ |

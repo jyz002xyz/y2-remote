@@ -44,17 +44,14 @@ type Pending struct {
 	Deadline      time.Time           `json:"deadline,omitzero"`
 }
 
-// StateDir returns where the pending state is kept ($XDG_STATE_HOME/y2-remote, default ~/.local/state/y2-remote).
+// StateDir returns where the pending state is kept ($XDG_STATE_HOME/y2-remote, default ~/.local/state/y2-remote;
+// on macOS and Windows see ipc.DefaultStateDir).
 func StateDir() (string, error) {
 	ipc.GuardDefaultPath("state directory")
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" && filepath.IsAbs(d) {
 		return filepath.Join(d, "y2-remote"), nil
 	}
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(h, ".local", "state", "y2-remote"), nil
+	return ipc.DefaultStateDir()
 }
 
 func pendingPath(dir string) string { return filepath.Join(dir, "settings-pending.json") }

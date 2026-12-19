@@ -9,11 +9,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -61,7 +64,11 @@ func cursorModeValue(mode string) (uint32, error) {
 
 // ClipboardMimeTypes are the MIME types offered when delivering committed text. X11 types are included for Xwayland
 // applications.
-var ClipboardMimeTypes = []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"}
+var ClipboardMimeTypes = backend.TextMIMEs
+
+// ReadTimeout bounds reading clipboard content from another owner (SelectionRead) when the caller's context has no
+// earlier deadline.
+var ReadTimeout = 10 * time.Second
 
 // Screen capture methods (Opener.Capture).
 const (
@@ -90,7 +97,7 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to the session bus (check DBUS_SESSION_BUS_ADDRESS): %w", err)
 	}
-	s := &session{conn: conn, log: o.Log, done: make(chan struct{})}
+	s := &session{conn: conn, log: o.Log, done: make(chan struct{}), ownerCh: make(chan ownerChange, 64)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -219,13 +226,15 @@ wait:
 	s.stream = backend.Stream{Node: node, Width: w, Height: h, Name: name, Virtual: capture == CaptureVirtual,
 		PointerWidth: pw, PointerHeight: ph, CursorMetadata: cursorMode == 2}
 
-	// Used to inject committed text. Video and input still work if this fails, so it is only a warning
+	// Used for committed text (clipboard method) and clipboard sharing. Video and input still work if this fails, so it
+	// is only a warning
 	if err := s.rd.Call(rdSession+".EnableClipboard", 0, map[string]dbus.Variant{}).Err; err != nil {
-		o.Log.Warn("cannot enable the clipboard (committed text cannot be injected)", "err", err)
+		o.Log.Warn("cannot enable the clipboard (the clipboard text method and clipboard sharing are not available)", "err", err)
 	} else {
 		s.clipboard = true
 	}
 
+	go s.deliverOwner()
 	go s.dispatch(sig)
 	ok = true
 	return s, nil
@@ -453,10 +462,12 @@ type session struct {
 	clipboard bool
 
 	mu       sync.Mutex
-	clipText string        // content handed out while we own the clipboard
-	owner    bool          // whether we own the clipboard
-	served   chan struct{} // closed when clipText has been handed out
+	content  backend.ClipContent // content handed out while we own the clipboard (with the marker type)
+	owner    bool                // whether we own the clipboard
+	served   chan struct{}       // closed when content has been handed out
 	servedOK bool
+	watch    func(own bool, mimes []string)
+	ownerCh  chan ownerChange // owner changes, delivered to watch in order
 
 	stopping  atomic.Bool // we are stopping it ourselves (a Closed arriving after this is not an external stop)
 	closeOnce sync.Once
@@ -491,17 +502,21 @@ func (s *session) Key(keycode uint32, down bool) error {
 	return s.call("NotifyKeyboardKeycode", keycode, down)
 }
 
-func (s *session) SetClipboardText(text string) (<-chan struct{}, error) {
+func (s *session) ClipboardEnabled() bool { return s.clipboard }
+
+// SetClipboard offers c (plus the marker type) with SetSelection. The content is handed out from SelectionTransfer.
+func (s *session) SetClipboard(c backend.ClipContent) (<-chan struct{}, error) {
 	if !s.clipboard {
 		return nil, errors.New("clipboard is not enabled")
 	}
+	c = WithMarker(c)
 	served := make(chan struct{})
 	s.mu.Lock()
-	s.clipText = text
+	s.content = c
 	s.served, s.servedOK = served, false
 	s.mu.Unlock()
 	if err := s.call("SetSelection", map[string]dbus.Variant{
-		"mime-types": dbus.MakeVariant(ClipboardMimeTypes),
+		"mime-types": dbus.MakeVariant(MimeList(c)),
 	}); err != nil {
 		return nil, fmt.Errorf("SetSelection: %w", err)
 	}
@@ -511,14 +526,106 @@ func (s *session) SetClipboardText(text string) (<-chan struct{}, error) {
 	return served, nil
 }
 
-func (s *session) ClearClipboard(wait time.Duration) (bool, error) {
+// WithMarker returns a copy of c whose types include backend.MarkerMIME (content "1").
+func WithMarker(c backend.ClipContent) backend.ClipContent {
+	m := make(map[string][]byte, len(c.Types)+1)
+	for k, v := range c.Types {
+		m[k] = v
+	}
+	m[backend.MarkerMIME] = []byte("1")
+	return backend.ClipContent{Types: m, Shared: c.Shared}
+}
+
+// MimeList returns the MIME types of c in a stable order (text types first, in the order of backend.TextMIMEs).
+func MimeList(c backend.ClipContent) []string {
+	var out []string
+	for _, t := range backend.TextMIMEs {
+		if _, ok := c.Types[t]; ok {
+			out = append(out, t)
+		}
+	}
+	var rest []string
+	for t := range c.Types {
+		if !slices.Contains(backend.TextMIMEs, t) {
+			rest = append(rest, t)
+		}
+	}
+	slices.Sort(rest)
+	return append(out, rest...)
+}
+
+func (s *session) OwnedClipboard() (backend.ClipContent, bool) {
 	s.mu.Lock()
-	need := s.clipboard && s.owner && s.clipText != ""
+	defer s.mu.Unlock()
+	if !s.owner || s.content.Types == nil {
+		return backend.ClipContent{}, false
+	}
+	return s.content, true
+}
+
+func (s *session) WatchClipboard(fn func(own bool, mimes []string)) {
+	s.mu.Lock()
+	s.watch = fn
+	s.mu.Unlock()
+}
+
+// ReadClipboard reads mime from the current owner with SelectionRead: Mutter returns the read end of a pipe that the
+// owner writes into. At most limit bytes are accepted (limit+1 is read to detect larger content).
+func (s *session) ReadClipboard(ctx context.Context, mime string, limit int64) ([]byte, error) {
+	if !s.clipboard {
+		return nil, errors.New("clipboard is not enabled")
+	}
+	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
+	defer cancel()
+	var fd dbus.UnixFD
+	if err := s.rd.CallWithContext(ctx, rdSession+".SelectionRead", 0, mime).Store(&fd); err != nil {
+		return nil, fmt.Errorf("SelectionRead: %w", err)
+	}
+	return ReadLimited(ctx, int(fd), limit)
+}
+
+// ReadLimited reads fd (a pipe; closed afterwards) to the end, failing with backend.ErrTooLarge after limit bytes and
+// with the context's error when ctx ends.
+func ReadLimited(ctx context.Context, fd int, limit int64) ([]byte, error) {
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), "selection")
+	defer f.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = f.SetReadDeadline(dl)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = f.SetReadDeadline(time.Now()) })
+	defer stop()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		clear(b)
+		return nil, backend.ErrTooLarge
+	}
+	return b, nil
+}
+
+// NeedClear is the D12 rule: clear only if y2-remote is still the owner and wrote non-empty content; with all false,
+// only committed text (not content from clipboard sharing).
+func NeedClear(owner bool, c backend.ClipContent, all bool) bool {
+	return owner && !c.Empty() && (all || !c.Shared)
+}
+
+func (s *session) ClearClipboard(wait time.Duration, all bool) (bool, error) {
+	s.mu.Lock()
+	need := s.clipboard && NeedClear(s.owner, s.content, all)
 	s.mu.Unlock()
 	if !need {
 		return false, nil
 	}
-	served, err := s.SetClipboardText("")
+	served, err := s.SetClipboard(backend.TextContent("", false))
 	if err != nil {
 		return false, err
 	}
@@ -532,6 +639,7 @@ func (s *session) ClearClipboard(wait time.Duration) (bool, error) {
 
 // dispatch handles signals from Mutter.
 func (s *session) dispatch(sig chan *dbus.Signal) {
+	defer close(s.ownerCh)
 	for v := range sig {
 		switch {
 		case v.Path == s.rdPath && v.Name == rdSession+".Closed":
@@ -542,13 +650,15 @@ func (s *session) dispatch(sig chan *dbus.Signal) {
 			s.markDone()
 		case v.Path == s.rdPath && v.Name == rdSession+".SelectionOwnerChanged" && len(v.Body) == 1:
 			opts, _ := v.Body[0].(map[string]dbus.Variant)
-			own := false
-			if b, ok := opts["session-is-owner"]; ok {
-				own, _ = b.Value().(bool)
-			}
+			own, mimes := ParseOwnerChanged(opts)
 			s.mu.Lock()
 			s.owner = own
 			s.mu.Unlock()
+			select {
+			case s.ownerCh <- ownerChange{own, mimes}:
+			default:
+				s.log.Warn("dropped a clipboard owner change (too many pending)")
+			}
 		case v.Path == s.rdPath && v.Name == rdSession+".SelectionTransfer" && len(v.Body) == 2:
 			mime, _ := v.Body[0].(string)
 			serial, _ := v.Body[1].(uint32)
@@ -557,15 +667,53 @@ func (s *session) dispatch(sig chan *dbus.Signal) {
 	}
 }
 
+// ownerChange is one SelectionOwnerChanged.
+type ownerChange struct {
+	own   bool
+	mimes []string
+}
+
+// deliverOwner calls the watcher for each owner change in order (outside dispatch, so that a slow watcher does not
+// delay SelectionTransfer).
+func (s *session) deliverOwner() {
+	for c := range s.ownerCh {
+		s.mu.Lock()
+		fn := s.watch
+		s.mu.Unlock()
+		if fn != nil {
+			fn(c.own, c.mimes)
+		}
+	}
+}
+
+// ParseOwnerChanged reads the options of SelectionOwnerChanged: "session-is-owner" (b) and "mime-types" (as).
+// mime-types is returned only for another owner.
+func ParseOwnerChanged(opts map[string]dbus.Variant) (own bool, mimes []string) {
+	if b, ok := opts["session-is-owner"]; ok {
+		own, _ = b.Value().(bool)
+	}
+	if own {
+		return true, nil
+	}
+	if m, ok := opts["mime-types"]; ok {
+		// Mutter 50 sends a struct holding the array ("(as)"); a bare "as" is accepted as well
+		v := m.Value()
+		if st, ok := v.([]any); ok && len(st) == 1 {
+			v = st[0]
+		}
+		if l, ok := v.([]string); ok && len(l) <= 1000 {
+			mimes = l
+		}
+	}
+	return false, mimes
+}
+
 // transfer writes the clipboard content requested by the application being pasted into.
 func (s *session) transfer(mime string, serial uint32) {
 	s.mu.Lock()
-	text, owner, served := s.clipText, s.owner, s.served
+	content, owner, served := s.content, s.owner, s.served
 	s.mu.Unlock()
-	known := false
-	for _, m := range ClipboardMimeTypes {
-		known = known || m == mime
-	}
+	data, known := content.Types[mime]
 	if !owner || !known {
 		_ = s.call("SelectionWriteDone", serial, false)
 		return
@@ -577,7 +725,7 @@ func (s *session) transfer(mime string, serial uint32) {
 		return
 	}
 	f := os.NewFile(uintptr(fd), "selection")
-	_, werr := f.Write([]byte(text))
+	_, werr := f.Write(data)
 	cerr := f.Close()
 	ok := werr == nil && cerr == nil
 	if !ok {
@@ -594,7 +742,7 @@ func (s *session) transfer(mime string, serial uint32) {
 		}
 		s.mu.Unlock()
 	}
-	s.log.Debug("clipboard content handed out", "mime", mime, "bytes", len(text))
+	// Nothing about the content (type, size) is logged
 }
 
 func (s *session) markDone() {

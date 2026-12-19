@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -37,7 +38,7 @@ func TestWriteAtomicAndParse(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(p)
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
 		t.Fatalf("mode %v %v", st.Mode(), err)
 	}
 	es, err := ParseFile(p)
@@ -49,6 +50,9 @@ func TestWriteAtomicAndParse(t *testing.T) {
 	}
 	if es, err := ParseFile(p + ".none"); es != nil || err != nil {
 		t.Fatalf("missing file: %v %v", es, err)
+	}
+	if runtime.GOOS == "windows" {
+		return // mode bits; conffile_windows_test.go checks DACLs instead
 	}
 	_ = os.Chmod(p, 0o666)
 	if _, err := ParseFile(p); err == nil {

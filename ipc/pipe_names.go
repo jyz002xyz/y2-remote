@@ -1,0 +1,110 @@
+package ipc
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Named pipes of the Windows helpers (docs/HELPER-WINDOWS.md section 2). The functions in this file are pure (no
+// system calls), so they are tested on every operating system; the transport itself is in pipe_windows.go.
+
+// Pipe roles: the helper that runs as the signed-in user and the one that runs on the secure desktop.
+const (
+	PipeRoleUser   = "user"
+	PipeRoleSecure = "secure"
+)
+
+// maxSessionID bounds the session id in pipe names (Windows session ids are small; 65535 leaves ample headroom).
+const maxSessionID = 65535
+
+// PipeName returns the name of a helper pipe: \\.\pipe\y2-remote-<session>-<role>.
+func PipeName(session uint32, role string) (string, error) {
+	if session > maxSessionID {
+		return "", fmt.Errorf("session id out of range (%d)", session)
+	}
+	if role != PipeRoleUser && role != PipeRoleSecure {
+		return "", fmt.Errorf("unknown pipe role %q", role)
+	}
+	return `\\.\pipe\y2-remote-` + strconv.FormatUint(uint64(session), 10) + "-" + role, nil
+}
+
+var pipeNameRE = regexp.MustCompile(`^\\\\\.\\pipe\\y2-remote-(0|[1-9][0-9]{0,4})-(user|secure)$`)
+
+// ParsePipeName checks that name is a helper pipe name made by PipeName and returns its session id and role.
+func ParsePipeName(name string) (session uint32, role string, err error) {
+	m := pipeNameRE.FindStringSubmatch(name)
+	if m == nil {
+		return 0, "", fmt.Errorf("not a y2-remote helper pipe name: %q", name)
+	}
+	n, err := strconv.ParseUint(m[1], 10, 32)
+	if err != nil || n > maxSessionID {
+		return 0, "", fmt.Errorf("session id out of range in %q", name)
+	}
+	return uint32(n), m[2], nil
+}
+
+var sidRE = regexp.MustCompile(`^S-1-[0-9]{1,14}(-[0-9]{1,10}){1,15}$`)
+
+// ValidSIDString reports whether s looks like a SID in string form (S-1-...). Only the syntax is checked.
+func ValidSIDString(s string) bool { return sidRE.MatchString(s) }
+
+// PipeSDDL returns the security descriptor of a helper pipe: a protected DACL (no inherited entries) that denies
+// network logons and allows only SYSTEM and allowSID (the gateway service SID). The creator (the helper) needs no
+// entry: it holds the server end.
+func PipeSDDL(allowSID string) (string, error) {
+	if !ValidSIDString(allowSID) {
+		return "", fmt.Errorf("invalid SID %q", allowSID)
+	}
+	return "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + allowSID + ")", nil
+}
+
+// ErrPathOutside means an executable path is not inside the allowed directory.
+var ErrPathOutside = errors.New("path is not inside the allowed directory")
+
+// PathInsideDir reports whether path (an absolute Windows path such as QueryFullProcessImageNameW returns) names a
+// file strictly inside dir. Both must be absolute drive paths (C:\...); components "." and "..", empty components
+// (other than a trailing separator of dir), alternate data streams (":" after the drive) and the \\?\ and UNC forms are
+// refused. Components are compared case-insensitively, as NTFS does by default.
+func PathInsideDir(path, dir string) bool {
+	p, ok := splitWinPath(path, false)
+	if !ok {
+		return false
+	}
+	d, ok := splitWinPath(dir, true)
+	if !ok || len(p) <= len(d) {
+		return false
+	}
+	for i := range d {
+		if !strings.EqualFold(p[i], d[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// splitWinPath splits an absolute drive path into its components (the drive "C:" first).
+func splitWinPath(s string, allowTrailing bool) ([]string, bool) {
+	if len(s) < 3 || len(s) > 32767 || !isDriveLetter(s[0]) || s[1] != ':' || (s[2] != '\\' && s[2] != '/') {
+		return nil, false
+	}
+	parts := strings.FieldsFunc(s[3:], func(r rune) bool { return r == '\\' || r == '/' })
+	// FieldsFunc drops empty fields; detect them (doubled separators) by comparing lengths
+	rest := s[3:]
+	if allowTrailing {
+		rest = strings.TrimRight(rest, `\/`)
+	}
+	if rest != "" && len(strings.Join(parts, `\`)) != len(rest) {
+		return nil, false
+	}
+	for _, c := range parts {
+		if c == "." || c == ".." || strings.ContainsAny(c, ":*?\"<>|\x00") || strings.TrimRight(c, ". ") != c {
+			return nil, false
+		}
+	}
+	return append([]string{strings.ToUpper(s[:2])}, parts...), true
+}
+
+func isDriveLetter(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }

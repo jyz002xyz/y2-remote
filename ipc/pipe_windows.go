@@ -1,0 +1,407 @@
+//go:build windows
+
+package ipc
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"sync"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// IPC v1 over named pipes (docs/HELPER-WINDOWS.md section 2).
+//
+// The helper creates its pipe (ListenPipe) with FILE_FLAG_FIRST_PIPE_INSTANCE (creation fails if anyone else created
+// the name first), PIPE_REJECT_REMOTE_CLIENTS, a single instance and an explicit DACL (PipeSDDL: SYSTEM and the
+// gateway service SID only). It accepts a client only if the client process runs as the allowed SID.
+// The gateway connects (DialPipe) with SECURITY_IDENTIFICATION (the helper cannot impersonate it) and accepts the
+// server only if the server process runs as the expected account, in the expected session, from an executable inside
+// the installation directory. This defeats pipe-name squatting by another local account.
+//
+// Handles are opened for overlapped I/O and wrapped in an os.File, which puts them on the runtime poller, so read and
+// write deadlines work as on the Unix socket.
+
+// ErrPipePeer means the process at the other end of a pipe is not the expected one.
+var ErrPipePeer = errors.New("ipc: pipe peer is not the expected process")
+
+const (
+	pipeBufferSize = 64 << 10
+	// pipeBusyRetry is how long Accept waits before creating the next instance while one of its connections is still
+	// open (with a single instance, the name cannot be created again until that connection is closed)
+	pipeBusyRetry = 250 * time.Millisecond
+)
+
+// PipeListener is the server side of a helper pipe.
+type PipeListener struct {
+	name  string
+	allow *windows.SID
+	sa    *windows.SecurityAttributes
+
+	mu      sync.Mutex
+	closed  bool
+	closeEv windows.Handle // set by Close; wakes a pending ConnectNamedPipe
+	active  int            // connections handed out by Accept and not closed yet
+	pending windows.Handle // the instance waiting for a client (created eagerly to claim the name)
+	ov      *windows.Overlapped
+}
+
+// ListenPipe creates the pipe name (see PipeName) and claims it at once. allowClient is the only account (besides
+// nobody else) whose processes Accept lets through; the DACL also admits SYSTEM to open it, but Accept rejects any
+// client whose token user is not allowClient.
+func ListenPipe(name string, allowClient *windows.SID) (*PipeListener, error) {
+	if _, _, err := ParsePipeName(name); err != nil {
+		return nil, err
+	}
+	if allowClient == nil || !allowClient.IsValid() {
+		return nil, errors.New("ipc: no valid client SID for the pipe")
+	}
+	sddl, err := PipeSDDL(allowClient.String())
+	if err != nil {
+		return nil, err
+	}
+	return newPipeListener(name, sddl, allowClient)
+}
+
+// newPipeListener creates the pipe name with the security descriptor sddl and claims it at once; Accept lets through
+// only clients whose token user is allowClient.
+func newPipeListener(name, sddl string, allowClient *windows.SID) (*PipeListener, error) {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return nil, fmt.Errorf("ipc: pipe security descriptor: %w", err)
+	}
+	ev, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return nil, err
+	}
+	l := &PipeListener{
+		name:    name,
+		allow:   allowClient,
+		sa:      &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd},
+		closeEv: ev,
+		ov:      new(windows.Overlapped),
+	}
+	h, err := l.create()
+	if err != nil {
+		windows.CloseHandle(ev)
+		return nil, err
+	}
+	l.pending = h
+	return l, nil
+}
+
+// create makes the (only) instance of the pipe.
+func (l *PipeListener) create() (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString(l.name)
+	if err != nil {
+		return windows.InvalidHandle, err
+	}
+	h, err := windows.CreateNamedPipe(name,
+		windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
+		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
+		1, pipeBufferSize, pipeBufferSize, 0, l.sa)
+	if err != nil {
+		return windows.InvalidHandle, fmt.Errorf("ipc: cannot create pipe %s (another process may own the name): %w", l.name, err)
+	}
+	return h, nil
+}
+
+// Addr returns the pipe name.
+func (l *PipeListener) Addr() net.Addr { return pipeAddr(l.name) }
+
+// Accept waits for a client and checks it. A client that is not the allowed account is disconnected and an error
+// wrapping ErrPipePeer is returned (the caller logs it and calls Accept again). After Close it returns net.ErrClosed.
+func (l *PipeListener) Accept() (net.Conn, error) {
+	h, err := l.instance()
+	if err != nil {
+		return nil, err
+	}
+	if err := l.connect(h); err != nil {
+		windows.CloseHandle(h)
+		return nil, err
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeClientProcessId(h, &pid); err != nil {
+		windows.CloseHandle(h)
+		return nil, fmt.Errorf("%w: cannot get the client process: %v", ErrPipePeer, err)
+	}
+	if err := checkProcessUser(pid, l.allow); err != nil {
+		windows.CloseHandle(h)
+		return nil, err
+	}
+	f := os.NewFile(uintptr(h), l.name)
+	if f == nil {
+		windows.CloseHandle(h)
+		return nil, errors.New("ipc: invalid pipe handle")
+	}
+	l.mu.Lock()
+	l.active++
+	l.mu.Unlock()
+	return &pipeConn{f: f, addr: pipeAddr(l.name), onClose: func() {
+		l.mu.Lock()
+		l.active--
+		l.mu.Unlock()
+	}}, nil
+}
+
+// instance returns the pending instance, or creates a new one. While a connection from this listener is open the name
+// cannot be created again (one instance), so it waits quietly; otherwise a failure means someone else owns the name.
+func (l *PipeListener) instance() (windows.Handle, error) {
+	for {
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return windows.InvalidHandle, net.ErrClosed
+		}
+		if h := l.pending; h != 0 && h != windows.InvalidHandle {
+			l.pending = 0
+			l.mu.Unlock()
+			return h, nil
+		}
+		active := l.active
+		l.mu.Unlock()
+		h, err := l.create()
+		if err == nil {
+			return h, nil
+		}
+		if active == 0 {
+			return windows.InvalidHandle, err
+		}
+		if ev, _ := windows.WaitForSingleObject(l.closeEv, uint32(pipeBusyRetry/time.Millisecond)); ev == windows.WAIT_OBJECT_0 {
+			return windows.InvalidHandle, net.ErrClosed
+		}
+	}
+}
+
+// connect waits for a client on h (overlapped ConnectNamedPipe), or until Close.
+func (l *PipeListener) connect(h windows.Handle) error {
+	ev, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(ev)
+	ov := l.ov // heap-allocated, kept alive by the listener while the kernel uses it
+	*ov = windows.Overlapped{HEvent: ev}
+	err = windows.ConnectNamedPipe(h, ov)
+	switch {
+	case err == nil, errors.Is(err, windows.ERROR_PIPE_CONNECTED):
+		return nil
+	case !errors.Is(err, windows.ERROR_IO_PENDING):
+		return fmt.Errorf("ipc: ConnectNamedPipe: %w", err)
+	}
+	which, err := windows.WaitForMultipleObjects([]windows.Handle{ev, l.closeEv}, false, windows.INFINITE)
+	if err != nil || which != windows.WAIT_OBJECT_0 {
+		_ = windows.CancelIoEx(h, ov)
+		var n uint32
+		_ = windows.GetOverlappedResult(h, ov, &n, true)
+		return net.ErrClosed
+	}
+	var n uint32
+	if err := windows.GetOverlappedResult(h, ov, &n, false); err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
+		return fmt.Errorf("ipc: ConnectNamedPipe: %w", err)
+	}
+	return nil
+}
+
+// Close stops Accept and removes the pending instance. Connections already accepted stay open.
+func (l *PipeListener) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil
+	}
+	l.closed = true
+	_ = windows.SetEvent(l.closeEv)
+	if l.pending != 0 && l.pending != windows.InvalidHandle {
+		windows.CloseHandle(l.pending)
+		l.pending = 0
+	}
+	// closeEv stays open: a concurrent Accept may still be waiting on it (it is released with the process)
+	return nil
+}
+
+// PipeServerCheck is what the gateway expects of the process that serves a helper pipe.
+type PipeServerCheck struct {
+	User       *windows.SID // token user (the console session's user for -user, SYSTEM for -secure)
+	Session    uint32       // Windows session id of the process
+	InstallDir string       // the executable must be inside this directory (PathInsideDir)
+}
+
+// DialPipe connects to a helper pipe and checks the server process. timeout bounds the wait for a free instance.
+func DialPipe(name string, want PipeServerCheck, timeout time.Duration) (net.Conn, error) {
+	if _, _, err := ParsePipeName(name); err != nil {
+		return nil, err
+	}
+	if want.User == nil || !want.User.IsValid() || want.InstallDir == "" {
+		return nil, errors.New("ipc: incomplete pipe server check")
+	}
+	return dialPipeChecked(name, timeout, timeout, func(h windows.Handle) error { return checkPipeServer(h, want) })
+}
+
+// dialPipeChecked opens the client end of pipe name (waiting up to timeout for a free instance, and up to
+// notFoundWait for the pipe to exist), runs check on the handle and wraps it in a net.Conn. On a failed check the
+// handle is closed.
+func dialPipeChecked(name string, timeout, notFoundWait time.Duration, check func(windows.Handle) error) (net.Conn, error) {
+	p, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	start := time.Now()
+	deadline := start.Add(timeout)
+	var h windows.Handle
+	for {
+		// SECURITY_IDENTIFICATION: the server may learn who we are but cannot act as us
+		h, err = windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
+			windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
+		if err == nil {
+			break
+		}
+		// Busy: the single instance is in use. Not found: the helper is between instances or not started yet
+		retry := errors.Is(err, windows.ERROR_PIPE_BUSY) ||
+			(errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && time.Since(start) < notFoundWait)
+		if !retry || time.Now().After(deadline) {
+			return nil, fmt.Errorf("ipc: cannot open pipe %s: %w", name, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := check(h); err != nil {
+		windows.CloseHandle(h)
+		return nil, err
+	}
+	f := os.NewFile(uintptr(h), name)
+	if f == nil {
+		windows.CloseHandle(h)
+		return nil, errors.New("ipc: invalid pipe handle")
+	}
+	return &pipeConn{f: f, addr: pipeAddr(name)}, nil
+}
+
+// pipeServerPID checks that h is the client end of a pipe and returns the process id of its server.
+func pipeServerPID(h windows.Handle) (uint32, error) {
+	var flags uint32
+	if err := windows.GetNamedPipeInfo(h, &flags, nil, nil, nil); err != nil {
+		return 0, fmt.Errorf("%w: not a pipe: %v", ErrPipePeer, err)
+	}
+	if flags&windows.PIPE_SERVER_END != 0 {
+		return 0, fmt.Errorf("%w: opened the server end", ErrPipePeer)
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
+		return 0, fmt.Errorf("%w: cannot get the server process: %v", ErrPipePeer, err)
+	}
+	return pid, nil
+}
+
+// checkPipeServer checks the process that created the pipe instance h.
+func checkPipeServer(h windows.Handle, want PipeServerCheck) error {
+	pid, err := pipeServerPID(h)
+	if err != nil {
+		return err
+	}
+	if err := checkProcessUser(pid, want.User); err != nil {
+		return err
+	}
+	var sess uint32
+	if err := windows.ProcessIdToSessionId(pid, &sess); err != nil {
+		return fmt.Errorf("%w: cannot get the server session: %v", ErrPipePeer, err)
+	}
+	if sess != want.Session {
+		return fmt.Errorf("%w: server runs in session %d, expected %d", ErrPipePeer, sess, want.Session)
+	}
+	img, err := processImage(pid)
+	if err != nil {
+		return fmt.Errorf("%w: cannot get the server executable: %v", ErrPipePeer, err)
+	}
+	if !PathInsideDir(img, want.InstallDir) {
+		return fmt.Errorf("%w: server executable %s: %w", ErrPipePeer, img, ErrPathOutside)
+	}
+	return nil
+}
+
+// checkProcessUser checks that the token user of process pid is want.
+func checkProcessUser(pid uint32, want *windows.SID) error {
+	ph, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return fmt.Errorf("%w: cannot open process %d: %v", ErrPipePeer, pid, err)
+	}
+	defer windows.CloseHandle(ph)
+	var tok windows.Token
+	if err := windows.OpenProcessToken(ph, windows.TOKEN_QUERY, &tok); err != nil {
+		return fmt.Errorf("%w: cannot open the token of process %d: %v", ErrPipePeer, pid, err)
+	}
+	defer tok.Close()
+	tu, err := tok.GetTokenUser()
+	if err != nil {
+		return fmt.Errorf("%w: cannot read the token user of process %d: %v", ErrPipePeer, pid, err)
+	}
+	if !tu.User.Sid.Equals(want) {
+		return fmt.Errorf("%w: process %d runs as %s, expected %s", ErrPipePeer, pid, tu.User.Sid.String(), want.String())
+	}
+	return nil
+}
+
+// processImage returns the full Win32 path of the executable of process pid.
+func processImage(pid uint32) (string, error) {
+	ph, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(ph)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(ph, 0, &buf[0], &n); err != nil {
+		return "", err
+	}
+	return windows.UTF16ToString(buf[:n]), nil
+}
+
+type pipeAddr string
+
+func (pipeAddr) Network() string  { return "pipe" }
+func (a pipeAddr) String() string { return string(a) }
+
+// pipeConn is a net.Conn over a pipe handle. Errors after Close are reported as net.ErrClosed (see IsClosed).
+type pipeConn struct {
+	f       *os.File
+	addr    pipeAddr
+	once    sync.Once
+	onClose func()
+}
+
+func (c *pipeConn) Read(b []byte) (int, error) {
+	n, err := c.f.Read(b)
+	return n, closedErr(err)
+}
+
+func (c *pipeConn) Write(b []byte) (int, error) {
+	n, err := c.f.Write(b)
+	return n, closedErr(err)
+}
+
+func (c *pipeConn) Close() error {
+	err := os.ErrClosed
+	c.once.Do(func() {
+		err = c.f.Close()
+		if c.onClose != nil {
+			c.onClose()
+		}
+	})
+	return closedErr(err)
+}
+
+func (c *pipeConn) LocalAddr() net.Addr                { return c.addr }
+func (c *pipeConn) RemoteAddr() net.Addr               { return c.addr }
+func (c *pipeConn) SetDeadline(t time.Time) error      { return c.f.SetDeadline(t) }
+func (c *pipeConn) SetReadDeadline(t time.Time) error  { return c.f.SetReadDeadline(t) }
+func (c *pipeConn) SetWriteDeadline(t time.Time) error { return c.f.SetWriteDeadline(t) }
+
+func closedErr(err error) error {
+	if errors.Is(err, os.ErrClosed) {
+		return fmt.Errorf("%w (%v)", net.ErrClosed, err)
+	}
+	return err
+}

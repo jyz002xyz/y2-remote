@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -129,6 +130,9 @@ func TestLoadErrors(t *testing.T) {
 		"writable by group": {"listen = x\n", 0o620, "other than its owner"},
 	}
 	for name, c := range cases {
+		if runtime.GOOS == "windows" && c.mode != 0o600 {
+			continue // Windows has no group/other mode bits; conffile_windows_test.go checks DACLs instead
+		}
 		p := write(t, dir, strings.ReplaceAll(name, " ", "_")+".conf", c.body, c.mode)
 		fs, _, _, _, _ := newSet()
 		_, err := Load(fs, "gateway", []string{"-config=" + p})
@@ -151,6 +155,9 @@ func TestLoadErrors(t *testing.T) {
 // A loaded file in a directory that others can write to gives a warning (the file could be replaced); a sticky
 // directory and a 0755 directory do not
 func TestDirWarnings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits; conffile_windows_test.go checks DACLs instead")
+	}
 	for mode, warn := range map[os.FileMode]bool{0o700: false, 0o755: false, 0o775: true, 0o777: true, os.ModeSticky | 0o777: false} {
 		dir := t.TempDir()
 		p := write(t, dir, "gateway.conf", "listen = 127.0.0.1:1\n", 0o600)

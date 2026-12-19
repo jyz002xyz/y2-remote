@@ -37,6 +37,19 @@
 | `idle-timeout` | 時間 | `30m` | `0`（切らない）か `4s`〜`24h` | 即時 |
 | `idle-warn` | 時間 | `1m` | 0 より長く `idle-timeout` より短い（半分より長ければ半分にする） | 即時 |
 | `host-layout` | `us`・`jp` | `us`（未設定なら、ホストで見つけた配列が us か jp ならそれを使う） | ― | 即時 |
+| `clipboard-to-host`・`clipboard-to-client` | 種類 | `text,image,file` | `text`・`image`・`file` をコンマで区切る（順は問わず、重複なし。この順で保存）か、`none`（止める）。空の値は受け付けない | 即時（つないでいるクライアントにもすぐに効く。許されなくなった種類の転送は中断する） |
+| `clipboard-max-text` | 大きさ | `1MiB` | `1KiB`〜`16MiB` | 即時（すぐに効く） |
+| `clipboard-max-image` | 大きさ | `32MiB` | `64KiB`〜`256MiB` | 即時（すぐに効く） |
+| `clipboard-max-file` | 大きさ | `256MiB` | `1MiB`〜`4GiB` | 即時（すぐに効く） |
+| `clipboard-max-files` | 整数 | `20` | 1〜100 | 即時（すぐに効く） |
+| `clipboard-max-total` | 大きさ | `1GiB` | `1MiB`〜`16GiB` | 即時（すぐに効く） |
+| `clipboard-rate` | 速さ | `8MiB/s` | `256KiB/s`〜`100MiB/s` | 即時（すぐに効く） |
+
+大きさは、整数と単位 `B`・`KiB`・`MiB`・`GiB` で書きます（単位なしはバイト。小数は使えません）。割り切れるいちばん大きい単位で
+保存します（`1048576` → `1MiB`）。速さは 1 秒あたりの大きさで、`/s` は書いても省いてもよく、`/s` つきで保存します。
+例：`y2-remotectl config set clipboard-to-client=none clipboard-max-file=1GiB`。
+クリップボードの設定は、サーバーが許す範囲です。端末の側では自分のためにさらに絞ることだけができ、広げることはできません
+（[CLIPBOARD.ja.md](CLIPBOARD.ja.md) 6 章）。
 
 ### 端末の既定値
 
@@ -168,7 +181,7 @@ y2-remotectl recover                 # ゲートウェイが動いていない�
 
 - Python と GTK4（libadwaita）の別のアプリです（ゲートウェイとヘルパーに cgo を持ち込まない）。管理用ソケットに、CLI と同じメッセージで話します
   （接続の相手の UID も確かめる）
-- 「接続」「認証と証明書」「セッション」「端末の既定値」のページで、サーバーの設定と端末の既定値をまとめて編集し、「適用」で検証してから送ります
+- 「接続」「認証と証明書」「セッション」「端末の既定値」「クリップボード」のページで、サーバーの設定と端末の既定値をまとめて編集し、「適用」で検証してから送ります
 - 再起動が要る変更は確認のダイアログを出し、再起動の後は、確定までの残り時間と「この設定を残す」「元に戻す」を出します
 - ゲートウェイが動いていないときは、その旨と起動の方法（`systemctl --user start y2-remote-gateway.service`）を出します
 - アプリの一覧から起動できるよう、`io.github.jyz002xyz.Y2RemoteSettings.desktop` を入れます

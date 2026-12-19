@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +19,10 @@ var testDefaults = map[string]string{
 	"tls-cert": "/etc/y2-remote/tls/fullchain.pem", "tls-key": "/etc/y2-remote/tls/privkey.pem",
 	"idle-timeout": "30m0s", "idle-warn": "1m0s", "host-layout": "us",
 	"client-low-latency": "true", "client-cursor-local": "true", "client-hud-details": "false", "client-text-method": "ibus",
-	"client-language": "auto",
+	"client-language":   "auto",
+	"clipboard-to-host": "text,image,file", "clipboard-to-client": "text,image,file", "clipboard-max-text": "1MiB",
+	"clipboard-max-image": "32MiB", "clipboard-max-file": "256MiB", "clipboard-max-files": "20", "clipboard-max-total": "1GiB",
+	"clipboard-rate": "8MiB/s",
 }
 
 // fakeProber treats the addresses in busy as in use.
@@ -285,7 +289,7 @@ func TestSetLive(t *testing.T) {
 	if got != want {
 		t.Fatalf("settings file:\n%s\nwant:\n%s", got, want)
 	}
-	if st, _ := os.Stat(e.file); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(e.file); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows: DACLs (ipc/safefile)
 		t.Fatalf("permissions %v", st.Mode().Perm())
 	}
 	l := e.applier.last

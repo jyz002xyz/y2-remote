@@ -17,6 +17,9 @@ PAGES = [
     ("session", N_("Session"), "preferences-system-time-symbolic", ["idle-timeout", "idle-warn", "host-layout"]),
     ("client", N_("Device Defaults"), "computer-symbolic",
      ["client-language", "client-low-latency", "client-cursor-local", "client-hud-details", "client-text-method"]),
+    ("clipboard", N_("Clipboard"), "edit-paste-symbolic",
+     ["clipboard-to-host", "clipboard-to-client", "clipboard-max-text", "clipboard-max-image", "clipboard-max-file",
+      "clipboard-max-files", "clipboard-max-total", "clipboard-rate"]),
 ]
 
 # Item labels by key. The gateway also sends a label; it is used only for keys that are not listed here
@@ -38,6 +41,14 @@ ITEM_LABELS = {
     "client-cursor-local": N_("Draw the host cursor locally"),
     "client-hud-details": N_("Keep the HUD details open"),
     "client-text-method": N_("Committed-text input method"),
+    "clipboard-to-host": N_("Device to host (text, image, file or none)"),
+    "clipboard-to-client": N_("Host to device (text, image, file or none)"),
+    "clipboard-max-text": N_("Largest text"),
+    "clipboard-max-image": N_("Largest image"),
+    "clipboard-max-file": N_("Largest file"),
+    "clipboard-max-files": N_("Files per transfer"),
+    "clipboard-max-total": N_("Total per transfer"),
+    "clipboard-rate": N_("Transfer rate"),
 }
 
 # Words shown for choice values, by (key, value). Values not listed are shown as they are.
@@ -80,6 +91,30 @@ def parse_duration(v):
     if not _DURATION_RE.match(v):
         raise ValueError(_("Invalid duration (e.g. 30m, 90s): {value}").format(value=repr(v)))
     return sum(float(n) * _UNIT[u] for n, u in _DURATION_PART.findall(v))
+
+
+_SIZE_RE = re.compile(r"^(\d{1,20})(B|KiB|MiB|GiB)?$")
+_SIZE_UNIT = {None: 1, "B": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30}
+CLIP_KINDS = ("text", "image", "file")
+
+
+def parse_size(v):
+    """Convert a size written like the gateway's settings (32MiB, 1536KiB, 1048576) to bytes. ValueError if malformed."""
+    m = _SIZE_RE.match(v.strip())
+    if not m:
+        raise ValueError(_("Write a size as an integer with B, KiB, MiB or GiB (e.g. 32MiB)"))
+    return int(m.group(1)) * _SIZE_UNIT[m.group(2)]
+
+
+def check_kinds(v):
+    """None if v is none or a comma-separated list of text, image, file without duplicates; otherwise a message."""
+    v = v.strip()
+    if v == "none":
+        return None
+    parts = [p.strip() for p in v.split(",")]
+    if not v or any(p not in CLIP_KINDS for p in parts) or len(set(parts)) != len(parts):
+        return _("Write none, or a comma-separated list of text, image, file")
+    return None
 
 
 def choice_label(key, value):
@@ -162,6 +197,20 @@ def local_check(item, value):
     elif t == "string":
         if not v:
             return _("Cannot be empty")
+    elif t == "kinds":
+        return check_kinds(v)
+    elif t in ("size", "rate"):
+        try:
+            n = parse_size(v[:-2] if t == "rate" and v.endswith("/s") else v)
+            lo = parse_size(item.min.removesuffix("/s")) if item.min else None
+            hi = parse_size(item.max.removesuffix("/s")) if item.max else None
+        except ValueError as e:
+            return str(e)
+        if (lo is not None and n < lo) or (hi is not None and n > hi):
+            return _("Enter a value from {min} to {max}").format(min=item.min, max=item.max)
+    elif t == "int":
+        if not v.isdigit() or (item.min and int(v) < int(item.min)) or (item.max and int(v) > int(item.max)):
+            return _("Enter a value from {min} to {max}").format(min=item.min, max=item.max)
     return None
 
 

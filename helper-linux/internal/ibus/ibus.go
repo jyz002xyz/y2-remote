@@ -244,11 +244,34 @@ func EngineNameOf(v dbus.Variant) (string, error) {
 // Engine is one instance of the y2-remote-commit engine (created by ibus-daemon with CreateEngine).
 // It does not process keys; it only delivers committed text.
 type Engine struct {
-	path   dbus.ObjectPath
-	b      *Bus
-	mu     sync.Mutex
-	focus  bool
-	active bool
+	path    dbus.ObjectPath
+	b       *Bus
+	mu      sync.Mutex
+	focus   bool
+	active  bool
+	purpose uint32 // content type purpose of the input field (SetContentType)
+}
+
+// Input purposes (IBusInputPurpose) that mark a secure input field (docs/SECURE-INPUT.md).
+const (
+	PurposePassword = 8
+	PurposePIN      = 9
+)
+
+// SetContentType records the purpose of the focused input field (IBusInputPurpose) and its hints (unused). Password
+// and PIN fields make the scene "password".
+func (e *Engine) SetContentType(purpose, hints uint32) *dbus.Error {
+	e.mu.Lock()
+	e.purpose = purpose
+	e.mu.Unlock()
+	e.b.updatePassword()
+	return nil
+}
+
+func (e *Engine) isPassword() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.purpose == PurposePassword || e.purpose == PurposePIN
 }
 
 // ProcessKeyEvent does not process keys (false = pass through; they reach the application unchanged).
@@ -363,6 +386,41 @@ type Bus struct {
 	latest  *Engine // engine created last
 	focusCh chan struct{}
 	changed func(string) // GlobalEngineChanged
+
+	pmu      sync.Mutex // guards password and pwWatch; held while pwWatch runs, so changes are reported in order
+	password bool       // the focused engine's field is a password or PIN field
+	pwWatch  func(bool)
+}
+
+// Password reports whether the focused input field is a password or PIN field.
+func (b *Bus) Password() bool {
+	b.pmu.Lock()
+	defer b.pmu.Unlock()
+	return b.password
+}
+
+// WatchPassword sets fn to be called whenever Password changes (nil stops).
+func (b *Bus) WatchPassword(fn func(bool)) {
+	b.pmu.Lock()
+	b.pwWatch = fn
+	b.pmu.Unlock()
+}
+
+// updatePassword recomputes Password after a focus or content type change and reports a change.
+func (b *Bus) updatePassword() {
+	b.pmu.Lock() // lock order: pmu, mu, Engine.mu
+	defer b.pmu.Unlock()
+	b.mu.Lock()
+	e := b.focused
+	b.mu.Unlock()
+	p := e != nil && e.isPassword()
+	if p == b.password {
+		return
+	}
+	b.password = p
+	if b.pwWatch != nil {
+		b.pwWatch(p)
+	}
 }
 
 // Connect connects to the IBus private bus and registers the component and the engine.
@@ -528,6 +586,7 @@ func (b *Bus) destroyEngine(e *Engine) {
 		b.latest = nil
 	}
 	b.mu.Unlock()
+	b.updatePassword()
 	for _, iface := range []string{engineIface, serviceIface, propsIface} {
 		_ = b.conn.Export(nil, e.path, iface)
 	}
@@ -541,6 +600,7 @@ func (b *Bus) engineFocus(e *Engine, f bool) {
 		b.focused = nil
 	}
 	b.mu.Unlock()
+	b.updatePassword()
 	if f {
 		select {
 		case b.focusCh <- struct{}{}:

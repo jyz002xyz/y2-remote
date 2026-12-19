@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,16 +32,18 @@ func TestEnrollOverSocket(t *testing.T) {
 	defer cancel()
 	go srv.Serve(ctx)
 
-	// Socket 0600, directory 0700
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Type() != os.ModeSocket || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %v", fi.Mode())
-	}
-	if di, _ := os.Stat(dir); di.Mode().Perm() != 0o700 {
-		t.Fatalf("directory mode %v", di.Mode())
+	// Socket 0600, directory 0700 (on Windows a named pipe with a DACL for this user; tested in the ipc module)
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Type() != os.ModeSocket || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("socket mode %v", fi.Mode())
+		}
+		if di, _ := os.Stat(dir); di.Mode().Perm() != 0o700 {
+			t.Fatalf("directory mode %v", di.Mode())
+		}
 	}
 
 	r, err := Enroll(path, true, "security-key")

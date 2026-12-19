@@ -119,6 +119,12 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &Control{Kind: CtrlInputCountsRequest}, true},
 		{RoleHelper, &Control{Kind: CtrlInputCounts, Counts: &InputCounts{}}, true},
 		{RoleGateway, &Control{Kind: CtrlInputCounts, Counts: &InputCounts{}}, false},
+		{RoleHelper, &Control{Kind: CtrlDesktop, Active: new(bool)}, true},
+		{RoleGateway, &Control{Kind: CtrlDesktop, Active: new(bool)}, false},
+		{RoleHelper, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, true},
+		{RoleGateway, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, false},
+		{RoleGateway, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, true},
+		{RoleHelper, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, false},
 	}
 	for _, c := range cases {
 		if err := allowed(c.role, c.m); (err == nil) != c.ok {

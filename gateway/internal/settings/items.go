@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
+	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
 // Item kinds
@@ -37,7 +38,7 @@ type item struct {
 	key     string
 	label   string // short English display name (the CLI and GUI translate by key)
 	kind    string
-	typ     string // addr, ip, port, dns, string, list, path, duration, bool, enum
+	typ     string // addr, ip, port, dns, string, list, path, duration, bool, enum, kinds, size, rate, int
 	restart bool   // changing it requires a restart
 	secret  bool   // keep the value out of the audit log (no such item at the moment)
 	choices []string
@@ -62,6 +63,15 @@ var items = []*item{
 	{key: "idle-timeout", label: "Idle timeout", kind: KindServer, typ: "duration", min: "0", max: MaxIdleTimeout.String(), norm: normIdleTimeout},
 	{key: "idle-warn", label: "Idle warning", kind: KindServer, typ: "duration", max: MaxIdleTimeout.String(), norm: normIdleWarn},
 	{key: "host-layout", label: "Host keyboard layout", kind: KindServer, typ: "enum", choices: []string{"us", "jp"}, norm: enum("us", "jp")},
+	// Clipboard sharing (docs/CLIPBOARD.md section 3; clip.go)
+	{key: "clipboard-to-host", label: "Clipboard: device to host", kind: KindServer, typ: "kinds", choices: []string{"text", "image", "file"}, norm: normKinds},
+	{key: "clipboard-to-client", label: "Clipboard: host to device", kind: KindServer, typ: "kinds", choices: []string{"text", "image", "file"}, norm: normKinds},
+	{key: "clipboard-max-text", label: "Clipboard: largest text", kind: KindServer, typ: "size", min: FormatSize(MinClipText), max: FormatSize(ipc.MaxClipText), norm: normSize(MinClipText, ipc.MaxClipText)},
+	{key: "clipboard-max-image", label: "Clipboard: largest image", kind: KindServer, typ: "size", min: FormatSize(MinClipImage), max: FormatSize(ipc.MaxClipImage), norm: normSize(MinClipImage, ipc.MaxClipImage)},
+	{key: "clipboard-max-file", label: "Clipboard: largest file", kind: KindServer, typ: "size", min: FormatSize(MinClipFile), max: FormatSize(ipc.MaxClipFile), norm: normSize(MinClipFile, ipc.MaxClipFile)},
+	{key: "clipboard-max-files", label: "Clipboard: files per transfer", kind: KindServer, typ: "int", min: "1", max: strconv.Itoa(ipc.MaxClipItems), norm: normInt(1, ipc.MaxClipItems)},
+	{key: "clipboard-max-total", label: "Clipboard: total per transfer", kind: KindServer, typ: "size", min: FormatSize(MinClipTotal), max: FormatSize(ipc.MaxClipTotal), norm: normSize(MinClipTotal, ipc.MaxClipTotal)},
+	{key: "clipboard-rate", label: "Clipboard: transfer rate", kind: KindServer, typ: "rate", min: FormatRate(ipc.MinClipRate), max: FormatRate(ipc.MaxClipRate), norm: normRate},
 	{key: "client-low-latency", label: "Low-latency playback", kind: KindClient, typ: "bool", norm: normBool},
 	{key: "client-cursor-local", label: "Draw the host cursor locally", kind: KindClient, typ: "bool", norm: normBool},
 	{key: "client-hud-details", label: "Keep HUD details open", kind: KindClient, typ: "bool", norm: normBool},

@@ -36,6 +36,23 @@ type Live struct {
 	// layout the helper found on the host (HELLO host_layout) is used if it is one the client knows (see hostLayout)
 	HostLayoutSet bool
 	Client        ClientDefaults
+	// Clip is the server's clipboard sharing policy (docs/CLIPBOARD.md section 3). The zero value means
+	// DefaultClipPolicy. Applied to connected clients at once
+	Clip ipc.ClipPolicy
+}
+
+// DefaultClipPolicy is the built-in clipboard sharing policy (decision D11): both directions, all kinds; text 1 MiB,
+// images 32 MiB, files 256 MiB each, 20 files and 1 GiB per transfer, 8 MiB/s.
+var DefaultClipPolicy = ipc.ClipPolicy{
+	ToHost: []string{ipc.ClipText, ipc.ClipImage, ipc.ClipFile}, ToClient: []string{ipc.ClipText, ipc.ClipImage, ipc.ClipFile},
+	MaxText: 1 << 20, MaxImage: 32 << 20, MaxFile: 256 << 20, MaxFiles: 20, MaxTotal: 1 << 30, Rate: 8 << 20,
+}
+
+// copyClipPolicy returns p with its own copies of the lists (never nil).
+func copyClipPolicy(p ipc.ClipPolicy) ipc.ClipPolicy {
+	p.ToHost = append([]string{}, p.ToHost...)
+	p.ToClient = append([]string{}, p.ToClient...)
+	return p
 }
 
 // HostLayoutInfo is the keyboard layout in use and how it was chosen (host_layout_info in /api/session and in the
@@ -125,6 +142,9 @@ type SettingsHooks interface {
 func (s *Server) ApplyLive(l Live) {
 	s.storeLive(l)
 	s.logHostLayout()
+	// The clipboard policy and the host layout reach the client and the helper at once
+	s.pushClipPolicy()
+	s.sendHostLayout()
 }
 
 // storeLive stores the immediate settings without logging. New uses it for the values from the command line, which do
@@ -136,6 +156,10 @@ func (s *Server) storeLive(l Live) {
 	if l.Client.TextMethod == "" {
 		l.Client.TextMethod = ipc.TextMethodIBus
 	}
+	if l.Clip.Validate() != nil {
+		l.Clip = DefaultClipPolicy
+	}
+	l.Clip = copyClipPolicy(l.Clip)
 	s.live.Store(&l)
 }
 
@@ -144,7 +168,8 @@ func (s *Server) liveNow() Live {
 		return *l
 	}
 	// A Server built without New (tests) uses the Config values
-	l := Live{IdleTimeout: s.cfg.IdleTimeout, IdleWarn: s.cfg.IdleWarn, HostLayout: s.cfg.HostLayout, Client: DefaultClientDefaults}
+	l := Live{IdleTimeout: s.cfg.IdleTimeout, IdleWarn: s.cfg.IdleWarn, HostLayout: s.cfg.HostLayout, Client: DefaultClientDefaults,
+		Clip: copyClipPolicy(DefaultClipPolicy)}
 	if l.HostLayout == "" {
 		l.HostLayout = DefaultHostLayout
 	}

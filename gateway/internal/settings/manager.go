@@ -232,8 +232,14 @@ func liveFrom(get func(string) string) Live {
 	w, _ := time.ParseDuration(get("idle-warn"))
 	t, w, _ = server.EffectiveIdle(t, w)
 	b := func(k string) bool { v, _ := strconv.ParseBool(get(k)); return v }
+	clip, err := ClipPolicyFrom(get)
+	if err != nil {
+		// Not reached with values checked at startup and by Set; if it were, share nothing rather than guess
+		clip = server.DefaultClipPolicy
+		clip.ToHost, clip.ToClient = []string{}, []string{}
+	}
 	return Live{
-		IdleTimeout: t, IdleWarn: w, HostLayout: get("host-layout"),
+		IdleTimeout: t, IdleWarn: w, HostLayout: get("host-layout"), Clip: clip,
 		Client: server.ClientDefaults{
 			LowLatency: b("client-low-latency"), CursorLocal: b("client-cursor-local"), HUDDetails: b("client-hud-details"),
 			TextMethod: get("client-text-method"), Language: get("client-language"),

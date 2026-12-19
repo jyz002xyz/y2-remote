@@ -117,11 +117,12 @@ func (in *Injector) SetTextCommitter(c TextCommitter) {
 // ClipboardClearWait is how long to wait for the empty content to be read after clearing the clipboard.
 var ClipboardClearWait = 500 * time.Millisecond
 
-// ClearClipboard overwrites the clipboard with empty content if what was written there for committed text is still
-// in use (used on disconnect and when switching back to the IBus method, because GNOME keeps the last content even
-// after the owner goes away). Returns true if it overwrote the content.
-func (in *Injector) ClearClipboard() (bool, error) {
-	return in.s.ClearClipboard(ClipboardClearWait)
+// ClearClipboard overwrites the clipboard with empty content if y2-remote wrote the current content and is still the
+// owner (because GNOME keeps the last content even after the owner goes away). all=true (when screen sharing stops,
+// D12) also clears content from clipboard sharing; all=false (when switching back to the IBus method) clears only
+// committed text. Returns true if it overwrote the content.
+func (in *Injector) ClearClipboard(all bool) (bool, error) {
+	return in.s.ClearClipboard(ClipboardClearWait, all)
 }
 
 func (in *Injector) move(x, y float32) error {
@@ -193,17 +194,26 @@ func (in *Injector) Wheel(x, y float32, dx, dy int16) error {
 // Key presses or releases the key code. Codes missing from the table are ignored (logged only).
 // Repeated presses of a key that is already down (client key repeat) are dropped, because the compositor does its own
 // repeat. Releases of keys that are not down are dropped too.
-func (in *Injector) Key(code string, down bool) error {
+func (in *Injector) Key(code string, down bool) error { return in.key(code, down, true) }
+
+// KeyQuiet is Key without any log line (used in secure input scenes, where nothing about input is logged).
+func (in *Injector) KeyQuiet(code string, down bool) error { return in.key(code, down, false) }
+
+func (in *Injector) key(code string, down, logging bool) error {
 	k, ok := keymap.Evdev(code)
 	if !ok {
-		in.log.Warn("key not in the conversion table; ignoring it", "code", code)
+		if logging {
+			in.log.Warn("key not in the conversion table; ignoring it", "code", keymap.LogName(code))
+		}
 		return nil
 	}
 	in.mu.Lock()
 	_, held := in.keys[k]
 	in.mu.Unlock()
 	if down == held {
-		in.log.Debug("dropped a key whose pressed state does not change", "code", keymap.LogName(code), "down", down)
+		if logging {
+			in.log.Debug("dropped a key whose pressed state does not change", "code", keymap.LogName(code), "down", down)
+		}
 		return nil
 	}
 	if err := in.s.Key(k, down); err != nil {
@@ -235,12 +245,23 @@ func (in *Injector) Text(text string) error {
 	return in.pasteText(text)
 }
 
-// pasteText enters committed text by pasting through the clipboard. The previous clipboard content is overwritten.
+// pasteText enters committed text by pasting through the clipboard. The previous clipboard content is overwritten,
+// except that content clipboard sharing put there (y2-remote still being the owner) is put back after the paste
+// (docs/CLIPBOARD.md section 6). Content of other applications is not read.
 // Paste keys the user is already holding down (for example while holding Ctrl) are not pressed or released.
 func (in *Injector) pasteText(text string) error {
-	served, err := in.s.SetClipboardText(text)
+	prev, owned := in.s.OwnedClipboard()
+	restore := owned && prev.Shared
+	served, err := in.s.SetClipboard(backend.TextContent(text, false))
 	if err != nil {
 		return err
+	}
+	if restore {
+		defer func() {
+			if _, err := in.s.SetClipboard(prev); err != nil {
+				in.log.Warn("cannot put the shared clipboard content back after pasting committed text", "err", err)
+			}
+		}()
 	}
 	in.mu.Lock()
 	var press []uint32

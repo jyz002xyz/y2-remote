@@ -45,7 +45,14 @@
          Details closed) -->
     <div id="tm-warning" role="alert" hidden data-i18n>This overwrites the clipboard. Do not type passwords</div>
     <!-- Grip: dragging here moves the whole HUD (the finger movement is not sent to the host) -->
-    <div class="status"><span id="hud-grip" role="button" aria-label="Move the HUD (drag)" title="Drag to move the HUD" data-i18n-attr="aria-label,title">⠿</span><span id="st-conn"></span> <span id="st-alert" class="bad" hidden></span></div>
+    <div class="status"><span id="hud-grip" role="button" aria-label="Move the HUD (drag)" title="Drag to move the HUD" data-i18n-attr="aria-label,title">⠿</span><span id="st-conn"></span> <span id="st-alert" class="bad" hidden></span>
+      <!-- Secure input scene reported by the helper (lock screen, password field; docs/SECURE-INPUT.md). Hidden when normal -->
+      <span id="st-scene" class="scene" hidden></span></div>
+    <!-- What the host clipboard has, when it needs a tap: "Copy to this device" (browsers that cannot copy
+         automatically, e.g. Safari) or "Download" (files; never automatic). web/clipboard.js -->
+    <div id="clip-bar" class="clip-bar" hidden><span id="clip-avail"></span>
+      <button id="clip-copy" type="button" hidden data-i18n>Copy to this device</button>
+      <button id="clip-download" type="button" hidden data-i18n>Download</button></div>
     <!-- Buttons: show/close the software keyboard, re-establish the WebRTC connection (without reloading the page),
          open/close Details -->
     <div class="tools">
@@ -87,6 +94,15 @@
       <button id="kf-send" type="submit" data-i18n>Send</button>
       <div id="kf-status" class="kf-status"></div>
     </form>
+    <!-- Clipboard sharing (shown once the gateway sent the server policy). The buttons send this device's clipboard or
+         chosen files to the host; the checkboxes restrict this device further (saved on the device). Kinds the server
+         disabled cannot be turned on -->
+    <div id="clip-row" class="clip" hidden><span class="label" data-i18n>Clipboard</span>
+      <button id="clip-send" type="button" data-i18n>Send clipboard to host</button>
+      <button id="clip-files" type="button" data-i18n>Send files to host</button>
+      <input id="clip-file-input" type="file" multiple hidden>
+      <span id="clip-status" class="clip-status"></span>
+      <div id="clip-device" class="clip-device"></div></div>
     <div id="st-echo" class="echo"></div>
     <!-- Display language (saved per device; "Auto" follows the server's default for devices, then the browser language) -->
     <div class="lang"><span class="label" data-i18n>Language</span>
@@ -102,7 +118,9 @@
 <script src="/i18n/ja.js"></script>
 <script src="/i18n.js"></script>
 <script src="/session.js"></script>
+<script src="/keychars.js"></script>
 <script src="/keyinput.js"></script>
+<script src="/clipboard.js"></script>
 <script src="/touch.js"></script>
 <script src="/cursor.js"></script>
 <script src="/sdp.js"></script>

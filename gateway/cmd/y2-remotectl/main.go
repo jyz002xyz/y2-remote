@@ -25,9 +25,7 @@ import (
 	"io"
 	"os"
 	"strings"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/settings"
@@ -561,11 +559,4 @@ func (c *cli) recover() int {
 	}
 	fmt.Fprintln(c.out, c.tr("To start it: systemctl --user start y2-remote-gateway.service"))
 	return exitOK
-}
-
-// isTerminal reports whether f is a terminal (character devices such as /dev/null are not; it checks whether TCGETS succeeds).
-func isTerminal(f *os.File) bool {
-	var t syscall.Termios
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&t)))
-	return errno == 0
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -55,11 +56,13 @@ func TestStoreSeparatedByRPIDAndPermissions(t *testing.T) {
 	if len(b.Records()) != 0 {
 		t.Fatal("credentials leaked into the store of another RP ID")
 	}
-	if p := perm(t, dir); p != 0o700 {
-		t.Fatalf("directory is %o, want 0700", p)
-	}
-	if p := perm(t, a.Path()); p != 0o600 {
-		t.Fatalf("file is %o, want 0600", p)
+	if runtime.GOOS != "windows" { // Windows: private DACLs, tested in ipc/safefile
+		if p := perm(t, dir); p != 0o700 {
+			t.Fatalf("directory is %o, want 0700", p)
+		}
+		if p := perm(t, a.Path()); p != 0o600 {
+			t.Fatalf("file is %o, want 0600", p)
+		}
 	}
 
 	// Contents and user handle survive reopening
@@ -73,6 +76,9 @@ func TestStoreSeparatedByRPIDAndPermissions(t *testing.T) {
 }
 
 func TestStoreFixesLoosePermissionsAndRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix modes; the Windows equivalents (DACLs, reparse points) are tested in ipc/safefile")
+	}
 	dir := filepath.Join(t.TempDir(), "cred")
 	s, err := OpenStore(dir, "localhost")
 	if err != nil {
@@ -129,8 +135,8 @@ func TestStoreAtomicWrite(t *testing.T) {
 	}
 	// When writing is impossible (directory made read-only), the call fails and the in-memory contents stay unchanged.
 	// root ignores directory permissions and can still write, so this check is skipped as root (e.g. CI containers)
-	if os.Geteuid() == 0 {
-		t.Log("running as root; skipping the unwritable-directory check")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Log("running as root or on Windows (no directory mode bits); skipping the unwritable-directory check")
 		return
 	}
 	if err := os.Chmod(dir, 0o500); err != nil {

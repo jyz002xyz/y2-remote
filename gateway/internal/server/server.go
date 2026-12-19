@@ -21,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -32,6 +31,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/auth"
 	gwipc "github.com/jyz002xyz/y2-remote/gateway/internal/ipc"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -252,6 +252,13 @@ type Server struct {
 	textMethodNow atomic.Value
 	scrollPref    *ipc.Control // scroll direction last reported by the helper (scroll_pref)
 	clients       int          // number of authenticated screen-sharing connections (handleWS); at 0 the helper is asked to stop capturing
+	// inputScene is the secure input scene the helper reported last (input_scene; "" if none). Replayed when the
+	// control channel opens; never logged
+	inputScene string
+	// counts matches the helper's input_counts replies to requests (input_counts capability)
+	counts countsQueue
+	// testToClient replaces the control channel of the current client (tests only)
+	testToClient func(v any)
 
 	// H.264 profile-level-id derived from the SPS of the actual stream. Reset to empty each time capturing starts
 	// and when the helper disconnects. plidCh is closed once the profile-level-id is known (startPeer waits on it)
@@ -359,11 +366,14 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	s.profileWait = 3 * time.Second
 	s.cursor = newCursorRelay(s.cursorTarget)
 	s.link = gwipc.NewLink(cfg.Socket, gwipc.Handlers{
-		OnVideo:       s.onHelperVideo,
-		OnControl:     s.onHelperControl,
-		OnCursorShape: s.cursor.onShape,
-		OnCursorState: s.cursor.onState,
-		OnStatus:      func(gwipc.Status) { s.pushHelperStatus() },
+		OnVideo:        s.onHelperVideo,
+		OnControl:      s.onHelperControl,
+		OnCursorShape:  s.cursor.onShape,
+		OnCursorState:  s.cursor.onState,
+		OnStatus:       func(gwipc.Status) { s.pushHelperStatus() },
+		OnClipControl:  func(c *ipc.ClipControl) { s.onHelperClip(c) },
+		OnClipData:     func(d *ipc.ClipData) { s.onHelperClip(d) },
+		OnCaptureStart: s.pushHelperState,
 	}, log.With("component", "ipc"))
 	return s, nil
 }
@@ -429,6 +439,9 @@ func (s *Server) updateCapture() {
 	defer s.captureMu.Unlock()
 	s.mu.Lock()
 	want := s.clients > 0
+	if !want {
+		s.inputScene = "" // the helper reports the scene again when capturing starts
+	}
 	s.mu.Unlock()
 	s.link.SetCapture(want)
 }
@@ -565,14 +578,14 @@ func (s *Server) listen() ([]net.Listener, error) {
 		if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
 			network = "tcp6"
 		}
-		l, err := net.Listen(network, a)
+		l, err := netutil.Listen(network, a) // exclusive on Windows (SO_EXCLUSIVEADDRUSE)
 		if err != nil {
-			if i > 0 && network == "tcp6" && (errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+			if i > 0 && network == "tcp6" && netutil.IsAddrUnavailable(err) {
 				s.log.Info("IPv6 loopback is not available; not listening on it", "addr", a, "err", err)
 				continue
 			}
 			closeAll()
-			if errors.Is(err, syscall.EADDRINUSE) {
+			if netutil.IsAddrInUse(err) {
 				s.audit.Write("listen_conflict", map[string]any{"addr": a})
 				s.log.Error("the listen port is in use by another program; refusing to start (another user may be holding it)",
 					"addr", a, "listen", s.cfg.Listen)
@@ -633,7 +646,8 @@ func (s *Server) shutdown(srv *http.Server) {
 // Static files. public ones are served even without authentication (only what the login page needs)
 var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
-	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js"}
+	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
+		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js"}
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -759,6 +773,26 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		// y2-remote-commit. The client tells the user, once per connection, to use the local IME
 		s.log.Info("notifying the client that the helper restored the host input source")
 		s.sendToClient(map[string]any{"type": "ime_reverted"})
+	case ipc.CtrlInputScene:
+		// Secure input scenes and refusals are passed on without any log line (docs/SECURE-INPUT.md)
+		s.mu.Lock()
+		s.inputScene = c.Scene
+		s.mu.Unlock()
+		s.sendToClient(inputSceneMsg(c.Scene))
+	case ipc.CtrlSecureInputRefused:
+		s.sendToClient(map[string]any{"type": "secure_input_refused"})
+	case ipc.CtrlInputCounts:
+		s.counts.deliver(*c.Counts)
+	case ipc.CtrlCaptureClosed:
+		// The screen sharing session was closed on the host (e.g. GNOME's stop button); the helper keeps running.
+		// The next client connection starts capturing again; the current client decides by reconnecting
+		s.log.Info("the host closed screen sharing", "reason", c.Reason)
+		s.mu.Lock()
+		s.resetProfileLocked() // the next capture is a new stream: wait for its SPS
+		s.inputScene = ""
+		s.mu.Unlock()
+		s.link.CaptureClosed()
+		s.sendToClient(map[string]any{"type": "capture_closed", "reason": c.Reason})
 	}
 }
 
@@ -806,13 +840,27 @@ func (s *Server) pushHelperStatus() {
 		s.textMethod = nil
 		s.textMethodNow.Store("")
 		s.scrollPref = nil
+		s.inputScene = ""
 		s.mu.Unlock()
 		s.cursor.reset()
+		s.counts.reset()
 	}
 	s.sendToClient(s.helperStatusMsg())
+	// The helper's capabilities may have changed: the client gets the server's clipboard policy again, and a newly
+	// connected helper its per-capture settings
+	if p := s.curPeer(); p != nil {
+		p.SetClipPolicy(s.clipServerPolicy()) // also sends the effective policy to the helper
+		s.sendHostLayout()
+	} else {
+		s.pushHelperState()
+	}
 }
 
 func (s *Server) sendToClient(v any) {
+	if s.testToClient != nil {
+		s.testToClient(v)
+		return
+	}
 	s.mu.Lock()
 	cur := s.cur
 	s.mu.Unlock()
@@ -1064,6 +1112,13 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			ss.log.Warn("cannot reset the committed-text input method to the default", "err", err)
 		}
 	}
+	if old == nil && s.helperHas(ipc.CapInputCounts) {
+		// Start this connection's counts from zero (the reply is discarded). When replacing a session, the old one's
+		// disconnect asks for the counts instead, so its input is not lost
+		if _, err := s.counts.request(s.link.Send, false); err != nil {
+			ss.log.Warn("cannot reset the helper's input counts", "err", err)
+		}
+	}
 	if old != nil {
 		old.log.Info("closing the existing session because a new client connected")
 		s.audit.Write("session_replaced", map[string]any{"old_session": audit.Ref(old.sid), "new_session": audit.Ref(ss.sid), "remote": r.RemoteAddr,
@@ -1078,14 +1133,25 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		cancel()
-		s.closeSession(ss)
-		if p := ss.peer(); p != nil {
+		p := ss.peer()
+		if p != nil {
 			ss.log.Info("session statistics", "stats", p.Stats())
 			p.Close() // if any input is still pressed, send release_all to the helper
 		}
+		// Ask the helper for its counts before this session stops being the current one, so that a reset by the next
+		// connection is queued after this request
+		var countsCh chan ipc.InputCounts
+		helperCounts := p != nil && s.helperHas(ipc.CapInputCounts)
+		if helperCounts {
+			var err error
+			if countsCh, err = s.counts.request(s.link.Send, true); err != nil {
+				ss.log.Warn("cannot ask the helper for its input counts", "err", err)
+			}
+		}
+		s.closeSession(ss)
 		rec := ss.disconnectRecord(time.Now())
-		if p := ss.peer(); p != nil {
-			rec["input"] = p.InputCounts() // only counts and character counts per path (no content, times or key kinds)
+		if p != nil {
+			addSessionCounts(rec, p.InputCounts(), helperCounts, waitCounts(countsCh, inputCountsWait), p.ClipCounts())
 		}
 		s.audit.Write("client_disconnected", rec)
 		ss.log.Info("client disconnected", "reason", rec["reason"], "gateway_reason", rec["gateway_reason"],
@@ -1253,6 +1319,8 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			m, _ := s.textMethodNow.Load().(string)
 			return m
 		},
+		HelperCounts: func() bool { return s.helperHas(ipc.CapInputCounts) },
+		ClipPolicy:   s.clipServerPolicy,
 		OnClientEvent: func(ev string) {
 			ss.clientEvent(ev)
 			if !rtc.IsCloseEvent(ev) {
@@ -1279,6 +1347,12 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			s.mu.Unlock()
 			if sp != nil {
 				p.SendControl(scrollPrefMsg(sp))
+			}
+			s.mu.Lock()
+			scene := s.inputScene
+			s.mu.Unlock()
+			if scene != "" {
+				p.SendControl(inputSceneMsg(scene))
 			}
 			s.cursor.controlOpen()
 		},

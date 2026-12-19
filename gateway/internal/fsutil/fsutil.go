@@ -23,13 +23,17 @@ func CheckPrivateFile(path string) error { return safefile.CheckFile(path) }
 // an existing symbolic link is refused). A failure midway leaves the original file intact.
 func WriteFileAtomic(path string, data []byte) error { return safefile.WriteFileAtomic(path, data) }
 
-// ConfigDir returns $XDG_CONFIG_HOME/y2-remote (~/.config/y2-remote if unset).
-func ConfigDir() (string, error) { return xdgDir("XDG_CONFIG_HOME", ".config") }
+// ConfigDir returns $XDG_CONFIG_HOME/y2-remote, or if it is unset the operating system's default
+// (ipc.DefaultConfigDir: ~/.config/y2-remote on Linux, ~/Library/Application Support/y2-remote on macOS,
+// %APPDATA%\y2-remote on Windows).
+func ConfigDir() (string, error) { return xdgDir("XDG_CONFIG_HOME", ipc.DefaultConfigDir) }
 
-// StateDir returns $XDG_STATE_HOME/y2-remote (~/.local/state/y2-remote if unset).
-func StateDir() (string, error) { return xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")) }
+// StateDir returns $XDG_STATE_HOME/y2-remote, or if it is unset the operating system's default
+// (ipc.DefaultStateDir: ~/.local/state/y2-remote on Linux, ~/Library/Application Support/y2-remote/state on macOS,
+// %LOCALAPPDATA%\y2-remote on Windows).
+func StateDir() (string, error) { return xdgDir("XDG_STATE_HOME", ipc.DefaultStateDir) }
 
-func xdgDir(env, fallback string) (string, error) {
+func xdgDir(env string, fallback func() (string, error)) (string, error) {
 	ipc.GuardDefaultPath(env + " directory")
 	if d := os.Getenv(env); d != "" {
 		if !filepath.IsAbs(d) {
@@ -37,9 +41,5 @@ func xdgDir(env, fallback string) (string, error) {
 		}
 		return filepath.Join(d, "y2-remote"), nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, fallback, "y2-remote"), nil
+	return fallback()
 }
