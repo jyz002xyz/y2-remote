@@ -54,6 +54,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar()
         self.toolbar.add_top_bar(header)
         self.banner = Adw.Banner()
+        self.banner.set_use_markup(False)  # plain text (libadwaita parses markup by default)
         self.banner.connect("button-clicked", lambda *_a: self.show_trial_dialog())
         self.toolbar.add_top_bar(self.banner)
 
@@ -162,7 +163,9 @@ class SettingsWindow(Adw.ApplicationWindow):
             child = nxt
 
     def _info_row(self, title, value):
-        row = Adw.ActionRow(title=title, subtitle=value)
+        # Values come from the gateway (paths, URLs, error messages): show them as plain text, not as Pango markup
+        # (libadwaita rows parse markup by default)
+        row = Adw.ActionRow(title=title, subtitle=value, use_markup=False)
         row.set_subtitle_selectable(True)
         return row
 
@@ -187,6 +190,7 @@ class SettingsWindow(Adw.ApplicationWindow):
             row.set_text(it.value)
             row.set_show_apply_button(False)
             row.connect("changed", lambda r, k=it.key: self.on_edit(k, r.get_text()))
+        row.set_use_markup(False)  # labels and sources come from the gateway: plain text
         row.set_sensitive(not it.locked)
         row.set_tooltip_text(_("{key} (default: {default})").format(key=it.key, default=it.default or _("empty")))
         if not it.locked and it.source not in ("default",):

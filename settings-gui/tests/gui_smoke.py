@@ -78,6 +78,12 @@ def steps(application):
     ice = win.model.items["ice-port"]
     check(win.rows["ice-port"].get_title() == ice.display_label() == _("ICE port"),
           f"the item labels are translated ({win.rows['ice-port'].get_title()})")
+    # Text from the gateway is shown as plain text, not parsed as Pango markup
+    check(all(not r.get_use_markup() for r in win.rows.values()) and not win.banner.get_use_markup(),
+          "the setting rows and the banner do not parse markup")
+    info = win._info_row("t", "<b>x</b> & y")
+    check(not info.get_use_markup() and info.get_subtitle() == "<b>x</b> & y",
+          "a status value with markup characters is kept as plain text")
 
     # 2. An item that applies immediately
     win.rows["client-hud-details"].set_active(True)
