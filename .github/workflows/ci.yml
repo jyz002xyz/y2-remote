@@ -129,6 +129,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Put Go on the PATH
+        # The macOS image keeps Go in the tool cache without adding it to the PATH. Any Go 1.21 or later then
+        # switches to the pinned toolchain (GOTOOLCHAIN=auto); Homebrew's Go is the fallback
+        run: |
+          gobin=$(find "$RUNNER_TOOL_CACHE/go" -path '*/bin/go' -type f 2>/dev/null | tail -n 1)
+          if [ -n "$gobin" ]; then
+            dirname "$gobin" >> "$GITHUB_PATH"
+          else
+            brew install go
+          fi
       - name: Check the Go toolchain
         # macOS ships bash 3.2 (no mapfile), so compare with go.work directly
         run: |
