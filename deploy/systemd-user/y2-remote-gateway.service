@@ -28,6 +28,19 @@ RestartMaxDelaySec=10
 RestartPreventExitStatus=2
 # wait for the shutdown work (release_all, recording the end of sessions)
 TimeoutStopSec=15
+# Hardening that works in any user service manager (seccomp and no_new_privs; no namespaces needed). Sockets: UNIX
+# (admin socket, helper IPC, tailscaled), IPv4/IPv6, and netlink (listing network interfaces for ICE).
+# File system sandboxing (ProtectSystem=, ProtectHome=, PrivateTmp=) needs unprivileged user namespaces in a user
+# unit, which some distributions restrict; it is an optional drop-in (docs/CONFIGURATION.md)
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
 
 [Install]
 WantedBy=default.target

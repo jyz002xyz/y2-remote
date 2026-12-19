@@ -22,6 +22,7 @@
 - 次のときは起動を拒否します（終了コード 2。ユーザーユニットはやり直しません）：知らないキー、値の誤り、`キー = 値` の形でない行、
   ファイルが持ち主以外にも書き換えられる（`chmod go-w` で直す）、ファイルの持ち主が root でも自分でもない
 - 読んだファイルは、起動のログの「configuration files」の行に出ます
+- 読んだファイルのディレクトリが持ち主以外にも書き込める（たとえば umask 002 で手で作った `~/.config/y2-remote`）ときは、起動は続けますが、ログに「configuration file directory is not private」の警告が出ます。`chmod go-w` で直してください。ゲートウェイが自分でファイルを書くとき（設定の機能）は、ディレクトリを 0700 にし（group と other の権限を外す）、シンボリックリンクを通しては書きません
 - `y2-remote-gateway check-config [フラグ]` は、ゲートウェイと同じように設定ファイルとフラグを読み、実際に効く設定を JSON で出します（`tailscale` を解決し、実際に使う TLS のファイル・ICE のアドレス・許す Origin・無操作の時間も出す）。TLS の証明書も読みます。待ち受けはせず、動いているゲートウェイにも触れません。この設定で起動できるなら終了コードは 0 です
 
 ### ゲートウェイのキー
@@ -87,6 +88,17 @@ systemctl --user enable y2-remote-helper.service   # グラフィカルなセッ
   ```
 
 - ログ：`journalctl --user -u y2-remote-gateway -u y2-remote-helper`
+- どちらのユニットも、どのユーザーのサービスマネージャーでも効く設定で自分を制限します（`NoNewPrivileges=`、
+  `RestrictAddressFamilies=`、`SystemCallArchitectures=`、`UMask=0077`。ゲートウェイは `MemoryDenyWriteExecute=` も）。
+  ゲートウェイのファイルシステムの隔離（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=`）は、選んで入れる drop-in です。
+  ユーザーユニットでは非特権のユーザー名前空間が要り、それを制限しているディストリビューションがあるためです（そこでは状態 226/NAMESPACE で起動できなくなります）：
+
+  ```sh
+  mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d
+  cp deploy/systemd-user/y2-remote-gateway-sandbox.conf ~/.config/systemd/user/y2-remote-gateway.service.d/sandbox.conf
+  systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.service
+  systemctl --user status y2-remote-gateway.service   # 起動できなかったら sandbox.conf を消す
+  ```
 
 ## 3. 構成を選ぶ
 

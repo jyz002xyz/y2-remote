@@ -22,6 +22,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 - Startup is refused (exit code 2; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself
 - The files that were read are shown in the "configuration files" line of the startup log
+- If the directory holding a file that was read is writable by others (for example a `~/.config/y2-remote` made by hand with umask 002), startup continues but the log has a "configuration file directory is not private" warning; fix it with `chmod go-w`. When the gateway itself writes the file (the settings feature), it makes the directory 0700 (removes group and other permissions) and refuses to write through a symbolic link
 - `y2-remote-gateway check-config [flags]` reads the configuration files and flags as the gateway would and prints, as JSON, the settings that would take effect (with `tailscale` resolved, and the effective TLS files, ICE address, allowed Origins and idle timing). It also reads the TLS certificate. It does not listen or touch the running gateway; the exit code is 0 if the gateway could start with these settings
 
 ### Gateway keys
@@ -87,6 +88,18 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   ```
 
 - Logs: `journalctl --user -u y2-remote-gateway -u y2-remote-helper`
+- Both units restrict themselves with settings that work in any user service manager (`NoNewPrivileges=`,
+  `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `UMask=0077`, and for the gateway also `MemoryDenyWriteExecute=`).
+  File system sandboxing for the gateway (`ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`) is an optional
+  drop-in, because in a user unit it needs unprivileged user namespaces, which some distributions restrict (the gateway
+  would then fail to start with status 226/NAMESPACE):
+
+  ```sh
+  mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d
+  cp deploy/systemd-user/y2-remote-gateway-sandbox.conf ~/.config/systemd/user/y2-remote-gateway.service.d/sandbox.conf
+  systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.service
+  systemctl --user status y2-remote-gateway.service   # if it failed to start, remove sandbox.conf again
+  ```
 
 ## 3. Choosing a setup
 

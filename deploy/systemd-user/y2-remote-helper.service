@@ -25,6 +25,15 @@ RestartSec=5
 # 2: configuration error. 3: the screen-sharing session was stopped from outside (the user's intent). Neither restarts
 RestartPreventExitStatus=2 3
 TimeoutStopSec=15
+# Hardening that works in any user service manager (seccomp and no_new_privs). Kept small because the helper runs
+# GStreamer, PipeWire and IBus: no MemoryDenyWriteExecute (GStreamer's ORC generates code at run time) and no
+# RestrictRealtime (PipeWire clients may ask for real-time scheduling)
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
 
 [Install]
 WantedBy=graphical-session.target
