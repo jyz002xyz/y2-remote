@@ -231,6 +231,9 @@ jobs:
           export XDG_RUNTIME_DIR="$t/run" XDG_CONFIG_HOME="$t/config" XDG_STATE_HOME="$t/state"
           # named pipes, safefile (reparse points, owner, private DACLs, MoveFileEx) and conffile (DACL checks)
           (cd ipc && go vet ./... && go test -count=1 ./...)
+          # the service layout and the service admin pipe behave differently with and without elevation: show which
+          # case the runner exercised
+          (cd ipc && go test -count=1 -v -run 'TestServiceAdminPipe|TestServiceLayout' . ./safefile | grep -E '^(--- |    )')
           (cd gateway && go vet ./... && go test -count=1 ./...)
           (cd gateway && go build -o "$RUNNER_TEMP/gateway.exe" ./cmd/gateway && go build -o "$RUNNER_TEMP/y2-remotectl.exe" ./cmd/y2-remotectl)
       - name: helper-windows fuzz (parsers of the capture program's output and of clipboard data)

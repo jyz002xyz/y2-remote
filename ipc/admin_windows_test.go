@@ -99,6 +99,9 @@ func TestServiceAdminPipe(t *testing.T) {
 	r := <-done
 	c.Close()
 	switch {
+	case r.err != nil && strings.Contains(r.err.Error(), "cannot identify the client"):
+		// the client could not be identified at all (impersonation failed): the check itself does not work
+		t.Fatalf("client identification failed: %v", r.err)
 	case elevated && r.err != nil:
 		t.Fatalf("an elevated administrator was refused: %v", r.err)
 	case !elevated && r.err != nil && !errors.Is(r.err, ErrPipePeer):

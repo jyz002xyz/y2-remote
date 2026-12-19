@@ -38,6 +38,7 @@ func TestServiceLayoutCreate(t *testing.T) {
 	useProgramData(t)
 	root := ServiceRoot()
 	err := EnsureDir(filepath.Join(root, "credentials"))
+	t.Logf("elevated=%v", elevated(t))
 	if !elevated(t) {
 		if err == nil || !strings.Contains(err.Error(), "installer") {
 			t.Fatalf("created without elevation: %v", err)
