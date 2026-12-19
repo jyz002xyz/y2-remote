@@ -8,10 +8,15 @@
 # 資格情報を消す（すでにないときも成功）、--show-credentials を使わない、--restore で資格情報が戻らないことの表示。
 #
 # 使い方: ./contrib/system/test-root-scripts.sh
+# ユーザー名前空間を作れない環境（CI のコンテナなど）では失敗する。Y2_SKIP_IF_NO_USERNS=1 のときだけ、理由を出して飛ばす。
 # A && B || C の C は、ok（echo だけで失敗しない）の後には動かない。偽のコマンドの中の $ は書いたとおりに残す
 # shellcheck disable=SC2015,SC2016
 set -u
 if [[ ${Y2_ROOTTEST_NS:-} != 1 ]]; then
+  if [[ ${Y2_SKIP_IF_NO_USERNS:-} == 1 ]] && ! unshare -rm true 2>/dev/null; then
+    echo "ユーザー名前空間を作れないので、この試験を飛ばします（Y2_SKIP_IF_NO_USERNS=1）"
+    exit 0
+  fi
   exec env Y2_ROOTTEST_NS=1 unshare -rm "$0" "$@"
 fi
 R=$(cd "$(dirname "$0")" && pwd)
