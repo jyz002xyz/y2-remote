@@ -147,7 +147,29 @@
       : msg('Sent {n} characters as keystrokes', { n: r.keys.length }));
   }
 
-  const api = { SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit };
+  // keyAsText decides how a keydown with a code (event.code) is sent from the remote screen (not the key input field;
+  // docs/ARCHITECTURE.md "Keys or characters"). It returns the character to send as committed text, or null to send
+  // the key position (KEY) as before:
+  // - With Ctrl, Alt or Meta held (shortcuts), keys that do not produce one character (Enter, arrows, F keys, Shift,
+  //   Dead, ...), keypad keys and the space bar: null (key position)
+  // - A key that produces one character: the key position only when that position (and Shift) types the same character
+  //   on the host's layout. Otherwise the character itself.
+  //   This covers software keyboards (the iPhone keyboard sends "@" as Digit2 without Shift) and a physical keyboard
+  //   whose layout differs from the host's; a physical keyboard with the host's layout keeps sending key positions
+  function keyAsText(ev, layout) {
+    layout = layout || HOST_LAYOUT;
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return null;
+    const key = typeof ev.key === 'string' ? ev.key : '';
+    const chars = [...key];
+    if (chars.length !== 1 || key.codePointAt(0) < 0x20 || key === '\u007f') return null;
+    if (/^Numpad/.test(ev.code || '')) return null;
+    if (key === ' ' && ev.code === 'Space') return null; // Shift+Space and the like keep their meaning as keys
+    const k = charToKey(key, layout);
+    if (k && k.code === ev.code && k.shift === !!ev.shiftKey) return null;
+    return key;
+  }
+
+  const api = { SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2KeyInput = api;
 })(typeof window !== 'undefined' ? window : this);

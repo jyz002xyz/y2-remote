@@ -11,7 +11,7 @@
   const ui = {
     conn: $('st-conn'), fps: $('st-fps'), size: $('st-size'), drop: $('st-drop'),
     platform: $('st-platform'), focus: $('st-focus'), echo: $('st-echo'), sent: $('st-sent'),
-    kbd: $('st-kbd'), tm: $('st-tm'), alert: $('st-alert'),
+    kbd: $('st-kbd'), tm: $('st-tm'), alert: $('st-alert'), layout: $('st-layout'),
   };
   const tmRow = $('tm-row');
   const tmToggle = $('tm-toggle');
@@ -331,12 +331,35 @@
 
   // ---------------- Notices from the gateway and the helper ----------------
 
+  // The host keyboard layout (host_layout_info from /api/session and from the helper notice): the key input field and
+  // the decision "key position or character" (Y2KeyInput.keyAsText) follow it. A configured host-layout that differs
+  // from the layout found on the host is shown in the HUD and in the bar
+  let layoutWarning = null;
+  function applyHostLayout(info) {
+    if (!info || typeof info !== 'object' || !window.Y2KeyInput) return;
+    try { window.Y2KeyInput.setHostLayout(info.layout); } catch (_) { return; }
+    const src = { config: msg('setting'), helper: msg('found on the host'), default: msg('default') }[info.source] || '';
+    layoutWarning = null;
+    if (info.mismatch) {
+      layoutWarning = msg('Keyboard layout: the setting is {set} but the host uses {host}', { set: info.layout, host: info.detected });
+    } else if (info.unsupported) {
+      layoutWarning = msg('Keyboard layout: the host uses {host}, which is not supported (using {set})', { set: info.layout, host: info.detected });
+    }
+    setStatus(ui.layout, layoutWarning || compose('{layout} ({source})', { layout: info.layout, source: src }), layoutWarning ? 'bad' : 'ok');
+    if (layoutWarning) {
+      I.setText(ui.alert, layoutWarning);
+      ui.alert.hidden = false;
+    }
+    if (selftest) console.log(`SELFTEST layout ${info.layout} source=${info.source} mismatch=${!!info.mismatch}`);
+  }
+
   function onControl(m) {
     if (m.type === 'helper') {
       if (m.connected) {
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
         setStatus(ui.platform, m.platform + caps, 'ok');
         ui.alert.hidden = true;
+        applyHostLayout(m.host_layout_info);
       } else {
         // The gateway runs permanently (decided 2026-12-15), so a missing helper usually means that no headless session
         // is running on the host (for example, someone is logged in locally)
@@ -1375,6 +1398,17 @@
       return;
     }
     ev.preventDefault(); // stop the default text input (no beforeinput follows), so nothing is sent twice
+    // A key whose position does not type the same character on the host's layout (the iPhone software keyboard sends
+    // "@" as Digit2 without Shift; a physical keyboard with another layout) is sent as the character itself
+    // (Y2KeyInput.keyAsText; docs/ARCHITECTURE.md "Keys or characters"). Its release is not sent (the press was not)
+    if (down && window.Y2KeyInput) {
+      const ch = window.Y2KeyInput.keyAsText(ev);
+      if (ch !== null) {
+        noteKeyEvent(msg('{type} {code} (sent as a character)', { type: ev.type, code: ev.code }));
+        sendText(ch, 'keydown.text');
+        return;
+      }
+    }
     // A release is sent only for keys whose press we sent. With the iOS Japanese keyboard, the release of a press made
     // during composition (not sent) sometimes arrives after composition ends, as code=ShiftLeft and the like (checked
     // on a real device 2026-12-14)
@@ -1913,7 +1947,8 @@
         await backToLogin();
         return false;
       }
-      if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
+      if (s.host_layout_info) applyHostLayout(s.host_layout_info);
+      else if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
       applyClientDefaults(s.client_defaults);
       showSettingsTrial(s.settings_trial);
     } catch (_) {

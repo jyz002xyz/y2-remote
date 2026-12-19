@@ -26,7 +26,17 @@ type Hello struct {
 	Role         string   `json:"role"`
 	Platform     string   `json:"platform"`
 	Capabilities []string `json:"capabilities"`
+	// HostLayout is the host's keyboard layout found by the helper ("us", "jp", another xkb name such as "gb" or
+	// "us+dvorak", or empty if unknown). HostLayoutFrom says where it was found, for logs. Helper only; optional
+	HostLayout     string `json:"host_layout,omitempty"`
+	HostLayoutFrom string `json:"host_layout_from,omitempty"`
 }
+
+// Limits of the HELLO layout fields
+const (
+	MaxHostLayout     = 64
+	MaxHostLayoutFrom = 200
+)
 
 func (*Hello) Type() MsgType { return TypeHello }
 
@@ -53,7 +63,26 @@ func (h *Hello) Validate() error {
 			return invalid("invalid capability format %q", c)
 		}
 	}
+	if h.Role == RoleGateway && (h.HostLayout != "" || h.HostLayoutFrom != "") {
+		return invalid("gateway HELLO must not specify host_layout")
+	}
+	if !printableASCII(h.HostLayout, MaxHostLayout) || !printableASCII(h.HostLayoutFrom, MaxHostLayoutFrom) {
+		return invalid("invalid host_layout or host_layout_from")
+	}
 	return nil
+}
+
+// printableASCII reports whether s is at most max bytes of printable ASCII (no control characters).
+func printableASCII(s string, max int) bool {
+	if len(s) > max {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // Has reports whether the HELLO has the capability.
@@ -75,10 +104,12 @@ func decodeHello(p []byte) (*Hello, error) {
 		return nil, invalid("HELLO is too large (%d bytes)", len(p))
 	}
 	var raw struct {
-		Version      *int     `json:"version"`
-		Role         string   `json:"role"`
-		Platform     string   `json:"platform"`
-		Capabilities []string `json:"capabilities"`
+		Version        *int     `json:"version"`
+		Role           string   `json:"role"`
+		Platform       string   `json:"platform"`
+		Capabilities   []string `json:"capabilities"`
+		HostLayout     string   `json:"host_layout"`
+		HostLayoutFrom string   `json:"host_layout_from"`
 	}
 	if err := strictJSON(p, &raw); err != nil {
 		return nil, err
@@ -86,7 +117,8 @@ func decodeHello(p []byte) (*Hello, error) {
 	if raw.Version == nil {
 		return nil, invalid("HELLO has no version")
 	}
-	h := &Hello{Version: *raw.Version, Role: raw.Role, Platform: raw.Platform, Capabilities: raw.Capabilities}
+	h := &Hello{Version: *raw.Version, Role: raw.Role, Platform: raw.Platform, Capabilities: raw.Capabilities,
+		HostLayout: raw.HostLayout, HostLayoutFrom: raw.HostLayoutFrom}
 	return h, h.Validate()
 }
 

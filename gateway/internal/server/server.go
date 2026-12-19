@@ -263,6 +263,8 @@ type Server struct {
 	profileWait time.Duration
 	// live holds the settings applied immediately (ApplyLive)
 	live atomic.Pointer[Live]
+	// layoutLogged is the last host keyboard layout state that was logged (logHostLayout)
+	layoutLogged atomic.Value
 	// ownAudit reports whether the audit log was opened (and is to be closed) by the server itself
 	ownAudit bool
 }
@@ -792,10 +794,12 @@ func (s *Server) helperStatusMsg() map[string]any {
 	if caps == nil {
 		caps = []string{}
 	}
-	return map[string]any{"type": "helper", "connected": st.Connected, "platform": st.Hello.Platform, "capabilities": caps}
+	return map[string]any{"type": "helper", "connected": st.Connected, "platform": st.Hello.Platform, "capabilities": caps,
+		"host_layout_info": s.hostLayout()}
 }
 
 func (s *Server) pushHelperStatus() {
+	s.logHostLayout()
 	if !s.link.Status().Connected {
 		s.mu.Lock()
 		s.resetProfileLocked()

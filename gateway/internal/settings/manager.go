@@ -219,7 +219,12 @@ func (m *Manager) Items() []admin.Item {
 
 // Live returns the current values of the live settings.
 func (m *Manager) Live() Live {
-	return liveFrom(func(k string) string { return m.scalar(k) })
+	l := liveFrom(m.scalar)
+	// Whether host-layout is configured (a settings file or the command line); if not, the gateway uses the layout the
+	// helper found on the host
+	_, src := effective(itemByKey["host-layout"], m.opt.Defaults, m.opt.Layers)
+	l.HostLayoutSet = src != SourceDefault
+	return l
 }
 
 func liveFrom(get func(string) string) Live {
@@ -555,12 +560,10 @@ func (m *Manager) Set(changes []admin.Change, restartOK bool, by string) admin.R
 		r.TrialSeconds = int(m.opt.Trial / time.Second)
 		resp.After = m.opt.Restart
 	} else if m.applier != nil {
-		m.applier.ApplyLive(liveFrom(m.scalarLocked))
+		m.applier.ApplyLive(m.Live())
 	}
 	return resp
 }
-
-func (m *Manager) scalarLocked(k string) string { return m.scalar(k) }
 
 func readFile(path string) ([]byte, bool, error) {
 	b, err := os.ReadFile(path)

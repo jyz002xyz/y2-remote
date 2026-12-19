@@ -106,8 +106,9 @@ status=0
 # 4. Keep Chrome connected and waiting, send TERM to the gateway and check the shutdown
 gw_pid=${pids[1]}
 faults=${Y2_TOUCH_FAULTS-capture-throws,buttons-zero}
+# host keyboard layout: -host-layout jp is configured and the mock reports none -> "jp config false"
 "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -lang-switch -text-methods ibus,clipboard -ime -touch-url "http://localhost:$port/?touch#selftest-touch" \
-  -touch-faults "$faults" -timeout "${secs}s" -linger 10s \
+  -touch-faults "$faults" -timeout "${secs}s" -linger 10s -expect-layout "jp config false" \
   >"$tmp/cdp.log" 2>&1 &
 cdp_pid=$!
 tail -n +1 -f "$tmp/cdp.log" --pid "$cdp_pid" &
@@ -360,8 +361,9 @@ mkdir -p "$t2/certs"
 mkdir -m 700 "$t2/run"
 envs2=(XDG_RUNTIME_DIR="$t2/run" XDG_CONFIG_HOME="$t2/config" XDG_STATE_HOME="$t2/state")
 spki1=$("$bin"/selftest-cdp gencert -dir "$t2/certs" -name "*.$rp" -serial 1)
-# The direct TLS mock acts as "a helper without IBus": the only text method is the clipboard
-env "${envs2[@]}" "$bin"/mockhelper -text-methods clipboard >"$t2/mock.log" 2>&1 &
+# The direct TLS mock acts as "a helper without IBus": the only text method is the clipboard. It reports the host
+# layout jp, and the gateway has no host-layout, so the layout found on the host is used ("jp helper false")
+env "${envs2[@]}" "$bin"/mockhelper -text-methods clipboard -host-layout jp >"$t2/mock.log" 2>&1 &
 pids+=($!)
 env "${envs2[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$tls_port" -ice-port "$tls_ice" -rp-id "$rp" -allow-host "$host" \
   -tls-cert "$t2/certs/fullchain.pem" -tls-key "$t2/certs/privkey.pem" >"$t2/gateway.log" 2>&1 &
@@ -397,7 +399,7 @@ if [[ -z $url ]]; then
   tls_ng "no enrollment URL was issued at https://$host:$tls_port/: $enroll_out"
 else
   url=${url/\#token=/#selftest\&token=}
-  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -text-methods clipboard -timeout "${secs}s" \
+  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -text-methods clipboard -timeout "${secs}s" -expect-layout "jp helper false" \
     -chrome-arg "--host-resolver-rules=MAP $host 127.0.0.1" -chrome-arg "--ignore-certificate-errors-spki-list=$spki1" ||
     tls_ng "the browser check (enrollment, login, video, input round trip) failed"
 fi
@@ -444,9 +446,11 @@ t3=$tmp/idle
 mkdir -p "$t3"
 mkdir -m 700 "$t3/run"
 envs3=(XDG_RUNTIME_DIR="$t3/run" XDG_CONFIG_HOME="$t3/config" XDG_STATE_HOME="$t3/state")
-env "${envs3[@]}" "$bin"/mockhelper >"$t3/mock.log" 2>&1 &
+# The idle mock reports the host layout jp while the gateway is configured with us: the mismatch is shown to the
+# client and logged ("us config true")
+env "${envs3[@]}" "$bin"/mockhelper -host-layout jp >"$t3/mock.log" 2>&1 &
 pids+=($!)
-env "${envs3[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$idle_port" -ice-port "$((idle_port + 1))" -idle-timeout 12s -idle-warn 5s \
+env "${envs3[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$idle_port" -ice-port "$((idle_port + 1))" -idle-timeout 12s -idle-warn 5s -host-layout us \
   >"$t3/gateway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 50); do
@@ -468,9 +472,14 @@ for lang in "${idle_langs[@]}"; do
     continue
   fi
   url=${url/\#token=/#selftest\&video\&token=}
-  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -idle -lang "$lang" -timeout "${secs}s" ||
+  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -idle -lang "$lang" -timeout "${secs}s" -expect-layout "us config true" ||
     idle_ng "the browser check (warning, cancellation, disconnect) failed ($lang)"
 done
+if grep -q 'level=WARN msg="host-layout differs from the host' "$t3/gateway.log"; then
+  echo "  ✔ [layout] the gateway logged that host-layout (us) differs from the host's layout (jp)"
+else
+  idle_ng "no warning in the gateway log for host-layout differing from the host's layout"
+fi
 n=$(grep -c 'msg="disconnecting due to inactivity"' "$t3/gateway.log" || true)
 if ((n == ${#idle_langs[@]})); then
   idle_ok "the gateway disconnected for inactivity ($n times)"

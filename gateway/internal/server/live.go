@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"net/http"
@@ -31,7 +32,75 @@ var DefaultClientDefaults = ClientDefaults{LowLatency: true, CursorLocal: true, 
 type Live struct {
 	IdleTimeout, IdleWarn time.Duration
 	HostLayout            string
-	Client                ClientDefaults
+	// HostLayoutSet is true when host-layout is configured (a settings file or the command line). When false, the
+	// layout the helper found on the host (HELLO host_layout) is used if it is one the client knows (see hostLayout)
+	HostLayoutSet bool
+	Client        ClientDefaults
+}
+
+// HostLayoutInfo is the keyboard layout in use and how it was chosen (host_layout_info in /api/session and in the
+// helper notice to the client; logged when it changes).
+type HostLayoutInfo struct {
+	Layout string `json:"layout"` // the layout the key input field converts to (us or jp)
+	// Source is "config" (host-layout is configured), "helper" (found on the host) or "default" (neither)
+	Source string `json:"source"`
+	// Detected is what the helper found (empty if the helper is not connected or could not tell), DetectedFrom where
+	Detected     string `json:"detected,omitempty"`
+	DetectedFrom string `json:"detected_from,omitempty"`
+	// Mismatch is true when the configured layout differs from the one found on the host
+	Mismatch bool `json:"mismatch"`
+	// Unsupported is true when the host's layout is not one the client can convert to (gb, us+dvorak, ...)
+	Unsupported bool `json:"unsupported"`
+}
+
+// resolveHostLayout chooses the layout from the live settings and what the helper found.
+func resolveHostLayout(l Live, detected, from string) HostLayoutInfo {
+	i := HostLayoutInfo{Layout: l.HostLayout, Source: "config", Detected: detected, DetectedFrom: from}
+	known := validHostLayouts[detected]
+	switch {
+	case l.HostLayoutSet:
+		i.Mismatch = known && detected != l.HostLayout
+		i.Unsupported = detected != "" && !known
+	case known:
+		i.Layout, i.Source = detected, "helper"
+	default:
+		i.Source = "default"
+		i.Unsupported = detected != ""
+	}
+	if !validHostLayouts[i.Layout] {
+		i.Layout = DefaultHostLayout
+	}
+	return i
+}
+
+// hostLayout returns the layout in use now (the live settings and the connected helper's report).
+func (s *Server) hostLayout() HostLayoutInfo {
+	var detected, from string
+	if s.link != nil {
+		if st := s.link.Status(); st.Connected {
+			detected, from = st.Hello.HostLayout, st.Hello.HostLayoutFrom
+		}
+	}
+	return resolveHostLayout(s.liveNow(), detected, from)
+}
+
+// logHostLayout logs the layout in use when it (or the mismatch) changes: a warning when the configured layout
+// differs from the host's, or when the host's layout is not supported.
+func (s *Server) logHostLayout() {
+	i := s.hostLayout()
+	key := fmt.Sprintf("%+v", i)
+	if prev, _ := s.layoutLogged.Swap(key).(string); prev == key {
+		return
+	}
+	args := []any{"layout", i.Layout, "source", i.Source, "detected", i.Detected, "detected_from", i.DetectedFrom}
+	switch {
+	case i.Mismatch:
+		s.log.Warn("host-layout differs from the host's keyboard layout; the key input field uses the configured one", args...)
+	case i.Unsupported:
+		s.log.Warn("the host's keyboard layout is not supported by the key input field (us or jp); using "+i.Layout, args...)
+	default:
+		s.log.Info("host keyboard layout", args...)
+	}
 }
 
 // Info is the current state used for status.
@@ -61,6 +130,7 @@ func (s *Server) ApplyLive(l Live) {
 		l.Client.TextMethod = ipc.TextMethodIBus
 	}
 	s.live.Store(&l)
+	s.logHostLayout()
 }
 
 func (s *Server) liveNow() Live {
@@ -93,7 +163,8 @@ func (s *Server) Info() Info {
 // sessionExtra is what gets added to /api/session for a logged-in client. A pending confirmation is shown only to admins.
 func (s *Server) sessionExtra(admin bool) map[string]any {
 	l := s.liveNow()
-	res := map[string]any{"host_layout": l.HostLayout, "client_defaults": l.Client}
+	hl := s.hostLayout()
+	res := map[string]any{"host_layout": hl.Layout, "host_layout_info": hl, "client_defaults": l.Client}
 	if admin && s.cfg.Settings != nil {
 		if d, ok := s.cfg.Settings.TrialDeadline(); ok {
 			res["settings_trial"] = map[string]any{

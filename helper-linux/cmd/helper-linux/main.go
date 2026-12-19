@@ -52,6 +52,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/cursor"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/ibus"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/inject"
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/keylayout"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/keymap"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/video"
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -573,10 +574,19 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) error {
 		// y2-capture is usable (if it becomes unusable the connection is closed, and the next one does not declare it)
 		caps = append(caps, ipc.CapCursorMetadata)
 	}
+	// The host's keyboard layout (GNOME input sources), checked on every gateway connection
+	layout, layoutFrom, lerr := keylayout.Detect(keylayout.Gsettings)
+	if lerr != nil {
+		h.log.Warn("cannot determine the host keyboard layout", "err", lerr)
+	} else {
+		h.log.Info("host keyboard layout", "layout", layout, "from", layoutFrom)
+	}
 	c, err := ipc.Handshake(nc, ipc.Hello{
-		Role:         ipc.RoleHelper,
-		Platform:     ipc.PlatformLinuxWayland,
-		Capabilities: caps,
+		Role:           ipc.RoleHelper,
+		Platform:       ipc.PlatformLinuxWayland,
+		Capabilities:   caps,
+		HostLayout:     layout,
+		HostLayoutFrom: layoutFrom,
 	}, 3*time.Second)
 	if err != nil {
 		h.log.Error("handshake failed; disconnecting", "err", err)

@@ -23,7 +23,7 @@
   ファイルが持ち主以外にも書き換えられる（`chmod go-w` で直す）、ファイルの持ち主が root でも自分でもない
 - 読んだファイルは、起動のログの「configuration files」の行に出ます
 - 読んだファイルのディレクトリが持ち主以外にも書き込める（たとえば umask 002 で手で作った `~/.config/y2-remote`）ときは、起動は続けますが、ログに「configuration file directory is not private」の警告が出ます。`chmod go-w` で直してください。ゲートウェイが自分でファイルを書くとき（設定の機能）は、ディレクトリを 0700 にし（group と other の権限を外す）、シンボリックリンクを通しては書きません
-- `y2-remote-gateway check-config [フラグ]` は、ゲートウェイと同じように設定ファイルとフラグを読み、実際に効く設定を JSON で出します（`tailscale` を解決し、実際に使う TLS のファイル・ICE のアドレス・許す Origin・無操作の時間も出す）。TLS の証明書も読みます。待ち受けはせず、動いているゲートウェイにも触れません。この設定で起動できるなら終了コードは 0 です
+- `y2-remote-gateway check-config [フラグ]` は、ゲートウェイと同じように設定ファイルとフラグを読み、実際に効く設定を JSON で出します（`tailscale` を解決し、実際に使う TLS のファイル・ICE のアドレス・許す Origin・無操作の時間も出す）。ログインしたクライアントが受け取る値（`effective.client`：キー配列と端末の既定値）も出します。TLS の証明書も読みます。待ち受けはせず、動いているゲートウェイにも触れません。この設定で起動できるなら終了コードは 0 です
 
 ### ゲートウェイのキー
 
@@ -36,7 +36,7 @@
 | `rp-name` | `y2-remote` | WebAuthn の RP の表示名 |
 | `allow-host` | なし | 待ち受けのアドレスと `localhost` に加えて受け付ける Host 名（何度でも）。許可 Origin はここから決まる：serve 構成では `https://<名前>`、直接 TLS では `https://<名前>:<ポート>` |
 | `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外の待ち受けでは常に使う（ループバックでは明示したときだけ）。更新は自動で読み直す |
-| `host-layout` | `us` | ホストのキー配列（`us`・`jp`）。鍵入力の欄で文字をキーに直すときに使う |
+| `host-layout` | 未設定（`us`） | ホストのキー配列（`us`・`jp`）。鍵入力の欄で文字をキーに直すときと、どのキーを文字として送るかを決めるときに使う。未設定なら helper-linux がホストで見つけた配列を使う（見つからなければ `us`）。設定していてホストと違うときは、ログに警告を出し、クライアントにも表示する（[ARCHITECTURE.ja.md](ARCHITECTURE.ja.md)「ホストのキー配列」） |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間（`0` で切らない。最小 `4s`）と、何分前に予告するか（`idle-timeout` の半分まで） |
 | `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | 端末ごとの設定の既定値（低遅延の再生、ホストのカーソルを手元で描く、HUD の詳細を開いておく、確定文字列の入れ方、表示の言語：`auto`・`en`・`ja`）。端末で変えた値は、その端末で優先する（[SETTINGS.ja.md](SETTINGS.ja.md)） |
 | `settings-trial` | `2m` | 起動中に再起動が要る設定を変えたとき、確定を待ってから元に戻すまでの時間（3 秒〜30 分） |

@@ -62,8 +62,34 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 - **Committed text (Japanese input, etc.)**: text converted and committed by the client-side IME or software keyboard is sent.
   The helper inserts it with `CommitText` as a minimal IBus engine (y2-remote-commit). It switches the global engine only while connected and restores it on disconnect.
   When IBus is unavailable, or when the user chooses it, the text is written to the clipboard and a paste key is sent (a warning is shown on screen)
-- **Key-input field**: a field for sending passwords and the like as key presses instead of committed text. Characters are converted to keys on the host keyboard layout (`host-layout`, us or jp) and sent
+- **Key-input field**: a field for sending passwords and the like as key presses instead of committed text. Characters are converted to keys on the host keyboard layout and sent. It never uses the committed-text path
 - Text being composed is only shown on the client's screen and is not sent to the gateway
+
+### Keys or characters
+
+A keydown on the remote screen (outside the key-input field) is sent either as a key position (`KeyboardEvent.code`, KEY) or as the character itself (committed text, TEXT). The rule (`keyAsText` in `web/keyinput.js`):
+
+| Input | Sent as |
+|---|---|
+| A key pressed with Ctrl, Alt or Meta (shortcuts such as Ctrl+C) | Key position |
+| A key that does not produce one character (Enter, Backspace, Tab, Escape, arrows, F keys, modifiers, Dead, Unidentified) | Key position |
+| Keypad keys (`Numpad*`) and the space bar | Key position |
+| A key that produces one character, where that position (with or without Shift, as pressed) types the same character on the host layout | Key position |
+| Any other key that produces one character | The character (committed text). Its release is not sent |
+| A keydown without a code, and text committed by an IME or a software keyboard | The character (committed text), as before |
+
+- So a physical keyboard whose layout matches the host (a PC, an iPad with a Magic Keyboard) keeps sending key positions, including shortcuts and key repeat
+- The iPhone software keyboard reports symbols with a US position and no Shift (`@` as `Digit2`), so they are sent as characters. A physical keyboard with a layout different from the host's also sends its characters this way (shortcuts still go by position)
+- Text sent as characters needs the committed-text path (IBus, or the clipboard method)
+
+### Host keyboard layout
+
+The key-input field and the rule above use the host keyboard layout (us or jp):
+
+- helper-linux reads the GNOME input sources (`org.gnome.desktop.input-sources`: the first of `mru-sources`, else of `sources`) at connection and reports the xkb layout in HELLO (`host_layout`). For an IBus engine it uses the layout in the engine name (`xkb:jp::jpn`) or, for an input method such as Anthy, the first xkb source
+- When `host-layout` is set, the gateway uses it. When the detected layout differs, it logs a warning and the client shows it in the HUD (row "Layout") and as an alert
+- When `host-layout` is not set, the detected layout is used if it is us or jp; otherwise `us`
+- `/api/session` returns the layout in use (`host_layout`) and how it was chosen (`host_layout_info`); `gateway check-config` prints what the client receives (`effective.client`)
 
 ## 4. Authentication and sessions
 

@@ -38,6 +38,9 @@ var imeReverted bool
 // naturalScroll is -natural-scroll (the host scroll direction reported with scroll_pref).
 var naturalScroll bool
 
+// hostLayout is -host-layout (the keyboard layout reported in HELLO).
+var hostLayout string
+
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
 // declared).
 // cursorHostMove is -cursor-host-move (the interval at which the cursor pretends to move on the host side).
@@ -63,6 +66,7 @@ func main() {
 	flag.BoolVar(&naturalScroll, "natural-scroll", true, "\"natural scrolling\" setting to report with scroll_pref")
 	cursorFlag := flag.String("cursor", "client,embedded", "cursor drawing modes to report (the first is the initial mode; none means cursor_metadata is not declared)")
 	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "interval at which the cursor pretends to move on the host side (0 disables)")
+	flag.StringVar(&hostLayout, "host-layout", "", "host keyboard layout to report in HELLO (us, jp, another xkb name; empty reports none)")
 	flag.Parse()
 	if *cursorFlag != "none" {
 		cursorModes = strings.Split(*cursorFlag, ",")
@@ -132,11 +136,11 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if cursorModes != nil {
 		caps = append(caps, ipc.CapCursorMetadata)
 	}
-	c, err := ipc.Handshake(nc, ipc.Hello{
-		Role:         ipc.RoleHelper,
-		Platform:     ipc.PlatformMock,
-		Capabilities: caps,
-	}, 3*time.Second)
+	hello := ipc.Hello{Role: ipc.RoleHelper, Platform: ipc.PlatformMock, Capabilities: caps}
+	if hostLayout != "" {
+		hello.HostLayout, hello.HostLayoutFrom = hostLayout, "mockhelper -host-layout"
+	}
+	c, err := ipc.Handshake(nc, hello, 3*time.Second)
 	if err != nil {
 		log.Error("handshake failed; disconnecting", "err", err)
 		return

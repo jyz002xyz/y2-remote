@@ -370,6 +370,17 @@ func printConfig(confFiles []string, allowHosts []string) int {
 	if fi, err := os.Stat(get("web")); (err != nil || !fi.IsDir()) && code == 0 {
 		problem(fmt.Errorf("web directory not found: %s", get("web")))
 	}
+	// What a logged-in client receives from /api/session (host_layout and client_defaults), so a comparison of two
+	// setups also covers the values the browser gets. When host-layout is not configured, the running gateway uses
+	// the layout the helper finds on the host instead ("host_layout_source": "helper if found, otherwise default")
+	b := func(k string) bool { v, _ := strconv.ParseBool(get(k)); return v }
+	client := map[string]any{"host_layout": get("host-layout"), "host_layout_source": "config",
+		"client_defaults": server.ClientDefaults{LowLatency: b("client-low-latency"), CursorLocal: b("client-cursor-local"),
+			HUDDetails: b("client-hud-details"), TextMethod: get("client-text-method"), Language: get("client-language")}}
+	if !explicit["host-layout"] {
+		client["host_layout_source"] = "helper if found, otherwise default"
+	}
+	eff["client"] = client
 	out["effective"] = eff
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

@@ -229,3 +229,106 @@ test('the host keyboard layout defaults to us and can be changed with setHostLay
   assert.equal(K.hostLayout(), 'jp');
   K.setHostLayout('us');
 });
+
+// The symbols of the key input field on both layouts, written out independently of the table in keyinput.js
+// (xkb us and xkb jp(common); [code, Shift])
+const SYMBOL_TABLE = {
+  us: {
+    '@': ['Digit2', true], '"': ['Quote', true], ':': ['Semicolon', true], ';': ['Semicolon', false],
+    '_': ['Minus', true], '^': ['Digit6', true], '~': ['Backquote', true], '`': ['Backquote', false],
+    '[': ['BracketLeft', false], ']': ['BracketRight', false], '{': ['BracketLeft', true], '}': ['BracketRight', true],
+    '|': ['Backslash', true], '\\': ['Backslash', false], "'": ['Quote', false], '+': ['Equal', true],
+    '*': ['Digit8', true], '=': ['Equal', false], '-': ['Minus', false], '!': ['Digit1', true],
+    '#': ['Digit3', true], '$': ['Digit4', true], '%': ['Digit5', true], '&': ['Digit7', true],
+    '(': ['Digit9', true], ')': ['Digit0', true], '<': ['Comma', true], '>': ['Period', true],
+    '?': ['Slash', true], '/': ['Slash', false],
+  },
+  jp: {
+    '@': ['BracketLeft', false], '"': ['Digit2', true], ':': ['Quote', false], ';': ['Semicolon', false],
+    '_': ['IntlRo', true], '^': ['Equal', false], '~': ['Equal', true], '`': ['BracketLeft', true],
+    '[': ['BracketRight', false], ']': ['Backslash', false], '{': ['BracketRight', true], '}': ['Backslash', true],
+    '|': ['IntlYen', true], '\\': ['IntlRo', false], "'": ['Digit7', true], '+': ['Semicolon', true],
+    '*': ['Quote', true], '=': ['Minus', true], '-': ['Minus', false], '!': ['Digit1', true],
+    '#': ['Digit3', true], '$': ['Digit4', true], '%': ['Digit5', true], '&': ['Digit6', true],
+    '(': ['Digit8', true], ')': ['Digit9', true], '<': ['Comma', true], '>': ['Period', true],
+    '?': ['Slash', true], '/': ['Slash', false],
+  },
+};
+
+test('key input field: the symbols @ " : ; _ ^ ~ ` [ ] { } | \\ \' + * = - ! # $ % & ( ) < > ? / on US and JIS', () => {
+  const wanted = '@":;_^~`[]{}|\\\'+*=-!#$%&()<>?/';
+  for (const layout of ['us', 'jp']) {
+    assert.equal(Object.keys(SYMBOL_TABLE[layout]).length, [...wanted].length);
+    for (const ch of wanted) {
+      const [code, shift] = SYMBOL_TABLE[layout][ch];
+      assert.deepEqual(K.charToKey(ch, layout), { code, shift }, `${layout}: ${JSON.stringify(ch)}`);
+      // and as KEY events: Shift wraps the key when needed
+      const evs = K.keyEvents([{ code, shift }]);
+      assert.deepEqual(evs.map((e) => e.code), shift ? ['ShiftLeft', code, code, 'ShiftLeft'] : [code, code]);
+    }
+  }
+  // The symptom of 2026-12-19: "@" with host-layout us is Shift+Digit2, which is '"' on a JIS host
+  assert.equal(SYMBOL_TABLE.jp['"'].join(), K.charToKey('@', 'us').code + ',true');
+});
+
+// Keys or characters on the remote screen (keyAsText; docs/ARCHITECTURE.md "Keys or characters")
+const kd = (key, code, mods) => Object.assign({ key, code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }, mods);
+
+test('keyAsText: the iPhone software keyboard (symbols arrive with a US position and no Shift) is sent as characters', () => {
+  for (const layout of ['jp', 'us']) {
+    assert.equal(K.keyAsText(kd('@', 'Digit2'), layout), '@', layout);
+    assert.equal(K.keyAsText(kd('"', 'Quote'), layout), '"', layout);
+    assert.equal(K.keyAsText(kd(':', 'Semicolon'), layout), ':', layout);
+    assert.equal(K.keyAsText(kd('_', 'Minus'), layout), '_', layout);
+  }
+  // A position that means another character on the JIS host is sent as the character
+  for (const ch of ['[', ']', '\\', "'", '=', '`']) {
+    const us = K.charToKey(ch, 'us');
+    assert.equal(K.keyAsText(kd(ch, us.code, { shiftKey: us.shift }), 'jp'), ch, `JIS host: ${JSON.stringify(ch)}`);
+  }
+});
+
+test('keyAsText: a physical keyboard with the host\'s layout keeps sending key positions', () => {
+  for (const layout of ['jp', 'us']) {
+    for (const [ch, [code, shift]] of Object.entries(SYMBOL_TABLE[layout])) {
+      assert.equal(K.keyAsText(kd(ch, code, { shiftKey: shift }), layout), null, `${layout}: ${JSON.stringify(ch)}`);
+    }
+    assert.equal(K.keyAsText(kd('a', 'KeyA'), layout), null);
+    assert.equal(K.keyAsText(kd('A', 'KeyA', { shiftKey: true }), layout), null);
+    assert.equal(K.keyAsText(kd('7', 'Digit7'), layout), null);
+  }
+});
+
+test('keyAsText: shortcuts, named keys, the keypad and the space bar stay key positions', () => {
+  assert.equal(K.keyAsText(kd('c', 'KeyC', { ctrlKey: true }), 'jp'), null);
+  assert.equal(K.keyAsText(kd('v', 'KeyV', { metaKey: true }), 'jp'), null);
+  assert.equal(K.keyAsText(kd('@', 'Digit2', { altKey: true }), 'jp'), null);
+  for (const [key, code] of [['Enter', 'Enter'], ['ArrowLeft', 'ArrowLeft'], ['Backspace', 'Backspace'], ['F5', 'F5'],
+    ['Shift', 'ShiftLeft'], ['Dead', 'BracketLeft'], ['Unidentified', 'KeyA'], ['Tab', 'Tab'], ['Escape', 'Escape']]) {
+    assert.equal(K.keyAsText(kd(key, code), 'jp'), null, key);
+  }
+  assert.equal(K.keyAsText(kd('1', 'Numpad1'), 'jp'), null);
+  assert.equal(K.keyAsText(kd('*', 'NumpadMultiply'), 'jp'), null);
+  assert.equal(K.keyAsText(kd(' ', 'Space', { shiftKey: true }), 'jp'), null);
+});
+
+test('keyAsText: a physical keyboard with another layout sends characters (US keyboard on a JIS host)', () => {
+  assert.equal(K.keyAsText(kd('@', 'Digit2', { shiftKey: true }), 'jp'), '@');
+  assert.equal(K.keyAsText(kd('"', 'Quote', { shiftKey: true }), 'jp'), '"');
+  // JIS keyboard on a US host
+  assert.equal(K.keyAsText(kd('@', 'BracketLeft'), 'us'), '@');
+  // characters not on the host layout at all (CapsLock-swapped letters, accents)
+  assert.equal(K.keyAsText(kd('A', 'KeyA'), 'jp'), 'A');
+  assert.equal(K.keyAsText(kd('\u00e9', 'Digit2'), 'jp'), '\u00e9');
+});
+
+test('app.js sends a keydown keyAsText chose as TEXT (src keydown.text) and does not send its release', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  const i = src.indexOf('function onKey(');
+  const body = src.slice(i, src.indexOf('sink.addEventListener(\'keydown\'', i));
+  assert.match(body, /keyAsText\(ev\)/);
+  assert.match(body, /sendText\(ch, 'keydown\.text'\)/);
+  // the text path comes before the KEY path, and the release check ("its keydown was not sent") stays
+  assert.ok(body.indexOf('keyAsText') < body.indexOf('sendKey(ev.code'));
+  assert.match(body, /!pressed\.has\(ev\.code\)/);
+});

@@ -86,6 +86,8 @@ JSON の payload はすべて厳格に解釈する。具体的には、UTF-8 と
 | role | string | `gateway` または `helper` |
 | platform | string | helper の場合は必須で `macos` / `linux-wayland` / `linux-x11` / `mock` のいずれか。gateway の場合は空 |
 | capabilities | string[] | 最大 32 個。各要素は `[a-z0-9_]{1,32}`。未知の capability は受理して無視する |
+| host_layout | string（省略可） | helper だけ（2026-12-19 追加）。helper が調べたホストのキー配列：`us`、`jp`、ほかの xkb の名前（`gb`、`us+dvorak` など）、わからなければ省略。印字できる ASCII で 64 バイトまで。ゲートウェイは `host-layout` が設定されていないときに使う（docs/CONFIGURATION.ja.md） |
+| host_layout_from | string（省略可） | helper だけ。`host_layout` をどこから調べたか（ログ用。例：`mru-sources ibus:anthy -> sources xkb:jp`）。印字できる ASCII で 200 バイトまで |
 
 既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（予約、未実装）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）。
 

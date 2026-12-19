@@ -36,7 +36,7 @@
 | `tls-cert`・`tls-key` | 絶対パス | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS で待ち受けるとき、読めて組が合い期限内であること | 再起動 |
 | `idle-timeout` | 時間 | `30m` | `0`（切らない）か `4s`〜`24h` | 即時 |
 | `idle-warn` | 時間 | `1m` | 0 より長く `idle-timeout` より短い（半分より長ければ半分にする） | 即時 |
-| `host-layout` | `us`・`jp` | `us` | ― | 即時 |
+| `host-layout` | `us`・`jp` | `us`（未設定なら、ホストで見つけた配列が us か jp ならそれを使う） | ― | 即時 |
 
 ### 端末の既定値
 

@@ -86,6 +86,8 @@ Coordinates (x, y) are float32 BE, normalized relative to the video (top-left is
 | role | string | `gateway` or `helper` |
 | platform | string | Required for helper; one of `macos` / `linux-wayland` / `linux-x11` / `mock`. Empty for gateway |
 | capabilities | string[] | Up to 32 entries. Each entry matches `[a-z0-9_]{1,32}`. Unknown capabilities are accepted and ignored |
+| host_layout | string (optional) | Helper only (added 2026-12-19). The host's keyboard layout found by the helper: `us`, `jp`, another xkb name (`gb`, `us+dvorak`, ...) or omitted if unknown. Printable ASCII, up to 64 bytes. The gateway uses it when `host-layout` is not configured (docs/CONFIGURATION.md) |
+| host_layout_from | string (optional) | Helper only. Where `host_layout` was found, for logs (for example `mru-sources ibus:anthy -> sources xkb:jp`). Printable ASCII, up to 200 bytes |
 
 Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (reserved, not implemented), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10).
 

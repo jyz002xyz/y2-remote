@@ -38,6 +38,7 @@ func main() {
 	faults := flag.String("touch-faults", "", "Safari-like behaviours to inject for extra touch runs (comma-separated: "+faultNames()+")")
 	timeout := flag.Duration("timeout", 40*time.Second, "overall time limit")
 	linger := flag.Duration("linger", 0, "time to wait with the connection kept open after the checks (to check the gateway's shutdown)")
+	expectLayout := flag.String("expect-layout", "", "check the host keyboard layout the client uses: \"LAYOUT SOURCE MISMATCH\" (e.g. \"jp helper false\")")
 	videoOnly := flag.Bool("video-only", false, "check only enrollment, login and video reception (sends no input at all; for helper-linux on a real desktop; use #selftest&video in the URL)")
 	wantVideo := flag.String("want-video-info", "", "with -video-only, also check that the video info in the corner matches this regular expression (e.g. '^1536×960@30 (vah264lpenc|x264enc)$')")
 	cursorToggle := flag.Bool("cursor-toggle", false, "with -video-only, also turn \"Draw the host cursor locally\" off and on again and check that the drawing mode goes back and forth without disconnecting (sends no input)")
@@ -96,6 +97,16 @@ func main() {
 				regexp.MustCompile(`^SELFTEST cursor_mode client modes=client,embedded want=client$`)})
 			afterVideo = cursorToggleChecks
 		}
+	}
+	if *expectLayout != "" {
+		// "LAYOUT SOURCE MISMATCH" as the client logs it after applying host_layout_info (2026-12-19)
+		f := strings.Fields(*expectLayout)
+		if len(f) != 3 {
+			fmt.Fprintln(os.Stderr, "-expect-layout takes \"LAYOUT SOURCE MISMATCH\" (e.g. \"jp helper false\")")
+			os.Exit(2)
+		}
+		checks = append(checks, check{"[layout] host keyboard layout " + *expectLayout,
+			regexp.MustCompile(`^SELFTEST layout ` + regexp.QuoteMeta(f[0]) + ` source=` + regexp.QuoteMeta(f[1]) + ` mismatch=` + regexp.QuoteMeta(f[2]) + `$`)})
 	}
 	switch *textMethods {
 	case "":
@@ -285,6 +296,9 @@ var textChecks = []check{
 	{"[text] a ShiftLeft release arriving after the composition, whose press was not sent, was not sent", regexp.MustCompile(`^SELFTEST kbd keyup ShiftLeft \(not sent: its keydown was not sent\)`)},
 	{"[text] a commit in Safari's order (insertFromComposition before compositionend) arrived exactly once", regexp.MustCompile(`^SELFTEST echo TEXT #\d+ "かな"`)},
 	{"[text] a commit in Safari's order (insertFromComposition after compositionend) arrived exactly once", regexp.MustCompile(`^SELFTEST echo TEXT #\d+ "カナ"`)},
+	{"[text] \"@\" from the iPhone keyboard (code Digit2, no Shift) was sent as a character", regexp.MustCompile(`^SELFTEST kbd keydown Digit2 \(sent as a character\)$`)},
+	{"[text] ... and arrived as TEXT \"@\" (not KEY Digit2)", regexp.MustCompile(`^SELFTEST echo TEXT #\d+ "@"`)},
+	{"[text] ... and its release was not sent", regexp.MustCompile(`^SELFTEST kbd keyup Digit2 \(not sent: its keydown was not sent\)$`)},
 }
 
 // Success conditions for the field that sends text as keystrokes (for passwords; 2026-12-15). Submitting "aB@:_"
@@ -338,11 +352,11 @@ const orphanKeyup = `(() => {
 
 // The number of messages sent on the input channel for touch (2 taps + 2 drag), the physical keyboard without focus
 // on the input field (2), text input (Latin 1, Japanese 1, Backspace 2, Enter 2, key with code 2, Safari-order commits 2,
-// the commit in the orphan-release reproduction 1), and the release_all when the keyboard is closed (the input field
-// loses focus) (1).
+// the commit in the orphan-release reproduction 1, "@" from the iPhone keyboard sent as a character 1 with its release
+// not sent), and the release_all when the keyboard is closed (the input field loses focus) (1).
 // Sending twice (e.g. a Japanese commit sent on both compositionend and beforeinput) or sending a release without a
 // press makes it larger than this
-const expectedInputs = 4 + 2 + 1 + 1 + 2 + 2 + 2 + 2 + 1 + 1
+const expectedInputs = 4 + 2 + 1 + 1 + 2 + 2 + 2 + 2 + 1 + 1 + 1
 
 // Success conditions for a physical keyboard (e.g. an iPad Magic Keyboard) without focus on the input field
 var docKeyChecks = []check{
@@ -1708,6 +1722,10 @@ func runText(ctx context.Context, cdp *client, lines <-chan string) error {
 		// release are sent as KEY and the default text input is suppressed (no double send with TEXT)
 		{"Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "z", "code": "KeyZ", "text": "z", "unmodifiedText": "z", "windowsVirtualKeyCode": 90, "nativeVirtualKeyCode": 90}},
 		{"Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "z", "code": "KeyZ", "windowsVirtualKeyCode": 90, "nativeVirtualKeyCode": 90}},
+		// The iPhone software keyboard sends "@" as code Digit2 without Shift (seen on a real device 2026-12-19). That
+		// position is not "@" on the host's layout, so it is sent as the character (TEXT), and its release is not sent
+		{"Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "@", "code": "Digit2", "text": "@", "unmodifiedText": "@", "windowsVirtualKeyCode": 50, "nativeVirtualKeyCode": 50}},
+		{"Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "@", "code": "Digit2", "windowsVirtualKeyCode": 50, "nativeVirtualKeyCode": 50}},
 	}
 	for _, st := range steps {
 		if _, err := cdp.call(ctx, st.method, st.params); err != nil {

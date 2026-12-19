@@ -24,6 +24,7 @@ func validMessages() []Message {
 	return []Message{
 		&Hello{Version: 1, Role: RoleHelper, Platform: PlatformMock, Capabilities: []string{CapTextInput, CapInputEcho}},
 		&Hello{Version: 1, Role: RoleGateway},
+		&Hello{Version: 1, Role: RoleHelper, Platform: PlatformLinuxWayland, HostLayout: "jp", HostLayoutFrom: "mru-sources ibus:anthy -> sources xkb:jp"},
 		&VideoFrame{PTSMicros: 1234567, Keyframe: true, Data: []byte{0, 0, 0, 1, 0x67, 1, 2, 3}},
 		&VideoFrame{PTSMicros: math.MaxUint64, Data: []byte{0, 0, 1, 0x41}},
 		&Motion{X: 0, Y: 1},
@@ -139,6 +140,9 @@ func TestEncodeRejectsInvalid(t *testing.T) {
 		&Control{Kind: CtrlInputEcho, Text: "a", Encoder: "x264enc"},
 		&VideoFrame{Data: []byte{1, 2, 3}},
 		&Hello{Role: RoleHelper, Platform: "windows"},
+		&Hello{Role: RoleGateway, HostLayout: "jp"},
+		&Hello{Role: RoleHelper, Platform: PlatformMock, HostLayout: "jp\n"},
+		&Hello{Role: RoleHelper, Platform: PlatformMock, HostLayoutFrom: strings.Repeat("x", MaxHostLayoutFrom+1)},
 		// Cursor (added 2026-12-15)
 		&Control{Kind: CtrlSetCursorMode, Mode: "software"},
 		&Control{Kind: CtrlSetCursorMode, Mode: CursorModeClient, Modes: []string{CursorModeClient}},

@@ -36,7 +36,7 @@ In the "Applies" column, **live** means the change takes effect while the gatewa
 | `tls-cert`・`tls-key` | absolute path | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | When listening with TLS: readable, a matching pair, and not expired | Restart |
 | `idle-timeout` | duration | `30m` | `0` (never disconnect) or `4s`–`24h` | Live |
 | `idle-warn` | duration | `1m` | Longer than 0 and shorter than `idle-timeout` (capped at half of it) | Live |
-| `host-layout` | `us`・`jp` | `us` | ― | Live |
+| `host-layout` | `us`・`jp` | `us` (when not set, the layout found on the host is used if it is us or jp) | ― | Live |
 
 ### Device defaults
 

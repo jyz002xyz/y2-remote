@@ -24,6 +24,7 @@
     'Playback': '再生',
     'Low latency': '低遅延',
     'Keys': 'キー',
+    'Layout': '配列',
     'Cursor': 'カーソル',
     'Draw the host cursor locally': 'ホストのカーソルを手元で描く',
     'Text': '文字',
@@ -79,6 +80,13 @@
     'Keyboard': 'キーボード',
     '{type} (composing)': '{type}（変換中）',
     '{type} (no code)': '{type}（code なし）',
+    '{type} {code} (sent as a character)': '{type} {code}（文字として送信）',
+    // ---- app.js (host keyboard layout) ----
+    'setting': '設定',
+    'found on the host': 'ホストから取得',
+    'default': '既定',
+    'Keyboard layout: the setting is {set} but the host uses {host}': 'キー配列：設定は {set} ですが、ホストは {host} です',
+    'Keyboard layout: the host uses {host}, which is not supported (using {set})': 'キー配列：ホストの {host} には対応していません（{set} として扱います）',
     'keyup {code} (not sent: its keydown was not sent)': 'keyup {code}（押下を送っていないため送らない）',
     'beforeinput insertReplacementText (replacements are not sent)': 'beforeinput insertReplacementText（置き換えは送らない）',
 
