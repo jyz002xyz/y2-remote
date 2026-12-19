@@ -541,7 +541,7 @@ func (s *Server) shutdown(srv *http.Server) {
 // 静的ファイル。public は未認証でも配信する（ログイン画面に必要なものだけ）
 var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css"}
-	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js"}
+	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js"}
 )
 
 // Handler は HTTP ハンドラを返す（テストからも使う）。

@@ -152,7 +152,7 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 	if err := os.Mkdir(web, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "login.js", "webauthn.js", "style.css"} {
+	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "sdp.js", "login.js", "webauthn.js", "style.css"} {
 		if err := os.WriteFile(filepath.Join(web, f), []byte("FILE:"+f), 0o644); err != nil {
 			t.Fatal(err)
 		}

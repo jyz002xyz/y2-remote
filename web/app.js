@@ -147,7 +147,6 @@
   // 示して、最小・最大 0 を付けてもらう（Chrome は滑らかさのための待ちをせず、復号できたフレームをすぐ表示する）。
   // 切ると、拡張を offer から外し、jitterBufferTarget をブラウザの既定に戻す。端末に保存する（既定は入）
   const LOWLAT_KEY = 'y2-remote.lowlatency';
-  const PLAYOUT_URI = 'http://www.webrtc.org/experiments/rtp-hdrext/playout-delay';
   // 端末に保存した値（'1'・'0'）を真偽で返す。保存していなければ null（サーバーの既定値 client_defaults を使う）
   function storedBool(key) {
     try {
@@ -169,16 +168,14 @@
     }
   }
 
-  // offer から playout-delay の拡張（a=extmap の行）を外す
-  function stripPlayoutDelay(sdp) {
-    return sdp.split('\r\n').filter((l) => !(l.startsWith('a=extmap:') && l.includes(PLAYOUT_URI))).join('\r\n');
-  }
+  // Remove the playout-delay extension (its a=extmap lines, matched by exact URI) from the offer. See web/sdp.js
+  const stripPlayoutDelay = window.Y2Sdp.stripPlayoutDelay;
 
   // 再生の状態を「詳細」に出す（実機での確認用）
   function showPlay() {
     if (!pc) { stPlay.textContent = '–'; return; }
     const rd = pc.remoteDescription;
-    const pd = !!(rd && rd.sdp && rd.sdp.includes(PLAYOUT_URI));
+    const pd = !!(rd && window.Y2Sdp.hasPlayoutDelay(rd.sdp));
     const r = pc.getReceivers()[0];
     const jbt = r && 'jitterBufferTarget' in r ? r.jitterBufferTarget : undefined;
     stPlay.textContent = `playout-delay ${pd ? '0' : 'なし'}・待ち ${jbt === undefined ? '非対応' : (jbt === null ? '既定' : jbt + 'ms')}`;
