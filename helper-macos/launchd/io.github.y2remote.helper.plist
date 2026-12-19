@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent template for the helper (docs/HELPER-MACOS.md section 7). Install as
+  ~/Library/LaunchAgents/io.github.y2remote.helper.plist after replacing the placeholders, then
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.y2remote.helper.plist
+
+  @HOME@  the user's home directory (absolute path, no trailing slash)
+
+  The program is the executable inside the app bundle, so that TCC attributes Screen Recording and Accessibility to
+  the app's code signature. Aqua only: the helper needs a GUI login session.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.y2remote.helper</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@HOME@/Applications/Y2RemoteHelper.app/Contents/MacOS/Y2RemoteHelper</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>StandardOutPath</key>
+	<string>@HOME@/Library/Logs/y2-remote/helper.log</string>
+	<key>StandardErrorPath</key>
+	<string>@HOME@/Library/Logs/y2-remote/helper.log</string>
+</dict>
+</plist>

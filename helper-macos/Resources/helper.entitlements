@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened runtime with no exceptions. The helper needs no entitlement: Screen Recording and Accessibility are TCC
+  grants to the app (by bundle id and signature), not entitlements, and it is not sandboxed (a sandboxed app cannot
+  post events to other applications).
+-->
+<plist version="1.0">
+<dict/>
+</plist>

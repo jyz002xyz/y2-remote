@@ -22,6 +22,7 @@ final class FrameTests: XCTestCase {
             XCTAssertEqual($0 as? FrameError, .badLength(0x0080_0001))
         }
         XCTAssertThrowsError(try parseHeader([0, 0, 0, 1, 0x7F])) { XCTAssertEqual($0 as? FrameError, .unknownType(0x7F)) }
+        XCTAssertThrowsError(try parseHeader([0, 0, 0, 1, 0x0D])) { XCTAssertEqual($0 as? FrameError, .unknownType(0x0D)) }
         XCTAssertThrowsError(try parseHeader([0, 0, 0])) { XCTAssertEqual($0 as? FrameError, .truncated) }
     }
 
@@ -31,7 +32,8 @@ final class FrameTests: XCTestCase {
     }
 
     func testTypeValues() {
-        // The same values as ipc/message.go and docs/IPC.md section 4
-        XCTAssertEqual(MessageType.allCases.map(\.rawValue), Array(1...10))
+        // The same values as ipc/protocol.go and docs/IPC.md section 4 (0x0B and 0x0C: clipboard)
+        XCTAssertEqual(MessageType.allCases.map(\.rawValue), Array(1...12))
+        XCTAssertEqual(MessageType.clipControl.name, "CLIP_CONTROL")
     }
 }

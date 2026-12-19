@@ -1,0 +1,344 @@
+// One gateway connection (the counterpart of helper-linux's serve): HELLO, then messages until the connection ends.
+// Screen capture and input injection run only between capture_start and capture_stop (capture_on_demand).
+//
+// Threads: serve() receives and handles every message on its own thread, including input injection, so input is
+// injected in order. The scene timer, the encoder and the cursor poller (main thread) only send.
+
+import CoreGraphics
+import Foundation
+import Y2Core
+import Y2IPC
+import Y2Mac
+
+final class GatewaySession {
+    private let stream: UnixStream
+    private let env: HelperEnv
+    private var log: Logger { env.log }
+    private var conn: IPCConnection?
+    private var capture: CaptureSession?
+    private let closeLock = NSLock()
+    private var closing = false
+
+    // Committed text (set_text_method / text_method)
+    private let methods: [String]
+    private var method: String
+    /// The change count of our last committed-text write to the pasteboard (cleared on stop, D12).
+    private var clipboardWrite: Int?
+    /// The layout from CONTROL host_layout (the gateway's host-layout setting); nil means the detected one.
+    private var hostLayout: String?
+
+    // Scene and counts
+    private let sceneLock = NSLock()
+    private var scene = Scene.normal  // guarded by sceneLock
+    private var counter = InputCounter()  // guarded by sceneLock
+    private var sceneTimer: DispatchSourceTimer?
+
+    init(stream: UnixStream, env: HelperEnv) {
+        self.stream = stream
+        self.env = env
+        switch env.options.textMethod {
+        case "keyevent": methods = [TextMethod.keyEvent]
+        case "clipboard": methods = [TextMethod.clipboard]
+        default: methods = [TextMethod.keyEvent, TextMethod.clipboard]
+        }
+        method = methods[0]
+    }
+
+    /// Ends the connection (serve() then cleans up and returns).
+    func close() {
+        closeLock.lock()
+        closing = true
+        closeLock.unlock()
+        stream.close()
+    }
+
+    private var isClosing: Bool {
+        closeLock.lock()
+        defer { closeLock.unlock() }
+        return closing
+    }
+
+    private static let capabilities = [
+        Capability.textInput, Capability.captureOnDemand, Capability.textMethodSelect, Capability.cursorMetadata,
+        Capability.secureInput, Capability.inputCounts,
+    ]
+
+    func serve() {
+        defer { stream.close() }
+        let c: IPCConnection
+        do {
+            c = try IPCConnection.handshake(stream: stream, local: Hello(
+                role: Role.helper, platform: Platform.macOS, capabilities: GatewaySession.capabilities,
+                hostLayout: env.layout, hostLayoutFrom: env.layoutFrom))
+        } catch {
+            log.error("handshake failed; disconnecting", ["err": error])
+            return
+        }
+        conn = c
+        log.info("gateway connected (screen sharing does not start until a client connects)")
+        defer { log.info("gateway connection ended") }
+        defer {
+            if capture != nil {
+                stopCapture(reason: isClosing ? "shutdown" : "ipc_disconnect")
+            }
+        }
+        while true {
+            let m: Message?
+            do {
+                m = try c.recv()
+            } catch {
+                if !isClosing {
+                    log.error("received an invalid message; disconnecting", ["err": error])
+                }
+                break
+            }
+            guard let msg = m else { break }
+            handle(msg)
+        }
+    }
+
+    private func send(_ m: Message) {
+        guard let c = conn else { return }
+        do {
+            try c.send(m)
+        } catch {
+            log.debug("cannot send", ["type": m.logName, "err": error])
+        }
+    }
+
+    // MARK: Messages
+
+    private func handle(_ m: Message) {
+        switch m {
+        case .control(let c):
+            handleControl(c)
+        case .motion(let v):
+            capture?.motion(x: v.x, y: v.y)
+        case .button(let v):
+            if env.options.debug { log.debug("BUTTON", ["seq": v.seq, "buttons": v.buttons]) }
+            capture?.button(x: v.x, y: v.y, buttons: v.buttons)
+        case .wheel(let v):
+            if env.options.debug { log.debug("WHEEL", ["seq": v.seq, "dx": v.dx, "dy": v.dy]) }
+            capture?.wheel(x: v.x, y: v.y, dx: v.dx, dy: v.dy)
+        case .key(let k):
+            handleKey(k)
+        case .text(let t):
+            handleText(t)
+        case .clipControl, .clipData:
+            // The clipboard capability is not declared yet, so the gateway does not send these
+            log.debug("clipboard message ignored (clipboard sharing is not implemented on macOS yet)")
+        default:
+            break  // the other types cannot come from the gateway (rejected by recv)
+        }
+    }
+
+    private func handleControl(_ c: Control) {
+        switch c.kind {
+        case ControlKind.captureStart:
+            guard capture == nil, let conn = conn else { return }
+            log.info("screen sharing start requested (a client connected)")
+            do {
+                let cp = try CaptureSession.start(env: env, conn: conn)
+                capture = cp
+                sendTextMethod()
+                let natural = SystemState.naturalScrolling()
+                log.info("host scroll direction", ["natural": natural])
+                send(.control(Control(kind: ControlKind.scrollPref, natural: natural)))
+                cp.sendCursorMode()
+                startSceneTimer()
+            } catch {
+                log.error("cannot start the screen sharing session", ["err": error])
+            }
+        case ControlKind.captureStop:
+            if capture != nil {
+                log.info("screen sharing stop requested (no client left)")
+                stopCapture(reason: "capture_stop")
+            }
+        case ControlKind.setTextMethod:
+            guard capture != nil else { return }
+            log.info("text input method switch requested", ["method": c.method])
+            setTextMethod(c.method)
+            sendTextMethod()
+        case ControlKind.setCursorMode:
+            capture?.setCursorMode(c.mode)
+            capture?.sendCursorMode()
+        case ControlKind.hostLayout:
+            hostLayout = c.layout
+            log.info("host layout set by the gateway", ["layout": c.layout])
+        case ControlKind.inputCountsRequest:
+            sceneLock.lock()
+            let counts = counter.take()
+            sceneLock.unlock()
+            send(.control(Control(kind: ControlKind.inputCounts, counts: counts)))
+        case ControlKind.releaseAll:
+            if let r = capture?.releaseAll() {
+                log.info("received release_all", ["released_keys": r.keys, "released_buttons": r.buttons])
+            }
+        case ControlKind.keyframeRequest:
+            capture?.requestKeyframe()
+        case ControlKind.setVideo:
+            log.warn("set_video is not supported (set -fps and -max-width at startup)",
+                     ["size": "\(c.width)x\(c.height)", "fps": c.fps])
+        default:
+            break
+        }
+    }
+
+    // MARK: Text method
+
+    private func sendTextMethod() {
+        send(.control(Control(kind: ControlKind.textMethod, method: method, methods: methods)))
+    }
+
+    private func setTextMethod(_ m: String) {
+        guard methods.contains(m) else {
+            // In every new session the gateway asks for ibus, which macOS does not have
+            log.info("requested text input method is not usable; keeping the current one",
+                     ["requested": m, "method": method])
+            return
+        }
+        method = m
+        if m == TextMethod.clipboard {
+            log.warn("text input method: clipboard (the clipboard content is overwritten on every paste)")
+        } else {
+            log.info("text input method: keyevent (the clipboard is not used)")
+            clearClipboard(why: "switched back to keyevent")
+        }
+    }
+
+    /// Clears the pasteboard if it still holds what was written for committed text (never anything else, D12).
+    private func clearClipboard(why: String) {
+        guard let cc = clipboardWrite else { return }
+        clipboardWrite = nil
+        if env.clipboard.clearIfUnchanged(since: cc) {
+            log.info("cleared the clipboard written for committed text", ["when": why])
+        }
+    }
+
+    // MARK: Scenes
+
+    /// Reads the scene from the system now and reports a change. Called before every KEY and TEXT, so the route
+    /// and the counting always use the scene at the time of injection.
+    private func currentScene() -> String {
+        let s = SystemState.scene()
+        sceneLock.lock()
+        defer { sceneLock.unlock() }
+        if s != scene {
+            scene = s
+            counter.sceneChanged(to: s)
+            log.info("input scene changed", ["scene": s])
+            send(.control(Control(kind: ControlKind.inputScene, scene: s)))
+        }
+        return s
+    }
+
+    private func startSceneTimer() {
+        sceneLock.lock()
+        scene = SystemState.scene()
+        counter.sceneChanged(to: scene)
+        send(.control(Control(kind: ControlKind.inputScene, scene: scene)))
+        sceneLock.unlock()
+        let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+        t.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        t.setEventHandler { [weak self] in
+            _ = self?.currentScene()
+        }
+        t.resume()
+        sceneTimer = t
+    }
+
+    private func stopSceneTimer() {
+        sceneTimer?.cancel()
+        sceneTimer = nil
+    }
+
+    // MARK: Input
+
+    private func handleKey(_ k: Key) {
+        guard let cp = capture else { return }
+        guard let vk = KeyMap.virtualKey(k.code) else {
+            log.debug("key not in the macOS key table; ignored", ["code": KeyMap.logName(k.code)])
+            return
+        }
+        let s = currentScene()
+        switch route(scene: s) {
+        case .refuse:
+            // Locked: nothing is typed, but a key pressed before the lock is still released
+            if !k.down && cp.isPressed(vk: vk) {
+                cp.key(vk: vk, down: false)
+            }
+        case .keystrokes:
+            // Nothing about keys in secure scenes is logged or counted except the episode
+            cp.key(vk: vk, down: k.down)
+            if k.down {
+                sceneLock.lock()
+                counter.secureInput()
+                sceneLock.unlock()
+            }
+        case .normal, .normalWithoutClipboard:
+            if env.options.debug { log.debug("KEY", ["seq": k.seq, "code": KeyMap.logName(k.code), "down": k.down]) }
+            cp.key(vk: vk, down: k.down)
+            if k.down {
+                sceneLock.lock()
+                counter.key()
+                sceneLock.unlock()
+            }
+        }
+    }
+
+    private func handleText(_ t: TextInput) {
+        guard let cp = capture else { return }
+        let s = currentScene()
+        switch route(scene: s) {
+        case .refuse:
+            return
+        case .keystrokes:
+            let layout = hostLayout ?? env.layout
+            guard let table = env.keychars, let presses = secureKeystrokes(t.text, layout: layout, table: table) else {
+                send(.control(Control(kind: ControlKind.secureInputRefused)))
+                return
+            }
+            for p in presses {
+                cp.tap(vk: p.vk, shift: p.shift)
+            }
+            sceneLock.lock()
+            counter.secureInput()
+            sceneLock.unlock()
+        case .normalWithoutClipboard:
+            // Lock state unknown: never through the clipboard (a password must never end up there)
+            if env.options.debug { log.debug("TEXT", ["seq": t.seq]) }
+            cp.typeText(t.text)
+            count(text: t.text, method: TextMethod.keyEvent)
+        case .normal:
+            if env.options.debug { log.debug("TEXT", ["seq": t.seq]) }
+            if method == TextMethod.clipboard {
+                clipboardWrite = env.clipboard.writeText(t.text, transient: true)
+                cp.paste()
+            } else {
+                cp.typeText(t.text)
+            }
+            count(text: t.text, method: method)
+        }
+    }
+
+    private func count(text: String, method: String) {
+        sceneLock.lock()
+        counter.text(method: method, characters: text.unicodeScalars.count)
+        sceneLock.unlock()
+    }
+
+    // MARK: Stop
+
+    private func stopCapture(reason: String) {
+        stopSceneTimer()
+        if let cp = capture {
+            let r = cp.stop()
+            log.info("released all pressed inputs", ["reason": reason, "released_keys": r.keys,
+                                                     "released_buttons": r.buttons])
+        }
+        capture = nil
+        clearClipboard(why: "stopping screen sharing")
+        method = methods[0]
+        log.info("screen sharing session stopped")
+    }
+}

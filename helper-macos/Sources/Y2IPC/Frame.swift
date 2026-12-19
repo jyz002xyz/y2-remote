@@ -7,7 +7,7 @@ public enum FrameError: Error, Equatable {
     case truncated
 }
 
-/// Message types of IPC v1 (docs/IPC.md section 4).
+/// Message types of IPC v1 (docs/IPC.md section 4; ipc/protocol.go).
 public enum MessageType: UInt8, CaseIterable {
     case hello = 0x01
     case videoFrame = 0x02
@@ -19,10 +19,33 @@ public enum MessageType: UInt8, CaseIterable {
     case wheel = 0x08
     case cursorShape = 0x09
     case cursorState = 0x0A
+    case clipControl = 0x0B
+    case clipData = 0x0C
+
+    /// The name used in logs (the same as the Go implementation).
+    public var name: String {
+        switch self {
+        case .hello: return "HELLO"
+        case .videoFrame: return "VIDEO_FRAME"
+        case .motion: return "MOTION"
+        case .key: return "KEY"
+        case .text: return "TEXT"
+        case .control: return "CONTROL"
+        case .button: return "BUTTON"
+        case .wheel: return "WHEEL"
+        case .cursorShape: return "CURSOR_SHAPE"
+        case .cursorState: return "CURSOR_STATE"
+        case .clipControl: return "CLIP_CONTROL"
+        case .clipData: return "CLIP_DATA"
+        }
+    }
 }
 
 /// The largest value of the length field: type byte plus payload (8 MiB).
 public let maxFrameLength: UInt32 = 8 * 1024 * 1024
+
+/// The length field (4 bytes) plus the type (1 byte).
+public let frameHeaderSize = 5
 
 /// Builds one frame.
 public func encodeFrame(type: MessageType, payload: [UInt8]) throws -> [UInt8] {

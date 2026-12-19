@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent template for the gateway (docs/HELPER-MACOS.md section 7). Install as
+  ~/Library/LaunchAgents/io.github.y2remote.gateway.plist after replacing the placeholders, then
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.y2remote.gateway.plist
+
+  @HOME@  the user's home directory (absolute path, no trailing slash)
+
+  The gateway reads its settings from its configuration file (no secrets on the command line). It keeps running when
+  the helper is not connected (for example at the login window) and tells the client so.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.y2remote.gateway</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@HOME@/Applications/y2-remote/gateway</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardOutPath</key>
+	<string>@HOME@/Library/Logs/y2-remote/gateway.log</string>
+	<key>StandardErrorPath</key>
+	<string>@HOME@/Library/Logs/y2-remote/gateway.log</string>
+</dict>
+</plist>
