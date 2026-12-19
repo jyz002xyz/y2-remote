@@ -10,10 +10,13 @@ permissions:
   contents: read
 jobs:
   secrets:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: gitleaks（版と SHA-256 を固定）
         env:
@@ -26,10 +29,14 @@ jobs:
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           /tmp/gitleaks git --redact --no-banner --exit-code 1 .
   test:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     container: ubuntu:26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: 依存するパッケージ
         run: |
           apt-get update
@@ -44,10 +51,14 @@ jobs:
           # contrib/system/test-root-scripts.sh はユーザー名前空間が要る。コンテナで作れなければ飛ばす（手元では必ず行う）
           su tester -c 'Y2_SKIP_IF_NO_USERNS=1 make test'
   selftest:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     container: ubuntu:26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: 依存するパッケージ
         run: |
           apt-get update

@@ -3,8 +3,8 @@
 [日本語版](IPC.ja.md)
 
 Defines the communication between the gateway and the helper. It is OS-independent.
-The implementation lives in the shared module `ipc/` (Go) and is used by the gateway, the mock helper, and the future helper-linux.
-helper-macos (Swift) is to be implemented separately according to this specification.
+The implementation lives in the shared module `ipc/` (Go) and is used by the gateway, the mock helper, and helper-linux.
+A macOS helper (not implemented yet) would implement this specification separately.
 
 Changes from v0 are summarized in [Section 7](#7-differences-from-v0). v0 and v1 are incompatible; the connection is closed during the handshake.
 
@@ -87,7 +87,7 @@ Coordinates (x, y) are float32 BE, normalized relative to the video (top-left is
 | platform | string | Required for helper; one of `macos` / `linux-wayland` / `linux-x11` / `mock`. Empty for gateway |
 | capabilities | string[] | Up to 32 entries. Each entry matches `[a-z0-9_]{1,32}`. Unknown capabilities are accepted and ignored |
 
-Known capabilities: `window_capture` (per-window capture, phase 4), `text_input` (can inject TEXT), `clipboard` (future), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below).
+Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (reserved, not implemented), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10).
 
 `capture_on_demand`: the helper does not start screen capture and input injection merely on connection; it starts on receiving CONTROL `capture_start` and stops on `capture_stop` (or disconnect). The gateway sends `capture_start` when the number of authenticated clients (screen-sharing WebSockets) becomes one or more, and `capture_stop` when it becomes zero. When the helper reconnects, the gateway resends `capture_start` if there are clients. Input the helper receives while not capturing is discarded. These messages are not sent to helpers that do not declare it (such as the mock), which keep receiving video for the whole connection as before.
 
@@ -197,7 +197,7 @@ JSON. The subtype is given by `type`. Unknown subtypes and fields not belonging 
 | `set_cursor_mode` | gateway → helper | mode (`client` / `embedded`) | Requests a switch of how the cursor is drawn (sent only to `cursor_metadata` helpers. Added 2026-12-15) |
 | `cursor_mode` | helper → gateway | mode, modes (1–2 entries, no duplicates, including mode) | The current cursor drawing mode and the available modes. Sent when screen sharing starts and on change (same as above) |
 | `ime_reverted` | helper → gateway | None | Notification that the host's input source (the IBus global engine) had been changed externally, so it was switched back to y2-remote-commit before passing committed text (added 2026-12-19). Sent every time it is switched back. The gateway relays `{"type":"ime_reverted"}` to the client's control channel, and the client shows "ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください" ("The host's input source cannot be used. Convert and commit Japanese with your local IME.") for a few seconds, only once per connection. No capability is required (behavior with helpers that do not send it is unchanged) |
-| `scroll_pref` | helper → gateway | natural (boolean, required; not specified on other subtypes) | The host touchpad's "natural scrolling" setting (added 2026-12-15). The helper reports it when screen capture starts (not reported if it cannot be read). The gateway relays it to the client, remembers the last notification, and also sends it when the control channel opens. The client matches the two-finger scroll direction to it |
+| `scroll_pref` | helper → gateway | natural (boolean, required; must not appear on other subtypes) | The host touchpad's "natural scrolling" setting (added 2026-12-15). The helper reports it when screen capture starts (not reported if it cannot be read). The gateway relays it to the client, remembers the last notification, and also sends it when the control channel opens. The client matches the two-finger scroll direction to it |
 
 Constraints: width is an even number from 160 to 7680, height is an even number from 120 to 4320, fps is 1 to 120.
 
@@ -282,11 +282,11 @@ BUTTON, WHEEL, KEY, and TEXT (input messages) carry a sequence number (seq, uint
 | Sequence number check | None | Receiver disconnects on gaps or reordering (Section 5) |
 | On IPC disconnect | Unspecified | Helper releases everything on its own (Section 6) |
 
-Reason for the change (docs/ARCHITECTURE.md): in v0, key and text were on separate DataChannels, so their order could be swapped (this actually occurred during phase 0 verification). Also, button presses and releases were carried on the pointer channel without retransmission, so a lost release left the button stuck down. v1 separates movement that may be lost (MOTION) from input that must not be lost and whose order matters (BUTTON, WHEEL, KEY, TEXT), and gives the latter sequence numbers.
+Reason for the change (docs/ARCHITECTURE.md): in v0, key and text were on separate DataChannels, so their order could be swapped (this actually happened during early testing). Also, button presses and releases were carried on the pointer channel without retransmission, so a lost release left the button stuck down. v1 separates movement that may be lost (MOTION) from input that must not be lost and whose order matters (BUTTON, WHEEL, KEY, TEXT), and gives the latter sequence numbers.
 
 ## 8. Compatibility
 
 - The protocol is strict: any unknown field, type, or flag is grounds for disconnection.
 - When making an incompatible change, raise `version`. Differing versions cause disconnection during the handshake.
 - Merely adding a capability is compatible (unknown capabilities are ignored).
-- CURSOR_SHAPE, CURSOR_STATE, and `cursor_mode` are sent only by helpers that declare `cursor_metadata`. They are not used when combining a gateway with a helper that does not declare it. An older gateway disconnects on them as unknown types, so a helper cannot necessarily declare it regardless of the gateway's version (use matching versions from the same repository)
+- CURSOR_SHAPE, CURSOR_STATE, and `cursor_mode` are sent only by helpers that declare `cursor_metadata`. They are not used when combining a gateway with a helper that does not declare it. An older gateway disconnects on them as unknown types, so a helper should not assume it can declare the capability regardless of the gateway's version (use the gateway and helper from the same release)

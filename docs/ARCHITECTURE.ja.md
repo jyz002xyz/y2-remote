@@ -31,7 +31,7 @@ Tailscale などの閉じたネットワークの中で使うことを前提に�
 ### helper-linux の方式
 
 - 画面の取得と入力の注入には、Mutter の `org.gnome.Mutter.ScreenCast` と `org.gnome.Mutter.RemoteDesktop`（セッションバス）を直接使います。
-  xdg-desktop-portal は使いません（無人での運用に合い、同じ利用者のプロセスに対する境界の強さはどちらも同じため。[SECURITY.md](../SECURITY.ja.md)）
+  xdg-desktop-portal は使いません（Mutter を直接使うほうが無人での運用に合い、同じ利用者のプロセスに対する境界の強さはどちらも同じため。[SECURITY.md](../SECURITY.ja.md)）
 - 物理モニタのないセッション（GDM のヘッドレスセッション）では、仮想モニタを作ります（`-capture auto`）
 - エンコードは GStreamer の子プロセス（`gst-launch-1.0`）で行います。VA-API（`vah264lpenc`・`vah264enc`）が使えれば使い、なければ `x264enc` を使います
 - カーソルは既定で「手元で描く」方式です。Mutter からカーソルをメタデータで受け取り（y2-capture）、形と位置を cursor チャネルでクライアントに送ります。

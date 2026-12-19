@@ -1,0 +1,24 @@
+# 依存するものの更新を週 1 回確かめる（Go のモジュールと GitHub Actions）。
+# Actions はコミットの SHA で固定しているので、Dependabot が SHA とタグのコメントを合わせて更新する。
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories:
+      - /ipc
+      - /gateway
+      - /helper-linux
+      - /mockhelper
+    schedule:
+      interval: weekly
+    groups:
+      go-modules:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 5

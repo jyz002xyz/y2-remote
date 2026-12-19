@@ -30,10 +30,10 @@
 | `ice-port` | `8444` | ICE のポート（UDP と TCP） |
 | `rp-id` | `localhost` | WebAuthn の RP ID |
 | `rp-name` | `y2-remote` | WebAuthn の RP の表示名 |
-| `allow-host` | なし | 受け付ける Host 名（何度でも）。許可 Origin はここから決まる |
-| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外の待ち受けでは常に使う。更新は自動で読み直す |
+| `allow-host` | なし | 待ち受けのアドレスと `localhost` に加えて受け付ける Host 名（何度でも）。許可 Origin はここから決まる：serve 構成では `https://<名前>`、直接 TLS では `https://<名前>:<ポート>` |
+| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外の待ち受けでは常に使う（ループバックでは明示したときだけ）。更新は自動で読み直す |
 | `host-layout` | `us` | ホストのキー配列（`us`・`jp`）。鍵入力の欄で文字をキーに直すときに使う |
-| `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間（`0` で切らない。最小 `4s`）と、予告の時間 |
+| `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間（`0` で切らない。最小 `4s`）と、何分前に予告するか（`idle-timeout` の半分まで） |
 | `cred-dir` | `~/.config/y2-remote/credentials` | 資格情報の置き場所 |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ |
 | `web` | `/usr/share/y2-remote/web`（ソースでは `web`） | 静的なクライアント |
@@ -52,7 +52,7 @@
 | `cursor` | `auto` | `auto`（y2-capture が使えれば手元で描く）・`embedded`（映像に描き込む） |
 | `text-method` | `auto` | 確定文字列の入れ方：`auto`・`ibus`・`clipboard` |
 | `paste-keys` | `ctrl+v` | クリップボード方式の貼り付けのキー |
-| `capture-bin`・`gst` | 同じディレクトリの `y2-capture`・`gst-launch-1.0` | 実行ファイル |
+| `capture-bin`・`gst` | ヘルパーと同じディレクトリの `y2-capture`・`gst-launch-1.0`（`PATH` から探す） | 実行ファイル |
 | `socket`・`debug` | | ゲートウェイと同じ |
 
 ## 2. 常駐させる（ユーザーユニット）

@@ -6,16 +6,16 @@
 
 If you find a vulnerability, **do not open a public issue**. Report it through GitHub's private vulnerability reporting
 (the "Security" tab → "Report a vulnerability" of https://github.com/jyz002xyz/y2-remote). Include reproduction steps, impact, and the version you tested.
-Once received, the report will be verified and a response decided; its contents will not be disclosed until a fix is published.
+Reports will be verified and a response decided. Their contents will not be disclosed until a fix is published.
 
-Supported: the latest release of this repository and the main branch.
+Supported versions: the latest release of this repository and the main branch.
 
 ## Threat model
 
 y2-remote sends the host's screen and injects input into the host. Injecting input is equivalent to being able to do anything as that user.
 It is therefore designed to be **used by the single owner of the host inside a closed network (such as a Tailscale tailnet)**.
-Exposing it to the internet (tailscale funnel, port forwarding, etc.) is not supported.
-Do not expose it to the public internet; use it inside a closed network such as a Tailscale tailnet. Against requests arriving over the network, the security boundary is passkeys (WebAuthn) and TLS.
+Exposing it to the internet (tailscale funnel, port forwarding, etc.) is not supported: use it only inside a closed network such as a Tailscale tailnet.
+Against requests arriving over the network, the security boundary is passkeys (WebAuthn) and TLS.
 
 ### Assets
 

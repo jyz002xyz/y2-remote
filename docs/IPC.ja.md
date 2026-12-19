@@ -3,8 +3,8 @@
 [English](IPC.md)
 
 ゲートウェイとヘルパーの間の通信方式を定める。OS に依存しない。
-実装は共有モジュール `ipc/`（Go）にあり、ゲートウェイ・モックヘルパー・将来の helper-linux で使う。
-helper-macos（Swift）はこの仕様に従って別に実装する。
+実装は共有モジュール `ipc/`（Go）にあり、ゲートウェイ・モックヘルパー・helper-linux で使う。
+macOS のヘルパー（未実装）は、この仕様に従って別に実装する。
 
 v0 からの変更点は [7 章](#7-v0-との差分) にまとめた。v0 と v1 は互換性がなく、ハンドシェイクで切断される。
 
@@ -87,7 +87,7 @@ JSON の payload はすべて厳格に解釈する。具体的には、UTF-8 と
 | platform | string | helper の場合は必須で `macos` / `linux-wayland` / `linux-x11` / `mock` のいずれか。gateway の場合は空 |
 | capabilities | string[] | 最大 32 個。各要素は `[a-z0-9_]{1,32}`。未知の capability は受理して無視する |
 
-既知の capability：`window_capture`（ウィンドウ単位の取得、フェーズ4）、`text_input`（TEXT を注入できる）、`clipboard`（将来）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）。
+既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（予約、未実装）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）。
 
 `capture_on_demand`：ヘルパーは、接続しただけでは画面の取得と入力の注入を始めず、CONTROL の `capture_start` を受けてから始め、`capture_stop`（または切断）で止める。ゲートウェイは、認証済みのクライアント（画面共有の WebSocket）が 1 つ以上になったときに `capture_start` を、0 になったときに `capture_stop` を送る。ヘルパーが再接続したときは、クライアントがいれば `capture_start` を送り直す。画面の取得をしていない間にヘルパーが受け取った入力は捨てる。宣言しないヘルパー（モックなど）には送らず、従来どおり接続中ずっと映像を受け取る。
 
@@ -282,11 +282,11 @@ BUTTON・WHEEL・KEY・TEXT（入力系メッセージ）は、先頭 8 バイ�
 | 通し番号の検査 | なし | 受信側が欠番・逆行で切断（5 章） |
 | IPC 切断時 | 規定なし | ヘルパーが自発的に全解放（6 章） |
 
-変更の理由（docs/ARCHITECTURE.md）：v0 では key と text が別々の DataChannel だったため、両者の順序が入れ替わることがあった（フェーズ0 の確認で実際に発生）。また、再送なしの pointer チャネルにボタンの押下・解放を載せていたため、解放が失われると押しっぱなしになった。v1 では、失われてよい移動（MOTION）と、失われてはならず順序も大事な入力（BUTTON・WHEEL・KEY・TEXT）を分け、後者には通し番号を付けた。
+変更の理由（docs/ARCHITECTURE.md）：v0 では key と text が別々の DataChannel だったため、両者の順序が入れ替わることがあった（初期の確認で実際に発生）。また、再送なしの pointer チャネルにボタンの押下・解放を載せていたため、解放が失われると押しっぱなしになった。v1 では、失われてよい移動（MOTION）と、失われてはならず順序も大事な入力（BUTTON・WHEEL・KEY・TEXT）を分け、後者には通し番号を付けた。
 
 ## 8. 互換性
 
 - 厳格で、未知のフィールド・種別・フラグはすべて切断の対象とする。
 - 互換性のない変更をするときは `version` を上げる。バージョンが違えばハンドシェイクで切断される。
 - capability を追加するだけなら互換である（未知の capability は無視される）。
-- CURSOR_SHAPE・CURSOR_STATE・`cursor_mode` は、`cursor_metadata` を宣言したヘルパーだけが送る。宣言しないヘルパーとゲートウェイの組み合わせでは使われない。古いゲートウェイは未知の種別として切断するので、ヘルパーは、ゲートウェイの版を問わず宣言してよいとは限らない（同じリポジトリの版をそろえて使う）
+- CURSOR_SHAPE・CURSOR_STATE・`cursor_mode` は、`cursor_metadata` を宣言したヘルパーだけが送る。宣言しないヘルパーとゲートウェイの組み合わせでは使われない。古いゲートウェイは未知の種別として切断するので、ヘルパーは、ゲートウェイの版を問わず宣言してよいとは限らない（ゲートウェイとヘルパーは同じリリースのものを使う）

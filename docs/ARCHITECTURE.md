@@ -21,7 +21,7 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 | Helper (`helper-linux/`) | Go (no cgo) | Screen capture, H.264 encoding, input injection, committed-text input | **Yes (this process only)** |
 | y2-capture (`capture/`) | C | Receives video and cursor metadata from PipeWire and feeds them to the front of the GStreamer pipeline (a child process of the helper) | Only the PipeWire node handed over by the helper |
 | Client (`web/`) | Plain HTML / JavaScript | Login, enrollment and admin pages, video display, input sending, HUD | ― |
-| Mock helper (`mockhelper/`) | Go | For testing. Sends test video and displays the input it receives | None |
+| Mock helper (`mockhelper/`) | Go | For testing. Sends test video and logs the input it receives | None |
 | IPC (`ipc/`) | Go | Codec shared by the gateway and helper, and config file loading | ― |
 
 - The gateway and helper run as the same user and talk over `$XDG_RUNTIME_DIR/y2-remote/helper.sock` (0600). Each side checks the peer's UID (SO_PEERCRED)
@@ -31,7 +31,7 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 ### How helper-linux works
 
 - Screen capture and input injection use Mutter's `org.gnome.Mutter.ScreenCast` and `org.gnome.Mutter.RemoteDesktop` (session bus) directly.
-  xdg-desktop-portal is not used (it suits unattended operation, and the boundary against processes of the same user is equally strong either way; see [SECURITY.md](../SECURITY.md))
+  xdg-desktop-portal is not used: calling Mutter directly suits unattended operation, and the boundary against processes of the same user is equally strong either way (see [SECURITY.md](../SECURITY.md))
 - In a session without a physical monitor (a GDM headless session), a virtual monitor is created (`-capture auto`)
 - Encoding is done in a GStreamer child process (`gst-launch-1.0`). VA-API (`vah264lpenc`, `vah264enc`) is used if available; otherwise `x264enc`
 - By default the cursor is "drawn locally" on the client. The cursor is received from Mutter as metadata (y2-capture), and its shape and position are sent to the client over the cursor channel.

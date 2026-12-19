@@ -2,7 +2,7 @@
 
 [日本語版](CONFIGURATION.ja.md)
 
-Names in the examples in this document (`host1.rd.example.net`, `host1.tailnet-example.ts.net`, etc.) are examples. Replace them with the names in your environment.
+The names used in this document (`host1.rd.example.net`, `host1.tailnet-example.ts.net`, etc.) are placeholders. Replace them with the names in your environment.
 When installed from a package, the command is `y2-remote-gateway` and the helper is `/usr/libexec/y2-remote/helper-linux`.
 When running from source, they are `./bin/gateway` and `./bin/helper-linux`.
 
@@ -30,10 +30,10 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `ice-port` | `8444` | ICE port (UDP and TCP) |
 | `rp-id` | `localhost` | WebAuthn RP ID |
 | `rp-name` | `y2-remote` | WebAuthn RP display name |
-| `allow-host` | none | Accepted Host name (repeatable). Allowed Origins are derived from this |
-| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS certificate and private key. Always used when listening on anything other than loopback. Reloaded automatically when renewed |
+| `allow-host` | none | Host name to accept in addition to the listen address and `localhost` (repeatable). Allowed Origins are derived from it: `https://<name>` in the serve setup, `https://<name>:<port>` with direct TLS |
+| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS certificate and private key. Always used when listening on anything other than loopback (on loopback, only when given explicitly). Reloaded automatically when renewed |
 | `host-layout` | `us` | Host keyboard layout (`us`, `jp`). Used to convert characters into keys in the key-input field |
-| `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and the warning time |
+| `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and how long before that the client is warned (capped at half of `idle-timeout`) |
 | `cred-dir` | `~/.config/y2-remote/credentials` | Location of credentials |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | Audit log |
 | `web` | `/usr/share/y2-remote/web` (`web` from source) | Static client |
@@ -52,7 +52,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `cursor` | `auto` | `auto` (drawn on the client if y2-capture is available), `embedded` (drawn into the video) |
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
-| `capture-bin`・`gst` | `y2-capture` and `gst-launch-1.0` in the same directory | Executables |
+| `capture-bin`・`gst` | `y2-capture` in the same directory as the helper・`gst-launch-1.0` (from `PATH`) | Executables |
 | `socket`・`debug` | | Same as the gateway |
 
 ## 2. Running as a service (user units)

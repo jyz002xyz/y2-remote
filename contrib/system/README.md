@@ -6,7 +6,7 @@ The scripts here **change system settings**. Installing the package does not run
 (the package only places them in `/usr/share/y2-remote/contrib/system/`). Read them, pick only the ones you need, and run them as root.
 All of them are idempotent (safe to run repeatedly) and can be undone.
 
-The y2-remote core (gateway and helper) works without them, on your regular desktop (after removing the helper's condition with a drop-in)
+The y2-remote core (gateway and helper) works without them: on your regular desktop (after removing the helper's condition with a drop-in),
 or in the local setup.
 
 | Script | What it changes | Undo |
