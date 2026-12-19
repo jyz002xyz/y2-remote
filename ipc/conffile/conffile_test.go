@@ -102,7 +102,7 @@ func TestLoadDefaultPaths(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "y2-remote"), 0o700)
 	write(t, filepath.Join(dir, "y2-remote"), "helper.conf", "listen = 127.0.0.1:1\n", 0o644)
 	ps := Paths("helper")
-	if ps[0] != "/etc/y2-remote/helper.conf" || ps[1] != filepath.Join(dir, "y2-remote", "helper.conf") {
+	if ps[0] != filepath.Join(SystemDir, "helper.conf") || ps[1] != filepath.Join(dir, "y2-remote", "helper.conf") {
 		t.Fatalf("%v", ps)
 	}
 	if _, err := os.Stat(ps[0]); err == nil {

@@ -124,6 +124,8 @@ func TestGeneratedJSUpToDate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v (run `go run ./keychars/gen` in ipc/)", path, err)
 	}
+	// A Windows checkout may turn the line endings into CRLF (core.autocrlf); compare with LF line endings
+	got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(got, GenerateJS()) {
 		t.Fatalf("%s is out of date: run `go run ./keychars/gen` in ipc/", path)
 	}
