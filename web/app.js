@@ -75,6 +75,11 @@
   // in the audit log). initial: page opened, retry: automatic reconnect after a disconnect, reconnect: the "Reconnect"
   // button, pageshow: the page came back
   let connectReason = 'initial';
+  // The gateway sends its ICE candidates as they are gathered, and gathering starts before the answer is sent, so a
+  // candidate can arrive before the answer. addIceCandidate fails without a remote description and the candidate would
+  // be lost (ICE then stays in checking: seen in CI on 2026-12-19). Such candidates are held here and added after the
+  // answer (onSignal)
+  let earlyCandidates = [];
 
   setStatus(ui.conn, msg('Not connected'));
 
@@ -88,7 +93,14 @@
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws`, window.Y2Session.wsProtocols());
     ws.onopen = startPeer;
-    ws.onmessage = (ev) => onSignal(JSON.parse(ev.data));
+    // Signaling messages are handled one at a time, in arrival order (an answer is applied before the candidates that
+    // follow it). Candidates that arrive before the answer are held until it is applied (onSignal)
+    let chain = Promise.resolve();
+    earlyCandidates = [];
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      chain = chain.then(() => onSignal(m));
+    };
     ws.onclose = async () => {
       teardown();
       if (idleClosed) {
@@ -310,13 +322,26 @@
     }
   }
 
+  async function addCandidate(c) {
+    try {
+      await pc.addIceCandidate(c);
+    } catch (e) {
+      console.error('adding an ICE candidate failed', String(e));
+    }
+  }
+
   async function onSignal(m) {
     try {
       if (m.type === 'answer') {
         await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+        const held = earlyCandidates;
+        earlyCandidates = [];
+        if (selftest && held.length) console.log('SELFTEST candidates held until the answer: ' + held.length);
+        for (const c of held) await addCandidate(c);
         showPlay();
       } else if (m.type === 'candidate' && m.candidate) {
-        await pc.addIceCandidate(m.candidate);
+        if (!pc || !pc.remoteDescription) earlyCandidates.push(m.candidate);
+        else await addCandidate(m.candidate);
       } else if (m.type === 'error') {
         if (m.code === 'replaced') replaced = true;
         if (m.code === 'idle') idleClosed = true;
@@ -325,7 +350,7 @@
         setStatus(ui.conn, typeof m.message === 'string' && m.message ? msg(m.message) : '', 'bad');
       }
     } catch (e) {
-      console.error('signaling message handling failed', e);
+      console.error('signaling message handling failed', String(e));
     }
   }
 
