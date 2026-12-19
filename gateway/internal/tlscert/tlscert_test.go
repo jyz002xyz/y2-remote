@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// pair は自己署名の証明書と鍵（PEM）。serial で区別する。
+// pair is a self-signed certificate and key (PEM), distinguished by serial.
 type pair struct {
 	cert, key []byte
 	serial    int64
@@ -53,7 +53,7 @@ func genPair(t *testing.T, serial int64, notAfter time.Time) pair {
 	}
 }
 
-// replace は 証明書を更新する仕組みと同じく、同じディレクトリ内の一時ファイルからの rename で置き換える。
+// replace replaces the file by rename from a temporary file in the same directory, like the certificate renewal mechanism.
 func replace(t *testing.T, path string, data []byte) {
 	t.Helper()
 	tmp := path + ".tmp"
@@ -93,7 +93,7 @@ func setup(t *testing.T, p pair) (*Reloader, string, string, *logBuf) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.interval = 0 // テストでは毎回確かめる
+	r.interval = 0 // check every time in tests
 	return r, cp, kp, logs
 }
 
@@ -101,80 +101,80 @@ func serialOf(t *testing.T, r *Reloader) int64 {
 	t.Helper()
 	c, err := r.GetCertificate(&tls.ClientHelloInfo{})
 	if err != nil || c == nil {
-		t.Fatalf("証明書がありません: %v", err)
+		t.Fatalf("no certificate: %v", err)
 	}
 	return c.Leaf.SerialNumber.Int64()
 }
 
-// 更新（鍵 → 証明書の順の rename）を検知して、再起動なしで新しい組を使う
+// Detects an update (rename of key, then certificate) and uses the new pair without a restart
 func TestReloadOnUpdate(t *testing.T) {
 	a := genPair(t, 1, time.Now().Add(90*24*time.Hour))
 	b := genPair(t, 2, time.Now().Add(90*24*time.Hour))
 	r, cp, kp, logs := setup(t, a)
 	if s := serialOf(t, r); s != 1 {
-		t.Fatalf("起動時は 1 のはず: %d", s)
+		t.Fatalf("want 1 at startup: %d", s)
 	}
 	if s := serialOf(t, r); s != 1 {
-		t.Fatalf("変化がなければ同じ組のはず: %d", s)
+		t.Fatalf("want the same pair when nothing changed: %d", s)
 	}
-	// 鍵だけ先に置き換わった状態（組が食い違う）。古い組を使い続ける
+	// Only the key has been replaced so far (mismatched pair). Keep using the old pair
 	replace(t, kp, b.key)
 	if s := serialOf(t, r); s != 1 {
-		t.Fatalf("組が食い違う間は古い組のはず: %d", s)
+		t.Fatalf("want the old pair while the pair is mismatched: %d", s)
 	}
-	if !strings.Contains(logs.String(), "古い証明書を使い続けます") {
-		t.Fatalf("警告が出ていません: %s", logs)
+	if !strings.Contains(logs.String(), "keeping the old certificate") {
+		t.Fatalf("no warning logged: %s", logs)
 	}
-	// 同じ原因の警告は繰り返さない
+	// Do not repeat a warning with the same cause
 	n := strings.Count(logs.String(), "level=WARN")
 	serialOf(t, r)
 	if m := strings.Count(logs.String(), "level=WARN"); m != n {
-		t.Fatalf("同じ原因で警告が繰り返されました: %d → %d", n, m)
+		t.Fatalf("warning repeated for the same cause: %d -> %d", n, m)
 	}
-	// 証明書も置き換わったら新しい組
+	// Once the certificate is replaced too, use the new pair
 	replace(t, cp, b.cert)
 	if s := serialOf(t, r); s != 2 {
-		t.Fatalf("更新後は 2 のはず: %d", s)
+		t.Fatalf("want 2 after the update: %d", s)
 	}
-	if !strings.Contains(logs.String(), "証明書を読み直しました") {
-		t.Fatalf("読み直しの記録がありません: %s", logs)
+	if !strings.Contains(logs.String(), "certificate reloaded") {
+		t.Fatalf("no reload logged: %s", logs)
 	}
 }
 
-// 読み込みに失敗した（壊れた・消えた・期限切れの）場合は古い組を使い続ける
+// When loading fails (broken, removed, expired), keep using the old pair
 func TestReloadFailureKeepsOld(t *testing.T) {
 	a := genPair(t, 1, time.Now().Add(90*24*time.Hour))
 	r, cp, kp, logs := setup(t, a)
 
-	replace(t, cp, []byte("壊れた証明書"))
+	replace(t, cp, []byte("broken certificate"))
 	if s := serialOf(t, r); s != 1 {
-		t.Fatalf("壊れた証明書では古い組のはず: %d", s)
+		t.Fatalf("want the old pair with a broken certificate: %d", s)
 	}
 	if err := os.Remove(cp); err != nil {
 		t.Fatal(err)
 	}
 	if s := serialOf(t, r); s != 1 {
-		t.Fatalf("ファイルがなくても古い組のはず: %d", s)
+		t.Fatalf("want the old pair even without the file: %d", s)
 	}
 	expired := genPair(t, 3, time.Now().Add(-time.Minute))
 	replace(t, kp, expired.key)
 	replace(t, cp, expired.cert)
 	if s := serialOf(t, r); s != 1 {
-		t.Fatalf("期限切れの証明書では古い組のはず: %d", s)
+		t.Fatalf("want the old pair with an expired certificate: %d", s)
 	}
-	if !strings.Contains(logs.String(), "期限が切れています") {
-		t.Fatalf("期限切れの警告がありません: %s", logs)
+	if !strings.Contains(logs.String(), "has expired") {
+		t.Fatalf("no expiry warning: %s", logs)
 	}
-	// 直れば読み直す
+	// Reload once fixed
 	b := genPair(t, 4, time.Now().Add(90*24*time.Hour))
 	replace(t, kp, b.key)
 	replace(t, cp, b.cert)
 	if s := serialOf(t, r); s != 4 {
-		t.Fatalf("直ったら新しい組のはず: %d", s)
+		t.Fatalf("want the new pair once fixed: %d", s)
 	}
 }
 
-// 確認は interval ごと（ハンドシェイクのたびにファイルを読まない）
+// Checks happen once per interval (files are not read on every handshake)
 func TestCheckInterval(t *testing.T) {
 	a := genPair(t, 1, time.Now().Add(90*24*time.Hour))
 	b := genPair(t, 2, time.Now().Add(90*24*time.Hour))
@@ -186,15 +186,15 @@ func TestCheckInterval(t *testing.T) {
 	replace(t, kp, b.key)
 	replace(t, cp, b.cert)
 	if s := serialOf(t, r); s != 1 {
-		t.Fatalf("間隔内は確かめないはず: %d", s)
+		t.Fatalf("should not check within the interval: %d", s)
 	}
 	now = now.Add(time.Second)
 	if s := serialOf(t, r); s != 2 {
-		t.Fatalf("間隔を過ぎたら読み直すはず: %d", s)
+		t.Fatalf("should reload after the interval: %d", s)
 	}
 }
 
-// 起動時に読めない証明書は、原因が分かるエラーで拒否する
+// A certificate that cannot be read at startup is rejected with an error explaining the cause
 func TestNewRejectsUnreadable(t *testing.T) {
 	a := genPair(t, 1, time.Now().Add(90*24*time.Hour))
 	other := genPair(t, 2, time.Now().Add(90*24*time.Hour))
@@ -202,42 +202,42 @@ func TestNewRejectsUnreadable(t *testing.T) {
 	cp, kp := filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem")
 	log := slog.New(slog.DiscardHandler)
 
-	if _, err := New(cp, kp, log); err == nil || !strings.Contains(err.Error(), "証明書の発行が済んでいるか") {
-		t.Fatalf("ファイルがないときの説明がありません: %v", err)
+	if _, err := New(cp, kp, log); err == nil || !strings.Contains(err.Error(), "check that the certificate has been issued") {
+		t.Fatalf("no explanation for a missing file: %v", err)
 	}
 	replace(t, cp, a.cert)
 	replace(t, kp, other.key)
-	if _, err := New(cp, kp, log); err == nil || !strings.Contains(err.Error(), "組を使えません") {
-		t.Fatalf("組の食い違いの説明がありません: %v", err)
+	if _, err := New(cp, kp, log); err == nil || !strings.Contains(err.Error(), "as a pair") {
+		t.Fatalf("no explanation for a mismatched pair: %v", err)
 	}
 	expired := genPair(t, 3, time.Now().Add(-time.Minute))
 	replace(t, cp, expired.cert)
 	replace(t, kp, expired.key)
-	if _, err := New(cp, kp, log); err == nil || !strings.Contains(err.Error(), "期限が切れています") {
-		t.Fatalf("期限切れの説明がありません: %v", err)
+	if _, err := New(cp, kp, log); err == nil || !strings.Contains(err.Error(), "has expired") {
+		t.Fatalf("no explanation for an expired certificate: %v", err)
 	}
 	replace(t, cp, a.cert)
 	replace(t, kp, a.key)
 	if os.Geteuid() == 0 {
-		t.Skip("root では権限の確認ができない")
+		t.Skip("permission checks do not work as root")
 	}
 	if err := os.Chmod(kp, 0); err != nil {
 		t.Fatal(err)
 	}
 	_, err := New(cp, kp, log)
-	if err == nil || !strings.Contains(err.Error(), Group+" グループに所属しているか") {
-		t.Fatalf("権限がないときの説明がありません: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "belongs to the "+Group+" group") {
+		t.Fatalf("no explanation for missing permission: %v", err)
 	}
 	if err := os.Chmod(kp, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	// ディレクトリに入れない場合も同じ説明
+	// Same explanation when the directory cannot be entered
 	if err := os.Chmod(dir, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Chmod(dir, 0o700)
 	if _, err := New(cp, kp, log); err == nil || !strings.Contains(err.Error(), Group) {
-		t.Fatalf("ディレクトリに入れないときの説明がありません: %v", err)
+		t.Fatalf("no explanation when the directory cannot be entered: %v", err)
 	}
 }
 
@@ -249,7 +249,7 @@ func TestUncovered(t *testing.T) {
 	}
 	got := Uncovered(c, []string{"host1.rd.example.test", "rd.example.test", "a.b.rd.example.test"})
 	if strings.Join(got, ",") != "rd.example.test,a.b.rd.example.test" {
-		t.Fatalf("ワイルドカードは 1 ラベルだけを対象にするはず: %v", got)
+		t.Fatalf("a wildcard should cover exactly one label: %v", got)
 	}
 }
 

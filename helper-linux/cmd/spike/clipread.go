@@ -1,9 +1,9 @@
 package main
 
-// clipread は、クリップボードの内容（テキスト）の SHA-256 と長さを表示する（内容そのものは表示しない）。
-// Mutter の RemoteDesktop のセッション（入力・画面の取得はしない）の SelectionRead で読む。
-// GNOME の Mutter は Wayland のクリップボードの読み取りのプロトコル（data-control）に対応していないため、
-// wl-paste はフォーカスを奪う一時的なウィンドウを作る。それを避けるため、この方法を使う。
+// clipread prints the SHA-256 and length of the clipboard content (text) (never the content itself).
+// It reads it with SelectionRead of a Mutter RemoteDesktop session (no input, no screen capture).
+// GNOME's Mutter does not support the Wayland clipboard reading protocol (data-control), so wl-paste creates a
+// temporary window that steals focus. This method avoids that.
 
 import (
 	"crypto/sha256"
@@ -37,7 +37,7 @@ func clipRead() error {
 	}
 	var fd dbus.UnixFD
 	if err := s.Call(rdBus+".Session.SelectionRead", 0, "text/plain;charset=utf-8").Store(&fd); err != nil {
-		fmt.Println("クリップボード: テキストなし（", err, "）")
+		fmt.Println("clipboard: no text (", err, ")")
 		return nil
 	}
 	f := os.NewFile(uintptr(fd), "selection")
@@ -47,6 +47,6 @@ func clipRead() error {
 	if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 		return err
 	}
-	fmt.Printf("クリップボード: sha256=%x 長さ=%d バイト\n", sha256.Sum256(b), len(b))
+	fmt.Printf("clipboard: sha256=%x length=%d bytes\n", sha256.Sum256(b), len(b))
 	return nil
 }

@@ -1,0 +1,407 @@
+# Japanese translations for y2-remote-settings.
+# This file is distributed under the same license as the y2-remote package (Apache-2.0).
+#
+# msgid is the English source string. Compile with tools/msgfmt.py; tests/test_i18n.py checks that
+# every marked string is translated here and that this file has no unused entries.
+msgid ""
+msgstr ""
+"Project-Id-Version: y2-remote-settings\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+# ---- y2-remote-settings (command line) ----
+
+msgid "usage: "
+msgstr "使い方: "
+
+msgid "options"
+msgstr "オプション"
+
+msgid "show this help message and exit"
+msgstr "このヘルプを表示して終了する"
+
+msgid "Settings of the y2-remote gateway"
+msgstr "y2-remote のゲートウェイの設定"
+
+msgid "admin socket (default: $XDG_RUNTIME_DIR/y2-remote/admin.sock)"
+msgstr "管理用ソケット（既定 $XDG_RUNTIME_DIR/y2-remote/admin.sock）"
+
+msgid "print the settings without opening the window"
+msgstr "画面を開かずに設定の一覧を出す"
+
+msgid "The gateway is not running: {error}"
+msgstr "ゲートウェイが動いていません: {error}"
+
+msgid "To start it: {command}"
+msgstr "起動するには: {command}"
+
+msgid "{key} = {value}  ({details})"
+msgstr "{key} = {value}　（{details}）"
+
+msgid "The Python bindings for GTK4 and libadwaita were not found: {error}"
+msgstr "GTK4 と libadwaita の Python バインディングが見つかりません: {error}"
+
+# ---- Window ----
+
+msgid "y2-remote Settings"
+msgstr "y2-remote の設定"
+
+msgid "Reload"
+msgstr "読み直す"
+
+msgid "Discard Changes"
+msgstr "変更を破棄"
+
+msgid "Apply"
+msgstr "適用"
+
+msgid "The gateway is not running"
+msgstr "ゲートウェイが動いていません"
+
+msgid "Reconnect"
+msgstr "もう一度つなぐ"
+
+msgid "Cannot read the settings from the gateway: {error}"
+msgstr "ゲートウェイから設定を読めません: {error}"
+
+msgid "To change the settings, start the gateway."
+msgstr "設定を変えるには、ゲートウェイを起動してください。"
+
+msgid ""
+"Defaults for the items that are not changed on a device. A value changed on "
+"a device takes precedence on that device. Changes take effect from the next "
+"connection."
+msgstr ""
+"端末で変えていない項目に使う既定値です。端末で変えた値は、その端末で優先します。"
+"変えると、次の接続から効きます。"
+
+msgid "Changes take effect from the next connection (no restart)."
+msgstr "変えると、次の接続から効きます（再起動しません）。"
+
+msgid ""
+"Changes restart the gateway (connected devices are disconnected). They are "
+"undone unless you confirm them."
+msgstr ""
+"変えるとゲートウェイを再起動します（接続中の端末は切れます）。確定がなければ元に"
+"戻します。"
+
+msgid "Status"
+msgstr "状態"
+
+msgid "Settings file"
+msgstr "設定ファイル"
+
+msgid "Not used (-config none; the settings cannot be changed)"
+msgstr "使わない（-config none。設定は変えられません）"
+
+msgid "URLs to open"
+msgstr "開ける URL"
+
+msgid "Connected devices"
+msgstr "接続中の端末"
+
+msgid "Result of the last change"
+msgstr "最後の変更の結果"
+
+msgid "{label} ({details})"
+msgstr "{label}（{details}）"
+
+msgid "{key} (default: {default})"
+msgstr "{key}（既定 {default}）"
+
+msgid "empty"
+msgstr "空"
+
+msgid "Reset to Default"
+msgstr "既定に戻す"
+
+msgid "{label} will be reset to the default when you press \"Apply\""
+msgstr "{label} を既定に戻します（「適用」で反映）"
+
+msgid "No changes"
+msgstr "変更はありません"
+
+msgid "Fix the values"
+msgstr "値を直してください"
+
+msgid "Cannot check the settings"
+msgstr "確かめられません"
+
+msgid "These values cannot be used"
+msgstr "この値では変えられません"
+
+msgid "{key}: {old} -> {new}"
+msgstr "{key}: {old} → {new}"
+
+msgid "(empty)"
+msgstr "（空）"
+
+msgid ""
+"The gateway will be restarted. The {n} connected device will be disconnected."
+msgid_plural ""
+"The gateway will be restarted. The {n} connected devices will be "
+"disconnected."
+msgstr[0] "ゲートウェイを再起動します。接続中の端末（{n} 台）は切れます。"
+
+msgid ""
+"If you do not choose \"Keep These Settings\" within {n} second after the "
+"restart, the previous settings are restored."
+msgid_plural ""
+"If you do not choose \"Keep These Settings\" within {n} seconds after the "
+"restart, the previous settings are restored."
+msgstr[0] "再起動の後 {n} 秒以内に「この設定を残す」を選ばないと、元の設定に戻します。"
+
+msgid "Warning: {warnings}"
+msgstr "注意: {warnings}"
+
+msgid "Restart the gateway to change the settings?"
+msgstr "再起動して設定を変えますか？"
+
+msgid "Cancel"
+msgstr "やめる"
+
+msgid "Restart and Change"
+msgstr "再起動して変える"
+
+msgid "Cannot change the settings"
+msgstr "変えられません"
+
+msgid "Changed (takes effect from the next connection)"
+msgstr "変更しました（次の接続から効きます）"
+
+msgid "Restarting the gateway..."
+msgstr "ゲートウェイを起動し直しています…"
+
+msgid "The previous settings were restored"
+msgstr "元の設定に戻しました"
+
+msgid "Cannot confirm the restart"
+msgstr "再起動を確かめられません"
+
+msgid ""
+"Check with y2-remotectl status and journalctl --user -u y2-remote-gateway."
+msgstr ""
+"y2-remotectl status と journalctl --user -u y2-remote-gateway で確かめてください。"
+
+msgid "Trying the new settings ({n} second left)"
+msgid_plural "Trying the new settings ({n} seconds left)"
+msgstr[0] "新しい設定を試しています（残り {n} 秒）"
+
+msgid "Confirm or Revert..."
+msgstr "確定・取り消し…"
+
+msgid "Not confirmed in time; restoring the previous settings"
+msgstr "期限までに確定されなかったため、元の設定に戻します"
+
+msgid ""
+"Started with the new settings. Check that you can connect with them, then "
+"choose \"Keep These Settings\"."
+msgstr ""
+"新しい設定で起動しました。新しい設定でつながることを確かめてから「この設定を残"
+"す」を選んでください。"
+
+msgid "The previous settings will be restored in {n} second."
+msgid_plural "The previous settings will be restored in {n} seconds."
+msgstr[0] "残り {n} 秒で、元の設定に戻します。"
+
+msgid "Keep the new settings?"
+msgstr "新しい設定を残しますか？"
+
+msgid "Revert"
+msgstr "元に戻す"
+
+msgid "Keep These Settings"
+msgstr "この設定を残す"
+
+msgid "Kept the new settings"
+msgstr "新しい設定を残しました"
+
+msgid "Restoring the previous settings and restarting the gateway"
+msgstr "元の設定に戻し、ゲートウェイを起動し直します"
+
+msgid "Cannot confirm or revert"
+msgstr "確定・取り消しができません"
+
+msgid "Close"
+msgstr "閉じる"
+
+# ---- Pages ----
+
+msgid "Connection"
+msgstr "接続"
+
+msgid "Authentication and Certificates"
+msgstr "認証と証明書"
+
+msgid "Session"
+msgstr "セッション"
+
+msgid "Device Defaults"
+msgstr "端末の既定値"
+
+# ---- Item labels (by key) ----
+
+msgid "Listen address (IP:port)"
+msgstr "待ち受け（IP:ポート）"
+
+msgid "ICE IP address"
+msgstr "ICE の IP"
+
+msgid "ICE port"
+msgstr "ICE のポート"
+
+msgid "RP ID"
+msgstr "RP ID"
+
+msgid "RP display name"
+msgstr "RP の表示名"
+
+msgid "Allowed hosts"
+msgstr "許可する Host"
+
+msgid "TLS certificate"
+msgstr "TLS の証明書"
+
+msgid "TLS private key"
+msgstr "TLS の秘密鍵"
+
+msgid "Idle timeout"
+msgstr "無操作で切るまでの時間"
+
+msgid "Idle warning"
+msgstr "無操作の予告"
+
+msgid "Host keyboard layout"
+msgstr "ホストのキー配列"
+
+msgid "Language"
+msgstr "表示の言語"
+
+msgid "Low-latency playback"
+msgstr "低遅延の再生"
+
+msgid "Draw the host cursor locally"
+msgstr "ホストのカーソルを手元で描く"
+
+msgid "Keep the HUD details open"
+msgstr "HUD の詳細を開いておく"
+
+msgid "Committed-text input method"
+msgstr "確定文字列の入れ方"
+
+# ---- Choice values ----
+
+msgid "US"
+msgstr "US 配列"
+
+msgid "Japanese (JIS)"
+msgstr "日本語（JIS）配列"
+
+msgid "IBus"
+msgstr "IBus"
+
+msgid "Clipboard"
+msgstr "クリップボード"
+
+msgid "Browser language"
+msgstr "ブラウザーの言語"
+
+msgid "English"
+msgstr "English"
+
+msgid "Japanese"
+msgstr "日本語"
+
+# ---- Where a value comes from ----
+
+msgid "Default"
+msgstr "既定"
+
+msgid "System settings"
+msgstr "システムの設定"
+
+msgid "User settings"
+msgstr "利用者の設定"
+
+msgid "Command line"
+msgstr "コマンドライン"
+
+msgid "Restarts when changed"
+msgstr "変えると再起動"
+
+msgid "Cannot be changed because it is set on the command line"
+msgstr "コマンドラインで指定しているので変えられません"
+
+msgctxt "list separator"
+msgid ", "
+msgstr "・"
+
+# ---- Result of the last change ----
+
+msgid "Confirmed"
+msgstr "確定しました"
+
+msgid "Reverted"
+msgstr "元に戻しました"
+
+msgid "Cancelled"
+msgstr "取り消しました"
+
+msgid "Not confirmed in time, so the previous settings were restored"
+msgstr "期限までに確定されなかったため、元に戻しました"
+
+msgid ""
+"Could not start with the new settings, so the previous settings were restored"
+msgstr "新しい設定では起動できなかったため、元に戻しました"
+
+msgid "Restored with y2-remotectl recover"
+msgstr "y2-remotectl recover で元に戻しました"
+
+msgid "{message} ({error})"
+msgstr "{message}（{error}）"
+
+# ---- Checks while typing ----
+
+msgid "Invalid duration (e.g. 30m, 90s): {value}"
+msgstr "時間の書き方が不正です（例 30m、90s）: {value}"
+
+msgid "Enter a port number from 1 to 65535"
+msgstr "ポート番号は 1〜65535 の整数にしてください"
+
+msgid "Ports below 1024 cannot be used"
+msgstr "1024 未満のポートは使えません"
+
+msgid "Use the form \"IP:port\""
+msgstr "「IP:ポート」の形で書いてください"
+
+msgid "Use a port from 1024 to 65535"
+msgstr "ポートは 1024〜65535 にしてください"
+
+msgid "Enter true or false"
+msgstr "true か false にしてください"
+
+msgid "Choose one of: {choices}"
+msgstr "{choices} のどれかにしてください"
+
+msgid "Enter an absolute path"
+msgstr "絶対パスで書いてください"
+
+msgid "Cannot be empty"
+msgstr "空にはできません"
+
+# ---- Admin socket ----
+
+msgid "Cannot connect to the admin socket {path} ({error})"
+msgstr "管理用ソケット {path} に接続できません（{error}）"
+
+msgid "The other end of the admin socket is not this user (UID {uid})"
+msgstr "管理用ソケットの相手が自分ではありません（UID {uid}）"
+
+msgid "The response is too large"
+msgstr "応答が大きすぎます"
+
+msgid "No response from the gateway"
+msgstr "ゲートウェイから応答がありません"

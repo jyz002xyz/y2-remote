@@ -1,7 +1,7 @@
-"""y2-remote-settings：ゲートウェイの設定を GUI で読み書きする（docs/SETTINGS.md）。
+"""y2-remote-settings: read and write the gateway's settings in a GUI (docs/SETTINGS.md).
 
-ゲートウェイの管理用ソケットだけを通して話す（設定ファイルを直接は書かない）。
-protocol と model は GTK に依存しない（ヘッドレスで試験する）。画面は app。
+Talks to the gateway only through its admin socket (never writes the settings file directly).
+protocol, model, i18n and pofile do not depend on GTK (tested headless). The window is in app.
 """
 
 APP_ID = "io.github.jyz002xyz.Y2RemoteSettings"

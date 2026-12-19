@@ -20,7 +20,7 @@ func TestEnrollOverSocket(t *testing.T) {
 	srv, err := Listen(path, func(a bool, l string) (Response, error) {
 		gotAdmin, gotLabel = a, l
 		if l == "bad" {
-			return Response{}, errors.New("ラベルが不正です")
+			return Response{}, errors.New("invalid label")
 		}
 		return Response{Token: "tok", Expires: time.Now().Add(10 * time.Minute), URLs: []string{"http://localhost:8443/enroll#token=tok"}, RPID: "localhost", Admin: a, Label: l}, nil
 	}, slog.New(slog.DiscardHandler))
@@ -31,16 +31,16 @@ func TestEnrollOverSocket(t *testing.T) {
 	defer cancel()
 	go srv.Serve(ctx)
 
-	// ソケット 0600、ディレクトリ 0700
+	// Socket 0600, directory 0700
 	fi, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fi.Mode().Type() != os.ModeSocket || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("ソケットのモード %v", fi.Mode())
+		t.Fatalf("socket mode %v", fi.Mode())
 	}
 	if di, _ := os.Stat(dir); di.Mode().Perm() != 0o700 {
-		t.Fatalf("ディレクトリのモード %v", di.Mode())
+		t.Fatalf("directory mode %v", di.Mode())
 	}
 
 	r, err := Enroll(path, true, "security-key")
@@ -48,19 +48,19 @@ func TestEnrollOverSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !gotAdmin || gotLabel != "security-key" || r.Token != "tok" || len(r.URLs) != 1 || !r.Admin {
-		t.Fatalf("応答 %+v（admin=%v label=%q）", r, gotAdmin, gotLabel)
+		t.Fatalf("response %+v (admin=%v label=%q)", r, gotAdmin, gotLabel)
 	}
 	if _, err := Enroll(path, false, "bad"); err == nil {
-		t.Fatal("ゲートウェイ側のエラーが伝わっていません")
+		t.Fatal("the gateway-side error was not propagated")
 	}
 
-	// 2 つ目の待ち受けは拒否される（ゲートウェイの二重起動）
+	// A second listener is refused (gateway started twice)
 	if _, err := Listen(path, nil, slog.New(slog.DiscardHandler)); err == nil {
-		t.Fatal("同じパスで 2 つ目の待ち受けができてしまいました")
+		t.Fatal("a second listener on the same path was allowed")
 	}
 }
 
-// 不正な要求には応答でエラーを返し、待ち受けは続く
+// Invalid requests get an error response and the listener keeps going
 func TestBadRequests(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "admin.sock")
 	srv, err := Listen(path, func(bool, string) (Response, error) { return Response{Token: "t"}, nil }, slog.New(slog.DiscardHandler))
@@ -80,17 +80,17 @@ func TestBadRequests(t *testing.T) {
 		n, _ := c.Read(buf)
 		c.Close()
 		if n == 0 || !strings.Contains(string(buf[:n]), `"error"`) {
-			t.Errorf("%q: 応答 %q", req, buf[:n])
+			t.Errorf("%q: response %q", req, buf[:n])
 		}
 	}
 	if r, err := Enroll(path, false, ""); err != nil || r.Token != "t" {
-		t.Fatalf("不正な要求の後も使えるはず: %v", err)
+		t.Fatalf("should still work after invalid requests: %v", err)
 	}
 }
 
 func TestEnrollWithoutGateway(t *testing.T) {
 	if _, err := Enroll(filepath.Join(t.TempDir(), "none.sock"), false, ""); err == nil {
-		t.Fatal("ゲートウェイがなければエラーのはず")
+		t.Fatal("want an error without a gateway")
 	}
 }
 
@@ -108,7 +108,7 @@ func TestSettingsHandlerOverSocket(t *testing.T) {
 		if req.Cmd == "config_set" {
 			return Response{Result: &Result{OK: true, Restart: true}, After: func() { after <- struct{}{} }}
 		}
-		return Response{Code: "invalid", Error: "未知"}
+		return Response{Code: "invalid", Error: "unknown"}
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -116,26 +116,26 @@ func TestSettingsHandlerOverSocket(t *testing.T) {
 
 	resp, err := Call(path, Request{Cmd: "config_set", By: "y2-remotectl", RestartOK: true, Changes: []Change{{Key: "ice-port", Value: "18444"}, {Key: "idle-warn", Reset: true}}})
 	if err != nil || resp.Result == nil || !resp.Result.Restart {
-		t.Fatalf("応答 %+v %v", resp, err)
+		t.Fatalf("response %+v %v", resp, err)
 	}
 	if got.By != "y2-remotectl" || !got.RestartOK || len(got.Changes) != 2 || !got.Changes[1].Reset {
-		t.Fatalf("要求 %+v", got)
+		t.Fatalf("request %+v", got)
 	}
 	select {
 	case <-after:
 	case <-time.After(2 * time.Second):
-		t.Fatal("応答の後の処理が呼ばれません")
+		t.Fatal("the after-response function was not called")
 	}
-	// 誤りの応答は Code も返る
+	// Error responses also carry Code
 	resp, err = Call(path, Request{Cmd: "status"})
 	if err == nil || resp.Code != "invalid" {
-		t.Fatalf("誤りの応答 %+v %v", resp, err)
+		t.Fatalf("error response %+v %v", resp, err)
 	}
-	// by の形が不正なら処理に渡さない
+	// An invalid by is not passed to the handler
 	got = Request{}
 	resp, _ = Call(path, Request{Cmd: "status", By: "Bad Name"})
 	if resp.Code != "invalid" || got.Cmd != "" {
-		t.Fatalf("不正な by が通りました %+v", resp)
+		t.Fatalf("invalid by was accepted %+v", resp)
 	}
 }
 

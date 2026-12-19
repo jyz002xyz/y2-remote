@@ -58,7 +58,7 @@ func visible(id uint32, x float32) *ipc.CursorState {
 	return &ipc.CursorState{Visible: true, ID: id, X: x, Y: 0.5}
 }
 
-// 手で進める時計（間引きの間隔を確かめる）
+// A clock advanced by hand (to check the thinning interval)
 type fakeClock struct{ t time.Time }
 
 func (c *fakeClock) now() time.Time { return c.t }
@@ -74,7 +74,7 @@ func newTestRelay(target *fakeCursorTarget) (*cursorRelay, *fakeClock) {
 	return r, clk
 }
 
-// 形は ID ごとに 1 回だけ送り、状態の前に送る。同じ ID の形が再び届いても覚え直さない
+// A shape is sent only once per ID, before the state. A shape with the same ID arriving again is not re-remembered
 func TestCursorRelayShapeOncePerID(t *testing.T) {
 	ft := &fakeCursorTarget{}
 	r, clk := newTestRelay(ft)
@@ -86,24 +86,24 @@ func TestCursorRelayShapeOncePerID(t *testing.T) {
 	r.onShape(shape(2, 100))
 	r.onState(visible(2, 0.2))
 	clk.t = clk.t.Add(time.Second)
-	r.onState(visible(1, 0.3)) // 送った形に戻る：形は送らない
+	r.onState(visible(1, 0.3)) // back to a shape already sent: the shape is not sent
 	clk.t = clk.t.Add(time.Second)
-	r.onState(&ipc.CursorState{X: 0.3, Y: 0.5}) // 描かない
+	r.onState(&ipc.CursorState{X: 0.3, Y: 0.5}) // do not draw
 	shapes, states, ids := ft.counts()
 	if shapes != 2 || states != 4 || ids[0] != 1 || ids[1] != 2 {
-		t.Fatalf("形 %d 回 %v、状態 %d 回（期待：形 2 回 [1 2]、状態 4 回）", shapes, ids, states)
+		t.Fatalf("shapes %d times %v, states %d times (want: shapes 2 times [1 2], states 4 times)", shapes, ids, states)
 	}
 	if ft.cursor[3]["id"].(uint32) != 0 {
-		t.Fatalf("描かない状態の id が 0 ではありません: %v", ft.cursor[3])
+		t.Fatalf("id of the do-not-draw state is not 0: %v", ft.cursor[3])
 	}
-	// 形の中身は base64 の PNG
+	// The shape content is a base64 PNG
 	png, err := base64.StdEncoding.DecodeString(ft.control[0]["png"].(string))
 	if err != nil || len(png) != 100 {
-		t.Fatalf("png を戻せません: %v (%d bytes)", err, len(png))
+		t.Fatalf("cannot decode png: %v (%d bytes)", err, len(png))
 	}
 }
 
-// 新しいクライアント（control チャネルが開く）には、形を送り直す
+// A new client (control channel opens) gets the shapes again
 func TestCursorRelayResendOnNewClient(t *testing.T) {
 	ft := &fakeCursorTarget{}
 	var cur cursorTarget = ft
@@ -117,19 +117,19 @@ func TestCursorRelayResendOnNewClient(t *testing.T) {
 	r.cursorOpen()
 	shapes, states, _ := ft2.counts()
 	if shapes != 1 || states != 1 {
-		t.Fatalf("新しいクライアントへ：形 %d 回、状態 %d 回（期待 1 回ずつ）", shapes, states)
+		t.Fatalf("to the new client: shapes %d times, states %d times (want 1 each)", shapes, states)
 	}
 	if ft2.control[0]["type"] != "cursor_mode" {
-		t.Fatalf("最初に描き方を知らせるはず: %v", ft2.control[0])
+		t.Fatalf("the drawing mode should be sent first: %v", ft2.control[0])
 	}
-	// 同じクライアントの control が開き直しても（再接続）、送り直す
+	// When the same client's control channel reopens (reconnect), shapes are sent again
 	r.controlOpen()
 	if shapes, _, _ := ft2.counts(); shapes != 2 {
-		t.Fatalf("開き直しで形を送り直していません（%d 回）", shapes)
+		t.Fatalf("shapes not resent on reopen (%d times)", shapes)
 	}
 }
 
-// 状態は 33ms より詰めて送らず、間引いた分は最後の状態だけを後で送る
+// States are not sent more often than every 33ms; of the thinned-out states only the last one is sent later
 func TestCursorRelayRateLimit(t *testing.T) {
 	ft := &fakeCursorTarget{}
 	r := newCursorRelay(func() cursorTarget { return ft })
@@ -139,7 +139,7 @@ func TestCursorRelayRateLimit(t *testing.T) {
 	}
 	_, states, _ := ft.counts()
 	if states != 1 {
-		t.Fatalf("すぐに送るのは最初の 1 回だけのはず（%d 回）", states)
+		t.Fatalf("only the first state should be sent immediately (%d times)", states)
 	}
 	time.Sleep(cursorMinInterval + 50*time.Millisecond)
 	ft.mu.Lock()
@@ -147,11 +147,11 @@ func TestCursorRelayRateLimit(t *testing.T) {
 	last := ft.cursor[n-1]["x"].(float32)
 	ft.mu.Unlock()
 	if n != 2 || last != 0.9 {
-		t.Fatalf("間隔が空いたら最後の状態だけを送るはず（%d 回、最後の x=%v）", n, last)
+		t.Fatalf("after the interval only the last state should be sent (%d times, last x=%v)", n, last)
 	}
 }
 
-// 覚える形の数と大きさには上限があり、今の状態が使う形は捨てない
+// The number and size of remembered shapes are limited, and the shape the current state uses is never discarded
 func TestCursorRelayEviction(t *testing.T) {
 	ft := &fakeCursorTarget{}
 	r, clk := newTestRelay(ft)
@@ -161,32 +161,33 @@ func TestCursorRelayEviction(t *testing.T) {
 		r.onShape(shape(id, 100))
 	}
 	if maxCursorShapes <= 64 {
-		t.Fatal("y2-capture が覚える 64 個より多く覚えるはず")
+		t.Fatal("should remember more than the 64 shapes y2-capture remembers")
 	}
 	if len(r.shapes) != maxCursorShapes || r.shapes[1] == nil {
-		t.Fatalf("覚えた形 %d 個、今の形（1）がある %v", len(r.shapes), r.shapes[1] != nil)
+		t.Fatalf("remembered %d shapes, current shape (1) present %v", len(r.shapes), r.shapes[1] != nil)
 	}
 	if r.shapes[2] != nil {
-		t.Fatal("古い形（2）が捨てられていません")
+		t.Fatal("old shape (2) was not discarded")
 	}
-	// 合計の大きさの上限（1 つ 32 KiB → base64 で約 43 KiB）
+	// Limit on the total size (32 KiB each -> about 43 KiB in base64)
 	r2, _ := newTestRelay(ft)
 	for id := uint32(1); id <= maxCursorShapes+20; id++ {
 		r2.onShape(shape(id, ipc.MaxCursorPNG))
 	}
 	if r2.bytes > maxCursorBytes || len(r2.shapes) != maxCursorShapes {
-		t.Fatalf("合計 %d bytes、%d 個（上限 %d bytes、数の上限が先に効くはず）", r2.bytes, len(r2.shapes), maxCursorBytes)
+		t.Fatalf("total %d bytes, %d shapes (limit %d bytes; the count limit should apply first)", r2.bytes, len(r2.shapes), maxCursorBytes)
 	}
-	// 捨てた形を後で使う状態が来たら、形は送れない（ヘルパーは送り直さないので、描かない状態として扱われる）
+	// If a later state uses a discarded shape, the shape cannot be sent (the helper does not resend it, so it is
+	// treated as a do-not-draw state)
 	clk.t = clk.t.Add(time.Second)
 	r.onState(visible(3, 0.5))
 	shapes, _, _ := ft.counts()
 	if shapes != 1 {
-		t.Fatalf("捨てた形は送れないはず（形 %d 回）", shapes)
+		t.Fatalf("a discarded shape should not be sent (shapes %d times)", shapes)
 	}
 }
 
-// ヘルパーが切断したら、覚えたものを捨てて「描かない」を送る
+// When the helper disconnects, everything remembered is discarded and "do not draw" is sent
 func TestCursorRelayReset(t *testing.T) {
 	ft := &fakeCursorTarget{}
 	r, _ := newTestRelay(ft)
@@ -194,15 +195,15 @@ func TestCursorRelayReset(t *testing.T) {
 	r.onState(visible(1, 0.1))
 	r.reset()
 	if len(r.shapes) != 0 || r.state != nil || r.mode != nil {
-		t.Fatal("覚えたものが残っています")
+		t.Fatal("remembered state remains")
 	}
 	ft.mu.Lock()
 	last := ft.cursor[len(ft.cursor)-1]
 	ft.mu.Unlock()
 	if last["id"].(uint32) != 0 {
-		t.Fatalf("描かない状態を送るはず: %v", last)
+		t.Fatalf("a do-not-draw state should be sent: %v", last)
 	}
-	// クライアントがいないときも落ちない
+	// Does not crash when there is no client
 	r2, _ := newTestRelay(nil)
 	r2.onShape(shape(1, 100))
 	r2.onState(visible(1, 0.1))

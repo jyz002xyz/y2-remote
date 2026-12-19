@@ -9,30 +9,31 @@ import (
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
+	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 )
 
-// 確定待ちの段階
+// Phases of a pending change
 const (
-	PhaseApplying = "applying" // 設定ファイルを書き、新しい設定で起動し直すところ
-	PhaseTrial    = "trial"    // 新しい設定で待ち受けを始め、確定を待っている
+	PhaseApplying = "applying" // writing the settings file and restarting with the new settings
+	PhaseTrial    = "trial"    // listening with the new settings and waiting for confirmation
 )
 
-// 取り消しの理由
+// Revert reasons
 const (
-	ReasonRequest     = "request"      // CLI・GUI・クライアントが取り消した
-	ReasonTimeout     = "timeout"      // 期限までに確定されなかった
-	ReasonStartFailed = "start_failed" // 新しい設定で起動できなかった
-	ReasonRecover     = "recover"      // ゲートウェイが動いていないときに y2-remotectl recover で戻した
+	ReasonRequest     = "request"      // reverted by the CLI, GUI or a client
+	ReasonTimeout     = "timeout"      // not confirmed before the deadline
+	ReasonStartFailed = "start_failed" // could not start with the new settings
+	ReasonRecover     = "recover"      // reverted with y2-remotectl recover while the gateway was not running
 )
 
-// Pending は確定待ちの状態（settings-pending.json、0600）。
+// Pending is the state of a change awaiting confirmation (settings-pending.json, 0600).
 type Pending struct {
 	Version int    `json:"version"`
 	Phase   string `json:"phase"`
-	// File は書き換えた設定ファイル。これと違う設定ファイルで起動したゲートウェイは、この状態に触れない
+	// File is the settings file that was rewritten. A gateway started with a different settings file does not touch this state
 	File string `json:"file"`
-	// Backup は書き換える前の設定ファイルの内容（BackupExisted が偽なら、ファイルはなかった）
+	// Backup is the settings file's content before the rewrite (if BackupExisted is false, the file did not exist)
 	Backup        string              `json:"backup"`
 	BackupExisted bool                `json:"backup_existed"`
 	Changes       []admin.ValueChange `json:"changes"`
@@ -42,8 +43,9 @@ type Pending struct {
 	Deadline      time.Time           `json:"deadline,omitzero"`
 }
 
-// StateDir は、確定待ちの状態の置き場所（$XDG_STATE_HOME/y2-remote、既定 ~/.local/state/y2-remote）。
+// StateDir returns where the pending state is kept ($XDG_STATE_HOME/y2-remote, default ~/.local/state/y2-remote).
 func StateDir() (string, error) {
+	ipc.GuardDefaultPath("state directory")
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" && filepath.IsAbs(d) {
 		return filepath.Join(d, "y2-remote"), nil
 	}
@@ -57,7 +59,7 @@ func StateDir() (string, error) {
 func pendingPath(dir string) string { return filepath.Join(dir, "settings-pending.json") }
 func lastPath(dir string) string    { return filepath.Join(dir, "settings-last.json") }
 
-// LoadPending は確定待ちの状態を読む（なければ nil）。
+// LoadPending reads the pending state (nil if there is none).
 func LoadPending(dir string) (*Pending, error) {
 	b, err := os.ReadFile(pendingPath(dir))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -71,7 +73,7 @@ func LoadPending(dir string) (*Pending, error) {
 		return nil, err
 	}
 	if p.Version != 1 || (p.Phase != PhaseApplying && p.Phase != PhaseTrial) || p.File == "" {
-		return nil, errors.New("確定待ちの状態のファイルの内容が不正です")
+		return nil, errors.New("invalid contents in the pending state file")
 	}
 	return &p, nil
 }
@@ -92,7 +94,7 @@ func removePending(dir string) error {
 	return err
 }
 
-// LoadLast は最後の確定・取り消しの結果を読む（なければ nil）。
+// LoadLast reads the result of the last confirmation or revert (nil if there is none).
 func LoadLast(dir string) *admin.Last {
 	b, err := os.ReadFile(lastPath(dir))
 	if err != nil {
@@ -113,7 +115,7 @@ func saveLast(dir string, l admin.Last) error {
 	return conffile.WriteAtomic(lastPath(dir), append(b, '\n'))
 }
 
-// restoreFile は、確定待ちの前の設定ファイルの内容に戻す（なかったファイルは消す）。
+// restoreFile restores the settings file to its content before the pending change (deletes it if it did not exist).
 func restoreFile(p *Pending) error {
 	if !p.BackupExisted {
 		err := os.Remove(p.File)
@@ -125,8 +127,8 @@ func restoreFile(p *Pending) error {
 	return conffile.WriteAtomic(p.File, []byte(p.Backup))
 }
 
-// Recover は、ゲートウェイが動いていないときに、確定待ちの前の設定ファイルに戻す（y2-remotectl recover）。
-// 戻した Pending を返す（確定待ちがなければ nil）。
+// Recover restores the settings file from before the pending change while the gateway is not running
+// (y2-remotectl recover). It returns the reverted Pending (nil if nothing was pending).
 func Recover(dir string, now time.Time) (*Pending, error) {
 	p, err := LoadPending(dir)
 	if err != nil || p == nil {

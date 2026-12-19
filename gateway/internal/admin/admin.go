@@ -1,6 +1,7 @@
-// Package admin は起動中のゲートウェイの管理用 Unix ソケット（登録トークンの発行と、設定の読み書き。docs/SETTINGS.md）を扱う。
-// ソケットは $XDG_RUNTIME_DIR/y2-remote/admin.sock（0600、ディレクトリ 0700）。
-// 双方が相手プロセスの UID を確認する（y2-remote/ipc と同じ仕組み）。SSH 経由でも同じユーザーなら使える。
+// Package admin handles the admin Unix socket of a running gateway (issuing enrollment tokens and reading/writing
+// settings; see docs/SETTINGS.md).
+// The socket is $XDG_RUNTIME_DIR/y2-remote/admin.sock (0600, directory 0700).
+// Both sides check the peer process's UID (the same mechanism as y2-remote/ipc). It also works over SSH as the same user.
 package admin
 
 import (
@@ -19,28 +20,29 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// Request は CLI・GUI からの要求（1 行の JSON）。docs/SETTINGS.md の 3 章。
+// Request is a request from the CLI or GUI (one line of JSON). See chapter 3 of docs/SETTINGS.md.
 type Request struct {
-	Cmd   string `json:"cmd"` // enroll・status・config_get・config_validate・config_set・config_confirm・config_revert
+	Cmd   string `json:"cmd"` // enroll, status, config_get, config_validate, config_set, config_confirm, config_revert
 	Admin bool   `json:"admin,omitempty"`
 	Label string `json:"label,omitempty"`
-	// By は監査ログに残す呼び出し元の名前（y2-remotectl・y2-remote-settings）
+	// By is the caller's name recorded in the audit log (y2-remotectl, y2-remote-settings)
 	By        string   `json:"by,omitempty"`
 	Changes   []Change `json:"changes,omitempty"`
 	RestartOK bool     `json:"restart_ok,omitempty"`
 }
 
-// Change は設定の 1 項目の変更。Reset なら既定（下の層の値）に戻す。並びの項目はカンマ区切り。
+// Change is a change to one setting. Reset restores the default (the value from the lower layer).
+// List settings are comma-separated.
 type Change struct {
 	Key   string `json:"key"`
 	Value string `json:"value,omitempty"`
 	Reset bool   `json:"reset,omitempty"`
 }
 
-// Response はゲートウェイからの応答（1 行の JSON）。
+// Response is a response from the gateway (one line of JSON).
 type Response struct {
 	Error   string    `json:"error,omitempty"`
-	Code    string    `json:"code,omitempty"` // 誤りの種類（invalid・restart_required・busy・no_trial・not_writable・locked）
+	Code    string    `json:"code,omitempty"` // error kind (invalid, restart_required, busy, no_trial, not_writable, locked)
 	Token   string    `json:"token,omitempty"`
 	Expires time.Time `json:"expires,omitzero"`
 	URLs    []string  `json:"urls,omitempty"`
@@ -52,27 +54,27 @@ type Response struct {
 	Items  []Item  `json:"items,omitempty"`
 	Result *Result `json:"result,omitempty"`
 
-	// After は応答を書き終えてから呼ぶ処理（再起動など）。送らない
+	// After is called after the response has been written (e.g. a restart). Not sent
 	After func() `json:"-"`
 }
 
-// Item は設定の 1 項目（config_get）。
+// Item is one setting (config_get).
 type Item struct {
 	Key     string   `json:"key"`
-	Kind    string   `json:"kind"` // server・client
-	Type    string   `json:"type"` // addr・ip・port・dns・string・list・path・duration・bool・enum
+	Kind    string   `json:"kind"` // server, client
+	Type    string   `json:"type"` // addr, ip, port, dns, string, list, path, duration, bool, enum
 	Value   string   `json:"value"`
 	Default string   `json:"default"`
-	Source  string   `json:"source"` // default・system・user・file・command-line
+	Source  string   `json:"source"` // default, system, user, file, command-line
 	Restart bool     `json:"restart"`
 	Locked  bool     `json:"locked"`
 	Choices []string `json:"choices,omitempty"`
 	Min     string   `json:"min,omitempty"`
 	Max     string   `json:"max,omitempty"`
-	Label   string   `json:"label"` // 表示名（日本語）
+	Label   string   `json:"label"` // display name
 }
 
-// Result は検証・変更の結果（config_validate・config_set）。
+// Result is the result of validation or a change (config_validate, config_set).
 type Result struct {
 	OK           bool          `json:"ok"`
 	Errors       []FieldError  `json:"errors,omitempty"`
@@ -83,20 +85,20 @@ type Result struct {
 	TrialSeconds int           `json:"trial_seconds,omitempty"`
 }
 
-// FieldError は項目ごとの誤り（Key が空なら項目をまたぐ誤り）。
+// FieldError is an error for one setting (an empty Key means an error spanning several settings).
 type FieldError struct {
 	Key     string `json:"key,omitempty"`
 	Message string `json:"message"`
 }
 
-// ValueChange は変更前後の値。
+// ValueChange holds the values before and after a change.
 type ValueChange struct {
 	Key string `json:"key"`
 	Old string `json:"old"`
 	New string `json:"new"`
 }
 
-// Status はゲートウェイの状態（status）。
+// Status is the gateway's state (status).
 type Status struct {
 	Version     string    `json:"version"`
 	PID         int       `json:"pid"`
@@ -111,27 +113,28 @@ type Status struct {
 	TrialPeriod int       `json:"trial_period_s"`
 }
 
-// Trial は確定待ちの状態。
+// Trial is the state while waiting for confirmation.
 type Trial struct {
-	Phase       string        `json:"phase"` // applying・trial
+	Phase       string        `json:"phase"` // applying, trial
 	Deadline    time.Time     `json:"deadline,omitzero"`
 	RemainingMS int64         `json:"remaining_ms"`
 	Changes     []ValueChange `json:"changes"`
 }
 
-// Last は最後の確定・取り消しの結果。
+// Last is the result of the last confirmation or revert.
 type Last struct {
-	Result string    `json:"result"` // confirmed・reverted
+	Result string    `json:"result"` // confirmed, reverted
 	Reason string    `json:"reason,omitempty"`
 	By     string    `json:"by,omitempty"`
 	Error  string    `json:"error,omitempty"`
 	At     time.Time `json:"at"`
 }
 
-// EnrollFunc は登録トークンを発行する。
+// EnrollFunc issues an enrollment token.
 type EnrollFunc func(admin bool, label string) (Response, error)
 
-// HandlerFunc は enroll 以外の要求を処理する（設定。gateway/internal/settings）。nil なら未知のコマンドとして断る。
+// HandlerFunc handles requests other than enroll (settings; gateway/internal/settings).
+// If nil, such requests are refused as unknown commands.
 type HandlerFunc func(req Request) Response
 
 const (
@@ -139,7 +142,7 @@ const (
 	ioTimeout  = 5 * time.Second
 )
 
-// Server は管理用ソケットの待ち受け。
+// Server listens on the admin socket.
 type Server struct {
 	l      *net.UnixListener
 	enroll EnrollFunc
@@ -149,23 +152,23 @@ type Server struct {
 	other HandlerFunc
 }
 
-// Listen は path で待ち受ける（ディレクトリ 0700、ソケット 0600。応答しない古いソケットは消す）。
+// Listen listens on path (directory 0700, socket 0600; a stale socket that does not respond is removed).
 func Listen(path string, enroll EnrollFunc, log *slog.Logger) (*Server, error) {
 	l, err := ipc.Listen(path)
 	if err != nil {
-		return nil, fmt.Errorf("管理用ソケット: %w", err)
+		return nil, fmt.Errorf("admin socket: %w", err)
 	}
 	return &Server{l: l, enroll: enroll, log: log}, nil
 }
 
-// SetHandler は enroll 以外の要求の処理を設定する。
+// SetHandler sets the handler for requests other than enroll.
 func (s *Server) SetHandler(h HandlerFunc) {
 	s.mu.Lock()
 	s.other = h
 	s.mu.Unlock()
 }
 
-// Serve は ctx が終わるまで要求を処理する。
+// Serve handles requests until ctx is done.
 func (s *Server) Serve(ctx context.Context) {
 	stop := context.AfterFunc(ctx, func() { s.l.Close() })
 	defer stop()
@@ -175,14 +178,14 @@ func (s *Server) Serve(ctx context.Context) {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			s.log.Warn("管理用ソケットへの接続を拒否しました", "err", err)
+			s.log.Warn("rejected a connection to the admin socket", "err", err)
 			continue
 		}
 		go s.handle(c)
 	}
 }
 
-// Close は待ち受けを閉じる。
+// Close closes the listener.
 func (s *Server) Close() error { return s.l.Close() }
 
 func (s *Server) handle(c net.Conn) {
@@ -192,20 +195,20 @@ func (s *Server) handle(c net.Conn) {
 	resp := func() Response {
 		line, err := bufio.NewReader(&limited{r: c, n: maxRequest}).ReadBytes('\n')
 		if err != nil {
-			return Response{Error: "要求を読めません"}
+			return Response{Error: "cannot read the request"}
 		}
 		if err := strictUnmarshal(line, &req); err != nil {
-			return Response{Error: "要求を解釈できません"}
+			return Response{Error: "cannot parse the request"}
 		}
 		if req.By != "" && !validBy(req.By) {
-			return Response{Error: "by は英小文字・数字・- の 32 文字までにしてください", Code: "invalid"}
+			return Response{Error: "by must be at most 32 characters of lowercase letters, digits and -", Code: "invalid"}
 		}
 		if req.Cmd == "enroll" {
 			r, err := s.enroll(req.Admin, req.Label)
 			if err != nil {
 				return Response{Error: err.Error()}
 			}
-			s.log.Info("登録トークンを発行しました（管理用ソケット）", "admin", req.Admin, "label", req.Label, "expires", r.Expires.Format(time.TimeOnly))
+			s.log.Info("enrollment token issued (admin socket)", "admin", req.Admin, "label", req.Label, "expires", r.Expires.Format(time.TimeOnly))
 			return r
 		}
 		s.mu.Lock()
@@ -214,7 +217,7 @@ func (s *Server) handle(c net.Conn) {
 		if h != nil {
 			return h(req)
 		}
-		return Response{Error: fmt.Sprintf("未知のコマンド %q", req.Cmd)}
+		return Response{Error: fmt.Sprintf("unknown command %q", req.Cmd)}
 	}()
 	b, _ := json.Marshal(resp)
 	_, _ = c.Write(append(b, '\n'))
@@ -236,19 +239,20 @@ func validBy(s string) bool {
 	return true
 }
 
-// Enroll は CLI 側から管理用ソケットに登録トークンの発行を求める。
+// Enroll asks the admin socket, from the CLI side, to issue an enrollment token.
 func Enroll(path string, isAdmin bool, label string) (Response, error) {
 	return Call(path, Request{Cmd: "enroll", Admin: isAdmin, Label: label})
 }
 
-// ErrUnavailable は、管理用ソケットに接続できない（ゲートウェイが動いていない）ことを表す。
-var ErrUnavailable = errors.New("ゲートウェイに接続できません")
+// ErrUnavailable means the admin socket cannot be reached (the gateway is not running).
+var ErrUnavailable = errors.New("cannot connect to the gateway")
 
-// Call は管理用ソケットに要求を送り、応答を返す。応答に Error があれば、その文の誤りも返す（応答も返す）。
+// Call sends a request to the admin socket and returns the response. If the response has Error, it also returns
+// an error with that text (along with the response).
 func Call(path string, req Request) (Response, error) {
 	c, err := ipc.Dial(path)
 	if err != nil {
-		return Response{}, fmt.Errorf("%w（管理用ソケット %s。ゲートウェイは起動していますか）: %v", ErrUnavailable, path, err)
+		return Response{}, fmt.Errorf("%w (admin socket %s; is the gateway running?): %v", ErrUnavailable, path, err)
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(ioTimeout))
@@ -258,7 +262,7 @@ func Call(path string, req Request) (Response, error) {
 	}
 	line, err := bufio.NewReader(&limited{r: c, n: 64 << 10}).ReadBytes('\n')
 	if err != nil {
-		return Response{}, fmt.Errorf("応答を読めません: %w", err)
+		return Response{}, fmt.Errorf("cannot read the response: %w", err)
 	}
 	var resp Response
 	if err := json.Unmarshal(line, &resp); err != nil {
@@ -277,7 +281,7 @@ type limited struct {
 
 func (l *limited) Read(p []byte) (int, error) {
 	if l.n <= 0 {
-		return 0, errors.New("要求が大きすぎます")
+		return 0, errors.New("request too large")
 	}
 	if len(p) > l.n {
 		p = p[:l.n]
@@ -294,7 +298,7 @@ func strictUnmarshal(b []byte, v any) error {
 		return err
 	}
 	if dec.More() {
-		return errors.New("余分なデータがあります")
+		return errors.New("unexpected trailing data")
 	}
 	return nil
 }

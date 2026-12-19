@@ -33,6 +33,7 @@ func validMessages() []Message {
 		&Wheel{Seq: Seq{3}, X: 0.5, Y: 0.5, DX: -120, DY: 240},
 		&Key{Seq: Seq{4}, Code: "KeyA", Down: true, Mods: ModShift | ModMeta},
 		&Key{Seq: Seq{math.MaxUint64}, Code: "NumpadEnter"},
+		// Japanese text and an emoji on purpose: TEXT must carry multi-byte UTF-8 unchanged
 		&Text{Seq: Seq{6}, Text: "こんにちは\n世界\t🙂"},
 		&Control{Kind: CtrlReleaseAll},
 		&Control{Kind: CtrlCaptureStart},
@@ -59,7 +60,8 @@ func validMessages() []Message {
 	}
 }
 
-// fakePNG は署名と IHDR の大きさだけが正しい n バイトの「PNG」（ipc は画素を読まないので、試験にはこれで足りる）。
+// fakePNG is an n-byte "PNG" where only the signature and the IHDR size are correct (ipc does not read pixels, so
+// this is enough for tests).
 func fakePNG(w, h uint32, n int) []byte {
 	b := make([]byte, n)
 	copy(b, pngSignature)
@@ -89,11 +91,11 @@ func TestRoundTrip(t *testing.T) {
 			t.Fatalf("%T: %v", want, err)
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("往復で変化しました: got %#v want %#v", got, want)
+			t.Errorf("changed in round trip: got %#v want %#v", got, want)
 		}
 	}
 	if _, err := rd.ReadMessage(); err != io.EOF {
-		t.Fatalf("末尾は io.EOF のはず: %v", err)
+		t.Fatalf("end should be io.EOF: %v", err)
 	}
 }
 
@@ -122,11 +124,11 @@ func TestEncodeRejectsInvalid(t *testing.T) {
 		&Motion{X: float32(math.NaN())},
 		&Button{Seq: Seq{1}, X: -0.1},
 		&Button{Seq: Seq{1}, Buttons: 0x20},
-		&Button{X: 0.5, Y: 0.5}, // 通し番号 0
-		&Wheel{Seq: Seq{1}},     // 移動量 0
+		&Button{X: 0.5, Y: 0.5}, // sequence number 0
+		&Wheel{Seq: Seq{1}},     // zero amount
 		&Key{Seq: Seq{1}, Code: ""},
 		&Key{Seq: Seq{1}, Code: "key a"},
-		&Key{Code: "KeyA"}, // 通し番号 0
+		&Key{Code: "KeyA"}, // sequence number 0
 		&Text{Seq: Seq{1}},
 		&Text{Seq: Seq{1}, Text: strings.Repeat("a", MaxTextBytes+1)},
 		&Control{Kind: CtrlReleaseAll, Text: "x"},
@@ -137,7 +139,7 @@ func TestEncodeRejectsInvalid(t *testing.T) {
 		&Control{Kind: CtrlInputEcho, Text: "a", Encoder: "x264enc"},
 		&VideoFrame{Data: []byte{1, 2, 3}},
 		&Hello{Role: RoleHelper, Platform: "windows"},
-		// カーソル（2026-12-15 追加）
+		// Cursor (added 2026-12-15)
 		&Control{Kind: CtrlSetCursorMode, Mode: "software"},
 		&Control{Kind: CtrlSetCursorMode, Mode: CursorModeClient, Modes: []string{CursorModeClient}},
 		&Control{Kind: CtrlCursorMode, Mode: CursorModeClient},
@@ -158,14 +160,14 @@ func TestEncodeRejectsInvalid(t *testing.T) {
 		func() Message { s := testShape(24, 24); s.PNG = s.PNG[:23]; return s }(),
 		func() Message { s := testShape(24, 24); s.PNG[0] = 0; return s }(),
 		func() Message { s := testShape(24, 24); copy(s.PNG[12:], "IDAT"); return s }(),
-		&CursorState{Visible: true, X: 0.5, Y: 0.5},         // 表示なのに id 0
-		&CursorState{ID: 3, X: 0.5, Y: 0.5},                 // 非表示なのに id
-		&CursorState{Visible: true, ID: 3, X: 1.01, Y: 0.5}, // 範囲外
+		&CursorState{Visible: true, X: 0.5, Y: 0.5},         // visible but id 0
+		&CursorState{ID: 3, X: 0.5, Y: 0.5},                 // hidden but has an id
+		&CursorState{Visible: true, ID: 3, X: 1.01, Y: 0.5}, // out of range
 		&CursorState{Visible: true, ID: 3, X: float32(math.NaN())},
 	}
 	for _, m := range bad {
 		if _, err := Encode(m); !errors.Is(err, ErrInvalidPayload) {
-			t.Errorf("%#v: ErrInvalidPayload のはずが %v", m, err)
+			t.Errorf("%#v: expected ErrInvalidPayload, got %v", m, err)
 		}
 	}
 }
@@ -184,53 +186,53 @@ func TestReadRejects(t *testing.T) {
 		in   []byte
 		want error
 	}{
-		{"長さ超過", tooLong, ErrFrameTooLarge},
-		{"長さ0", []byte{0, 0, 0, 0, 1}, ErrEmptyFrame},
-		{"未知type", frame(0x7f, []byte{1}), ErrUnknownType},
-		{"type0", frame(0x00, nil), ErrUnknownType},
-		{"ヘッダ途中で切断", []byte{0, 0, 0}, io.ErrUnexpectedEOF},
-		{"payload途中で切断", frame(TypeText, append(seq1(), "abcdef"...))[:12], io.ErrUnexpectedEOF},
-		{"未知type(0x0b)", frame(0x0b, []byte{1}), ErrUnknownType},
-		{"最大長宣言で途中切断", append(maxLen, 0, 0, 0), io.ErrUnexpectedEOF},
-		{"v0のPOINTER長(13)", frame(TypeMotion, make([]byte, 13)), ErrInvalidPayload},
-		{"MOTION範囲外", frame(TypeMotion, mustPayload(t, &Motion{X: 0.5, Y: 0.5}, func(b []byte) { b[0] = 0x40 })), ErrInvalidPayload},
-		{"BUTTON長さ不正", frame(TypeButton, make([]byte, 16)), ErrInvalidPayload},
-		{"BUTTON未定義ボタン", frame(TypeButton, mustPayload(t, &Button{Seq: Seq{1}}, func(b []byte) { b[16] = 0x80 })), ErrInvalidPayload},
-		{"BUTTON通し番号0", frame(TypeButton, mustPayload(t, &Button{Seq: Seq{1}}, func(b []byte) { b[7] = 0 })), ErrInvalidPayload},
-		{"WHEEL移動量0", frame(TypeWheel, mustPayload(t, &Wheel{Seq: Seq{1}, DX: 1}, func(b []byte) { b[17] = 0 })), ErrInvalidPayload},
-		{"KEY短すぎ", frame(TypeKey, []byte{0, 0, 0, 0, 0, 0, 0, 1, 1, 0}), ErrInvalidPayload},
-		{"KEY長さ不一致", frame(TypeKey, append(seq1(), 1, 0, 9, 'K', 'e', 'y')), ErrInvalidPayload},
-		{"KEY未定義フラグ", frame(TypeKey, append(seq1(), 3, 0, 4, 'K', 'e', 'y', 'A')), ErrInvalidPayload},
-		{"v0形式のKEY", frame(TypeKey, []byte{1, 0, 4, 'K', 'e', 'y', 'A'}), ErrInvalidPayload},
-		{"TEXT不正UTF8", frame(TypeText, append(seq1(), 0xff, 0xfe)), ErrInvalidPayload},
-		{"TEXT制御文字", frame(TypeText, append(seq1(), []byte("a\x1bb")...)), ErrInvalidPayload},
-		{"TEXT空", frame(TypeText, seq1()), ErrInvalidPayload},
-		{"TEXT通し番号なし", frame(TypeText, []byte("abc")), ErrInvalidPayload},
-		{"TEXT上限超過", frame(TypeText, append(seq1(), bytes.Repeat([]byte("a"), MaxTextBytes+1)...)), ErrInvalidPayload},
-		{"CONTROL release_all余分", frame(TypeControl, []byte(`{"type":"release_all","width":1}`)), ErrInvalidPayload},
-		{"CONTROL capture_start余分", frame(TypeControl, []byte(`{"type":"capture_start","encoder":"x264enc"}`)), ErrInvalidPayload},
-		{"CONTROL capture_stop余分", frame(TypeControl, []byte(`{"type":"capture_stop","fps":30}`)), ErrInvalidPayload},
-		{"CONTROL set_text_method未知", frame(TypeControl, []byte(`{"type":"set_text_method","method":"xim"}`)), ErrInvalidPayload},
-		{"CONTROL set_text_methodなし", frame(TypeControl, []byte(`{"type":"set_text_method"}`)), ErrInvalidPayload},
+		{"length too large", tooLong, ErrFrameTooLarge},
+		{"length 0", []byte{0, 0, 0, 0, 1}, ErrEmptyFrame},
+		{"unknown type", frame(0x7f, []byte{1}), ErrUnknownType},
+		{"type 0", frame(0x00, nil), ErrUnknownType},
+		{"truncated header", []byte{0, 0, 0}, io.ErrUnexpectedEOF},
+		{"truncated payload", frame(TypeText, append(seq1(), "abcdef"...))[:12], io.ErrUnexpectedEOF},
+		{"unknown type (0x0b)", frame(0x0b, []byte{1}), ErrUnknownType},
+		{"truncated after max length declared", append(maxLen, 0, 0, 0), io.ErrUnexpectedEOF},
+		{"v0 POINTER length (13)", frame(TypeMotion, make([]byte, 13)), ErrInvalidPayload},
+		{"MOTION out of range", frame(TypeMotion, mustPayload(t, &Motion{X: 0.5, Y: 0.5}, func(b []byte) { b[0] = 0x40 })), ErrInvalidPayload},
+		{"BUTTON bad length", frame(TypeButton, make([]byte, 16)), ErrInvalidPayload},
+		{"BUTTON undefined button", frame(TypeButton, mustPayload(t, &Button{Seq: Seq{1}}, func(b []byte) { b[16] = 0x80 })), ErrInvalidPayload},
+		{"BUTTON sequence 0", frame(TypeButton, mustPayload(t, &Button{Seq: Seq{1}}, func(b []byte) { b[7] = 0 })), ErrInvalidPayload},
+		{"WHEEL zero amount", frame(TypeWheel, mustPayload(t, &Wheel{Seq: Seq{1}, DX: 1}, func(b []byte) { b[17] = 0 })), ErrInvalidPayload},
+		{"KEY too short", frame(TypeKey, []byte{0, 0, 0, 0, 0, 0, 0, 1, 1, 0}), ErrInvalidPayload},
+		{"KEY length mismatch", frame(TypeKey, append(seq1(), 1, 0, 9, 'K', 'e', 'y')), ErrInvalidPayload},
+		{"KEY undefined flag", frame(TypeKey, append(seq1(), 3, 0, 4, 'K', 'e', 'y', 'A')), ErrInvalidPayload},
+		{"v0-format KEY", frame(TypeKey, []byte{1, 0, 4, 'K', 'e', 'y', 'A'}), ErrInvalidPayload},
+		{"TEXT invalid UTF-8", frame(TypeText, append(seq1(), 0xff, 0xfe)), ErrInvalidPayload},
+		{"TEXT control character", frame(TypeText, append(seq1(), []byte("a\x1bb")...)), ErrInvalidPayload},
+		{"TEXT empty", frame(TypeText, seq1()), ErrInvalidPayload},
+		{"TEXT without sequence number", frame(TypeText, []byte("abc")), ErrInvalidPayload},
+		{"TEXT over limit", frame(TypeText, append(seq1(), bytes.Repeat([]byte("a"), MaxTextBytes+1)...)), ErrInvalidPayload},
+		{"CONTROL release_all extra field", frame(TypeControl, []byte(`{"type":"release_all","width":1}`)), ErrInvalidPayload},
+		{"CONTROL capture_start extra field", frame(TypeControl, []byte(`{"type":"capture_start","encoder":"x264enc"}`)), ErrInvalidPayload},
+		{"CONTROL capture_stop extra field", frame(TypeControl, []byte(`{"type":"capture_stop","fps":30}`)), ErrInvalidPayload},
+		{"CONTROL set_text_method unknown", frame(TypeControl, []byte(`{"type":"set_text_method","method":"xim"}`)), ErrInvalidPayload},
+		{"CONTROL set_text_method missing", frame(TypeControl, []byte(`{"type":"set_text_method"}`)), ErrInvalidPayload},
 		{"CONTROL set_text_method+methods", frame(TypeControl, []byte(`{"type":"set_text_method","method":"ibus","methods":["ibus"]}`)), ErrInvalidPayload},
-		{"CONTROL set_text_method余分", frame(TypeControl, []byte(`{"type":"set_text_method","method":"ibus","text":"x"}`)), ErrInvalidPayload},
-		{"CONTROL text_method一覧なし", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus"}`)), ErrInvalidPayload},
-		{"CONTROL text_method一覧に含まれない", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus","methods":["clipboard"]}`)), ErrInvalidPayload},
-		{"CONTROL scroll_pref natural なし", frame(TypeControl, []byte(`{"type":"scroll_pref"}`)), ErrInvalidPayload},
-		{"CONTROL scroll_pref 余分", frame(TypeControl, []byte(`{"type":"scroll_pref","natural":true,"text":"x"}`)), ErrInvalidPayload},
-		{"CONTROL scroll_pref 以外に natural", frame(TypeControl, []byte(`{"type":"keyframe_request","natural":false}`)), ErrInvalidPayload},
-		{"CONTROL text_method重複", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus","methods":["ibus","ibus"]}`)), ErrInvalidPayload},
-		{"CONTROL text_method未知", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus","methods":["ibus","x"]}`)), ErrInvalidPayload},
+		{"CONTROL set_text_method extra field", frame(TypeControl, []byte(`{"type":"set_text_method","method":"ibus","text":"x"}`)), ErrInvalidPayload},
+		{"CONTROL text_method without list", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus"}`)), ErrInvalidPayload},
+		{"CONTROL text_method not in list", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus","methods":["clipboard"]}`)), ErrInvalidPayload},
+		{"CONTROL scroll_pref without natural", frame(TypeControl, []byte(`{"type":"scroll_pref"}`)), ErrInvalidPayload},
+		{"CONTROL scroll_pref extra field", frame(TypeControl, []byte(`{"type":"scroll_pref","natural":true,"text":"x"}`)), ErrInvalidPayload},
+		{"CONTROL natural outside scroll_pref", frame(TypeControl, []byte(`{"type":"keyframe_request","natural":false}`)), ErrInvalidPayload},
+		{"CONTROL text_method duplicate", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus","methods":["ibus","ibus"]}`)), ErrInvalidPayload},
+		{"CONTROL text_method unknown", frame(TypeControl, []byte(`{"type":"text_method","method":"ibus","methods":["ibus","x"]}`)), ErrInvalidPayload},
 		{"CONTROL release_all+method", frame(TypeControl, []byte(`{"type":"release_all","method":"ibus"}`)), ErrInvalidPayload},
 		{"CONTROL video_info+methods", frame(TypeControl, []byte(`{"type":"video_info","width":640,"height":480,"fps":30,"methods":["ibus"]}`)), ErrInvalidPayload},
-		{"VIDEOスタートコードなし", frame(TypeVideoFrame, append(make([]byte, 9), 0x65)), ErrInvalidPayload},
-		{"VIDEO未定義フラグ", frame(TypeVideoFrame, append(append(make([]byte, 8), 0x02), 0, 0, 1, 0x65)), ErrInvalidPayload},
-		{"CONTROL未知種別", frame(TypeControl, []byte(`{"type":"shutdown"}`)), ErrInvalidPayload},
-		{"CONTROL未知フィールド", frame(TypeControl, []byte(`{"type":"keyframe_request","x":1}`)), ErrInvalidPayload},
-		{"CONTROL末尾ゴミ", frame(TypeControl, []byte(`{"type":"keyframe_request"}{}`)), ErrInvalidPayload},
-		{"CONTROL解像度不正", frame(TypeControl, []byte(`{"type":"set_video","width":99999,"height":720,"fps":30}`)), ErrInvalidPayload},
-		{"HELLO version欠落", frame(TypeHello, []byte(`{"role":"helper","platform":"mock"}`)), ErrInvalidPayload},
-		{"HELLO capability書式", frame(TypeHello, []byte(`{"version":1,"role":"helper","platform":"mock","capabilities":["A B"]}`)), ErrInvalidPayload},
+		{"VIDEO without start code", frame(TypeVideoFrame, append(make([]byte, 9), 0x65)), ErrInvalidPayload},
+		{"VIDEO undefined flag", frame(TypeVideoFrame, append(append(make([]byte, 8), 0x02), 0, 0, 1, 0x65)), ErrInvalidPayload},
+		{"CONTROL unknown kind", frame(TypeControl, []byte(`{"type":"shutdown"}`)), ErrInvalidPayload},
+		{"CONTROL unknown field", frame(TypeControl, []byte(`{"type":"keyframe_request","x":1}`)), ErrInvalidPayload},
+		{"CONTROL trailing garbage", frame(TypeControl, []byte(`{"type":"keyframe_request"}{}`)), ErrInvalidPayload},
+		{"CONTROL invalid resolution", frame(TypeControl, []byte(`{"type":"set_video","width":99999,"height":720,"fps":30}`)), ErrInvalidPayload},
+		{"HELLO missing version", frame(TypeHello, []byte(`{"role":"helper","platform":"mock"}`)), ErrInvalidPayload},
+		{"HELLO capability format", frame(TypeHello, []byte(`{"version":1,"role":"helper","platform":"mock","capabilities":["A B"]}`)), ErrInvalidPayload},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -242,7 +244,7 @@ func TestReadRejects(t *testing.T) {
 	}
 }
 
-// 長さ超過は payload を読む前（巨大な確保の前）に検出されること
+// An oversized length must be detected before reading the payload (before any huge allocation)
 func TestTooLargeDetectedBeforeRead(t *testing.T) {
 	hdr := make([]byte, HeaderSize)
 	binary.BigEndian.PutUint32(hdr, math.MaxUint32)
@@ -252,7 +254,7 @@ func TestTooLargeDetectedBeforeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.n != HeaderSize {
-		t.Fatalf("ヘッダ以降を読んでいます (%d bytes)", r.n)
+		t.Fatalf("read past the header (%d bytes)", r.n)
 	}
 }
 
@@ -312,53 +314,54 @@ func TestHandshakeAndDirection(t *testing.T) {
 	}
 	helper := r.c
 	if gw.Remote().Platform != PlatformMock || !gw.Remote().Has(CapTextInput) {
-		t.Fatalf("HELLO が保持されていません: %+v", gw.Remote())
+		t.Fatalf("HELLO was not kept: %+v", gw.Remote())
 	}
 
-	// gateway が VIDEO_FRAME を送ることはできない
+	// The gateway cannot send VIDEO_FRAME
 	if err := gw.Send(&VideoFrame{Data: []byte{0, 0, 1, 9}}); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("送信側で拒否されるはず: %v", err)
+		t.Fatalf("should be rejected on the sending side: %v", err)
 	}
-	// helper が video_info 以外の CONTROL を送ることはできない
+	// The helper cannot send CONTROL other than video_info
 	if err := helper.Send(&Control{Kind: CtrlSetVideo, Width: 640, Height: 480, FPS: 30}); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("送信側で拒否されるはず: %v", err)
+		t.Fatalf("should be rejected on the sending side: %v", err)
 	}
 
-	// helper は release_all・capture_start・capture_stop を送れない（gateway → helper のみ）
+	// The helper cannot send release_all, capture_start or capture_stop (gateway -> helper only)
 	for _, k := range []string{CtrlReleaseAll, CtrlCaptureStart, CtrlCaptureStop} {
 		if err := helper.Send(&Control{Kind: k}); !errors.Is(err, ErrWrongDirection) {
-			t.Fatalf("%s は送信側で拒否されるはず: %v", k, err)
+			t.Fatalf("%s should be rejected on the sending side: %v", k, err)
 		}
 	}
-	// ime_reverted は helper → gateway のみ（2026-12-19 追加）
+	// ime_reverted is helper -> gateway only (added 2026-12-19)
 	if err := gw.Send(&Control{Kind: CtrlIMEReverted}); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("gateway の ime_reverted は拒否されるはず: %v", err)
+		t.Fatalf("ime_reverted from the gateway should be rejected: %v", err)
 	}
-	// set_text_method は gateway → helper、text_method は helper → gateway のみ
+	// set_text_method is gateway -> helper only, text_method is helper -> gateway only
 	if err := helper.Send(&Control{Kind: CtrlSetTextMethod, Method: TextMethodIBus}); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("helper の set_text_method は拒否されるはず: %v", err)
+		t.Fatalf("set_text_method from the helper should be rejected: %v", err)
 	}
 	if err := gw.Send(&Control{Kind: CtrlTextMethod, Method: TextMethodIBus, Methods: []string{TextMethodIBus}}); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("gateway の text_method は拒否されるはず: %v", err)
+		t.Fatalf("text_method from the gateway should be rejected: %v", err)
 	}
-	// カーソルは helper → gateway のみ。set_cursor_mode は gateway → helper、cursor_mode は helper → gateway のみ
+	// Cursor messages are helper -> gateway only. set_cursor_mode is gateway -> helper only, cursor_mode is
+	// helper -> gateway only
 	for _, m := range []Message{testShape(24, 24), &CursorState{X: 0.5, Y: 0.5},
 		&Control{Kind: CtrlCursorMode, Mode: CursorModeClient, Modes: []string{CursorModeClient}}} {
 		if err := gw.Send(m); !errors.Is(err, ErrWrongDirection) {
-			t.Fatalf("gateway の %s は拒否されるはず: %v", m.Type(), err)
+			t.Fatalf("%s from the gateway should be rejected: %v", m.Type(), err)
 		}
 	}
 	if err := helper.Send(&Control{Kind: CtrlSetCursorMode, Mode: CursorModeClient}); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("helper の set_cursor_mode は拒否されるはず: %v", err)
+		t.Fatalf("set_cursor_mode from the helper should be rejected: %v", err)
 	}
 
-	// 入力系メッセージには Send が 1 から通し番号を振る（呼び出し側の値は上書きされる）
+	// Send numbers input messages starting at 1 (the caller's value is overwritten)
 	go func() {
 		_ = gw.Send(&Key{Seq: Seq{99}, Code: "KeyA", Down: true})
-		_ = gw.Send(&Motion{X: 0.5, Y: 0.5}) // MOTION は番号を消費しない
+		_ = gw.Send(&Motion{X: 0.5, Y: 0.5}) // MOTION does not consume a number
 		_ = gw.Send(&Control{Kind: CtrlReleaseAll})
 		_ = gw.Send(&Button{X: 0.5, Y: 0.5, Buttons: ButtonLeft})
-		_ = gw.Send(&Text{Text: "あ"})
+		_ = gw.Send(&Text{Text: "あ"}) // multi-byte UTF-8 test data
 	}()
 	var seqs []uint64
 	var kinds []string
@@ -373,16 +376,16 @@ func TestHandshakeAndDirection(t *testing.T) {
 		}
 	}
 	if !reflect.DeepEqual(seqs, []uint64{1, 2, 3}) {
-		t.Fatalf("通し番号が 1,2,3 になっていません: %v (%v)", seqs, kinds)
+		t.Fatalf("sequence numbers are not 1,2,3: %v (%v)", seqs, kinds)
 	}
 	if !reflect.DeepEqual(kinds, []string{"KEY", "MOTION", "CONTROL", "BUTTON", "TEXT"}) {
-		t.Fatalf("順序が保たれていません: %v", kinds)
+		t.Fatalf("order not preserved: %v", kinds)
 	}
 
-	// 送信側チェックを迂回して逆向きのメッセージを流し込むと受信側で拒否される
+	// A wrong-direction message injected by bypassing the sender-side check is rejected by the receiver
 	go func() { _ = gw.write(&VideoFrame{Data: []byte{0, 0, 1, 9}}) }()
 	if _, err := helper.Recv(); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("受信側で拒否されるはず: %v", err)
+		t.Fatalf("should be rejected on the receiving side: %v", err)
 	}
 }
 
@@ -391,13 +394,13 @@ func TestHandshakeVersionMismatch(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 	go func() {
-		// バージョン 99 の HELLO を直接書く
+		// Write a version-99 HELLO directly
 		_, _ = b.Write(frame(TypeHello, []byte(`{"version":99,"role":"helper","platform":"mock","capabilities":[]}`)))
 		_, _ = io.Copy(io.Discard, b)
 	}()
 	_, err := Handshake(a, Hello{Role: RoleGateway}, time.Second)
-	if !errors.Is(err, ErrHandshake) || !strings.Contains(err.Error(), "バージョン") {
-		t.Fatalf("バージョン不一致で失敗するはず: %v", err)
+	if !errors.Is(err, ErrHandshake) || !strings.Contains(err.Error(), "version") {
+		t.Fatalf("should fail with a version mismatch: %v", err)
 	}
 }
 
@@ -410,7 +413,7 @@ func TestHandshakeFirstMessageNotHello(t *testing.T) {
 		_, _ = io.Copy(io.Discard, b)
 	}()
 	if _, err := Handshake(a, Hello{Role: RoleGateway}, time.Second); !errors.Is(err, ErrHandshake) {
-		t.Fatalf("HELLO 以外で失敗するはず: %v", err)
+		t.Fatalf("should fail on a non-HELLO message: %v", err)
 	}
 }
 
@@ -420,11 +423,11 @@ func TestHandshakeSameRole(t *testing.T) {
 	defer b.Close()
 	go func() { _, _ = Handshake(b, Hello{Role: RoleGateway}, time.Second) }()
 	if _, err := Handshake(a, Hello{Role: RoleGateway}, time.Second); !errors.Is(err, ErrHandshake) {
-		t.Fatalf("同じ役割同士は失敗するはず: %v", err)
+		t.Fatalf("peers with the same role should fail: %v", err)
 	}
 }
 
-// v0 のヘルパー（version 0）とはハンドシェイクで切断される
+// A v0 helper (version 0) is disconnected during the handshake
 func TestHandshakeRejectsV0(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close()
@@ -434,24 +437,24 @@ func TestHandshakeRejectsV0(t *testing.T) {
 		_, _ = io.Copy(io.Discard, b)
 	}()
 	if _, err := Handshake(a, Hello{Role: RoleGateway}, time.Second); !errors.Is(err, ErrHandshake) {
-		t.Fatalf("v0 とは接続しないはず: %v", err)
+		t.Fatalf("should not connect to v0: %v", err)
 	}
 }
 
-// 受信側は通し番号の欠番・逆行・重複を ErrSequence として拒否する
+// The receiver rejects sequence gaps, regressions and duplicates with ErrSequence
 func TestRecvRejectsSequenceViolations(t *testing.T) {
 	cases := map[string][]uint64{
-		"欠番":    {1, 3},
-		"逆行":    {1, 2, 1},
-		"重複":    {1, 1},
-		"2から開始": {2},
+		"gap":           {1, 3},
+		"regression":    {1, 2, 1},
+		"duplicate":     {1, 1},
+		"starts with 2": {2},
 	}
 	for name, seqs := range cases {
 		t.Run(name, func(t *testing.T) {
 			gw, helper := pipePair(t)
 			go func() {
 				for _, n := range seqs {
-					// Send は番号を振り直すので、write の手前で直接書く
+					// Send renumbers, so write the encoded frame directly instead of going through write
 					b, _ := Encode(&Key{Seq: Seq{n}, Code: "KeyA"})
 					_, _ = gw.nc.Write(b)
 				}
@@ -463,7 +466,7 @@ func TestRecvRejectsSequenceViolations(t *testing.T) {
 				}
 			}
 			if !errors.Is(err, ErrSequence) {
-				t.Fatalf("ErrSequence のはず: %v", err)
+				t.Fatalf("expected ErrSequence: %v", err)
 			}
 		})
 	}
@@ -488,18 +491,18 @@ func pipePair(t *testing.T) (gw, helper *Conn) {
 	return gw, <-ch
 }
 
-// ime_reverted（2026-12-19 追加）：helper からは送れ、gateway からは送れない。フィールドは付けられない
+// ime_reverted (added 2026-12-19): the helper can send it, the gateway cannot. It takes no fields
 func TestIMEReverted(t *testing.T) {
 	if err := allowed(RoleHelper, &Control{Kind: CtrlIMEReverted}); err != nil {
-		t.Fatalf("helper から送れるはず: %v", err)
+		t.Fatalf("should be sendable by the helper: %v", err)
 	}
 	if err := allowed(RoleGateway, &Control{Kind: CtrlIMEReverted}); !errors.Is(err, ErrWrongDirection) {
-		t.Fatalf("gateway からは送れないはず: %v", err)
+		t.Fatalf("should not be sendable by the gateway: %v", err)
 	}
 	if err := (&Control{Kind: CtrlIMEReverted, Text: "x"}).Validate(); err == nil {
-		t.Fatal("余分なフィールドは不正のはず")
+		t.Fatal("extra fields should be invalid")
 	}
 	if err := (&Control{Kind: CtrlIMEReverted, Method: TextMethodIBus}).Validate(); err == nil {
-		t.Fatal("method は不正のはず")
+		t.Fatal("method should be invalid")
 	}
 }

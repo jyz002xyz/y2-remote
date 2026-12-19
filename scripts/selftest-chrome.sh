@@ -1,56 +1,68 @@
 #!/usr/bin/env bash
-# ヘッドレス Chrome の仮想認証器（DevTools Protocol の WebAuthn.addVirtualAuthenticator）で、
-# 「enroll → 登録 → ログイン → 映像受信 → 入力往復 → release_all」と、
-# iPhone 相当のタッチ操作（タップ・ドラッグ）・文字入力の往復を自動確認する（localhost で実行）。
-# 続けて、直接 TLS 構成（自己署名証明書、RP ID は全ホスト共通のドメイン、Origin は待ち受けポート付き）で
-# ログイン・映像・入力往復と、証明書の再読み込みを確かめる。
+# With the virtual authenticator of headless Chrome (DevTools Protocol WebAuthn.addVirtualAuthenticator), checks
+# "enroll -> register -> log in -> receive video -> input round trip -> release_all", iPhone-like touch gestures
+# (tap, drag) and text input round trips automatically (run on localhost), and switching the display language with the
+# HUD select. Then checks login, video, input round trips and certificate reloading with the direct TLS setup
+# (self-signed certificate, an RP ID domain shared by all hosts, the Origin with the listen port).
 #
-# 本物の資格情報・監査ログ・ソケットに触れないよう、一時ディレクトリを XDG_* に設定した
-# ゲートウェイとモックヘルパーを別ポート（既定 18443/18444、直接 TLS は 18453/18454）で起動し、終わったら片付ける。
+# So as not to touch real credentials, audit logs or sockets, the gateway and the mock helper run with temporary
+# directories as XDG_* on separate ports (18443/18444 by default, 18453/18454 for direct TLS) and are cleaned up at
+# the end. The temporary paths are checked with scripts/lib/test-sandbox.sh before anything starts.
 #
-# 続けて、無操作の切断（時間を短くしたゲートウェイ）を確かめる（2026-12-19）。
+# Then checks the idle disconnect (a gateway with short times) (2026-12-19), in English and in Japanese (browser
+# language ja: the warning and the disconnect reason must be shown in Japanese).
 #
-# 使い方: ./scripts/selftest-chrome.sh [制限時間の秒数（既定 120。日本語入力の確認を足したので 40 から延ばした）]
+# Usage: ./scripts/selftest-chrome.sh [time limit in seconds (default 120; raised from 40 when the Japanese input check was added)]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib/test-sandbox.sh
+y2_sandbox_init
 secs=${1:-120}
 port=${Y2_SELFTEST_PORT:-18443}
 ice_port=$((port + 1))
 
 chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
 if [[ -z $chrome ]]; then
-  echo "Chrome/Chromium が見つかりません" >&2
+  echo "Chrome/Chromium not found" >&2
   exit 1
 fi
 
 tmp=$(mktemp -d /tmp/y2-selftest.XXXXXX)
-# 実行ファイルは一時ディレクトリに作る（リポジトリの bin/ は常駐のユニットが使うので上書きしない。2026-12-15）
+# Build the executables in the temporary directory (the repository's bin/ is used by the resident units, so it is not
+# overwritten. 2026-12-15)
 bin="$tmp/bin"
 mkdir -p "$bin"
 mkdir -m 700 "$tmp/run"
 envs=(XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_STATE_HOME="$tmp/state")
 pids=()
-# shellcheck disable=SC2329 # trap から呼ばれる
+# shellcheck disable=SC2329 # called from the trap
 cleanup() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  # selftest-cdp が強制終了されたときなどに残った Chrome（このスクリプトのプロファイルを使うものだけ）を止めてから消す
+  # Stop any Chrome left behind (e.g. when selftest-cdp was killed; only those using this script's profiles) before removing
   pkill -KILL -f -- "--user-data-dir=$tmp/chrome/" 2>/dev/null || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
-trap 'exit 130' INT # Ctrl+C・TERM でも EXIT の trap（後始末）を通る
+trap 'exit 130' INT # Ctrl+C and TERM also go through the EXIT trap (cleanup)
 trap 'exit 143' TERM
-# ヘッドレス Chrome の一時プロファイルは、この一時ディレクトリの中にまとめる（selftest-cdp が回ごとに消し、残っても上で消える）
+# The temporary profiles of headless Chrome are kept in this temporary directory (selftest-cdp removes them after each
+# run; anything left is removed above)
 export Y2_SELFTEST_PROFILE_ROOT="$tmp/chrome"
+# Refuse to start if any path used below overlaps the resident y2-remote's sockets, configuration or state
+y2_sandbox_guard "$tmp" "$tmp/run" "$tmp/config" "$tmp/state" "$tmp/run/y2-remote" "$tmp/config/y2-remote" "$tmp/state/y2-remote" \
+  "$tmp/state/y2-remote/audit.log" "$tmp/config/y2-remote/credentials" "$Y2_SELFTEST_PROFILE_ROOT" \
+  "$tmp/tls" "$tmp/tls/run" "$tmp/tls/config" "$tmp/tls/state" "$tmp/tls/certs" \
+  "$tmp/idle" "$tmp/idle/run" "$tmp/idle/config" "$tmp/idle/state"
 CGO_ENABLED=0 go build -o "$bin/gateway" ./gateway/cmd/gateway
 CGO_ENABLED=0 go build -o "$bin/mockhelper" ./mockhelper
 CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
 
-# -ime-reverted：IBus 方式の確定文字列を受けるたびに「ホストの入力ソースを戻した」と知らせる（知らせが接続ごとに一度だけ出ることの確認）
+# -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
+# method (to check that the notice appears only once per connection)
 env "${envs[@]}" "$bin"/mockhelper -ime-reverted >"$tmp/mock.log" 2>&1 &
 pids+=($!)
-# -debug：文字入力の経路（入力メッセージの src）をログに出させて確かめる
+# -debug: log the text input path (the src of input messages) to check it
 env "${envs[@]}" "$bin"/gateway -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$ice_port" -debug >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
 
@@ -59,33 +71,41 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
-# 未認証ではログイン画面だけが配信されること
+# Unauthenticated, only the login page is served
 if ! curl -fsS -H "Host: localhost:$port" "http://127.0.0.1:$port/" | grep -q 'login.js'; then
-  echo "未認証で / がログイン画面になっていません" >&2
+  echo "unauthenticated / is not the login page" >&2
   cat "$tmp/gateway.log" >&2
   exit 1
 fi
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: localhost:$port" "http://127.0.0.1:$port/app.js")
-[[ $code == 401 ]] || { echo "未認証で app.js が $code になりました" >&2; exit 1; }
+[[ $code == 401 ]] || { echo "unauthenticated app.js returned $code" >&2; exit 1; }
+# The translation files are public (the login page uses them too)
+for f in i18n.js i18n/ja.js; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: localhost:$port" "http://127.0.0.1:$port/$f")
+  [[ $code == 200 ]] || { echo "unauthenticated /$f returned $code (should be public)" >&2; exit 1; }
+done
 
-# 管理用ソケット経由で登録トークンを発行（gateway enroll）
+# Issue an enrollment token through the admin socket (gateway enroll)
 enroll_out=$(env "${envs[@]}" "$bin"/gateway enroll --admin --label selftest)
 echo "$enroll_out"
 url=$(grep -o "http://localhost:$port/enroll#token=[A-Za-z0-9_-]*" <<<"$enroll_out")
 url=${url/\#token=/#selftest\&token=}
 
 status=0
-# 1. 登録 → ログアウト → ログイン → 映像 → 入力往復 → release_all（#selftest）
-# 2. 続けて iPhone 相当のタッチ操作のエミュレーションで、タップ・ドラッグ・文字入力（英字・日本語の確定・
-#    code なしの Backspace/Enter）がモックに届いてエコーが返ることを確かめる。ハッシュだけの違いでは
-#    再読み込みされないので ?touch を付ける
-# 3. Safari で起こりうる挙動（setPointerCapture の例外、タッチの buttons=0）を注入して 2 を繰り返す
-#    （Y2_TOUCH_FAULTS で変更でき、空にすると注入なし）
-#    続けて日本語入力（入力欄の位置・変換中の文字・ホストの入力ソースを戻したときの知らせ。2026-12-19）
-# 4. Chrome を接続したまま待機させ、ゲートウェイに TERM を送って終了処理を確かめる
+# 1. Register -> log out -> log in -> video -> input round trip -> release_all (#selftest), with the browser in English;
+#    the page must be in English, and switching the HUD "Language" select to Japanese and back to auto must change the
+#    texts without reconnecting
+# 2. Then, with iPhone-like touch emulation, check that taps, drags and text input (Latin letters, committed Japanese,
+#    Backspace/Enter without code) reach the mock and are echoed. A change of the hash alone does not reload the page,
+#    so ?touch is added
+# 3. Repeat 2 with behaviours possible in Safari injected (an exception from setPointerCapture, buttons=0 for touch)
+#    (changed with Y2_TOUCH_FAULTS; empty for no injection)
+#    Then Japanese input (input field position, composition text, the notice when the host input source was switched
+#    back. 2026-12-19)
+# 4. Keep Chrome connected and waiting, send TERM to the gateway and check the shutdown
 gw_pid=${pids[1]}
 faults=${Y2_TOUCH_FAULTS-capture-throws,buttons-zero}
-"$bin"/selftest-cdp -chrome "$chrome" -url "$url" -text-methods ibus,clipboard -ime -touch-url "http://localhost:$port/?touch#selftest-touch" \
+"$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -lang-switch -text-methods ibus,clipboard -ime -touch-url "http://localhost:$port/?touch#selftest-touch" \
   -touch-faults "$faults" -timeout "${secs}s" -linger 10s \
   >"$tmp/cdp.log" 2>&1 &
 cdp_pid=$!
@@ -94,9 +114,9 @@ tail_pid=$!
 term_checked=0
 mock_ra_before=0
 for _ in $(seq 1 $((secs * 5))); do
-  if grep -q '^SELFTEST-CDP 確認完了' "$tmp/cdp.log"; then
-    echo "--- ゲートウェイに TERM を送ります（Chrome は接続したまま）"
-    mock_ra_before=$(grep -c 'release_all を受信' "$tmp/mock.log" || true)
+  if grep -q '^SELFTEST-CDP checks done' "$tmp/cdp.log"; then
+    echo "--- sending TERM to the gateway (Chrome stays connected)"
+    mock_ra_before=$(grep -c 'release_all received' "$tmp/mock.log" || true)
     kill -TERM "$gw_pid"
     for _ in $(seq 1 50); do kill -0 "$gw_pid" 2>/dev/null || break; sleep 0.1; done
     term_checked=1
@@ -108,60 +128,61 @@ done
 wait "$cdp_pid" || status=$?
 wait "$tail_pid" 2>/dev/null || true
 
-# TERM での終了処理：統計・切断・release_all がプロセス終了前に記録されること
+# Shutdown on TERM: statistics, disconnect and release_all are logged before the process exits
 if ((status == 0)); then
   if ((term_checked == 0)); then
-    echo "TERM の確認に進めませんでした" >&2
+    echo "could not get to the TERM check" >&2
     status=1
   elif kill -0 "$gw_pid" 2>/dev/null; then
-    echo "TERM から 5 秒たってもゲートウェイが終了しません" >&2
+    echo "the gateway has not exited 5 seconds after TERM" >&2
     status=1
   else
-    after=$(sed -n '/終了します。接続中のセッションを閉じます/,$p' "$tmp/gateway.log")
-    for want in 'セッションの統計' 'release_all を送信' 'クライアント切断' 'セッションを閉じました'; do
+    after=$(sed -n '/shutting down; closing connected sessions/,$p' "$tmp/gateway.log")
+    for want in 'session statistics' 'release_all sent' 'client disconnected' 'sessions closed'; do
       if grep -q "$want" <<<"$after"; then
         echo "  ✔ [TERM] $want"
       else
-        echo "  ✘ [TERM] $want が記録されていません" >&2
+        echo "  ✘ [TERM] $want is not logged" >&2
         status=1
       fi
     done
-    grep -E 'release_all を送信' <<<"$after" | sed -E 's/.*(reason=[^ ]+).*/    release_all の理由: \1/'
-    if (($(grep -c 'release_all を受信' "$tmp/mock.log" || true) > mock_ra_before)); then
-      echo "  ✔ [TERM] モックが（IPC が閉じる前に）release_all を受信"
+    grep -E 'release_all sent' <<<"$after" | sed -E 's/.*(reason=("[^"]*"|[^ ]+)).*/    release_all reason: \1/'
+    if (($(grep -c 'release_all received' "$tmp/mock.log" || true) > mock_ra_before)); then
+      echo "  ✔ [TERM] the mock received release_all (before IPC closed)"
     else
-      echo "  ✘ [TERM] モックが release_all を受信していません" >&2
+      echo "  ✘ [TERM] the mock did not receive release_all" >&2
       status=1
     fi
   fi
 fi
 
 if ((status == 0)); then
-  # クライアントの例外の名前が control チャネルでゲートウェイに届き、ログに残ること（注入 capture-throws のとき）
+  # The name of a client exception reaches the gateway over the control channel and is logged (with capture-throws)
   if [[ ,$faults, == *,capture-throws,* ]]; then
-    if grep -q 'msg=クライアントの入力処理で例外 .*where=setPointerCapture name=NotFoundError' "$tmp/gateway.log"; then
-      echo "  ✔ [例外] setPointerCapture の NotFoundError がゲートウェイのログに残った"
+    if grep -q 'msg="exception in client input handling" .*where=setPointerCapture name=NotFoundError' "$tmp/gateway.log"; then
+      echo "  ✔ [exception] the NotFoundError of setPointerCapture is in the gateway log"
     else
-      echo "  ✘ [例外] setPointerCapture の例外がゲートウェイのログにありません" >&2
+      echo "  ✘ [exception] the setPointerCapture exception is not in the gateway log" >&2
       status=1
     fi
   fi
-  # 文字入力の経路（-debug のときだけ記録される。入力の内容は出ない）
+  # Text input paths (logged only with -debug; the input content is not logged)
   for want in keydown keyup compositionend beforeinput.insertText beforeinput.deleteContentBackward beforeinput.insertLineBreak; do
-    if grep -q "msg=入力の経路 .* src=$want\b" "$tmp/gateway.log"; then
-      echo "  ✔ [経路] src=$want が記録された"
+    if grep -q "msg=\"input path\" .* src=$want\b" "$tmp/gateway.log"; then
+      echo "  ✔ [path] src=$want was logged"
     else
-      echo "  ✘ [経路] src=$want が記録されていません" >&2
+      echo "  ✘ [path] src=$want is not logged" >&2
       status=1
     fi
   done
-  if grep 'msg=入力の経路' "$tmp/gateway.log" | grep -qE '日本語|かな|KeyZ|abc'; then
-    echo "  ✘ [経路] 経路のログに入力の内容が出ています" >&2
+  # The input path log must not contain what was typed (the Japanese words are the test input of selftest-cdp)
+  if grep 'msg="input path"' "$tmp/gateway.log" | grep -qE '日本語|かな|KeyZ|abc'; then
+    echo "  ✘ [path] the input path log contains the typed content" >&2
     status=1
   fi
-  # 切断の理由（2026-12-15 追加）：監査ログの client_connected / client_disconnected が対になり、
-  # 「再接続」のボタン・ページの終了（読み込み直し）・ゲートウェイの停止（TERM）の理由が記録されること
-  echo "--- 監査ログの接続の記録（開始・終了・理由・接続の時間）"
+  # Disconnect reasons (added 2026-12-15): client_connected / client_disconnected in the audit log come in pairs, and
+  # the reasons of the "Reconnect" button, leaving the page (reload) and stopping the gateway (TERM) are recorded
+  echo "--- connection records in the audit log (start, end, reason, duration)"
   python3 - "$tmp/state/y2-remote/audit.log" <<'PY' || status=1
 import json, sys
 recs = [json.loads(l) for l in open(sys.argv[1])]
@@ -169,41 +190,42 @@ conns = {r["conn"]: r for r in recs if r["event"] == "client_connected"}
 ends = [r for r in recs if r["event"] == "client_disconnected"]
 ok = True
 for r in ends:
-    print("  %s 開始 %s 終了 %s（%.1f 秒） 理由 %s（ゲートウェイの検出 %s、WebSocket %s、WebRTC %s、ICE %s、接続の理由 %s、最後の出来事 %s）" % (
-        r["conn"], r["started"][11:23], r["ended"][11:23], r["duration_s"], r["reason"], r["gateway_reason"] or "なし",
+    print("  %s start %s end %s (%.1f s) reason %s (gateway detected %s, WebSocket %s, WebRTC %s, ICE %s, connect reason %s, last event %s)" % (
+        r["conn"], r["started"][11:23], r["ended"][11:23], r["duration_s"], r["reason"], r["gateway_reason"] or "none",
         r.get("ws_close_code", "-"), r["peer_state"] or "-", r["ice_state"] or "-", r.get("connect_reason", "-"), r.get("last_client_event", "-")))
     if r["conn"] not in conns:
-        print("  ✘ [理由] 開始の記録がない接続 %s" % r["conn"], file=sys.stderr)
+        print("  ✘ [reason] connection %s has no start record" % r["conn"], file=sys.stderr)
         ok = False
     for k in ("session", "started", "ended", "duration_s", "reason"):
         if k not in r:
-            print("  ✘ [理由] %s に %s がありません" % (r["conn"], k), file=sys.stderr)
+            print("  ✘ [reason] %s has no %s" % (r["conn"], k), file=sys.stderr)
             ok = False
 reasons = {r["reason"] for r in ends}
-for want, name in (("client:reconnect", "「再接続」のボタン"), ("client:pagehide", "ページの終了（読み込み直し・移動）"), ("gateway_shutdown", "ゲートウェイの停止")):
+for want, name in (("client:reconnect", "the \"Reconnect\" button"), ("client:pagehide", "leaving the page (reload, navigation)"), ("gateway_shutdown", "stopping the gateway")):
     if want in reasons:
-        print("  ✔ [理由] %s の切断が %s として記録された" % (name, want))
+        print("  ✔ [reason] the disconnect by %s was recorded as %s" % (name, want))
     else:
-        print("  ✘ [理由] %s の切断（%s）が記録されていません: %s" % (name, want, sorted(reasons)), file=sys.stderr)
+        print("  ✘ [reason] the disconnect by %s (%s) is not recorded: %s" % (name, want, sorted(reasons)), file=sys.stderr)
         ok = False
 for bad in ("unknown", "ws_error"):
     if bad in reasons:
-        # ws_error：ページの終了の途中で接続し直した（pagehide の後の visibilitychange）などで、すぐに切れた接続
-        print("  ✘ [理由] 理由が %s の切断があります" % bad, file=sys.stderr)
+        # ws_error: a connection that ended at once, e.g. reconnecting while leaving the page (visibilitychange after pagehide)
+        print("  ✘ [reason] there is a disconnect with reason %s" % bad, file=sys.stderr)
         ok = False
-# 接続の理由とページの表示の変化（client_event。名前は client_event の name）
+# Connect reasons and page visibility changes (client_event; the name is the client_event's name)
 names = {r.get("name") for r in recs if r["event"] == "client_event"}
 for want in ("connect_initial", "connect_reconnect", "page_hidden", "page_visible"):
     if want in names:
-        print("  ✔ [理由] 監査ログに client_event %s" % want)
+        print("  ✔ [reason] client_event %s in the audit log" % want)
     else:
-        print("  ✘ [理由] 監査ログに client_event %s がありません: %s" % (want, sorted(names)), file=sys.stderr)
+        print("  ✘ [reason] no client_event %s in the audit log: %s" % (want, sorted(names)), file=sys.stderr)
         ok = False
 sys.exit(0 if ok else 1)
 PY
-  # 入力の件数（2026-12-18 追加）：切断の行の input（経路別の件数と文字数）の合計が、モックヘルパーが受けた入力と合うこと。
-  # 監査ログに入力の中身（確定文字列、キー入力として送る欄の文字）が書かれていないこと
-  echo "--- 監査ログの入力の件数（切断の行の input の合計とモックヘルパーの記録の照合）"
+  # Input counts (added 2026-12-18): the sums of input (counts and characters per path) on the disconnect lines match
+  # the input the mock helper received. The audit log must not contain input content (committed text, the text of the
+  # field that sends keystrokes)
+  echo "--- input counts in the audit log (sums of input on the disconnect lines vs. the mock helper's record)"
   python3 - "$tmp/state/y2-remote/audit.log" "$tmp/mock.log" "$tmp/cdp.log" <<'PY' || status=1
 import json, re, sys
 raw = open(sys.argv[1]).read()
@@ -213,13 +235,13 @@ for r in recs:
     if r["event"] == "client_disconnected":
         for k, v in r.get("input", {}).items():
             tot[k] = tot.get(k, 0) + v
-print("  切断の行の合計:", json.dumps(tot, ensure_ascii=False))
+print("  sums on the disconnect lines:", json.dumps(tot, ensure_ascii=False))
 ex = max((r for r in recs if r["event"] == "client_disconnected"), key=lambda r: sum(r.get("input", {}).values()), default=None)
 if ex:
-    print("  切断の行の例:", json.dumps(ex, ensure_ascii=False))
+    print("  example disconnect line:", json.dumps(ex, ensure_ascii=False))
 ex = next((r for r in recs if r["event"] == "text_method" and r.get("previous")), None)
 if ex:
-    print("  切り替えの行の例:", json.dumps(ex, ensure_ascii=False))
+    print("  example switch line:", json.dumps(ex, ensure_ascii=False))
 mock = open(sys.argv[2]).read().splitlines()
 keys_down = sum(1 for l in mock if re.match(r"^KEY \S+ down", l))
 texts = {"ibus": [0, 0], "clipboard": [0, 0]}
@@ -250,55 +272,56 @@ ok = True
 def check(name, got, want):
     global ok
     if got == want:
-        print("  ✔ [件数] %s %d" % (name, got))
+        print("  ✔ [counts] %s %d" % (name, got))
     else:
-        print("  ✘ [件数] %s が合いません: 監査ログ %d、モックヘルパー %d" % (name, got, want), file=sys.stderr)
+        print("  ✘ [counts] %s does not match: audit log %d, mock helper %d" % (name, got, want), file=sys.stderr)
         ok = False
-check("確定文字列（IBus）の件数", tot.get("text_ibus", 0), texts["ibus"][0])
-check("確定文字列（IBus）の文字数", tot.get("text_ibus_chars", 0), texts["ibus"][1])
-check("確定文字列（クリップボード）の件数", tot.get("text_clipboard", 0), texts["clipboard"][0])
-check("確定文字列（クリップボード）の文字数", tot.get("text_clipboard_chars", 0), texts["clipboard"][1])
-check("ボタンの押下", tot.get("buttons", 0), buttons)
-check("ホイール", tot.get("wheels", 0), wheels)
-# キー入力として送る欄：送信の回数（keyfield_sends）だけを残し、文字数とキーの件数は残さない（2026-12-18）。
-# 送信の回数は、クライアントの「SELFTEST keyfield ok」の数と合うこと。送るたびに "aB@:_" と Enter（押下 8 回）を送る
+check("committed texts (IBus)", tot.get("text_ibus", 0), texts["ibus"][0])
+check("committed characters (IBus)", tot.get("text_ibus_chars", 0), texts["ibus"][1])
+check("committed texts (clipboard)", tot.get("text_clipboard", 0), texts["clipboard"][0])
+check("committed characters (clipboard)", tot.get("text_clipboard_chars", 0), texts["clipboard"][1])
+check("button presses", tot.get("buttons", 0), buttons)
+check("wheel", tot.get("wheels", 0), wheels)
+# The field that sends keystrokes: only the number of sends (keyfield_sends) is recorded, not the character and key
+# counts (2026-12-18). The number of sends must match the client's "SELFTEST keyfield ok" lines. Each send types
+# "aB@:_" and Enter (8 presses)
 sends_ok = sum(1 for l in open(sys.argv[3]) if "SELFTEST keyfield ok" in l)
-check("キー入力として送る欄の送信の回数", tot.get("keyfield_sends", 0), sends_ok)
+check("sends of the keystroke field", tot.get("keyfield_sends", 0), sends_ok)
 if sends_ok < 1:
-    print("  ✘ [件数] キー入力として送る欄の送信がありません", file=sys.stderr)
+    print("  ✘ [counts] no sends of the keystroke field", file=sys.stderr)
     ok = False
-check("キー入力（キー入力として送る欄を除く押下）", tot.get("keys", 0), keys_down - 8 * sends_ok)
+check("keys (presses, excluding the keystroke field)", tot.get("keys", 0), keys_down - 8 * sends_ok)
 bad_keys = sorted({k for r in recs for k in r.get("input", {}) if k.startswith("keyfield") and k != "keyfield_sends"})
 if bad_keys or "keyfield_keys" in raw or "keyfield_chars" in raw:
-    print("  ✘ [件数] 監査ログに鍵入力のキーの件数・文字数の欄があります: %s" % bad_keys, file=sys.stderr)
+    print("  ✘ [counts] the audit log has key or character counts of the keystroke field: %s" % bad_keys, file=sys.stderr)
     ok = False
 else:
-    print("  ✔ [件数] 監査ログに鍵入力のキーの件数・文字数は書かれていない（keyfield_sends だけ）")
+    print("  ✔ [counts] the audit log has no key or character counts of the keystroke field (only keyfield_sends)")
 if tot.get("text_unknown", 0):
-    print("  ✘ [件数] 入れ方の分からない確定文字列があります: %d" % tot["text_unknown"], file=sys.stderr)
+    print("  ✘ [counts] there is committed text with an unknown method: %d" % tot["text_unknown"], file=sys.stderr)
     ok = False
 leaked = [c for c in contents | {"aB@:_"} if c in raw or json.dumps(c)[1:-1] in raw]
 if leaked:
-    print("  ✘ [件数] 監査ログに入力の中身が書かれています（%d 件）" % len(leaked), file=sys.stderr)
+    print("  ✘ [counts] the audit log contains input content (%d items)" % len(leaked), file=sys.stderr)
     ok = False
 else:
-    print("  ✔ [件数] 監査ログに入力の中身（確定文字列 %d 種類、キー入力として送る欄の文字）は書かれていない" % len(contents))
-methods = [r["previous"] + "→" + r["method"] for r in recs if r["event"] == "text_method"]
-if "ibus→clipboard" in methods:
-    print("  ✔ [件数] 確定文字列の入れ方の切り替えが時刻つきで記録された: %s" % " ".join(methods))
+    print("  ✔ [counts] the audit log contains no input content (%d distinct committed texts, the keystroke field's text)" % len(contents))
+methods = [r["previous"] + "->" + r["method"] for r in recs if r["event"] == "text_method"]
+if "ibus->clipboard" in methods:
+    print("  ✔ [counts] switching the text method was recorded with times: %s" % " ".join(methods))
 else:
-    print("  ✘ [件数] 確定文字列の入れ方の切り替え（ibus→clipboard）が監査ログにありません: %s" % methods, file=sys.stderr)
+    print("  ✘ [counts] the text method switch (ibus->clipboard) is not in the audit log: %s" % methods, file=sys.stderr)
     ok = False
 sys.exit(0 if ok else 1)
 PY
 fi
 
-echo "--- モックヘルパーの記録（release_all と入力の件数）"
+echo "--- the mock helper's record (release_all and input counts)"
 grep -E 'RELEASE_ALL|release_all' "$tmp/mock.log" || true
 grep -oE '^(MOTION|BUTTON|WHEEL|KEY|TEXT)' "$tmp/mock.log" | sort | uniq -c || true
-echo "--- ゲートウェイの DataChannel の記録（受理と最初のメッセージ。ラベルごとの件数）"
-grep -E 'msg="DataChannel' "$tmp/gateway.log" | sed -E 's/.*msg="([^"]+)".* label=([a-z]+).*/\1 \2/' | sort | uniq -c || true
-echo "--- 監査ログの出来事"
+echo "--- the gateway's DataChannel records (accepted and first message; counts per label)"
+grep -E 'msg="(DataChannel accepted|first DataChannel message received)"' "$tmp/gateway.log" | sed -E 's/.*msg="([^"]+)".* label=([a-z]+).*/\1 \2/' | sort | uniq -c || true
+echo "--- events in the audit log"
 if [[ -f $tmp/state/y2-remote/audit.log ]]; then
   python3 -c 'import json,sys; [print(json.loads(l)["event"]) for l in open(sys.argv[1])]' "$tmp/state/y2-remote/audit.log" | sort | uniq -c
   python3 -c '
@@ -306,21 +329,23 @@ import json, sys
 for l in open(sys.argv[1]):
     e = json.loads(l)
     if e["event"] == "dtls_connected":
-        print("DTLS フィンガープリント照合: match=%s session=%s remote=%s..." % (e["match"], e["session"], e["remote_fingerprint"][:23]))
+        print("DTLS fingerprint check: match=%s session=%s remote=%s..." % (e["match"], e["session"], e["remote_fingerprint"][:23]))
 ' "$tmp/state/y2-remote/audit.log"
-  stat -c '監査ログ %a %n' "$tmp/state/y2-remote/audit.log"
-  stat -c '資格情報 %a %n' "$tmp/config/y2-remote/credentials/localhost.json"
+  stat -c 'audit log %a %n' "$tmp/state/y2-remote/audit.log"
+  stat -c 'credentials %a %n' "$tmp/config/y2-remote/credentials/localhost.json"
 fi
 if ((status != 0)); then
-  echo "--- ゲートウェイのログ" >&2
+  echo "--- gateway log" >&2
   grep -v 'level=DEBUG' "$tmp/gateway.log" | tail -n 40 >&2
+  echo "result: FAILED" >&2
   exit "$status"
 fi
 
-# ---- 直接 TLS 構成 ----
-# RP ID は全ホスト共通のドメイン、許可 Host はその下のホスト名、Origin は待ち受けポート付き。
-# 名前解決は Chrome の --host-resolver-rules、自己署名証明書は公開鍵のハッシュ（--ignore-certificate-errors-spki-list）で受け入れる
-echo "=== 直接 TLS 構成"
+# ---- Direct TLS setup ----
+# The RP ID is a domain shared by all hosts, the allowed Host a host name under it, and the Origin has the listen port.
+# Names are resolved with Chrome's --host-resolver-rules; the self-signed certificate is accepted by its public key
+# hash (--ignore-certificate-errors-spki-list)
+echo "=== direct TLS setup"
 tls_port=${Y2_SELFTEST_TLS_PORT:-$((port + 10))}
 tls_ice=$((tls_port + 1))
 rp=rd.y2-selftest.test
@@ -330,13 +355,13 @@ mkdir -p "$t2/certs"
 mkdir -m 700 "$t2/run"
 envs2=(XDG_RUNTIME_DIR="$t2/run" XDG_CONFIG_HOME="$t2/config" XDG_STATE_HOME="$t2/state")
 spki1=$("$bin"/selftest-cdp gencert -dir "$t2/certs" -name "*.$rp" -serial 1)
-# 直接 TLS 構成のモックは「IBus が使えないヘルパー」として、確定文字列の入れ方をクリップボードだけにする
+# The direct TLS mock acts as "a helper without IBus": the only text method is the clipboard
 env "${envs2[@]}" "$bin"/mockhelper -text-methods clipboard >"$t2/mock.log" 2>&1 &
 pids+=($!)
 env "${envs2[@]}" "$bin"/gateway -config none -web web -listen "127.0.0.1:$tls_port" -ice-port "$tls_ice" -rp-id "$rp" -allow-host "$host" \
   -tls-cert "$t2/certs/fullchain.pem" -tls-key "$t2/certs/privkey.pem" >"$t2/gateway.log" 2>&1 &
 pids+=($!)
-# 指定した公開鍵の証明書が出てくるときだけ成功する（-k で CA の検証は省き、公開鍵を固定して確かめる）
+# Succeeds only when the certificate with the given public key is served (-k skips the CA check; the public key is pinned)
 curl_tls() {
   local pin=$1
   shift
@@ -352,62 +377,63 @@ tls_ng() {
   status=1
 }
 if grep -q "origins=\[https://$host:$tls_port\]" "$t2/gateway.log"; then
-  tls_ok "許可 Origin が https://$host:$tls_port（待ち受けポート付き）"
+  tls_ok "the allowed Origin is https://$host:$tls_port (with the listen port)"
 else
-  tls_ng "許可 Origin が待ち受けポート付きになっていません"
+  tls_ng "the allowed Origin does not have the listen port"
 fi
 if curl_tls "$spki1" "https://$host:$tls_port/" | grep -q 'login.js'; then
-  tls_ok "未認証ではログイン画面だけ（HTTPS）"
+  tls_ok "unauthenticated, only the login page (HTTPS)"
 else
-  tls_ng "HTTPS でログイン画面を取得できません"
+  tls_ng "cannot get the login page over HTTPS"
 fi
 enroll_out=$(env "${envs2[@]}" "$bin"/gateway enroll --admin --label selftest-tls)
 url=$(grep -o "https://$host:$tls_port/enroll#token=[A-Za-z0-9_-]*" <<<"$enroll_out" || true)
 if [[ -z $url ]]; then
-  tls_ng "登録用 URL が https://$host:$tls_port/ で発行されません: $enroll_out"
+  tls_ng "no enrollment URL was issued at https://$host:$tls_port/: $enroll_out"
 else
   url=${url/\#token=/#selftest\&token=}
-  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -text-methods clipboard -timeout "${secs}s" \
+  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -text-methods clipboard -timeout "${secs}s" \
     -chrome-arg "--host-resolver-rules=MAP $host 127.0.0.1" -chrome-arg "--ignore-certificate-errors-spki-list=$spki1" ||
-    tls_ng "ブラウザでの確認（登録・ログイン・映像・入力往復）に失敗しました"
+    tls_ng "the browser check (enrollment, login, video, input round trip) failed"
 fi
 if [[ -f $t2/state/y2-remote/audit.log ]] && grep -q '"event":"login_success"' "$t2/state/y2-remote/audit.log"; then
-  tls_ok "監査ログに login_success（資格情報は RP ID $rp のファイル）"
-  stat -c '    資格情報 %a %n' "$t2/config/y2-remote/credentials/$rp.json"
+  tls_ok "login_success in the audit log (credentials in the file for RP ID $rp)"
+  stat -c '    credentials %a %n' "$t2/config/y2-remote/credentials/$rp.json"
 else
-  tls_ng "監査ログに login_success がありません"
+  tls_ng "no login_success in the audit log"
 fi
 
-# 証明書の再読み込み：証明書を更新する仕組みと同じく、鍵 → 証明書の順に rename で置き換える
+# Certificate reloading: like the certificate renewal mechanism, replace key, then certificate, with rename
 spki2=$("$bin"/selftest-cdp gencert -dir "$t2/certs" -name "*.$rp" -serial 2 -stage key)
 sleep 1.2
 if curl_tls "$spki1" -o /dev/null "https://$host:$tls_port/"; then
-  tls_ok "鍵だけ置き換わった（組が食い違う）間は、古い証明書を使い続けた"
+  tls_ok "while only the key was replaced (mismatched pair), the old certificate stayed in use"
 else
-  tls_ng "組が食い違う間に古い証明書が使われていません"
+  tls_ng "the old certificate is not used while the pair is mismatched"
 fi
 log_has() {
-  if grep -q "$1" "$t2/gateway.log"; then tls_ok "$2"; else tls_ng "$2（ログにありません）"; fi
+  if grep -q "$1" "$t2/gateway.log"; then tls_ok "$2"; else tls_ng "$2 (not in the log)"; fi
 }
-log_has '更新された証明書を使えません' "組の食い違いを警告した"
+log_has 'cannot use the updated certificate' "warned about the mismatched pair"
 "$bin"/selftest-cdp gencert -dir "$t2/certs" -name "*.$rp" -stage cert
 sleep 1.2
 if curl_tls "$spki2" -o /dev/null "https://$host:$tls_port/"; then
-  tls_ok "証明書も置き換わったら、再起動なしで新しい証明書を使った"
+  tls_ok "once the certificate was replaced too, the new certificate was used without a restart"
 else
-  tls_ng "新しい証明書に切り替わっていません"
+  tls_ng "did not switch to the new certificate"
 fi
-log_has '証明書を読み直しました' "読み直しを記録した"
+log_has 'certificate reloaded' "logged the reload"
 
 if ((status != 0)); then
-  echo "--- ゲートウェイのログ（直接 TLS）" >&2
+  echo "--- gateway log (direct TLS)" >&2
   tail -n 40 "$t2/gateway.log" >&2
 fi
 
-# ---- 無操作の切断（2026-12-19） ----
-# 時間を短くしたゲートウェイ（-idle-timeout 12s、-idle-warn 5s）で、予告・予告の間の操作による取り消し・切断と、
-# 監査ログの切断の理由（idle）を確かめる。入力はポインタの移動だけ
-echo "=== 無操作の切断"
+# ---- Idle disconnect (2026-12-19) ----
+# With a gateway with short times (-idle-timeout 12s, -idle-warn 5s), check the warning, its cancellation by activity
+# during the warning, the disconnect, and the disconnect reason (idle) in the audit log. Input is pointer moves only.
+# Run once with the browser in English and once in Japanese (the warning and the reason must be in that language)
+echo "=== idle disconnect"
 idle_port=${Y2_SELFTEST_IDLE_PORT:-$((port + 20))}
 t3=$tmp/idle
 mkdir -p "$t3"
@@ -422,39 +448,47 @@ for _ in $(seq 1 50); do
   curl -fsS -o /dev/null -H "Host: localhost:$idle_port" "http://127.0.0.1:$idle_port/" 2>/dev/null && break
   sleep 0.2
 done
-idle_ok() { echo "  ✔ [無操作] $1"; }
+idle_ok() { echo "  ✔ [idle] $1"; }
 idle_ng() {
-  echo "  ✘ [無操作] $1" >&2
+  echo "  ✘ [idle] $1" >&2
   status=1
 }
-enroll_out=$(env "${envs3[@]}" "$bin"/gateway enroll --admin --label selftest-idle)
-url=$(grep -o "http://localhost:$idle_port/enroll#token=[A-Za-z0-9_-]*" <<<"$enroll_out" || true)
-if [[ -z $url ]]; then
-  idle_ng "登録用 URL が発行されません"
-else
+idle_langs=(en ja)
+for lang in "${idle_langs[@]}"; do
+  echo "--- idle disconnect, browser language $lang"
+  enroll_out=$(env "${envs3[@]}" "$bin"/gateway enroll --admin --label "selftest-idle-$lang")
+  url=$(grep -o "http://localhost:$idle_port/enroll#token=[A-Za-z0-9_-]*" <<<"$enroll_out" || true)
+  if [[ -z $url ]]; then
+    idle_ng "no enrollment URL was issued ($lang)"
+    continue
+  fi
   url=${url/\#token=/#selftest\&video\&token=}
-  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -idle -timeout "${secs}s" || idle_ng "ブラウザでの確認（予告・取り消し・切断）に失敗しました"
-fi
-if grep -q 'msg=無操作のため切断します' "$t3/gateway.log"; then
-  idle_ok "ゲートウェイが無操作で切断した"
+  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -idle -lang "$lang" -timeout "${secs}s" ||
+    idle_ng "the browser check (warning, cancellation, disconnect) failed ($lang)"
+done
+n=$(grep -c 'msg="disconnecting due to inactivity"' "$t3/gateway.log" || true)
+if ((n == ${#idle_langs[@]})); then
+  idle_ok "the gateway disconnected for inactivity ($n times)"
 else
-  idle_ng "ゲートウェイのログに無操作の切断がありません"
+  idle_ng "the gateway log has $n idle disconnects, expected ${#idle_langs[@]}"
 fi
-python3 - "$t3/state/y2-remote/audit.log" <<'PY' || status=1
+python3 - "$t3/state/y2-remote/audit.log" "${#idle_langs[@]}" <<'PY' || status=1
 import json, sys
 recs = [json.loads(l) for l in open(sys.argv[1])]
 ends = [r for r in recs if r["event"] == "client_disconnected"]
-ok = len(ends) == 1 and ends[0]["reason"] == "idle" and ends[0]["gateway_reason"] == "idle"
+want = int(sys.argv[2])
+ok = len(ends) == want and all(r["reason"] == "idle" and r["gateway_reason"] == "idle" for r in ends)
 for r in ends:
-    print("    切断の行: reason=%s gateway_reason=%s 接続の時間 %.1f 秒 input=%s" % (r["reason"], r["gateway_reason"], r["duration_s"], json.dumps(r.get("input"))))
+    print("    disconnect line: reason=%s gateway_reason=%s duration %.1f s input=%s" % (r["reason"], r["gateway_reason"], r["duration_s"], json.dumps(r.get("input"))))
 if ok:
-    print("  ✔ [無操作] 監査ログの切断の理由が idle")
+    print("  ✔ [idle] the disconnect reason in the audit log is idle (%d connections)" % want)
 else:
-    print("  ✘ [無操作] 監査ログの切断の理由が idle ではありません", file=sys.stderr)
+    print("  ✘ [idle] expected %d disconnects with reason idle in the audit log" % want, file=sys.stderr)
 sys.exit(0 if ok else 1)
 PY
 if ((status != 0)); then
-  echo "--- ゲートウェイのログ（無操作の切断）" >&2
+  echo "--- gateway log (idle disconnect)" >&2
   grep -v 'level=DEBUG' "$t3/gateway.log" | tail -n 30 >&2
 fi
+if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

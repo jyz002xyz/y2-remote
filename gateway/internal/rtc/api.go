@@ -1,4 +1,4 @@
-// Package rtc は Pion WebRTC の設定、ピアごとの映像トラックと送信キュー、DataChannel の処理を担う。
+// Package rtc handles the Pion WebRTC configuration, the per-peer video track and send queue, and the DataChannel.
 package rtc
 
 import (
@@ -16,14 +16,15 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// h264Cap は profile-level-id に対応する H.264 のコーデック。
+// h264Cap is the H.264 codec for the given profile-level-id.
 func h264Cap(profileLevelID string) webrtc.RTPCodecCapability {
 	return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: h264Fmtp(profileLevelID)}
 }
 
-// Engine は全ピアで共有する WebRTC の API と ICE ソケット。映像トラックと送信キューはピアごとに持つ。
+// Engine holds the WebRTC API settings and ICE sockets shared by all peers. Each peer has its own video track
+// and send queue.
 type Engine struct {
-	se   webrtc.SettingEngine // ICE のソケット（mux）は全ピアで共有する
+	se   webrtc.SettingEngine // the ICE sockets (mux) are shared by all peers
 	addr string
 
 	udp net.PacketConn
@@ -32,17 +33,17 @@ type Engine struct {
 	mu    sync.Mutex
 	peers map[*Peer]struct{}
 
-	// WriteFrame からのみ触る（単一ゴルーチン）
+	// touched only from WriteFrame (single goroutine)
 	lastPTS uint64
 	havePTS bool
 }
 
-// NewEngine は ICE を ip:port の UDP と TCP に限定した WebRTC API を作る。
-// ホスト候補は ip のものだけ（ip がループバックならループバック候補を含める）。mDNS 候補は生成しない。
-// ip の妥当性（ループバックか Tailscale のアドレス帯）は呼び出し側で検証すること。
+// NewEngine creates a WebRTC API whose ICE is restricted to UDP and TCP on ip:port.
+// Host candidates are only for ip (loopback candidates are included when ip is loopback). No mDNS candidates
+// are generated. The caller must validate ip (loopback or the Tailscale address range).
 func NewEngine(ip net.IP, port int) (*Engine, error) {
 	if ip == nil {
-		return nil, fmt.Errorf("ICE の IP が指定されていません")
+		return nil, fmt.Errorf("no ICE IP specified")
 	}
 	addr := net.JoinHostPort(ip.String(), strconv.Itoa(port))
 	udpNet, tcpNet := "udp4", "tcp4"
@@ -53,12 +54,12 @@ func NewEngine(ip net.IP, port int) (*Engine, error) {
 	}
 	udp, err := net.ListenPacket(udpNet, addr)
 	if err != nil {
-		return nil, fmt.Errorf("ICE UDP を開けません: %w", err)
+		return nil, fmt.Errorf("cannot open ICE UDP: %w", err)
 	}
 	tcp, err := net.Listen(tcpNet, addr)
 	if err != nil {
 		udp.Close()
-		return nil, fmt.Errorf("ICE TCP を開けません: %w", err)
+		return nil, fmt.Errorf("cannot open ICE TCP: %w", err)
 	}
 
 	se := webrtc.SettingEngine{}
@@ -84,8 +85,9 @@ func NewEngine(ip net.IP, port int) (*Engine, error) {
 	return e, nil
 }
 
-// newAPI は profile-level-id の H.264 だけを持つ WebRTC API を作る。profile-level-id は実際のストリームの SPS で
-// 決まり、ピアごとに異なりうるので、API（MediaEngine）はピアごとに作る（ICE のソケットは共有）。
+// newAPI creates a WebRTC API that has only H.264 with the given profile-level-id. The profile-level-id is
+// determined by the SPS of the actual stream and may differ per peer, so the API (MediaEngine) is created per
+// peer (the ICE sockets are shared).
 func (e *Engine) newAPI(profileLevelID string) (*webrtc.API, error) {
 	m := &webrtc.MediaEngine{}
 	fb := []webrtc.RTCPFeedback{{Type: "goog-remb"}, {Type: "ccm", Parameter: "fir"}, {Type: "nack"}, {Type: "nack", Parameter: "pli"}}
@@ -94,7 +96,7 @@ func (e *Engine) newAPI(profileLevelID string) (*webrtc.API, error) {
 	if err := m.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: c, PayloadType: 102}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, err
 	}
-	// playout-delay：クライアントが offer に入れたときだけ合意する（rtc/playout.go）
+	// playout-delay: negotiated only when the client puts it in the offer (rtc/playout.go)
 	if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: PlayoutDelayURI}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, err
 	}
@@ -106,17 +108,17 @@ func (e *Engine) newAPI(profileLevelID string) (*webrtc.API, error) {
 	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(e.se), webrtc.WithInterceptorRegistry(ir)), nil
 }
 
-// Addr は ICE の実際の待ち受けアドレス（ip:port）を返す。
+// Addr returns the actual ICE listen address (ip:port).
 func (e *Engine) Addr() string { return e.addr }
 
-// Close は ICE 用のソケットを閉じる。
+// Close closes the ICE sockets.
 func (e *Engine) Close() {
 	e.udp.Close()
 	e.tcp.Close()
 }
 
-// WriteFrame はヘルパーから届いた 1 アクセスユニットを各ピアの送信キューへ入れる（単一ゴルーチンから呼ぶこと）。
-// 送信は各ピアのゴルーチンが行うので、遅いピアがあってもここは詰まらない。
+// WriteFrame puts one access unit received from the helper into each peer's send queue (call it from a single
+// goroutine). Each peer's own goroutine does the sending, so a slow peer does not block this.
 func (e *Engine) WriteFrame(f *ipc.VideoFrame) {
 	d := 33 * time.Millisecond
 	if e.havePTS && f.PTSMicros > e.lastPTS {

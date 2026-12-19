@@ -1,15 +1,16 @@
-// gateway は y2-remote のゲートウェイ。ブラウザとの WebRTC と、ヘルパーとの IPC を仲介する。
-// 画面取得や入力注入の権限は持たない。
+// gateway is the y2-remote gateway. It mediates WebRTC with the browser and IPC with the helper.
+// It has no privileges for screen capture or input injection.
 //
-// 使い方:
+// Usage:
 //
-//	gateway [フラグ]                         ゲートウェイを起動する
-//	gateway enroll [--admin] [--label 名前]  起動中のゲートウェイに登録トークンを発行させる
-//	gateway check-idle [-idle-timeout 時間]  無操作の切断の時間を確かめる
+//	gateway [flags]                           start the gateway
+//	gateway enroll [--admin] [--label NAME]   ask the running gateway to issue an enrollment token
+//	gateway check-idle [-idle-timeout DUR]    check the idle disconnect timing
 //
-// 設定ファイル（docs/CONFIGURATION.md）：/etc/y2-remote/gateway.conf、~/.config/y2-remote/gateway.conf の順に読み、
-// コマンドラインのフラグが上書きする。-config <パス> ならそのファイルだけ、-config none なら読まない。
-// -listen と -ice-ip のホストに tailscale と書くと、起動時に `tailscale ip -4` の IPv4 アドレスを使う。
+// Configuration files (docs/CONFIGURATION.md): /etc/y2-remote/gateway.conf and then ~/.config/y2-remote/gateway.conf
+// are read, and command-line flags override them. With -config <path> only that file is read; with -config none
+// none is read. Writing tailscale as the host of -listen or -ice-ip uses the IPv4 address from `tailscale ip -4`
+// at startup.
 package main
 
 import (
@@ -34,8 +35,8 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 )
 
-// defaultWebDir は静的クライアントの既定の置き場所。パッケージでは -ldflags "-X main.defaultWebDir=/usr/share/y2-remote/web"
-// で置き換える（ソースから動かすときはリポジトリの web）。
+// defaultWebDir is the default location of the static client. Packages override it with
+// -ldflags "-X main.defaultWebDir=/usr/share/y2-remote/web" (when running from source, it is the repository's web).
 var defaultWebDir = "web"
 
 func main() {
@@ -64,41 +65,44 @@ func defaultPaths() (sock, adminSock string) {
 
 func runGateway() int {
 	defSock, defAdmin := defaultPaths()
-	listen := flag.String("listen", "127.0.0.1:8443", "HTTP/WebSocket の待ち受け（ループバックか Tailscale のアドレス帯の IP:ポート。ループバック以外は -tls-cert/-tls-key が必須）")
-	icePort := flag.Int("ice-port", 8444, "ICE（UDP/TCP）のポート")
-	iceIP := flag.String("ice-ip", "", "ICE で使う IP（ループバックか Tailscale のアドレス帯。未指定なら -listen の IP。その IP のホスト候補だけを出す）")
-	web := flag.String("web", defaultWebDir, "静的クライアントのディレクトリ")
-	flag.String(conffile.FlagName, "", "設定ファイル（指定するとそのファイルだけを読む。none で読まない。既定は "+strings.Join(conffile.Paths("gateway"), " と ")+"）")
-	hostLayout := flag.String("host-layout", server.DefaultHostLayout, "ホストのキー配列（us または jp）。鍵入力の欄で、文字をキーに直すときに使う")
-	sock := flag.String("socket", defSock, "ヘルパーの IPC ソケット")
-	adminSock := flag.String("admin-socket", defAdmin, "管理用ソケット（gateway enroll が使う）")
-	rpID := flag.String("rp-id", "localhost", "WebAuthn の RP ID（localhost のときは http://localhost:<ポート> で開く）")
-	rpName := flag.String("rp-name", "y2-remote", "WebAuthn の RP 表示名")
-	tlsCert := flag.String("tls-cert", tlscert.DefaultCert, "TLS 証明書（ループバック以外の待ち受けでは常に使う。ループバックでは明示したときだけ TLS にする。更新は自動で読み直す）")
-	tlsKey := flag.String("tls-key", tlscert.DefaultKey, "TLS 秘密鍵（"+tlscert.Group+" グループで読めること）")
-	credDir := flag.String("cred-dir", "", "資格情報の置き場所（既定 $XDG_CONFIG_HOME/y2-remote/credentials）")
-	auditPath := flag.String("audit-log", "", "監査ログ（既定 $XDG_STATE_HOME/y2-remote/audit.log）")
-	debug := flag.Bool("debug", false, "デバッグログを出す")
-	idleTimeout := flag.Duration("idle-timeout", server.DefaultIdleTimeout, "クライアントからの入力（ポインタの移動を含む）がこの時間ないとき接続を切る（0 で切らない。最小 "+server.MinIdleTimeout.String()+"）")
-	idleWarn := flag.Duration("idle-warn", server.DefaultIdleWarn, "無操作で切る前に、どれだけ前からクライアントへ予告するか（-idle-timeout の半分より長ければ半分にする）")
+	listen := flag.String("listen", "127.0.0.1:8443", "HTTP/WebSocket listen address (IP:port on loopback or in the Tailscale address range; -tls-cert/-tls-key are required for non-loopback)")
+	icePort := flag.Int("ice-port", 8444, "ICE (UDP/TCP) port")
+	iceIP := flag.String("ice-ip", "", "IP used for ICE (loopback or the Tailscale address range; defaults to the -listen IP; only host candidates for that IP are offered)")
+	web := flag.String("web", defaultWebDir, "directory of the static client")
+	flag.String(conffile.FlagName, "", "configuration file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("gateway"), " and ")+")")
+	hostLayout := flag.String("host-layout", server.DefaultHostLayout, "host keyboard layout (us or jp), used by the key input field to convert characters to keys")
+	sock := flag.String("socket", defSock, "helper IPC socket")
+	adminSock := flag.String("admin-socket", defAdmin, "admin socket (used by gateway enroll)")
+	rpID := flag.String("rp-id", "localhost", "WebAuthn RP ID (with localhost, open http://localhost:<port>)")
+	rpName := flag.String("rp-name", "y2-remote", "WebAuthn RP display name")
+	tlsCert := flag.String("tls-cert", tlscert.DefaultCert, "TLS certificate (always used when listening on a non-loopback address; on loopback, TLS is used only when set explicitly; updates are reloaded automatically)")
+	tlsKey := flag.String("tls-key", tlscert.DefaultKey, "TLS private key (must be readable by the "+tlscert.Group+" group)")
+	credDir := flag.String("cred-dir", "", "credential directory (default $XDG_CONFIG_HOME/y2-remote/credentials)")
+	auditPath := flag.String("audit-log", "", "audit log (default $XDG_STATE_HOME/y2-remote/audit.log)")
+	debug := flag.Bool("debug", false, "enable debug logging")
+	idleTimeout := flag.Duration("idle-timeout", server.DefaultIdleTimeout, "disconnect when there is no input from the client (including pointer movement) for this long (0 disables; minimum "+server.MinIdleTimeout.String()+")")
+	idleWarn := flag.Duration("idle-warn", server.DefaultIdleWarn, "how long before an idle disconnect the client is warned (capped at half of -idle-timeout)")
 	var allowHosts multiFlag
-	flag.Var(&allowHosts, "allow-host", "待ち受けアドレスと localhost に加えて許可する Host 名（複数指定可。serve 構成では MagicDNS 名で Origin は https://<名前>。直接 TLS では https://<名前>:<ポート>）")
-	// 端末ごとの設定の既定値（端末で変えていない項目に使う。docs/SETTINGS.md）
-	flag.Bool("client-low-latency", server.DefaultClientDefaults.LowLatency, "端末の既定値：低遅延の再生")
-	flag.Bool("client-cursor-local", server.DefaultClientDefaults.CursorLocal, "端末の既定値：ホストのカーソルを手元で描く")
-	flag.Bool("client-hud-details", server.DefaultClientDefaults.HUDDetails, "端末の既定値：HUD の詳細を開いておく")
-	flag.String("client-text-method", server.DefaultClientDefaults.TextMethod, "端末の既定値：確定文字列の入れ方（ibus または clipboard。接続ごとにこれに戻す）")
-	trial := flag.Duration("settings-trial", settings.DefaultTrial, "再起動が要る設定の変更を、確定がなければ元に戻すまでの時間（"+settings.MinTrial.String()+"〜"+settings.MaxTrial.String()+"）")
+	flag.Var(&allowHosts, "allow-host", "Host name to allow in addition to the listen address and localhost (repeatable; in the serve setup use the MagicDNS name with Origin https://<name>; with direct TLS https://<name>:<port>)")
+	// Defaults for per-device settings (used for items the device has not changed; docs/SETTINGS.md)
+	flag.Bool("client-low-latency", server.DefaultClientDefaults.LowLatency, "device default: low-latency playback")
+	flag.Bool("client-cursor-local", server.DefaultClientDefaults.CursorLocal, "device default: draw the host cursor locally")
+	flag.Bool("client-hud-details", server.DefaultClientDefaults.HUDDetails, "device default: keep the HUD details open")
+	flag.String("client-text-method", server.DefaultClientDefaults.TextMethod, "device default: how committed text is entered (ibus or clipboard; reset to this on each connection)")
+	flag.String("client-language", server.DefaultClientDefaults.Language, "device default: UI language of the browser client (auto = follow the browser, en or ja)")
+	trial := flag.Duration("settings-trial", settings.DefaultTrial, "how long before a settings change that needs a restart is reverted unless confirmed ("+settings.MinTrial.String()+" to "+settings.MaxTrial.String()+")")
 
-	// ログの段階は設定ファイルとフラグを読んだ後に決める（それより前の誤りも記録できるよう、先に作る）
+	// The log level is decided after reading the configuration files and flags (the logger is created first so
+	// earlier errors can be logged too)
 	var level slog.LevelVar
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level}))
 
-	// 設定の変更を書くファイルと、確定待ちの状態（設定ファイルを読む前に決める。読めなくても確定待ちなら元に戻せるように）
+	// The file settings changes are written to, and the pending-confirmation state (decided before reading the
+	// configuration files, so a pending change can be reverted even if they cannot be read)
 	writePath, layerSpecs := configLayers()
 	stateDir, err := settings.StateDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "起動を拒否しました:", err)
+		fmt.Fprintln(os.Stderr, "refusing to start:", err)
 		return 2
 	}
 	var aud *audit.Log
@@ -128,7 +132,7 @@ func runGateway() int {
 		Restart:          requestRestart,
 		Log:              log.With("component", "settings"),
 	}
-	// fail は起動の失敗を扱う。確定待ちの変更があれば元に戻して起動し直す
+	// fail handles a startup failure. If there is a change pending confirmation, it is reverted and the gateway restarts
 	var mgr *settings.Manager
 	fail := func(code int, msg string, err error) int {
 		log.Error(msg, "err", err)
@@ -158,27 +162,27 @@ func runGateway() int {
 	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
 	if err != nil {
 		_ = openAudit()
-		return fail(2, "起動を拒否しました", err)
+		return fail(2, "refusing to start", err)
 	}
 	flag.Parse()
 	if flag.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "余分な引数があります: %v\n", flag.Args())
+		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())
 		return 2
 	}
 	if *debug {
 		level.Set(slog.LevelDebug)
 	}
 	if err := settings.ValidateTrial(*trial); err != nil {
-		fmt.Fprintln(os.Stderr, "起動を拒否しました:", err)
+		fmt.Fprintln(os.Stderr, "refusing to start:", err)
 		return 2
 	}
 	if err := openAudit(); err != nil {
-		fmt.Fprintln(os.Stderr, "起動を拒否しました（監査ログ）:", err)
+		fmt.Fprintln(os.Stderr, "refusing to start (audit log):", err)
 		return 1
 	}
-	log.Info("設定ファイル", "files", confFiles)
+	log.Info("configuration files", "files", confFiles)
 
-	// 値の層（既定・設定ファイル・コマンドライン）から、設定の管理を作る
+	// Build the settings manager from the value layers (defaults, configuration files, command line)
 	mopt.Trial = *trial
 	mopt.Defaults = map[string]string{}
 	for _, k := range settings.Keys() {
@@ -188,7 +192,7 @@ func runGateway() int {
 	}
 	mopt.Defaults["allow-host"] = ""
 	if mopt.Layers, err = readLayers(layerSpecs); err != nil {
-		return fail(2, "起動を拒否しました", err)
+		return fail(2, "refusing to start", err)
 	}
 	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
 		Values: conffile.CommandLineValues(os.Args[1:], map[string]bool{"debug": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true})})
@@ -196,17 +200,17 @@ func runGateway() int {
 	if mgr.Begin() == settings.StartRestart {
 		return reexec(log)
 	}
-	for _, k := range []string{"client-text-method", "host-layout"} {
+	for _, k := range []string{"client-text-method", "client-language", "host-layout"} {
 		if err := settings.ValidateValue(k, flag.Lookup(k).Value.String()); err != nil {
-			return fail(2, "起動を拒否しました", fmt.Errorf("-%s: %w", k, err))
+			return fail(2, "refusing to start", fmt.Errorf("-%s: %w", k, err))
 		}
 	}
 
 	if *listen, err = resolveTailscale(*listen, true); err != nil {
-		return fail(1, "起動できません（-listen）", err)
+		return fail(1, "cannot start (-listen)", err)
 	}
 	if *iceIP, err = resolveTailscale(*iceIP, false); err != nil {
-		return fail(1, "起動できません（-ice-ip）", err)
+		return fail(1, "cannot start (-ice-ip)", err)
 	}
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -214,11 +218,11 @@ func runGateway() int {
 
 	idleT, idleW, err := server.EffectiveIdle(*idleTimeout, *idleWarn)
 	if err != nil {
-		return fail(1, "起動を拒否しました", err)
+		return fail(1, "refusing to start", err)
 	}
-	log.Info("無操作の切断", "setting", server.DescribeIdle(idleT, idleW))
+	log.Info("idle disconnect", "setting", server.DescribeIdle(idleT, idleW))
 	if fi, err := os.Stat(*web); err != nil || !fi.IsDir() {
-		log.Error("web ディレクトリが見つかりません（-web で指定）", "path", *web)
+		log.Error("web directory not found (set it with -web)", "path", *web)
 		return 1
 	}
 
@@ -232,7 +236,7 @@ func runGateway() int {
 		AdminHandler: mgr.Handle,
 	}, log)
 	if err != nil {
-		return fail(1, "起動を拒否しました", err)
+		return fail(1, "refusing to start", err)
 	}
 	mgr.Attach(s, s)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -244,7 +248,7 @@ func runGateway() int {
 	select {
 	case <-restartCh:
 		if runErr != nil {
-			log.Warn("再起動の前の停止で誤りがありました", "err", runErr)
+			log.Warn("error while stopping before the restart", "err", runErr)
 		}
 		if aud != nil {
 			aud.Close()
@@ -254,15 +258,15 @@ func runGateway() int {
 	default:
 	}
 	if runErr != nil {
-		return fail(1, "終了", runErr)
+		return fail(1, "exiting", runErr)
 	}
 	return 0
 }
 
-// version は status に出す版（パッケージでは -ldflags "-X main.version=…" で置き換える）。
+// version is the version shown in status (packages override it with -ldflags "-X main.version=...").
 var version = "dev"
 
-// settingsHooks は、クライアントからの確定・取り消しを設定の管理につなぐ。
+// settingsHooks connects confirm/revert requests from clients to the settings manager.
 type settingsHooks struct {
 	m       *settings.Manager
 	restart func()
@@ -275,15 +279,16 @@ func (h settingsHooks) RevertAndRestart(by string) error {
 	if err := h.m.Revert(by); err != nil {
 		return err
 	}
-	// HTTP の応答を返してから再起動する
+	// Restart after the HTTP response has been returned
 	time.AfterFunc(300*time.Millisecond, h.restart)
 	return nil
 }
 
-// layerSpec は読む設定ファイルとその層の名前。
+// layerSpec is a configuration file to read and the name of its layer.
 type layerSpec struct{ source, path string }
 
-// configLayers は、読む設定ファイル（層）と、設定の変更を書くファイルを返す（conffile.Load と同じ規則）。
+// configLayers returns the configuration files (layers) to read and the file settings changes are written to
+// (same rules as conffile.Load).
 func configLayers() (writePath string, specs []layerSpec) {
 	if p, ok := conffile.ExplicitPath(os.Args[1:]); ok {
 		if p == conffile.None || p == "" {
@@ -319,31 +324,33 @@ func readLayers(specs []layerSpec) ([]settings.Layer, error) {
 	return out, nil
 }
 
-// ExitRestartFailed は、自分を実行し直せなかったときの終了コード（ユーザーユニットの Restart=always が起動し直す）。
+// ExitRestartFailed is the exit code when the gateway cannot re-execute itself (Restart=always in the user unit
+// starts it again).
 const ExitRestartFailed = 75
 
-// reexec は、同じプロセスのまま自分を実行し直す（設定ファイルを読み直す。PID が変わらないので systemd のユニットは動いたまま）。
+// reexec re-executes itself in the same process (rereading the configuration files; the PID does not change, so the
+// systemd unit keeps running).
 func reexec(log *slog.Logger) int {
 	if d, err := time.ParseDuration(os.Getenv("Y2_TEST_RESTART_DELAY")); err == nil && d > 0 && d <= 10*time.Second {
-		// 試験用：新しい設定で起動する前に待つ（その間に試験がポートをふさぐ）
-		log.Info("再起動の前に待ちます（Y2_TEST_RESTART_DELAY）", "delay", d)
+		// For tests: wait before starting with the new settings (the test occupies the port meanwhile)
+		log.Info("waiting before restart (Y2_TEST_RESTART_DELAY)", "delay", d)
 		time.Sleep(d)
 	}
 	exe, err := os.Executable()
 	if err == nil {
-		log.Info("ゲートウェイを起動し直します")
+		log.Info("restarting the gateway")
 		err = syscall.Exec(exe, os.Args, os.Environ())
 	}
-	log.Error("ゲートウェイを起動し直せません。終了してユーザーユニットに起動し直させます", "err", err, "exit", ExitRestartFailed)
+	log.Error("cannot restart the gateway; exiting so the user unit restarts it", "err", err, "exit", ExitRestartFailed)
 	return ExitRestartFailed
 }
 
-// tailscaleCmd は Tailscale の IPv4 アドレスを得るコマンド（試験で置き換える）。
+// tailscaleCmd is the command that gets the Tailscale IPv4 address (replaced in tests).
 var tailscaleCmd = []string{"tailscale", "ip", "-4"}
 
-// resolveTailscale は、ホストが tailscale の値（-listen は tailscale:<ポート>、-ice-ip は tailscale）を、
-// `tailscale ip -4` の最初のアドレスに置き換える。それ以外はそのまま返す。
-// Tailscale がまだ起動していなければ失敗し、ユーザーユニットが 10 秒後にやり直す。
+// resolveTailscale replaces a value whose host is tailscale (tailscale:<port> for -listen, tailscale for -ice-ip)
+// with the first address from `tailscale ip -4`. Other values are returned unchanged.
+// It fails if Tailscale is not running yet, and the user unit retries after 10 seconds.
 func resolveTailscale(v string, withPort bool) (string, error) {
 	host, port := v, ""
 	if withPort {
@@ -358,18 +365,19 @@ func resolveTailscale(v string, withPort bool) (string, error) {
 	}
 	out, err := exec.Command(tailscaleCmd[0], tailscaleCmd[1:]...).Output()
 	if err != nil {
-		return "", fmt.Errorf("Tailscale の IPv4 アドレスを得られません（tailscaled の起動を待ちます）: %w", err)
+		return "", fmt.Errorf("cannot get the Tailscale IPv4 address (waiting for tailscaled to start): %w", err)
 	}
 	ip, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 	if ip = strings.TrimSpace(ip); ip == "" {
-		return "", fmt.Errorf("Tailscale の IPv4 アドレスがありません")
+		return "", fmt.Errorf("no Tailscale IPv4 address")
 	}
 	return ip + port, nil
 }
 
-// tlsFiles は TLS で待ち受けるときの証明書と鍵を返す（平文なら空）。
-// TLS にするのは、ループバック以外で待ち受けるとき（証明書は既定の置き場所か指定のもの）と、
-// ループバックでも -tls-cert / -tls-key を明示したとき。ループバックの既定（ローカル構成・serve 構成）は平文
+// tlsFiles returns the certificate and key for listening on TLS (empty for plain text).
+// TLS is used when listening on a non-loopback address (with the certificate at the default location or the given
+// one), and on loopback when -tls-cert / -tls-key is given explicitly. The loopback default (local setup, serve
+// setup) is plain text
 func tlsFiles(listen, cert, key string, explicit bool) (string, string) {
 	if explicit {
 		return cert, key
@@ -380,22 +388,23 @@ func tlsFiles(listen, cert, key string, explicit bool) (string, string) {
 	return "", ""
 }
 
-// runCheckIdle は、無操作の切断の時間（-idle-timeout・-idle-warn と同じ書き方）を確かめ、実際に使う値を表示する。
-// 不正なら 2 を返す（scripts/service-gateway.sh が、環境変数の値を渡す前に使う。2026-12-19）
+// runCheckIdle checks the idle disconnect timing (same syntax as -idle-timeout and -idle-warn) and prints the values
+// actually used. It returns 2 if they are invalid (used by scripts/service-gateway.sh before passing environment
+// variable values; 2026-12-19)
 func runCheckIdle(args []string) int {
 	fs := flag.NewFlagSet("check-idle", flag.ContinueOnError)
-	timeout := fs.Duration("idle-timeout", server.DefaultIdleTimeout, "無操作で切るまでの時間（0 で切らない）")
-	warn := fs.Duration("idle-warn", server.DefaultIdleWarn, "予告の時間")
+	timeout := fs.Duration("idle-timeout", server.DefaultIdleTimeout, "time without input before disconnecting (0 disables)")
+	warn := fs.Duration("idle-warn", server.DefaultIdleWarn, "warning time")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "使い方: gateway check-idle [-idle-timeout 時間] [-idle-warn 時間]")
-		fmt.Fprintln(fs.Output(), "無操作の切断の時間を確かめ、実際に使う値を表示します（ゲートウェイは起動しません）。")
+		fmt.Fprintln(fs.Output(), "Usage: gateway check-idle [-idle-timeout DURATION] [-idle-warn DURATION]")
+		fmt.Fprintln(fs.Output(), "Checks the idle disconnect timing and prints the values actually used (does not start the gateway).")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "余分な引数があります: %v\n", fs.Args())
+		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", fs.Args())
 		return 2
 	}
 	t, w, err := server.EffectiveIdle(*timeout, *warn)
@@ -403,19 +412,19 @@ func runCheckIdle(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	fmt.Printf("idle-timeout=%v idle-warn=%v（%s）\n", t, w, server.DescribeIdle(t, w))
+	fmt.Printf("idle-timeout=%v idle-warn=%v (%s)\n", t, w, server.DescribeIdle(t, w))
 	return 0
 }
 
 func runEnroll(args []string) int {
 	_, defAdmin := defaultPaths()
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
-	isAdmin := fs.Bool("admin", false, "管理者として登録するトークンを発行する（資格情報の一覧・削除ができる）")
-	label := fs.String("label", "", "登録するパスキーのラベル（例: phone、security-key）")
-	adminSock := fs.String("admin-socket", defAdmin, "ゲートウェイの管理用ソケット")
+	isAdmin := fs.Bool("admin", false, "issue a token that enrolls an administrator (can list and delete credentials)")
+	label := fs.String("label", "", "label for the passkey to enroll (e.g. phone, security-key)")
+	adminSock := fs.String("admin-socket", defAdmin, "the gateway's admin socket")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "使い方: gateway enroll [--admin] [--label 名前]")
-		fmt.Fprintln(fs.Output(), "起動中のゲートウェイに、1 回限り・10 分有効の登録トークンを発行させ、登録用 URL を表示します。")
+		fmt.Fprintln(fs.Output(), "Usage: gateway enroll [--admin] [--label NAME]")
+		fmt.Fprintln(fs.Output(), "Asks the running gateway to issue a single-use enrollment token valid for 10 minutes, and prints the enrollment URL.")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -425,25 +434,25 @@ func runEnroll(args []string) int {
 	}
 	r, err := admin.Enroll(*adminSock, *isAdmin, *label)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "登録トークンを発行できません:", err)
+		fmt.Fprintln(os.Stderr, "cannot issue an enrollment token:", err)
 		return 1
 	}
-	kind := "一般"
+	kind := "regular"
 	if r.Admin {
-		kind = "管理者"
+		kind = "administrator"
 	}
-	fmt.Printf("登録トークンを発行しました（%s、RP ID %s、有効期限 %s まで・1 回限り）\n", kind, r.RPID, r.Expires.Local().Format(time.DateTime))
+	fmt.Printf("Enrollment token issued (%s, RP ID %s, valid until %s, single use)\n", kind, r.RPID, r.Expires.Local().Format(time.DateTime))
 	if r.Label != "" {
-		fmt.Printf("ラベル: %s\n", r.Label)
+		fmt.Printf("Label: %s\n", r.Label)
 	}
-	fmt.Println("次の URL をパスキーを登録する端末のブラウザで開いてください:")
+	fmt.Println("Open the following URL in the browser of the device that will register the passkey:")
 	for _, u := range r.URLs {
 		fmt.Println("  " + u)
 	}
 	return 0
 }
 
-// multiFlag は複数回指定できる文字列フラグ。
+// multiFlag is a string flag that can be given more than once.
 type multiFlag []string
 
 func (m *multiFlag) String() string { return strings.Join(*m, ",") }

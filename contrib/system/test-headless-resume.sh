@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# contrib/system/headless-resume.sh（ヘッドレスセッションの再開の判定）と scripts/is-headless-session.sh（helper-linux を
-# 起動するかの判定）の単体テスト。logind（loginctl）と systemctl を偽物にし、実際のシステムには触れない。
-# 使い方: ./contrib/system/test-headless-resume.sh
+# Unit tests for contrib/system/headless-resume.sh (the decision to resume the headless session) and
+# scripts/is-headless-session.sh (the decision to start helper-linux). logind (loginctl) and systemctl are faked; the
+# real system is not touched.
+# Usage: ./contrib/system/test-headless-resume.sh
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 root=$(pwd)
@@ -9,7 +10,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/y2-resume-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 fail=0
 
-# 偽の loginctl：$FAKE/sessions の各行「ID UID USER SEAT TYPE CLASS STATE」を返す
+# fake loginctl: returns the lines "ID UID USER SEAT TYPE CLASS STATE" in $FAKE/sessions
 cat >"$tmp/loginctl" <<'F'
 #!/usr/bin/env bash
 db=$FAKE/sessions
@@ -30,9 +31,10 @@ case $1 in
     ;;
 esac
 F
-# 偽の systemctl：$FAKE/enabled（あれば有効）、$FAKE/active（ActiveState）。start は $FAKE/starts に記録し active にする。
-# $FAKE/fail に数 N があれば、最初の N 回の start は失敗して failed にする（GDM が拒否した場合）。
-# $FAKE/limited があれば、failed の間の start を拒否する（systemd の開始の上限。reset-failed で消える）
+# fake systemctl: $FAKE/enabled (enabled if present), $FAKE/active (ActiveState). start records into $FAKE/starts and
+# makes it active.
+# If $FAKE/fail contains a number N, the first N starts fail and leave it failed (when GDM refuses).
+# If $FAKE/limited exists, start is refused while failed (systemd's start limit; cleared by reset-failed)
 cat >"$tmp/systemctl" <<'F'
 #!/usr/bin/env bash
 case $1 in
@@ -62,7 +64,7 @@ esac
 F
 chmod +x "$tmp/loginctl" "$tmp/systemctl"
 
-# setup：$1=セッションの行（; 区切り）、$2=enabled（1/0）、$3=ActiveState
+# setup: $1=session lines (separated by ;), $2=enabled (1/0), $3=ActiveState
 setup() {
   export FAKE=$tmp/case
   rm -rf "$FAKE"
@@ -76,13 +78,13 @@ run_resume() {
     VERIFY=0 RETRY_WAIT=0 "$root/contrib/system/headless-resume.sh" alice 2>>"$FAKE/log"
 }
 starts() { [[ -f $FAKE/starts ]] && wc -l <"$FAKE/starts" || echo 0; }
-check() { # $1=名前、$2=期待する開始の回数
+check() { # $1=name, $2=expected number of starts
   local n
   n=$(starts)
   if [[ $n == "$2" ]]; then
-    echo "✔ $1（開始 $n 回）"
+    echo "ok   $1 (started $n times)"
   else
-    echo "✘ $1：開始 $n 回（期待 $2）" >&2
+    echo "FAIL $1: started $n times (expected $2)" >&2
     sed 's/^/    /' "$FAKE/log" >&2
     fail=1
   fi
@@ -94,132 +96,134 @@ mgr="1 1000 alice - unspecified manager active"
 other="9 1001 bob seat0 wayland user active"
 
 setup "$seat0;$ssh;$mgr" 1 inactive; run_resume
-check "seat0 でログイン中（active）は開始しない" 0
+check "logged in on seat0 (active): do not start" 0
 setup "2 1000 alice seat0 wayland user online;$ssh" 1 inactive; run_resume
-check "seat0 のセッションが online（ロック画面など）でも開始しない" 0
+check "seat0 session online (lock screen etc.): do not start" 0
 setup "2 1000 alice seat0 x11 user active" 1 inactive; run_resume
-check "X11 のセッションも数える" 0
+check "X11 sessions count too" 0
 setup "$ssh;$mgr;$other" 1 inactive; run_resume
-check "ローカルのセッションがなく（SSH と別のユーザーだけ）、ユニットが止まっていれば開始する" 1
+check "no local session (only SSH and another user) and the unit is stopped: start" 1
 setup "2 1000 alice seat0 wayland user closing;$ssh" 1 inactive; run_resume
-check "ログアウトの途中（closing）のセッションは数えずに開始する" 1
+check "a session in the middle of logging out (closing) is not counted: start" 1
 setup "" 1 failed; run_resume
-check "セッションが何もなく、ユニットが failed でも開始する" 1
+check "no sessions at all and the unit is failed: start" 1
 setup "$ssh" 1 active; run_resume
-check "ヘッドレスセッションのユニットが動いていれば開始しない" 0
+check "the headless session unit is running: do not start" 0
 setup "$ssh" 1 activating; run_resume
-check "ユニットが activating なら開始しない" 0
+check "the unit is activating: do not start" 0
 setup "$ssh" 0 inactive; run_resume
-check "ユニットが無効（teardown の後など）なら開始しない" 0
+check "the unit is disabled (e.g. after teardown): do not start" 0
 setup "5 1000 alice - wayland user active" 1 inactive; run_resume
-check "別のヘッドレスセッション（席なし）が動いていれば開始しない" 0
+check "another headless (seatless) session is running: do not start" 0
 if grep -q '^<5>' "$tmp/case/log" 2>/dev/null; then
-  echo "✘ 何もしなかったのに notice のログがある" >&2
+  echo "FAIL a notice was logged although nothing was done" >&2
   fail=1
 fi
 
-# 何もしなかったときはログを書かない・開始したときだけ notice
+# nothing is logged when nothing was done; notice only when it started
 setup "$seat0" 1 inactive; run_resume
 if [[ -s $FAKE/log ]]; then
-  echo "✘ 何もしなかったときにログを書いた: $(cat "$FAKE/log")" >&2
+  echo "FAIL logged although nothing was done: $(cat "$FAKE/log")" >&2
   fail=1
 else
-  echo "✔ 何もしなかったときはログを書かない"
+  echo "ok   nothing is logged when nothing was done"
 fi
 setup "$ssh" 1 inactive; run_resume
-if grep -q '^<5>.*開始しました' "$FAKE/log"; then echo "✔ 開始したときは notice のログ"; else
-  echo "✘ 開始のログがない" >&2
+if grep -q '^<5>.*started the headless session' "$FAKE/log"; then echo "ok   a start is logged at notice"; else
+  echo "FAIL no start log" >&2
   fail=1
 fi
 
-# 変化が続いて同時に起動されても、開始は 1 回（flock で直列にし、後のほうはユニットが active なので開始しない）
+# even when started concurrently by a burst of changes, it starts once (serialized with flock; the later ones see
+# the unit active and do not start)
 setup "$ssh" 1 inactive
 for _ in 1 2 3 4; do SETTLE=0.1 run_resume & done
 wait
-check "同時に 4 回起動されても開始は 1 回" 1
+check "started 4 times concurrently, but only one start" 1
 
-# 繰り返しの上限：直近 10 分に 3 回開始していれば見合わせ、10 分より前の記録は数えない
+# repetition limit: hold off after 3 starts in the last 10 minutes; records older than 10 minutes are not counted
 setup "$ssh" 1 inactive
 now=$(date +%s)
 printf '%s\n' $((now - 100)) $((now - 200)) $((now - 300)) >"$FAKE/state/alice.starts"
 run_resume
-check "直近 10 分に 3 回開始していれば見合わせる" 0
-if grep -q '^<3>.*見合わせ' "$FAKE/log"; then echo "✔ 見合わせたときは err のログ"; else
-  echo "✘ 見合わせのログがない" >&2
+check "hold off after 3 starts in the last 10 minutes" 0
+if grep -q '^<3>.*holding off automatic resume' "$FAKE/log"; then echo "ok   holding off is logged at err"; else
+  echo "FAIL no hold-off log" >&2
   fail=1
 fi
 setup "$ssh" 1 inactive
 printf '%s\n' $((now - 100)) $((now - 700)) $((now - 800)) >"$FAKE/state/alice.starts"
 run_resume
-check "10 分より前の開始は数えない" 1
-if [[ $(wc -l <"$FAKE/state/alice.starts") == 2 ]]; then echo "✔ 古い記録は消える（2 件）"; else
-  echo "✘ 開始の記録: $(cat "$FAKE/state/alice.starts")" >&2
+check "starts older than 10 minutes are not counted" 1
+if [[ $(wc -l <"$FAKE/state/alice.starts") == 2 ]]; then echo "ok   old records are removed (2 left)"; else
+  echo "FAIL start records: $(cat "$FAKE/state/alice.starts")" >&2
   fail=1
 fi
 
-# 開始と確認（2026-12-15 の 1 回目のログアウトでの失敗：GDM が拒否し、ユニットの再試行で開始の上限に達した）
+# start and verify (failure on the first logout on 2026-12-15: GDM refused, and the unit's retries hit the start
+# limit)
 setup "$ssh" 1 failed
 touch "$FAKE/limited"
 run_resume
-check "開始の上限で failed のままなら、reset-failed してから開始する" 1
+check "if it stays failed at the start limit, reset-failed first and then start" 1
 if grep -q reset-failed "$FAKE/calls" && ! grep -q start-refused "$FAKE/calls" 2>/dev/null; then
-  echo "✔ reset-failed の後に開始した"
+  echo "ok   started after reset-failed"
 else
-  echo "✘ reset-failed の呼び出し: $(cat "$FAKE/calls" 2>/dev/null)" >&2
+  echo "FAIL reset-failed calls: $(cat "$FAKE/calls" 2>/dev/null)" >&2
   fail=1
 fi
 setup "$ssh" 1 inactive
 echo 2 >"$FAKE/fail"
 run_resume
-check "開始の直後に失敗したら再試行し、3 回目で開始できる" 3
-if grep -q '^<5>.*開始しました（3 回目の試行）' "$FAKE/log" && [[ $(wc -l <"$FAKE/state/alice.starts") == 1 ]]; then
-  echo "✔ 開始できたときだけ notice、開始の記録は 1 件"
+check "if it fails right after starting, retry; the 3rd attempt succeeds" 3
+if grep -q '^<5>.*started the headless session.*(attempt 3)' "$FAKE/log" && [[ $(wc -l <"$FAKE/state/alice.starts") == 1 ]]; then
+  echo "ok   notice only when it started, and one start record"
 else
-  echo "✘ ログか記録: $(cat "$FAKE/log")" >&2
+  echo "FAIL log or record: $(cat "$FAKE/log")" >&2
   fail=1
 fi
 setup "$ssh" 1 inactive
 echo 5 >"$FAKE/fail"
 run_resume
 rc=$?
-check "3 回とも失敗したら、それ以上は試さない" 3
-if [[ $rc == 1 ]] && grep -q '^<3>.*開始できませんでした（3 回試行。最後の状態は failed）' "$FAKE/log" && ! grep -q '^<5>' "$FAKE/log"; then
-  echo "✔ 開始できなかったときは err（notice なし）、終了コード 1"
+check "after 3 failures, no more attempts" 3
+if [[ $rc == 1 ]] && grep -q '^<3>.*could not start the headless session.*(tried 3 times; last state: failed)' "$FAKE/log" && ! grep -q '^<5>' "$FAKE/log"; then
+  echo "ok   when it could not start: err (no notice), exit code 1"
 else
-  echo "✘ 終了コード $rc、ログ: $(cat "$FAKE/log")" >&2
+  echo "FAIL exit code $rc, log: $(cat "$FAKE/log")" >&2
   fail=1
 fi
 
-# 不正なユーザー名
+# invalid user name
 setup "$ssh" 1 inactive
 LOGINCTL="$tmp/loginctl" SYSTEMCTL="$tmp/systemctl" STATE_DIR="$FAKE/state" SETTLE=0 \
   "$root/contrib/system/headless-resume.sh" '../x' 2>"$FAKE/log"
 rc=$?
-if [[ $rc == 2 ]] && [[ $(starts) == 0 ]]; then echo "✔ 不正なユーザー名は拒否する"; else
-  echo "✘ 不正なユーザー名: 終了コード $rc" >&2
+if [[ $rc == 2 ]] && [[ $(starts) == 0 ]]; then echo "ok   an invalid user name is rejected"; else
+  echo "FAIL invalid user name: exit code $rc" >&2
   fail=1
 fi
 
-# is-headless-session.sh：自分（id -u）のセッションで判定する
+# is-headless-session.sh: decides based on our own (id -u) sessions
 me=$(id -u)
 ish() {
   setup "$1" 1 inactive
   sed -i "s/ 1000 alice / $me $(id -un) /" "$FAKE/sessions"
   LOGINCTL="$tmp/loginctl" "$root/scripts/is-headless-session.sh" >/dev/null
 }
-expect_ish() { # $1=名前、$2=セッション、$3=期待する終了コード
+expect_ish() { # $1=name, $2=sessions, $3=expected exit code
   ish "$2"
   local rc=$?
-  if [[ $rc == "$3" ]]; then echo "✔ [is-headless] $1"; else
-    echo "✘ [is-headless] $1：終了コード $rc（期待 $3）" >&2
+  if [[ $rc == "$3" ]]; then echo "ok   [is-headless] $1"; else
+    echo "FAIL [is-headless] $1: exit code $rc (expected $3)" >&2
     fail=1
   fi
 }
-expect_ish "席のない wayland のセッションだけなら起動する" "5 1000 alice - wayland user active;$ssh" 0
-expect_ish "seat0 のセッションでは起動しない" "$seat0;$ssh" 1
-expect_ish "seat0 と席なしの両方があれば起動しない" "$seat0;5 1000 alice - wayland user active" 1
-expect_ish "SSH だけでは起動しない" "$ssh;$mgr" 1
-expect_ish "closing のヘッドレスセッションでは起動しない" "5 1000 alice - wayland user closing" 1
+expect_ish "only a seatless wayland session: start" "5 1000 alice - wayland user active;$ssh" 0
+expect_ish "a seat0 session: do not start" "$seat0;$ssh" 1
+expect_ish "both seat0 and seatless: do not start" "$seat0;5 1000 alice - wayland user active" 1
+expect_ish "SSH only: do not start" "$ssh;$mgr" 1
+expect_ish "a closing headless session: do not start" "5 1000 alice - wayland user closing" 1
 
-((fail == 0)) && echo "結果: 成功" || echo "結果: 失敗" >&2
+((fail == 0)) && echo "result: OK" || echo "result: FAILED" >&2
 exit "$fail"

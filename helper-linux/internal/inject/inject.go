@@ -1,5 +1,6 @@
-// Package inject は IPC の入力（MOTION・BUTTON・WHEEL・KEY・TEXT・release_all）をバックエンドの操作に変換する。
-// 注入して未解放のキーとボタンを自分で追跡し、release_all と IPC の切断のときにすべて解放する（docs/IPC.md 6 章）。
+// Package inject converts IPC input (MOTION, BUTTON, WHEEL, KEY, TEXT, release_all) into backend operations.
+// It tracks the keys and buttons it injected and has not released yet, and releases them all on release_all and on
+// IPC disconnect (docs/IPC.md chapter 6).
 package inject
 
 import (
@@ -16,29 +17,29 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/keymap"
 )
 
-// マウスのボタン（linux/input-event-codes.h の BTN_*）。IPC の buttons のビット順（W3C の PointerEvent.buttons）に並べる。
+// Mouse buttons (BTN_* in linux/input-event-codes.h), in the bit order of IPC buttons (W3C PointerEvent.buttons).
 var buttonCodes = [5]int32{
-	0x110, // bit0 左（BTN_LEFT）
-	0x111, // bit1 右（BTN_RIGHT）
-	0x112, // bit2 中（BTN_MIDDLE）
-	0x113, // bit3 戻る（BTN_SIDE）
-	0x114, // bit4 進む（BTN_EXTRA）
+	0x110, // bit0 left (BTN_LEFT)
+	0x111, // bit1 right (BTN_RIGHT)
+	0x112, // bit2 middle (BTN_MIDDLE)
+	0x113, // bit3 back (BTN_SIDE)
+	0x114, // bit4 forward (BTN_EXTRA)
 }
 
 var buttonNames = [5]string{"left", "right", "middle", "back", "forward"}
 
-// wheelNotch は IPC のホイールの 1 ノッチ。smoothPerNotch は Mutter の NotifyPointerAxis での 1 ノッチ。
+// wheelNotch is one notch of the IPC wheel. smoothPerNotch is one notch in Mutter's NotifyPointerAxis.
 const (
 	wheelNotch     = 120
 	smoothPerNotch = 10.0
 )
 
-// ServeWait は、確定文字列の貼り付けの後、貼り付け先がクリップボードの内容を受け取るまで待つ上限。
-// 受け取りを待つのは、続くキー（Enter など）が貼り付けより先に処理されないようにするためと、
-// 次の TEXT でクリップボードの内容を上書きしてしまわないようにするため。
+// ServeWait is the maximum time to wait, after pasting committed text, for the paste target to receive the clipboard
+// content. It waits so that following keys (Enter, etc.) are not processed before the paste, and so that the next
+// TEXT does not overwrite the clipboard content.
 var ServeWait = 500 * time.Millisecond
 
-// PasteKeys は "ctrl+v" のような書式の貼り付けキーを evdev のキーコードの列にする。
+// PasteKeys converts paste keys written like "ctrl+v" into a list of evdev key codes.
 func PasteKeys(spec string) ([]uint32, error) {
 	alias := map[string]string{
 		"ctrl": "ControlLeft", "control": "ControlLeft", "shift": "ShiftLeft",
@@ -51,19 +52,19 @@ func PasteKeys(spec string) ([]uint32, error) {
 			code, ok = "Key"+strings.ToUpper(p), true
 		}
 		if !ok {
-			return nil, fmt.Errorf("貼り付けキーの指定 %q を解釈できません（例：ctrl+v、ctrl+shift+v、shift+insert）", spec)
+			return nil, fmt.Errorf("cannot parse paste keys %q (e.g. ctrl+v, ctrl+shift+v, shift+insert)", spec)
 		}
 		k, _ := keymap.Evdev(code)
 		out = append(out, k)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("貼り付けキーが空です")
+		return nil, errors.New("paste keys are empty")
 	}
 	return out, nil
 }
 
-// ToStream は正規化座標（0〜1）を、範囲 w×h（backend.Stream の PointerWidth・PointerHeight）の座標に変換する。
-// 範囲外は端に寄せる（右端・下端は w-1・h-1）。
+// ToStream converts normalized coordinates (0-1) to coordinates in the range w x h (PointerWidth and PointerHeight
+// of backend.Stream). Values out of range are clamped to the edges (w-1 and h-1 at the right and bottom).
 func ToStream(x, y float32, w, h float64) (float64, float64) {
 	clamp := func(v float32, size float64) float64 {
 		f := float64(v) * size
@@ -75,46 +76,50 @@ func ToStream(x, y float32, w, h float64) (float64, float64) {
 	return clamp(x, w), clamp(y, h)
 }
 
-// Injector は 1 つのセッションへの注入を受け持つ。メソッドは IPC の受信ゴルーチンから順に呼ぶ。
+// Injector handles injection into one session. Methods are called in order from the IPC receive goroutine.
 type Injector struct {
 	s     backend.Session
 	log   *slog.Logger
 	paste []uint32
-	// commit が非 nil なら、確定文字列はこれで入力する（IBus のエンジン。クリップボードは使わない）。
-	// nil なら、予備の方法（クリップボードと貼り付けキー）で入力する
+	// If commit is non-nil, committed text is entered with it (the IBus engine; the clipboard is not used).
+	// If nil, the fallback method (clipboard and paste keys) is used
 	commit TextCommitter
 
 	mu      sync.Mutex
-	keys    map[uint32]string // 押下中のキー（evdev → code）
-	buttons uint8             // 押下中のボタン（IPC のビット）
+	keys    map[uint32]string // pressed keys (evdev -> code)
+	buttons uint8             // pressed buttons (IPC bits)
 }
 
-// TextCommitter は確定文字列を入力する方法（IBus のエンジン、ibus.Committer）。
+// TextCommitter is a way to enter committed text (the IBus engine, ibus.Committer).
 type TextCommitter interface {
 	CommitText(text string) error
 }
 
-// CommitSettle は、確定文字列を渡した後に待つ時間。続くキー（Enter など）が、確定文字列より先に
-// アプリへ届かないようにする（確定文字列は IBus、キーは Mutter と、経路が異なるため）。
+// CommitSettle is the time to wait after delivering committed text, so that following keys (Enter, etc.) do not
+// reach the application before the committed text (committed text goes through IBus and keys through Mutter, which
+// are different paths).
 var CommitSettle = 30 * time.Millisecond
 
-// New は Injector を作る。paste は予備の方法（クリップボード）で確定文字列の貼り付けに使うキー（PasteKeys の結果）。
+// New creates an Injector. paste is the keys used to paste committed text in the fallback method (clipboard) (the
+// result of PasteKeys).
 func New(s backend.Session, log *slog.Logger, paste []uint32) *Injector {
 	return &Injector{s: s, log: log, paste: paste, keys: map[uint32]string{}}
 }
 
-// SetTextCommitter は確定文字列の入力に c（IBus）を使うようにする。nil なら予備の方法（クリップボード）に戻す。
+// SetTextCommitter makes committed text be entered with c (IBus). nil switches back to the fallback method
+// (clipboard).
 func (in *Injector) SetTextCommitter(c TextCommitter) {
 	in.mu.Lock()
 	in.commit = c
 	in.mu.Unlock()
 }
 
-// ClipboardClearWait は、クリップボードを空にしたとき、空の内容が読み取られるのを待つ長さ。
+// ClipboardClearWait is how long to wait for the empty content to be read after clearing the clipboard.
 var ClipboardClearWait = 500 * time.Millisecond
 
-// ClearClipboard は、確定文字列のためにクリップボードへ書いた内容がまだ使われていれば、空の内容で上書きする
-// （切断のときと、IBus 方式に戻したときに使う。GNOME は持ち主がいなくなっても最後の内容を保つため）。上書きしたら true。
+// ClearClipboard overwrites the clipboard with empty content if what was written there for committed text is still
+// in use (used on disconnect and when switching back to the IBus method, because GNOME keeps the last content even
+// after the owner goes away). Returns true if it overwrote the content.
 func (in *Injector) ClearClipboard() (bool, error) {
 	return in.s.ClearClipboard(ClipboardClearWait)
 }
@@ -125,10 +130,10 @@ func (in *Injector) move(x, y float32) error {
 	return in.s.MotionAbs(sx, sy)
 }
 
-// Motion はポインタを移動する。
+// Motion moves the pointer.
 func (in *Injector) Motion(x, y float32) error { return in.move(x, y) }
 
-// Button は (x, y) へ移動してから、前回との差分でボタンを押下・解放する。
+// Button moves to (x, y) and then presses or releases buttons according to the difference from the previous state.
 func (in *Injector) Button(x, y float32, buttons uint8) error {
 	if err := in.move(x, y); err != nil {
 		return err
@@ -158,7 +163,8 @@ func (in *Injector) Button(x, y float32, buttons uint8) error {
 	return errors.Join(errs...)
 }
 
-// Wheel は (x, y) へ移動してからホイールを回す。120 の倍数はノッチ単位、それ以外は連続量で送る。
+// Wheel moves to (x, y) and then turns the wheel. Multiples of 120 are sent as notches, other values as continuous
+// amounts.
 func (in *Injector) Wheel(x, y float32, dx, dy int16) error {
 	if err := in.move(x, y); err != nil {
 		return err
@@ -184,20 +190,20 @@ func (in *Injector) Wheel(x, y float32, dx, dy int16) error {
 	return errors.Join(errs...)
 }
 
-// Key は code のキーを押下・解放する。表にない code は無視する（ログのみ）。
-// 押下中のキーへの重複した押下（クライアントのキーリピート）は捨てる。リピートはコンポジタが自分で行うため。
-// 押下していないキーへの解放も捨てる。
+// Key presses or releases the key code. Codes missing from the table are ignored (logged only).
+// Repeated presses of a key that is already down (client key repeat) are dropped, because the compositor does its own
+// repeat. Releases of keys that are not down are dropped too.
 func (in *Injector) Key(code string, down bool) error {
 	k, ok := keymap.Evdev(code)
 	if !ok {
-		in.log.Warn("変換表にないキーです。無視します", "code", code)
+		in.log.Warn("key not in the conversion table; ignoring it", "code", code)
 		return nil
 	}
 	in.mu.Lock()
 	_, held := in.keys[k]
 	in.mu.Unlock()
 	if down == held {
-		in.log.Debug("押下状態が変わらないキーを捨てました", "code", keymap.LogName(code), "down", down)
+		in.log.Debug("dropped a key whose pressed state does not change", "code", keymap.LogName(code), "down", down)
 		return nil
 	}
 	if err := in.s.Key(k, down); err != nil {
@@ -213,15 +219,15 @@ func (in *Injector) Key(code string, down bool) error {
 	return nil
 }
 
-// Text は確定文字列を入力する。IBus のエンジンがあればそれで渡し（クリップボードは使わない）、
-// なければ予備の方法（クリップボード経由の貼り付け）を使う。
+// Text enters committed text. If there is an IBus engine it is delivered through it (the clipboard is not used);
+// otherwise the fallback method (pasting through the clipboard) is used.
 func (in *Injector) Text(text string) error {
 	in.mu.Lock()
 	c := in.commit
 	in.mu.Unlock()
 	if c != nil {
 		if err := c.CommitText(text); err != nil {
-			return fmt.Errorf("IBus で確定文字列を渡せません: %w", err)
+			return fmt.Errorf("cannot deliver committed text through IBus: %w", err)
 		}
 		time.Sleep(CommitSettle)
 		return nil
@@ -229,8 +235,8 @@ func (in *Injector) Text(text string) error {
 	return in.pasteText(text)
 }
 
-// pasteText は確定文字列を、クリップボード経由の貼り付けで入力する。クリップボードの元の内容は上書きされる。
-// 貼り付けキーのうち、利用者が押下中のもの（例：Ctrl を押しながら）は押下・解放しない。
+// pasteText enters committed text by pasting through the clipboard. The previous clipboard content is overwritten.
+// Paste keys the user is already holding down (for example while holding Ctrl) are not pressed or released.
 func (in *Injector) pasteText(text string) error {
 	served, err := in.s.SetClipboardText(text)
 	if err != nil {
@@ -257,12 +263,13 @@ func (in *Injector) pasteText(text string) error {
 	select {
 	case <-served:
 	case <-time.After(ServeWait):
-		in.log.Warn("貼り付け先がクリップボードの内容を受け取りませんでした（貼り付けに対応しない場所の可能性）", "wait", ServeWait)
+		in.log.Warn("paste target did not receive the clipboard content (it may not support pasting)", "wait", ServeWait)
 	}
 	return nil
 }
 
-// ReleaseAll は押下中のキーとボタンをすべて解放し、その内容を返す（例 "keys=[ShiftLeft] buttons=[left]"）。
+// ReleaseAll releases all pressed keys and buttons and returns what was released (e.g. "keys=[ShiftLeft]
+// buttons=[left]").
 func (in *Injector) ReleaseAll() string {
 	in.mu.Lock()
 	keys := make([]uint32, 0, len(in.keys))
@@ -277,7 +284,7 @@ func (in *Injector) ReleaseAll() string {
 	slices.Sort(names)
 	for _, k := range keys {
 		if err := in.s.Key(k, false); err != nil {
-			in.log.Warn("キーの解放に失敗", "keycode", k, "err", err)
+			in.log.Warn("key release failed", "keycode", k, "err", err)
 		}
 	}
 	var bnames []string
@@ -285,7 +292,7 @@ func (in *Injector) ReleaseAll() string {
 		if buttons&(1<<i) != 0 {
 			bnames = append(bnames, buttonNames[i])
 			if err := in.s.Button(code, false); err != nil {
-				in.log.Warn("ボタンの解放に失敗", "button", buttonNames[i], "err", err)
+				in.log.Warn("button release failed", "button", buttonNames[i], "err", err)
 			}
 		}
 	}

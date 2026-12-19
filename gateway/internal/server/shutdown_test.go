@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-// lockedBuffer は複数のゴルーチンから書かれるログを集める。
+// lockedBuffer collects logs written from multiple goroutines.
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -47,8 +47,8 @@ func dialWS(t *testing.T, url string, c *http.Cookie) *websocket.Conn {
 	return ws
 }
 
-// 終了処理（TERM）は、接続中のセッションを閉じ終える（統計・ピアの終了・切断の記録）まで待ってから戻り、
-// 以後の新しい接続は受け付けない
+// Shutdown (TERM) returns only after the connected session is closed (statistics, peer shutdown, disconnect record),
+// and new connections are refused afterwards
 func TestShutdownClosesSessionsFirst(t *testing.T) {
 	s := newTestServer(t, base())
 	logs := &lockedBuffer{}
@@ -68,12 +68,12 @@ func TestShutdownClosesSessionsFirst(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("セッションが登録されません")
+			t.Fatal("session is not registered")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// クライアントには停止の通知が届く
+	// The client receives a shutdown notice
 	got := make(chan signalMsg, 1)
 	go func() {
 		var m signalMsg
@@ -85,19 +85,19 @@ func TestShutdownClosesSessionsFirst(t *testing.T) {
 	s.shutdown(srv.Config)
 
 	out := logs.String()
-	if !strings.Contains(out, "クライアント切断") {
-		t.Fatalf("shutdown が戻った時点でセッションが閉じていません:\n%s", out)
+	if !strings.Contains(out, "client disconnected") {
+		t.Fatalf("session not closed when shutdown returned:\n%s", out)
 	}
-	if strings.Index(out, "クライアント切断") > strings.Index(out, "セッションを閉じました") {
-		t.Fatalf("セッションを閉じ終える前に終了処理が進みました:\n%s", out)
+	if strings.Index(out, "client disconnected") > strings.Index(out, "sessions closed") {
+		t.Fatalf("shutdown proceeded before the session finished closing:\n%s", out)
 	}
 	select {
 	case m := <-got:
 		if m.Code != "shutdown" {
-			t.Fatalf("停止の通知ではありません: %+v", m)
+			t.Fatalf("not a shutdown notice: %+v", m)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("停止の通知が届きません")
+		t.Fatal("shutdown notice not received")
 	}
 	s.mu.Lock()
 	cur, closing := s.cur, s.closing
@@ -106,7 +106,7 @@ func TestShutdownClosesSessionsFirst(t *testing.T) {
 		t.Fatalf("cur=%v closing=%v", cur, closing)
 	}
 
-	// 終了処理中に届いた接続は、セッションとして登録せずに閉じる
+	// A connection arriving during shutdown is closed without being registered as a session
 	srv2 := httptest.NewServer(s.Handler())
 	defer srv2.Close()
 	ws2 := dialWS(t, srv2.URL, c)
@@ -115,12 +115,12 @@ func TestShutdownClosesSessionsFirst(t *testing.T) {
 	defer cancel()
 	_, _, err := ws2.Read(ctx)
 	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
-		t.Fatalf("終了処理中の接続が閉じられません: %v", err)
+		t.Fatalf("connection during shutdown was not closed: %v", err)
 	}
 	s.mu.Lock()
 	cur = s.cur
 	s.mu.Unlock()
 	if cur != nil {
-		t.Fatal("終了処理中の接続がセッションとして登録されました")
+		t.Fatal("connection during shutdown was registered as a session")
 	}
 }

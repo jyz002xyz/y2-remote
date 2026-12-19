@@ -1,12 +1,13 @@
-// cursorprobe は、y2-capture の段階 0 の試作（2026-12-15）の親。Mutter の ScreenCast だけのセッション
-// （RemoteDesktop は作らないので、入力を注入する手段を持たない）で仮想モニタを cursor-mode=metadata で取得し、
-// PipeWire のノード ID を C の試作（capture/out/y2-cursor-probe）に渡して動かす。試作の標準出力はそのまま出す。
+// cursorprobe is the parent of the y2-capture stage 0 prototype (2026-12-15). It captures a virtual monitor with
+// cursor-mode=metadata in a ScreenCast-only Mutter session (no RemoteDesktop session, so it has no way to inject
+// input), and runs the C prototype (capture/out/y2-cursor-probe) with the PipeWire node ID. The prototype's standard
+// output is passed through as is.
 //
 //	go run ./cmd/cursorprobe -probe ../capture/out/y2-cursor-probe -seconds 60 [-size 1280x720] [-dump-dir DIR]
 //
-// 終わるとき（試作の終了、Ctrl-C、セッションが外から閉じられたとき）は、ScreenCast のセッションを止める
-// （仮想モニタは消える）。-monitor Meta-0 のように既存のモニタ（常駐の helper の仮想モニタなど）を読むこともできる
-// （読むだけで、そのモニタを作ったセッションには触れない）。
+// When it ends (the prototype exits, Ctrl-C, or the session is closed from outside), it stops the ScreenCast session
+// (the virtual monitor disappears). It can also read an existing monitor such as -monitor Meta-0 (e.g. the resident
+// helper's virtual monitor); it only reads it and does not touch the session that created that monitor.
 package main
 
 import (
@@ -35,13 +36,13 @@ const (
 )
 
 func main() {
-	probe := flag.String("probe", "../capture/out/y2-cursor-probe", "C の試作のパス")
-	seconds := flag.Int("seconds", 30, "取得する秒数（1〜3600）")
-	size := flag.String("size", "1280x720", "仮想モニタの大きさ")
-	refresh := flag.Float64("refresh", 30, "仮想モニタのリフレッシュレート")
-	cursor := flag.String("cursor", mutter.CursorMetadata, "カーソルの扱い（metadata / embedded / hidden）")
-	dumpDir := flag.String("dump-dir", "", "カーソルの形の画像を書くディレクトリ（空なら書かない）")
-	monitor := flag.String("monitor", "", "既存のモニタの connector 名（例 Meta-0）。指定すると仮想モニタを作らず、RecordMonitor で読む")
+	probe := flag.String("probe", "../capture/out/y2-cursor-probe", "path to the C prototype")
+	seconds := flag.Int("seconds", 30, "seconds to capture (1-3600)")
+	size := flag.String("size", "1280x720", "virtual monitor size")
+	refresh := flag.Float64("refresh", 30, "virtual monitor refresh rate")
+	cursor := flag.String("cursor", mutter.CursorMetadata, "cursor handling (metadata / embedded / hidden)")
+	dumpDir := flag.String("dump-dir", "", "directory to write cursor shape images to (empty: do not write)")
+	monitor := flag.String("monitor", "", "connector name of an existing monitor (e.g. Meta-0); if set, no virtual monitor is created and it is read with RecordMonitor")
 	flag.Parse()
 	if err := run(*probe, *seconds, *size, *refresh, *cursor, *dumpDir, *monitor); err != nil {
 		fmt.Fprintln(os.Stderr, "cursorprobe:", err)
@@ -51,11 +52,11 @@ func main() {
 
 func run(probe string, seconds int, size string, refresh float64, cursor, dumpDir, monitor string) error {
 	if seconds < 1 || seconds > 3600 {
-		return errors.New("-seconds は 1〜3600")
+		return errors.New("-seconds must be 1-3600")
 	}
 	var w, h int
 	if _, err := fmt.Sscanf(size, "%dx%d", &w, &h); err != nil || w <= 0 || h <= 0 || w > 8192 || h > 8192 {
-		return fmt.Errorf("-size %q を読めません", size)
+		return fmt.Errorf("cannot parse -size %q", size)
 	}
 	props, err := mutter.VirtualPropertiesCursor(w, h, refresh, cursor)
 	if err != nil {
@@ -63,7 +64,7 @@ func run(probe string, seconds int, size string, refresh float64, cursor, dumpDi
 	}
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return fmt.Errorf("セッションバスに接続できません: %w", err)
+		return fmt.Errorf("cannot connect to the session bus: %w", err)
 	}
 	defer conn.Close()
 
@@ -78,13 +79,13 @@ func run(probe string, seconds int, size string, refresh float64, cursor, dumpDi
 			if err := sess.Call(scSession+".Stop", 0).Err; err != nil {
 				fmt.Fprintln(os.Stderr, "cursorprobe: Stop:", err)
 			} else {
-				fmt.Fprintln(os.Stderr, "cursorprobe: ScreenCast のセッションを止めました")
+				fmt.Fprintln(os.Stderr, "cursorprobe: stopped the ScreenCast session")
 			}
 		}
 	}()
 	var stp dbus.ObjectPath
 	if monitor != "" {
-		// 既存のモニタを読む（cursor-mode だけを渡す。modes は仮想モニタのためのもの）
+		// Read an existing monitor (pass only cursor-mode; modes is for virtual monitors)
 		if err := sess.Call(scSession+".RecordMonitor", 0, monitor, map[string]dbus.Variant{
 			"cursor-mode": props["cursor-mode"],
 		}).Store(&stp); err != nil {
@@ -120,16 +121,16 @@ wait:
 			}
 			if v.Path == sp && v.Name == scSession+".Closed" {
 				started = false
-				return errors.New("開始の直後にセッションが閉じられました")
+				return errors.New("the session was closed right after starting")
 			}
 		case <-timeout:
-			return errors.New("PipeWire のストリームが 10 秒以内に通知されません")
+			return errors.New("no PipeWire stream was announced within 10 seconds")
 		}
 	}
 	if monitor != "" {
-		fmt.Fprintf(os.Stderr, "cursorprobe: モニタ %s、cursor-mode=%s、PipeWire のノード %d\n", monitor, cursor, node)
+		fmt.Fprintf(os.Stderr, "cursorprobe: monitor %s, cursor-mode=%s, PipeWire node %d\n", monitor, cursor, node)
 	} else {
-		fmt.Fprintf(os.Stderr, "cursorprobe: 仮想モニタ %dx%d、cursor-mode=%s、PipeWire のノード %d\n", w, h, cursor, node)
+		fmt.Fprintf(os.Stderr, "cursorprobe: virtual monitor %dx%d, cursor-mode=%s, PipeWire node %d\n", w, h, cursor, node)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -153,7 +154,7 @@ wait:
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		case v := <-sig:
 			if v.Path == sp && v.Name == scSession+".Closed" {
-				fmt.Fprintln(os.Stderr, "cursorprobe: セッションが外から閉じられました")
+				fmt.Fprintln(os.Stderr, "cursorprobe: the session was closed from outside")
 				started = false
 				_ = cmd.Process.Signal(syscall.SIGTERM)
 			}

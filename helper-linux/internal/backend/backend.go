@@ -1,8 +1,8 @@
-// Package backend は、画面の取得と入力の注入を行う「バックエンド」の共通の型を定める。
+// Package backend defines the common types of "backends" that capture the screen and inject input.
 //
-// フェーズ2a の実装は Mutter の API を直接使うもの（backend/mutter）だけ。
-// 将来 GNOME で Mutter の API が制限されたときに、ポータル（xdg-desktop-portal）のバックエンドを
-// 同じインターフェースで追加できるようにしておく（docs/ARCHITECTURE.md）。
+// In phase 2a the only implementation uses the Mutter API directly (backend/mutter).
+// It is kept so that a portal (xdg-desktop-portal) backend can be added behind the same interface if GNOME restricts
+// the Mutter API in the future (docs/ARCHITECTURE.md).
 package backend
 
 import (
@@ -11,24 +11,25 @@ import (
 	"time"
 )
 
-// Stream は取得中の画面（PipeWire のノード）。
+// Stream is the screen being captured (a PipeWire node).
 type Stream struct {
-	Node   uint32 // PipeWire のノード ID
-	Width  int    // 映像の幅（Mutter の Stream.Parameters の size。エンコーダの入力の大きさに使う）
-	Height int    // 同じく高さ
-	// PointerWidth・PointerHeight は MotionAbs の座標の範囲（正規化座標 1.0 に当たる値）。Mutter ではモニタの
-	// 現在のモードの大きさ（物理ピクセル。回転していれば入れ替え）。映像の大きさとは異なりうる
-	// （2026-12-14 の実測：拡大率 1.667 の 2560×1600 のパネルで、映像は 1536×960、範囲は 2560×1600）
+	Node   uint32 // PipeWire node ID
+	Width  int    // video width (size in Mutter's Stream.Parameters; used as the encoder input size)
+	Height int    // likewise, the height
+	// PointerWidth and PointerHeight are the coordinate range of MotionAbs (the values corresponding to the normalized
+	// coordinate 1.0). In Mutter this is the size of the monitor's current mode (physical pixels, swapped if rotated).
+	// It may differ from the video size (measured 2026-12-14: on a 2560x1600 panel at scale 1.667, the video is
+	// 1536x960 and the range is 2560x1600)
 	PointerWidth, PointerHeight float64
-	Remote                      *os.File // PipeWire への接続（ポータルの OpenPipeWireRemote の fd）。nil なら既定の接続を使う
-	Name                        string   // 表示用（モニタの connector 名など）
-	Virtual                     bool     // 仮想モニタ（RecordVirtual）を取得している
-	// CursorMetadata は、カーソルを映像に描き込まず、PipeWire のバッファのメタデータで渡すストリーム
-	// （Mutter の cursor-mode=metadata）。このときは y2-capture で読む（pipewiresrc はカーソルの形を捨てる）
+	Remote                      *os.File // PipeWire connection (fd from the portal's OpenPipeWireRemote); nil means the default connection
+	Name                        string   // for display (monitor connector name, etc.)
+	Virtual                     bool     // a virtual monitor (RecordVirtual) is being captured
+	// CursorMetadata means the stream does not draw the cursor into the video but delivers it as PipeWire buffer
+	// metadata (Mutter's cursor-mode=metadata). It is then read with y2-capture (pipewiresrc drops the cursor shape)
 	CursorMetadata bool
 }
 
-// Axis はホイールの軸。
+// Axis is a wheel axis.
 type Axis uint32
 
 const (
@@ -36,34 +37,36 @@ const (
 	AxisHorizontal Axis = 1
 )
 
-// Session は 1 つの画面取得・入力注入のセッション。メソッドは並行に呼んでよい。
+// Session is one screen capture and input injection session. Methods may be called concurrently.
 type Session interface {
-	// Stream は取得中の画面を返す。
+	// Stream returns the screen being captured.
 	Stream() Stream
-	// MotionAbs はポインタを、ストリームの座標系の (x, y) へ移動する。
+	// MotionAbs moves the pointer to (x, y) in the stream's coordinate system.
 	MotionAbs(x, y float64) error
-	// Button はマウスのボタン（evdev の BTN_*）を押下・解放する。
+	// Button presses or releases a mouse button (evdev BTN_*).
 	Button(button int32, down bool) error
-	// AxisDiscrete はホイールをノッチ単位で回す（正は下・右）。
+	// AxisDiscrete turns the wheel in notches (positive is down/right).
 	AxisDiscrete(axis Axis, steps int32) error
-	// AxisSmooth はホイールを連続量で回す。1 ノッチ = 10（Mutter の単位）。
+	// AxisSmooth turns the wheel by a continuous amount. 1 notch = 10 (Mutter's unit).
 	AxisSmooth(dx, dy float64) error
-	// Key はキー（evdev の KEY_*）を押下・解放する。
+	// Key presses or releases a key (evdev KEY_*).
 	Key(keycode uint32, down bool) error
-	// SetClipboardText はクリップボードの内容を text にする（貼り付けは呼び出し側がキーで行う）。
-	// 戻り値のチャネルは、この内容がどこかのアプリに 1 回以上渡されたときに閉じる。
+	// SetClipboardText sets the clipboard content to text (the caller pastes with keys).
+	// The returned channel is closed once this content has been handed to some application at least once.
 	SetClipboardText(text string) (served <-chan struct{}, err error)
-	// ClearClipboard は、このセッションが書き込んだクリップボードの内容がまだ使われている（このセッションが持ち主のまま）
-	// なら、空の内容で上書きし、どこかに渡されるまで wait だけ待つ（GNOME はクリップボードの持ち主がいなくなっても
-	// 最後の内容を保つので、そのままにすると切断の後も残る）。上書きしたら true を返す。
+	// ClearClipboard overwrites the clipboard with empty content if the content this session wrote is still in use
+	// (this session is still the owner), and waits up to wait for it to be handed out (GNOME keeps the last content
+	// even after the clipboard owner goes away, so leaving it would keep it after a disconnect). Returns true if it
+	// overwrote the content.
 	ClearClipboard(wait time.Duration) (cleared bool, err error)
-	// Done は、セッションが外から閉じられたとき（上部バーの停止、モニタの構成の変化など）に閉じる。
+	// Done is closed when the session is closed from outside (the stop button in the top bar, a change of the monitor
+	// configuration, etc.).
 	Done() <-chan struct{}
-	// Close はセッションを止める。何度呼んでもよい。
+	// Close stops the session. It may be called any number of times.
 	Close() error
 }
 
-// Opener はセッションを作る。
+// Opener creates sessions.
 type Opener interface {
 	Name() string
 	Open(ctx context.Context) (Session, error)

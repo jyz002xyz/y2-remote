@@ -11,8 +11,9 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// シリアライズの形は ibus-daemon（1.5.34）が返す IBusEngineDesc と同じでなければならない
+// The serialized form must match the IBusEngineDesc returned by ibus-daemon (1.5.34)
 func TestSignatures(t *testing.T) {
+	// Japanese committed text is the main use of this engine, so it is used as test data on purpose
 	if got := NewText("日本語").Signature().String(); got != "(sa{sv}sv)" {
 		t.Errorf("IBusText: %s", got)
 	}
@@ -22,9 +23,9 @@ func TestSignatures(t *testing.T) {
 	}
 	engines := comp.Value().(component).Engines
 	if len(engines) != 1 {
-		t.Fatal("エンジンは 1 つ")
+		t.Fatal("there must be exactly one engine")
 	}
-	// ibus-daemon の GetEnginesByNames の応答（anthy）と同じ形：'IBusEngineDesc', a{sv}, 8 個の s, u, 8 個の s
+	// The same form as ibus-daemon's GetEnginesByNames reply (anthy): 'IBusEngineDesc', a{sv}, 8 s, u, 8 s
 	if got := engines[0].Signature().String(); got != "(sa{sv}ssssssssussssssss)" {
 		t.Errorf("IBusEngineDesc: %s", got)
 	}
@@ -32,11 +33,11 @@ func TestSignatures(t *testing.T) {
 		t.Errorf("EngineNameOf: %q %v", n, err)
 	}
 	if _, err := EngineNameOf(dbus.MakeVariant([]any{"IBusText", map[string]dbus.Variant{}, "x"})); err == nil {
-		t.Error("IBusEngineDesc 以外はエラー")
+		t.Error("anything other than IBusEngineDesc must be an error")
 	}
 	txt := NewText("あ").Value().(ibusText)
 	if txt.Type != "IBusText" || txt.Text != "あ" || txt.Attrs.Signature().String() != "(sa{sv}av)" {
-		t.Errorf("IBusText の中身: %+v", txt)
+		t.Errorf("IBusText content: %+v", txt)
 	}
 }
 
@@ -49,7 +50,7 @@ func TestParseAddressFile(t *testing.T) {
 	}
 	os.WriteFile(p, []byte("IBUS_DAEMON_PID=1\n"), 0o600)
 	if _, _, err := ParseAddressFile(p); err == nil {
-		t.Error("アドレスがなければエラー")
+		t.Error("no address must be an error")
 	}
 }
 
@@ -58,30 +59,30 @@ func TestEngineKeysPassThroughAndFocus(t *testing.T) {
 	e1 := &Engine{path: "/e/1", b: b}
 	e2 := &Engine{path: "/e/2", b: b}
 	if handled, _ := e1.ProcessKeyEvent(0x61, 30, 0); handled {
-		t.Error("キーは処理しない（素通し）")
+		t.Error("keys must not be processed (passed through)")
 	}
 	if b.Focused() {
-		t.Fatal("初期状態はフォーカスなし")
+		t.Fatal("no focus initially")
 	}
 	e1.FocusIn()
 	if !b.Focused() || b.focused != e1 {
-		t.Fatal("FocusIn で e1")
+		t.Fatal("e1 after FocusIn")
 	}
 	e2.FocusIn()
-	e1.FocusOut() // 古いエンジンの FocusOut は e2 のフォーカスを消さない
+	e1.FocusOut() // FocusOut of an older engine does not clear e2's focus
 	if b.focused != e2 {
-		t.Fatal("e2 のフォーカスが残るはず")
+		t.Fatal("e2's focus should remain")
 	}
 	e2.FocusOut()
 	if b.Focused() {
-		t.Fatal("FocusOut でフォーカスなし")
+		t.Fatal("no focus after FocusOut")
 	}
 	b.engines[e2.path] = e2
 	b.latest = e2
 	e2.FocusInId("/ic/1", "gnome-shell")
 	b.engines[e2.path] = e2
 	if v, _ := (engineProps{}).Get(engineIface, "FocusId"); v.Value() != false {
-		t.Error("FocusId は false")
+		t.Error("FocusId must be false")
 	}
 }
 
@@ -133,28 +134,28 @@ func TestActivateRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if api.cur != EngineName {
-		t.Fatalf("切り替わっていない: %s", api.cur)
+		t.Fatalf("not switched: %s", api.cur)
 	}
 	if st, ok := readState(t, s); !ok || st != "anthy\n" {
-		t.Fatalf("記録: %q %v", st, ok)
+		t.Fatalf("record: %q %v", st, ok)
 	}
 	if fi, _ := os.Stat(s.State); fi.Mode().Perm() != 0o600 {
-		t.Errorf("記録の権限: %v", fi.Mode())
+		t.Errorf("record permissions: %v", fi.Mode())
 	}
 	if err := s.Activate(); err != nil || len(api.sets) != 1 {
-		t.Fatalf("二重の切り替え: %v %v", err, api.sets)
+		t.Fatalf("double switch: %v %v", err, api.sets)
 	}
 	if got, err := s.Restore(); err != nil || got != "anthy" {
 		t.Fatal(got, err)
 	}
 	if api.cur != "anthy" {
-		t.Fatalf("戻っていない: %s", api.cur)
+		t.Fatalf("not restored: %s", api.cur)
 	}
 	if _, ok := readState(t, s); ok {
-		t.Fatal("記録は消えるはず")
+		t.Fatal("the record should be removed")
 	}
 	if _, err := s.Restore(); err != nil || len(api.sets) != 2 {
-		t.Fatalf("二重の復元: %v %v", err, api.sets)
+		t.Fatalf("double restore: %v %v", err, api.sets)
 	}
 }
 
@@ -162,15 +163,15 @@ func TestRestoreRespectsUserChoice(t *testing.T) {
 	api := &fakeAPI{cur: "xkb:jp::jpn"}
 	s := newSwitcher(t, api)
 	s.Activate()
-	api.cur = "anthy" // 切り替え中に利用者が入力ソースを選んだ
+	api.cur = "anthy" // the user selected an input source while switched
 	if got, err := s.Restore(); err != nil || got != "" {
 		t.Fatal(err)
 	}
 	if api.cur != "anthy" || len(api.sets) != 1 {
-		t.Fatalf("利用者の選択を上書きした: %s %v", api.cur, api.sets)
+		t.Fatalf("overwrote the user's choice: %s %v", api.cur, api.sets)
 	}
 	if _, ok := readState(t, s); ok {
-		t.Fatal("記録は消えるはず")
+		t.Fatal("the record should be removed")
 	}
 }
 
@@ -180,10 +181,10 @@ func TestRestoreFailureKeepsState(t *testing.T) {
 	s.Activate()
 	api.fail = true
 	if _, err := s.Restore(); err == nil {
-		t.Fatal("失敗はエラー")
+		t.Fatal("a failure must be an error")
 	}
 	if st, ok := readState(t, s); !ok || st != "anthy\n" {
-		t.Fatal("失敗したら記録を残す（次の起動時に戻す）")
+		t.Fatal("on failure the record must be kept (restored at the next start)")
 	}
 }
 
@@ -191,10 +192,10 @@ func TestActivateFailureRemovesState(t *testing.T) {
 	api := &fakeAPI{cur: "anthy", fail: true}
 	s := newSwitcher(t, api)
 	if err := s.Activate(); err == nil {
-		t.Fatal("失敗はエラー")
+		t.Fatal("a failure must be an error")
 	}
 	if _, ok := readState(t, s); ok {
-		t.Fatal("切り替えに失敗したら記録を残さない")
+		t.Fatal("if switching fails, no record must remain")
 	}
 }
 
@@ -202,19 +203,19 @@ func TestReassert(t *testing.T) {
 	api := &fakeAPI{cur: "anthy"}
 	s := newSwitcher(t, api)
 	if _, err := s.Reassert(); err == nil {
-		t.Fatal("切り替え前はエラー")
+		t.Fatal("must be an error before switching")
 	}
 	s.Activate()
 	if re, err := s.Reassert(); err != nil || re {
-		t.Fatalf("変わっていなければ何もしない: %v %v", re, err)
+		t.Fatalf("does nothing if unchanged: %v %v", re, err)
 	}
-	api.cur = "xkb:jp::jpn" // ロック画面の解除などで GNOME が入力ソースを設定し直した
+	api.cur = "xkb:jp::jpn" // GNOME reset the input source, e.g. when unlocking the screen
 	if re, err := s.Reassert(); err != nil || !re || api.cur != EngineName {
-		t.Fatalf("戻すはず: %v %v %s", re, err, api.cur)
+		t.Fatalf("should switch back: %v %v %s", re, err, api.cur)
 	}
 	s.Restore()
 	if api.cur != "anthy" {
-		t.Fatalf("元（切り替えの前）に戻る: %s", api.cur)
+		t.Fatalf("returns to the original (before switching): %s", api.cur)
 	}
 }
 
@@ -226,10 +227,10 @@ func TestRecover(t *testing.T) {
 		want   string
 		sets   int
 	}{
-		{"自分のエンジンのまま", "anthy\n", EngineName, "anthy", 1},
-		{"未設定", "xkb:jp::jpn\n", "", "xkb:jp::jpn", 1},
-		{"利用者が別のものを選んだ", "anthy\n", "xkb:jp::jpn", "xkb:jp::jpn", 0},
-		{"記録が不正", EngineName + "\n", EngineName, EngineName, 0},
+		{"still our engine", "anthy\n", EngineName, "anthy", 1},
+		{"unset", "xkb:jp::jpn\n", "", "xkb:jp::jpn", 1},
+		{"user selected another", "anthy\n", "xkb:jp::jpn", "xkb:jp::jpn", 0},
+		{"invalid record", EngineName + "\n", EngineName, EngineName, 0},
 	}
 	for _, c := range cases {
 		api := &fakeAPI{cur: c.cur}
@@ -243,13 +244,13 @@ func TestRecover(t *testing.T) {
 			t.Errorf("%s: cur=%s sets=%v", c.name, api.cur, api.sets)
 		}
 		if _, ok := readState(t, s); ok {
-			t.Errorf("%s: 記録は消えるはず", c.name)
+			t.Errorf("%s: the record should be removed", c.name)
 		}
 	}
-	// 記録がなければ何もしない
+	// Without a record, nothing happens
 	api := &fakeAPI{cur: "anthy", rdErr: true}
 	if err := newSwitcher(t, api).Recover(); err != nil || len(api.sets) != 0 {
-		t.Errorf("記録なし: %v", err)
+		t.Errorf("no record: %v", err)
 	}
 }
 
@@ -265,27 +266,28 @@ func TestStatePath(t *testing.T) {
 	}
 }
 
-// 登録した接続を閉じた後にグローバルエンジンが外れた場合（2026-12-15 のデスクトップでの実測）に設定し直す
+// Set the global engine again if it was unset after closing the registering connection (measured on the desktop
+// 2026-12-15)
 func TestEnsureEngine(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	api := &fakeAPI{cur: ""}
 	if err := EnsureEngine(api, "xkb:jp::jpn", 3, 0, log); err != nil || api.cur != "xkb:jp::jpn" || len(api.sets) != 1 {
-		t.Fatalf("未設定なら設定し直す: %v %s %v", err, api.cur, api.sets)
+		t.Fatalf("unset: should set it again: %v %s %v", err, api.cur, api.sets)
 	}
 	api = &fakeAPI{cur: EngineName}
 	if err := EnsureEngine(api, "anthy", 3, 0, log); err != nil || api.cur != "anthy" {
-		t.Fatalf("自分のエンジンのままなら設定し直す: %v %s", err, api.cur)
+		t.Fatalf("still our engine: should set it again: %v %s", err, api.cur)
 	}
 	api = &fakeAPI{cur: "xkb:jp::jpn"}
 	if err := EnsureEngine(api, "xkb:jp::jpn", 3, 0, log); err != nil || len(api.sets) != 0 {
-		t.Fatalf("戻っていれば何もしない: %v %v", err, api.sets)
+		t.Fatalf("already back: should do nothing: %v %v", err, api.sets)
 	}
 	api = &fakeAPI{cur: "mozc-jp"}
 	if err := EnsureEngine(api, "xkb:jp::jpn", 3, 0, log); err != nil || len(api.sets) != 0 {
-		t.Fatalf("利用者の選択は上書きしない: %v %v", err, api.sets)
+		t.Fatalf("must not overwrite the user's choice: %v %v", err, api.sets)
 	}
 	api = &fakeAPI{cur: "", fail: true}
 	if err := EnsureEngine(api, "xkb:jp::jpn", 3, 0, log); err == nil {
-		t.Fatal("戻せなければエラー")
+		t.Fatal("must be an error if it cannot be restored")
 	}
 }

@@ -7,17 +7,17 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
-// VideoQueueLen はピアごとの映像送信キューの上限（フレーム数、30fps で約 0.25 秒分）。
+// VideoQueueLen is the capacity of each peer's video send queue (in frames; about 0.25 s at 30 fps).
 const VideoQueueLen = 8
 
-// sampleWriter は映像サンプルの書き込み先（webrtc.TrackLocalStaticSample。テストでは差し替える）。
+// sampleWriter is where video samples are written (webrtc.TrackLocalStaticSample; replaced in tests).
 type sampleWriter interface {
 	WriteSample(media.Sample) error
 }
 
-// videoQueue はピアごとの上限付き映像送信キュー。
-// あふれたらそのフレームを捨て、次のキーフレームまで以降のフレームも捨てる（参照先が欠けた P フレームを
-// 送っても復号できないため）。あふれた時点でキーフレームを要求する。
+// videoQueue is a bounded per-peer video send queue.
+// On overflow it drops that frame and every following frame until the next keyframe (P-frames whose
+// reference is missing cannot be decoded anyway). It requests a keyframe at the moment it overflows.
 type videoQueue struct {
 	w          sampleWriter
 	requestKey func()
@@ -25,8 +25,8 @@ type videoQueue struct {
 	mu       sync.Mutex
 	q        chan media.Sample
 	closed   bool
-	waitKey  bool // 次のキーフレームまで捨てる
-	overflow bool // waitKey があふれによるものか（接続直後の待機は破棄数に数えない）
+	waitKey  bool // drop until the next keyframe
+	overflow bool // whether waitKey is due to overflow (the wait right after connecting is not counted as dropped)
 
 	dropped atomic.Uint64
 	done    chan struct{}
@@ -37,7 +37,7 @@ func newVideoQueue(w sampleWriter, requestKey func()) *videoQueue {
 		w:          w,
 		requestKey: requestKey,
 		q:          make(chan media.Sample, VideoQueueLen),
-		waitKey:    true, // 新しいピアはキーフレームからしか復号できない
+		waitKey:    true, // a new peer can only start decoding from a keyframe
 		done:       make(chan struct{}),
 	}
 	go v.run()
@@ -51,7 +51,7 @@ func (v *videoQueue) run() {
 	}
 }
 
-// enqueue は 1 フレームをキューに入れる。決してブロックしない。
+// enqueue puts one frame in the queue. It never blocks.
 func (v *videoQueue) enqueue(s media.Sample, keyframe bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -76,7 +76,7 @@ func (v *videoQueue) enqueue(s media.Sample, keyframe bool) {
 	}
 }
 
-// Dropped は背圧で捨てたフレーム数を返す。
+// Dropped returns the number of frames dropped due to backpressure.
 func (v *videoQueue) Dropped() uint64 { return v.dropped.Load() }
 
 func (v *videoQueue) close() {

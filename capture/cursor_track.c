@@ -1,4 +1,4 @@
-/* カーソルの状態の追跡と、メッセージの組み立て（cursor_track.h を参照）。 */
+/* Cursor state tracking and message building (see cursor_track.h). */
 #include "cursor_track.h"
 
 #include <string.h>
@@ -68,7 +68,7 @@ static void mark_sent(struct y2_track *t, uint32_t id)
 		t->nsent++;
 }
 
-/* 現在の形の画像を t->img に詰めて写す（c は検証済み。形式は RGBA に並べ替える） */
+/* copies the current shape image into t->img as packed rows (c is already validated; reordered to RGBA) */
 static void store_image(struct y2_track *t, const struct y2_cursor *c)
 {
 	t->img_w = c->width;
@@ -89,7 +89,7 @@ static void store_image(struct y2_track *t, const struct y2_cursor *c)
 	}
 }
 
-/* t->img の形を SHAPE で送る */
+/* sends the shape in t->img as SHAPE */
 static int emit_shape(struct y2_track *t, uint8_t *buf, y2_emit_fn emit, void *ctx)
 {
 	size_t px = (size_t)t->img_w * t->img_h * 4u;
@@ -152,12 +152,12 @@ int y2_track_update(struct y2_track *t, enum y2_cursor_kind kind, const struct y
 	case Y2_CURSOR_INVALID:
 		return 0;
 	case Y2_CURSOR_HIDDEN:
-		visible = 0; /* 位置は前のまま（id 0 の位置には意味がない） */
+		visible = 0; /* keep the previous position (the position with id 0 is meaningless) */
 		break;
 	case Y2_CURSOR_POSITION:
 		x = c->x;
 		y = c->y;
-		visible = t->shape_id != 0 && t->img_w != 0; /* 形を知らなければ描けない */
+		visible = t->shape_id != 0 && t->img_w != 0; /* cannot draw without knowing the shape */
 		break;
 	case Y2_CURSOR_EMPTY_SHAPE:
 		x = c->x;

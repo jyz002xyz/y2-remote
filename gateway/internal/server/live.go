@@ -10,45 +10,49 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// 設定の変更（docs/SETTINGS.md）のうち、server の側の部品。
-// 即時に反映する設定（Live）と、確定待ちの間にクライアントが確定・取り消しをする API（/api/settings/*）。
+// The server-side part of settings changes (docs/SETTINGS.md): settings applied immediately (Live), and the API
+// (/api/settings/*) a client uses to confirm or revert a change while it awaits confirmation.
 
-// ClientDefaults は端末ごとの設定の既定値。端末で変えていない項目に使う（/api/session の client_defaults）。
+// ClientDefaults are the defaults for per-device settings, used for items the device has not changed
+// (client_defaults in /api/session).
 type ClientDefaults struct {
 	LowLatency  bool   `json:"low_latency"`
 	CursorLocal bool   `json:"cursor_local"`
 	HUDDetails  bool   `json:"hud_details"`
 	TextMethod  string `json:"text_method"`
+	// Language is the UI language of the browser client: "auto" (follow the browser), "en" or "ja".
+	Language string `json:"language"`
 }
 
-// DefaultClientDefaults は、端末ごとの設定のもともとの既定値。
-var DefaultClientDefaults = ClientDefaults{LowLatency: true, CursorLocal: true, HUDDetails: false, TextMethod: ipc.TextMethodIBus}
+// DefaultClientDefaults are the built-in defaults for per-device settings.
+var DefaultClientDefaults = ClientDefaults{LowLatency: true, CursorLocal: true, HUDDetails: false, TextMethod: ipc.TextMethodIBus, Language: "auto"}
 
-// Live は、再起動せずに反映する設定。新しい接続から効く。
+// Live holds settings applied without a restart. They take effect for new connections.
 type Live struct {
 	IdleTimeout, IdleWarn time.Duration
 	HostLayout            string
 	Client                ClientDefaults
 }
 
-// Info は status に使う今の状態。
+// Info is the current state used for status.
 type Info struct {
-	URLs    []string // 開ける URL（許可 Origin）
-	Listen  string   // 実際に待ち受けているアドレス
-	ICE     string   // ICE のアドレス
-	Clients int      // 接続中の画面共有のクライアント
-	Helper  bool     // ヘルパーと接続しているか
+	URLs    []string // URLs that can be opened (allowed Origins)
+	Listen  string   // address actually listened on
+	ICE     string   // ICE address
+	Clients int      // connected screen-sharing clients
+	Helper  bool     // whether the helper is connected
 }
 
-// SettingsHooks は、確定待ちの状態とクライアントからの確定・取り消し（gateway/internal/settings の Manager をつなぐ）。
+// SettingsHooks expose the pending-confirmation state and confirm/revert from clients (connects the Manager in
+// gateway/internal/settings).
 type SettingsHooks interface {
 	TrialDeadline() (time.Time, bool)
 	Confirm(by string) error
-	// RevertAndRestart は取り消して元の設定に戻し、少し後に再起動する（HTTP の応答を返せるように）
+	// RevertAndRestart reverts to the previous settings and restarts shortly afterwards (so the HTTP response can be sent)
 	RevertAndRestart(by string) error
 }
 
-// ApplyLive は即時の設定を反映する（新しい接続から）。
+// ApplyLive applies the immediate settings (for new connections).
 func (s *Server) ApplyLive(l Live) {
 	if l.HostLayout == "" || !validHostLayouts[l.HostLayout] {
 		l.HostLayout = DefaultHostLayout
@@ -63,7 +67,7 @@ func (s *Server) liveNow() Live {
 	if l := s.live.Load(); l != nil {
 		return *l
 	}
-	// New を通らずに作った Server（試験）は、Config の値を使う
+	// A Server built without New (tests) uses the Config values
 	l := Live{IdleTimeout: s.cfg.IdleTimeout, IdleWarn: s.cfg.IdleWarn, HostLayout: s.cfg.HostLayout, Client: DefaultClientDefaults}
 	if l.HostLayout == "" {
 		l.HostLayout = DefaultHostLayout
@@ -71,7 +75,7 @@ func (s *Server) liveNow() Live {
 	return l
 }
 
-// Info は今の状態を返す。
+// Info returns the current state.
 func (s *Server) Info() Info {
 	s.mu.Lock()
 	clients := s.clients
@@ -86,7 +90,7 @@ func (s *Server) Info() Info {
 	return i
 }
 
-// sessionExtra は、ログインしたクライアントへの /api/session に足すもの。確定待ちは管理者にだけ知らせる。
+// sessionExtra is what gets added to /api/session for a logged-in client. A pending confirmation is shown only to admins.
 func (s *Server) sessionExtra(admin bool) map[string]any {
 	l := s.liveNow()
 	res := map[string]any{"host_layout": l.HostLayout, "client_defaults": l.Client}
@@ -101,21 +105,21 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 	return res
 }
 
-// handleSettings は確定待ちの確定・取り消し（POST /api/settings/confirm・revert）。管理者のパスキーでのログインと、
-// Origin の完全一致と JSON が要る。
+// handleSettings confirms or reverts a pending change (POST /api/settings/confirm and revert). Requires a login with an
+// admin passkey, an exact Origin match, and JSON.
 func (s *Server) handleSettings(revert bool) func(http.ResponseWriter, *http.Request, []byte) {
 	return func(w http.ResponseWriter, r *http.Request, _ []byte) {
 		ss, ok := s.auth.SessionFromRequest(r)
 		if !ok {
-			writeJSONError(w, http.StatusUnauthorized, "unauthenticated", "ログインしてください")
+			writeJSONError(w, http.StatusUnauthorized, "unauthenticated", "please log in")
 			return
 		}
 		if !ss.Admin {
-			writeJSONError(w, http.StatusForbidden, "admin_required", "管理者のパスキーでログインした端末だけが、設定の変更を確定・取り消しできます")
+			writeJSONError(w, http.StatusForbidden, "admin_required", "only a device logged in with an admin passkey can confirm or revert settings changes")
 			return
 		}
 		if s.cfg.Settings == nil {
-			writeJSONError(w, http.StatusConflict, "no_trial", "確定待ちの変更はありません")
+			writeJSONError(w, http.StatusConflict, "no_trial", "no change is awaiting confirmation")
 			return
 		}
 		var err error
@@ -128,7 +132,7 @@ func (s *Server) handleSettings(revert bool) func(http.ResponseWriter, *http.Req
 			writeJSONError(w, http.StatusConflict, "no_trial", err.Error())
 			return
 		}
-		s.log.Info("クライアントが設定の変更を"+map[bool]string{false: "確定", true: "取り消"}[revert]+"しました", "session", audit.Ref(ss.ID))
+		s.log.Info("client "+map[bool]string{false: "confirmed", true: "reverted"}[revert]+" the settings change", "session", audit.Ref(ss.ID))
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	}

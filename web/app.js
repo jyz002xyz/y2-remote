@@ -1,8 +1,10 @@
-// y2-remote クライアント（フェーズ1a）。ビルド不要・外部依存なし。
-// ログイン済みのときだけ配信される（未認証なら / はログイン画面になる）。
+// y2-remote client (phase 1a). No build step, no external dependencies.
+// Served only when logged in (without authentication, / is the login page).
 'use strict';
 
 (() => {
+  const I = window.Y2I18n;
+  const msg = I.msg;
   const $ = (id) => document.getElementById(id);
   const video = $('video');
   const sink = $('sink');
@@ -17,51 +19,64 @@
   const kbdBtn = $('kbd-toggle');
   const reconnectBtn = $('reconnect');
   const zoomBtn = $('zoom-reset');
-  let touchRec = null; // タッチの判定器（下で作る。web/touch.js）
+  let touchRec = null; // touch recognizer (created below; web/touch.js)
   const lowlatBox = $('lowlat');
   const curRow = $('cur-row');
   const curBox = $('cur-local');
   const stCur = $('st-cur');
   const stPlay = $('st-play');
-  // 変換中の文字の枠・知らせ・無操作の予告（2026-12-19）
+  // Box for the text being composed, notices, and the inactivity warning (2026-12-19)
   const preedit = $('preedit');
   const toast = $('toast');
   const idleWarnEl = $('idle-warn');
-  let imeAnchor = null;      // 入力欄を置く基準（映像の正規化座標 {x, y}）。最後にクリック・タップした位置、マウスではホストのカーソル
+  let imeAnchor = null;      // where the input field goes (normalized video coordinates {x, y}): the last click or tap; with a mouse, the host cursor
   let imePlaceQueued = false;
-  let imeSinkPos = null;     // 入力欄の今の位置 {left, top}（変換中は動かさない）
+  let imeSinkPos = null;     // current position of the input field {left, top} (not moved while composing)
   const kf = { form: $('kf'), input: $('kf-input'), enter: $('kf-enter'), send: $('kf-send'), status: $('kf-status') };
-  // #selftest：自動で入力を送る自己テスト。#selftest-touch：ログだけ出し、操作は外部（DevTools Protocol）から行う
+  // #selftest: self-test that sends input automatically. #selftest-touch: only logs; the actions come from outside (DevTools Protocol)
   const selftest = location.hash.startsWith('#selftest');
   const selftestAuto = location.hash === '#selftest';
 
-  function setStatus(el, text, cls) {
-    el.textContent = text;
+  // Static texts (data-i18n) in the current language
+  I.apply();
+
+  // m is a message (Y2I18n.msg, shown again in the new language after a language change) or a plain string.
+  // Every text of the elements below changes through here or I.setText (see Y2I18n.setText)
+  function setStatus(el, m, cls) {
+    I.setText(el, m);
     el.className = cls || '';
   }
 
-  // ---------------- 接続 ----------------
+  // compose builds a message from a template that is not translated itself (only its translatable parts in vars are)
+  function compose(key, vars) {
+    return { key, vars };
+  }
+
+  // ---------------- Connection ----------------
 
   let ws = null;
   let pc = null;
-  let ch = {};          // DataChannel（motion / input / control）
-  let inSeq = 0;        // input チャネルの通し番号（PeerConnection ごとに 1 から）
+  let ch = {};          // DataChannels (motion / input / control)
+  let inSeq = 0;        // sequence number of the input channel (from 1 for each PeerConnection)
   let retryTimer = null;
-  let replaced = false; // 別のクライアントに置き換えられたら自動再接続しない
-  let idleClosed = false; // 無操作で切断されたら自動再接続しない（「再接続」のボタンで接続し直す。2026-12-19）
-  let imeNoticeShown = false; // この接続で「ホストの入力ソースは使えません」を出したか（接続ごとに一度だけ）
+  let replaced = false; // replaced by another client: do not reconnect automatically
+  let idleClosed = false; // disconnected for inactivity: do not reconnect automatically (the "Reconnect" button connects again; 2026-12-19)
+  let imeNoticeShown = false; // whether "the host input source cannot be used" was shown on this connection (once per connection)
   let videoRejected = false;
-  // この接続を始めた理由（control が開いたら client_event の connect_* でゲートウェイに知らせ、監査ログに残す）
-  // initial：ページを開いた、retry：切断の後の自動の再接続、reconnect：「再接続」のボタン、pageshow：ページの復帰
+  // Why this connection was started (when control opens, the gateway is told with client_event connect_* and records it
+  // in the audit log). initial: page opened, retry: automatic reconnect after a disconnect, reconnect: the "Reconnect"
+  // button, pageshow: the page came back
   let connectReason = 'initial';
+
+  setStatus(ui.conn, msg('Not connected'));
 
   function connect(reason) {
     clearTimeout(retryTimer);
     retryTimer = null;
     teardown();
     connectReason = reason || 'initial';
-    showTextMethod(null); // 切り替えはセッションの間だけ。新しい接続ではヘルパーの通知を待つ
-    setStatus(ui.conn, 'シグナリング接続中…', 'warn');
+    showTextMethod(null); // switching lasts only for the session; a new connection waits for the helper's notice
+    setStatus(ui.conn, msg('Connecting to signaling…'), 'warn');
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws`);
     ws.onopen = startPeer;
@@ -69,22 +84,22 @@
     ws.onclose = async () => {
       teardown();
       if (idleClosed) {
-        setStatus(ui.conn, '操作がなかったため切断しました（「再接続」で接続し直せます）', 'bad');
+        setStatus(ui.conn, msg('Disconnected because there was no activity ("Reconnect" connects again)'), 'bad');
         if (selftest) console.log('SELFTEST idle disconnected');
         return;
       }
       if (replaced) {
-        setStatus(ui.conn, '別のクライアントが接続しました（「再接続」で取り戻せます）', 'bad');
+        setStatus(ui.conn, msg('Another client connected ("Reconnect" takes the connection back)'), 'bad');
         return;
       }
       if (!(await stillLoggedIn())) return;
-      if (ws || retryTimer) return; // 待っている間に、ほかの経路（表示に戻った・ボタン）で接続し直した
-      setStatus(ui.conn, '切断（2 秒後に再接続）', 'bad');
+      if (ws || retryTimer) return; // while waiting, another path (page shown again, the button) reconnected
+      setStatus(ui.conn, msg('Disconnected (reconnecting in 2 s)'), 'bad');
       retryTimer = setTimeout(() => connect('retry'), 2000);
     };
   }
 
-  // ログインセッションが失効していればログイン画面へ戻す
+  // Go back to the login page if the login session has expired
   async function stillLoggedIn() {
     try {
       const r = await fetch('/api/session', { credentials: 'same-origin' });
@@ -94,16 +109,17 @@
         return false;
       }
       showSettingsTrial(s.settings_trial);
-    } catch (_) { /* ネットワーク断は再接続で扱う */ }
+    } catch (_) { /* network failures are handled by reconnecting */ }
     return true;
   }
 
-  // 接続を閉じる。closeEvent は、自分から切断する理由（close_reconnect・close_pagehide・close_logout）。
-  // 理由は 2 つの経路でゲートウェイに知らせる：control の client_event と、WebSocket の close フレーム（コード 4000、理由の文字列）。
-  // 理由があるときは WebSocket を先に閉じ、PeerConnection はその後で閉じる（DTLS の終了が先に届くと、ゲートウェイが
-  // WebSocket の close フレームを読む前にセッションを止め、理由が残らないため）。ページの終了（pagehide）では待たない
+  // Close the connection. closeEvent is the reason when we disconnect ourselves (close_reconnect, close_pagehide,
+  // close_logout). The reason reaches the gateway two ways: the control channel's client_event, and the WebSocket close
+  // frame (code 4000, reason string). With a reason, the WebSocket is closed first and the PeerConnection afterwards
+  // (if the DTLS close arrived first, the gateway would stop the session before reading the WebSocket close frame and
+  // the reason would be lost). On page exit (pagehide) we do not wait
   function teardown(closeEvent) {
-    releaseAll('切断');
+    releaseAll('disconnect');
     hideIdleWarning();
     if (closeEvent) sendClientEvent(closeEvent);
     if (ws) {
@@ -128,8 +144,8 @@
     ch = {};
   }
 
-  // クライアントの出来事をゲートウェイに知らせる（control が開いていなければ送らない）。
-  // 名前はゲートウェイが決まったもの（rtc.ClientEvents）だけを受け付ける
+  // Tell the gateway about a client event (not sent when control is not open).
+  // The gateway accepts only the fixed names (rtc.ClientEvents)
   function sendClientEvent(ev) {
     const c = ch.control;
     if (!c || c.readyState !== 'open') return false;
@@ -142,12 +158,14 @@
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   }
 
-  // ---------------- 低遅延の再生 ----------------
-  // 受信側の待ち（RTCRtpReceiver.jitterBufferTarget）を 0 にし、ゲートウェイには offer で playout-delay の拡張を
-  // 示して、最小・最大 0 を付けてもらう（Chrome は滑らかさのための待ちをせず、復号できたフレームをすぐ表示する）。
-  // 切ると、拡張を offer から外し、jitterBufferTarget をブラウザの既定に戻す。端末に保存する（既定は入）
+  // ---------------- Low-latency playback ----------------
+  // Set the receiver's wait (RTCRtpReceiver.jitterBufferTarget) to 0, and offer the playout-delay extension so that the
+  // gateway adds minimum and maximum 0 (Chrome then shows each decoded frame at once instead of waiting for smoothness).
+  // When off, the extension is removed from the offer and jitterBufferTarget goes back to the browser default. Saved on
+  // the device (default on)
   const LOWLAT_KEY = 'y2-remote.lowlatency';
-  // 端末に保存した値（'1'・'0'）を真偽で返す。保存していなければ null（サーバーの既定値 client_defaults を使う）
+  // Returns the value saved on the device ('1' / '0') as a boolean; null when not saved (the server default
+  // client_defaults is used)
   function storedBool(key) {
     try {
       const v = localStorage.getItem(key);
@@ -160,7 +178,7 @@
   function applyJitterTarget(receiver) {
     if (!receiver || !('jitterBufferTarget' in receiver)) return false;
     try {
-      receiver.jitterBufferTarget = lowLatency ? 0 : null; // null はブラウザの既定に戻す
+      receiver.jitterBufferTarget = lowLatency ? 0 : null; // null restores the browser default
       return true;
     } catch (e) {
       noteError('jitterBufferTarget', e);
@@ -171,28 +189,29 @@
   // Remove the playout-delay extension (its a=extmap lines, matched by exact URI) from the offer. See web/sdp.js
   const stripPlayoutDelay = window.Y2Sdp.stripPlayoutDelay;
 
-  // 再生の状態を「詳細」に出す（実機での確認用）
+  // Show the playback state in Details (for checks on real devices)
   function showPlay() {
-    if (!pc) { stPlay.textContent = '–'; return; }
+    if (!pc) { I.setText(stPlay, '–'); return; }
     const rd = pc.remoteDescription;
     const pd = !!(rd && window.Y2Sdp.hasPlayoutDelay(rd.sdp));
     const r = pc.getReceivers()[0];
     const jbt = r && 'jitterBufferTarget' in r ? r.jitterBufferTarget : undefined;
-    stPlay.textContent = `playout-delay ${pd ? '0' : 'なし'}・待ち ${jbt === undefined ? '非対応' : (jbt === null ? '既定' : jbt + 'ms')}`;
+    const wait = jbt === undefined ? msg('unsupported') : (jbt === null ? msg('default') : jbt + 'ms');
+    I.setText(stPlay, msg('playout-delay {pd}, wait {wait}', { pd: pd ? '0' : msg('none'), wait }));
     if (selftest) console.log(`SELFTEST play lowlat=${lowLatency ? 1 : 0} playout=${pd ? 1 : 0} jbt=${jbt === undefined ? 'na' : jbt}`);
   }
 
   lowlatBox.addEventListener('change', () => {
     lowLatency = lowlatBox.checked;
-    try { localStorage.setItem(LOWLAT_KEY, lowLatency ? '1' : '0'); } catch (_) { /* メモリの値で動く */ }
+    try { localStorage.setItem(LOWLAT_KEY, lowLatency ? '1' : '0'); } catch (_) { /* keep working with the in-memory value */ }
     lowlatBox.blur();
     if (selftest) console.log('SELFTEST lowlat ' + (lowLatency ? 1 : 0));
-    // playout-delay は接続のときに合意するので、張り直す
+    // playout-delay is negotiated when connecting, so re-establish the connection
     reconnectBtn.click();
   });
 
   async function startPeer() {
-    resetCursor(); // 形と描き方は、control チャネルが開いたときにゲートウェイが送り直す
+    resetCursor(); // the gateway sends the shape and drawing mode again when the control channel opens
     imeNoticeShown = false;
     videoRejected = false;
     lastDecoded = null;
@@ -200,7 +219,7 @@
     pc = new RTCPeerConnection({ iceServers: [] });
     const tr = pc.addTransceiver('video', { direction: 'recvonly' });
     applyJitterTarget(tr.receiver);
-    // H.264 を優先（Safari 互換）。対応ブラウザでのみ設定する
+    // Prefer H.264 (Safari compatibility). Set only in browsers that support it
     if (tr.setCodecPreferences && window.RTCRtpReceiver && RTCRtpReceiver.getCapabilities) {
       const caps = RTCRtpReceiver.getCapabilities('video');
       if (caps) {
@@ -209,19 +228,19 @@
       }
     }
 
-    // motion: ポインタ移動のみ（順序あり・再送なし）
-    // input: ボタン・ホイール・キー・確定テキスト・release_all（信頼性あり・順序あり・通し番号つき）
+    // motion: pointer movement only (ordered, no retransmission)
+    // input: buttons, wheel, keys, committed text, release_all (reliable, ordered, with sequence numbers)
     ch.motion = pc.createDataChannel('motion', { ordered: true, maxRetransmits: 0 });
     ch.input = pc.createDataChannel('input', { ordered: true });
     ch.control = pc.createDataChannel('control', { ordered: true });
     ch.control.onmessage = (ev) => onControl(JSON.parse(ev.data));
-    // cursor: ホストのカーソルの状態（ゲートウェイ → クライアントだけ。順序あり・再送なし。2026-12-15 追加）
+    // cursor: host cursor state (gateway -> client only; ordered, no retransmission; added 2026-12-15)
     ch.cursor = pc.createDataChannel('cursor', { ordered: true, maxRetransmits: 0 });
     ch.cursor.onmessage = (ev) => onCursorState(JSON.parse(ev.data));
     ch.control.onopen = () => {
       sendClientEvent('connect_' + connectReason);
       flushErrorReports();
-      requestKeyframe('connected'); // 途中から受け始めても、すぐに完全な画面（IDR）を受け取れるように
+      requestKeyframe('connected'); // get a complete picture (IDR) right away even when joining mid-stream
       if (selftestAuto) runSelftest();
     };
     for (const [name, c] of Object.entries(ch)) {
@@ -240,24 +259,36 @@
     };
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
-      const label = { new: '準備中', connecting: 'WebRTC 接続中…', connected: '接続済み', disconnected: '一時切断', failed: '失敗', closed: '終了' }[s] || s;
-      setStatus(ui.conn, label, s === 'connected' ? 'ok' : (s === 'failed' ? 'bad' : 'warn'));
+      setStatus(ui.conn, connLabel(s), s === 'connected' ? 'ok' : (s === 'failed' ? 'bad' : 'warn'));
       if (selftest) console.log('SELFTEST state=' + s);
       if (s === 'connected') {
         const t = pc.getTransceivers()[0];
         if (t && t.currentDirection === 'stopped') {
-          // H.264 が合意できなかった（Firefox で OpenH264 プラグイン未導入のときなど）
-          setStatus(ui.fps, 'H.264 非対応のため映像なし', 'bad');
+          // H.264 could not be negotiated (e.g. Firefox without the OpenH264 plugin)
+          setStatus(ui.fps, msg('No video: H.264 is not supported'), 'bad');
           videoRejected = true;
         }
       }
-      // WebRTC の失敗：WebSocket を閉じる（onclose で 2 秒後に再接続する）。理由は close フレームで知らせる
+      // WebRTC failed: close the WebSocket (onclose reconnects after 2 seconds). The reason goes in the close frame
       if (s === 'failed' && ws) ws.close(4000, 'close_failed');
     };
 
     await pc.setLocalDescription(await pc.createOffer());
     const sdp = pc.localDescription.sdp;
     send({ type: 'offer', sdp: lowLatency ? sdp : stripPlayoutDelay(sdp) });
+  }
+
+  // Text of the WebRTC connection state (unknown states are shown as they are)
+  function connLabel(s) {
+    switch (s) {
+      case 'new': return msg('Preparing');
+      case 'connecting': return msg('Connecting WebRTC…');
+      case 'connected': return msg('Connected');
+      case 'disconnected': return msg('Interrupted');
+      case 'failed': return msg('Failed');
+      case 'closed': return msg('Closed');
+      default: return s;
+    }
   }
 
   async function onSignal(m) {
@@ -271,14 +302,15 @@
         if (m.code === 'replaced') replaced = true;
         if (m.code === 'idle') idleClosed = true;
         if (m.code === 'unauthenticated') { location.replace('/'); return; }
-        setStatus(ui.conn, m.message, 'bad');
+        // The gateway's message (English) is the key, so a translation can be added to web/i18n/ja.js
+        setStatus(ui.conn, typeof m.message === 'string' && m.message ? msg(m.message) : '', 'bad');
       }
     } catch (e) {
-      console.error('シグナリング処理に失敗', e);
+      console.error('signaling message handling failed', e);
     }
   }
 
-  // ---------------- ゲートウェイ・ヘルパーからの通知 ----------------
+  // ---------------- Notices from the gateway and the helper ----------------
 
   function onControl(m) {
     if (m.type === 'helper') {
@@ -287,19 +319,19 @@
         setStatus(ui.platform, m.platform + caps, 'ok');
         ui.alert.hidden = true;
       } else {
-        // ゲートウェイは常駐する（2026-12-15 決定）ため、ヘルパーがいないのは、ホストでヘッドレスセッションが
-        // 動いていない（ローカルでログイン中など）ことが多い
-        setStatus(ui.platform, 'ヘルパー未接続（ホストでヘッドレスセッションが動いていない可能性）', 'bad');
-        // 帯にも出す（詳細を閉じていても分かるように）
-        ui.alert.textContent = 'ヘルパー未接続';
+        // The gateway runs permanently (decided 2026-12-15), so a missing helper usually means that no headless session
+        // is running on the host (for example, someone is logged in locally)
+        setStatus(ui.platform, msg('Helper not connected (the headless session may not be running on the host)'), 'bad');
+        // Show it in the bar too (visible even with Details closed)
+        I.setText(ui.alert, msg('Helper not connected'));
         ui.alert.hidden = false;
         if (selftest) console.log('SELFTEST helper disconnected');
         resetCursor();
-        ui.size.textContent = '';
+        I.setText(ui.size, '');
       }
     } else if (m.type === 'video_info') {
-      // encoder はヘルパーが使っているエンコーダ（helper-linux なら vah264lpenc や x264enc）。モックは空
-      ui.size.textContent = `${m.width}×${m.height}@${m.fps}` + (m.encoder ? ` ${m.encoder}` : '');
+      // encoder is the encoder the helper uses (vah264lpenc or x264enc for helper-linux). Empty for the mock
+      I.setText(ui.size, `${m.width}×${m.height}@${m.fps}` + (m.encoder ? ` ${m.encoder}` : ''));
       if (selftest) console.log('SELFTEST video_info ' + ui.size.textContent);
     } else if (m.type === 'text_method') {
       showTextMethod(m);
@@ -307,7 +339,7 @@
       scrollNatural = m.natural === true;
       if (selftest) console.log('SELFTEST scroll_pref natural=' + scrollNatural);
     } else if (m.type === 'input_echo') {
-      ui.echo.textContent = '↩ ' + m.text;
+      I.setText(ui.echo, '↩ ' + m.text);
       if (selftest) console.log('SELFTEST echo ' + m.text);
     } else if (m.type === 'ime_reverted') {
       onImeReverted();
@@ -322,15 +354,17 @@
       onCursorShape(m);
     } else if (m.type === 'stats') {
       const n = m.video_dropped + m.motion_dropped + m.input_dropped + m.seq_errors;
-      ui.drop.textContent = n === 0 ? 'なし'
-        : `映像 ${m.video_dropped} / 移動 ${m.motion_dropped} / 入力 ${m.input_dropped} / 番号 ${m.seq_errors}`;
+      I.setText(ui.drop, n === 0 ? msg('none')
+        : msg('video {video} / motion {motion} / input {input} / seq {seq}',
+          { video: m.video_dropped, motion: m.motion_dropped, input: m.input_dropped, seq: m.seq_errors }));
       ui.drop.className = n === 0 ? '' : 'warn';
     }
   }
 
-  // ---------------- ホストのカーソル（web/cursor.js が描く） ----------------
-  // 「詳細」の設定「ホストのカーソルを手元で描く」（端末に保存。既定は入）。ヘルパーの描き方（cursor_mode）と違えば、
-  // 切り替えを求める（set_cursor_mode。接続は切らない）。表示はヘルパーからの通知（cursor_mode）だけで変える
+  // ---------------- Host cursor (drawn by web/cursor.js) ----------------
+  // The Details setting "Draw the host cursor locally" (saved on the device; default on). When it differs from the
+  // helper's drawing mode (cursor_mode), ask to switch (set_cursor_mode; does not disconnect). The display changes only
+  // with the helper's notice (cursor_mode)
 
   const CURSOR_KEY = 'y2.cursorLocal';
   let cursorLocal = storedBool(CURSOR_KEY) ?? true;
@@ -339,9 +373,9 @@
     video, overlay: $('host-cursor'),
     log: selftest ? (s) => console.log('SELFTEST ' + s) : null,
   });
-  let cursorMode = null;   // { mode, modes }（ヘルパーの通知）
-  let cursorAsked = '';    // この接続で求めた描き方（同じ要求をくり返さない）
-  const cursorShapeIds = new Set(); // 自己テストのログ用
+  let cursorMode = null;   // { mode, modes } (the helper's notice)
+  let cursorAsked = '';    // drawing mode requested on this connection (do not repeat the same request)
+  const cursorShapeIds = new Set(); // for the self-test log
   let cursorSeen = { states: 0, host: 0 };
 
   function wantedCursorMode() { return cursorLocal ? 'client' : 'embedded'; }
@@ -353,9 +387,10 @@
     hostCursor.setMode(cursorMode.mode);
     const want = wantedCursorMode();
     const canSwitch = cursorMode.modes.includes(want);
-    stCur.textContent = (cursorMode.mode === 'client' ? '手元で描く' : '映像に描き込む') +
-      (cursorMode.mode !== want && !canSwitch ? '（このホストでは切り替えられません）' : '');
-    stCur.className = cursorMode.mode !== want && !canSwitch ? 'warn' : '';
+    const shown = cursorMode.mode === 'client' ? msg('drawn locally') : msg('drawn into the video');
+    const stuck = cursorMode.mode !== want && !canSwitch;
+    I.setText(stCur, stuck ? msg('{mode} (this host cannot switch)', { mode: shown }) : shown);
+    stCur.className = stuck ? 'warn' : '';
     if (selftest) console.log(`SELFTEST cursor_mode ${cursorMode.mode} modes=${cursorMode.modes.join(',')} want=${want}`);
     if (cursorMode.mode !== want && canSwitch && cursorAsked !== want) requestCursorMode(want);
   }
@@ -370,8 +405,8 @@
 
   curBox.addEventListener('change', () => {
     cursorLocal = curBox.checked;
-    curBox.blur(); // フォーカスを残すと、物理キーボードの Space がチェックを切り替えてしまう
-    try { localStorage.setItem(CURSOR_KEY, cursorLocal ? '1' : '0'); } catch (_) { /* メモリの値で動く */ }
+    curBox.blur(); // with the focus left here, Space on a physical keyboard would toggle the checkbox
+    try { localStorage.setItem(CURSOR_KEY, cursorLocal ? '1' : '0'); } catch (_) { /* keep working with the in-memory value */ }
     cursorAsked = '';
     if (cursorMode) onCursorMode(cursorMode);
   });
@@ -408,11 +443,12 @@
     curRow.hidden = true;
   }
 
-  // ---------------- 確定文字列の入れ方 ----------------
-  // ibus：入力メソッドで渡す（既定）。clipboard：クリップボードに入れて貼り付ける（上書きするので警告を常に出す）。
-  // 切り替えはヘルパーへの要求で、表示はヘルパーからの通知（text_method）だけで変える
+  // ---------------- How committed text is entered ----------------
+  // ibus: through the input method (default). clipboard: put it on the clipboard and paste it (it overwrites the
+  // clipboard, so a warning is always shown). Switching is a request to the helper; the display changes only with the
+  // helper's notice (text_method)
 
-  const TM_NAMES = { ibus: 'IBus', clipboard: 'クリップボード' };
+  const TM_NAMES = { ibus: 'IBus', clipboard: msg('Clipboard') };
   let textMethod = null; // { method, methods }
 
   function showTextMethod(m) {
@@ -423,9 +459,10 @@
     if (!textMethod) return;
     const other = textMethod.method === 'ibus' ? 'clipboard' : 'ibus';
     const canSwitch = textMethod.methods.includes(other);
-    setStatus(ui.tm, TM_NAMES[textMethod.method] + (!canSwitch && clip ? '（IBus は使えません）' : ''), clip ? 'warn' : '');
+    const name = TM_NAMES[textMethod.method];
+    setStatus(ui.tm, !canSwitch && clip ? msg('{name} (IBus is not available)', { name }) : name, clip ? 'warn' : '');
     tmToggle.disabled = !canSwitch;
-    tmToggle.textContent = canSwitch ? `${TM_NAMES[other]}に切り替え` : '切り替え不可';
+    I.setText(tmToggle, canSwitch ? msg('Switch to {name}', { name: TM_NAMES[other] }) : msg('Cannot switch'));
     if (selftest) {
       console.log(`SELFTEST text_method ${textMethod.method} methods=${textMethod.methods.join(',')} ` +
         `button=${tmToggle.disabled ? 'disabled' : 'enabled'} warning=${tmWarning.hidden ? 'hidden' : 'visible'}`);
@@ -438,7 +475,7 @@
     c.send(JSON.stringify({ type: 'set_text_method', method }));
   }
 
-  // 新しい画面（キーフレーム＝IDR）を求める。ゲートウェイが 500ms に 1 回までに間引いてヘルパーへ送る
+  // Ask for a new picture (a keyframe, IDR). The gateway thins these out to at most one per 500 ms to the helper
   function requestKeyframe(reason) {
     const c = ch.control;
     if (!c || c.readyState !== 'open') return;
@@ -448,17 +485,17 @@
 
   tmToggle.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    tmToggle.blur(); // ボタンにフォーカスを残すと、物理キーボードの Space・Enter がボタンを押してしまう
+    tmToggle.blur(); // with the focus left on the button, Space or Enter on a physical keyboard would press it
     if (!textMethod || tmToggle.disabled) return;
     requestTextMethod(textMethod.method === 'ibus' ? 'clipboard' : 'ibus');
   });
 
-  // ---------------- 受信 fps ----------------
+  // ---------------- Received fps ----------------
 
   let lastDecoded = null;
   let lastTs = 0;
   setInterval(async () => {
-    if (!pc) { ui.fps.textContent = '– fps'; return; }
+    if (!pc) { I.setText(ui.fps, '– fps'); return; }
     if (videoRejected) return;
     const stats = await pc.getStats();
     stats.forEach((r) => {
@@ -466,7 +503,7 @@
         const d = r.framesDecoded || 0;
         if (lastDecoded !== null && r.timestamp > lastTs) {
           const fps = (d - lastDecoded) * 1000 / (r.timestamp - lastTs);
-          ui.fps.textContent = fps.toFixed(1) + ' fps';
+          I.setText(ui.fps, fps.toFixed(1) + ' fps');
           if (selftest) console.log(`SELFTEST fps=${fps.toFixed(1)} decoded=${d} size=${video.videoWidth}x${video.videoHeight} codec=${codecOf(stats, r)}`);
         }
         lastDecoded = d;
@@ -480,9 +517,9 @@
     return c ? c.mimeType : '?';
   }
 
-  // ---------------- input チャネル（通し番号つき） ----------------
+  // ---------------- input channel (with sequence numbers) ----------------
 
-  let inputDirty = false; // 最後の release_all 以降に入力を送ったか
+  let inputDirty = false; // whether input was sent since the last release_all
 
   function sendInput(obj) {
     const c = ch.input;
@@ -490,17 +527,18 @@
       countSent('input', obj.t, false);
       return false;
     }
-    obj.seq = ++inSeq; // 実際に送るものだけに番号を振る（欠番を作らない）
+    obj.seq = ++inSeq; // number only what is actually sent (no gaps)
     c.send(JSON.stringify(obj));
     countSent('input', obj.t, true);
     if (obj.t !== 'release_all') inputDirty = true;
     return true;
   }
 
-  // ---------------- キー入力として送る欄（パスワード用。2026-12-15 決定） ----------------
-  // 変換と送信は web/keyinput.js。KEY だけを送り、確定文字列（TEXT）は送らない。src は、1 回の送信の最初のキーに
-  // 'keyfield.start'、残りに 'keyfield'（ゲートウェイは、この経路を -debug のログにも書かず、送信の回数だけを
-  // 監査ログに残す。文字数・キーの件数は残さない。2026-12-18）。内容は console にも画面にも出さない
+  // ---------------- Field sent as keystrokes (for passwords; decided 2026-12-15) ----------------
+  // Conversion and sending are in web/keyinput.js. Only KEY is sent, never committed text (TEXT). src is
+  // 'keyfield.start' for the first key of one submission and 'keyfield' for the rest (the gateway does not write this
+  // path even to the -debug log and records only the number of submissions in the audit log; not the number of
+  // characters or keys; 2026-12-18). The content is shown neither in the console nor on screen
 
   let kfBusy = false;
   kf.form.addEventListener('submit', async (ev) => {
@@ -508,7 +546,7 @@
     if (kfBusy) { kf.input.value = ''; return; }
     kfBusy = true;
     kf.send.disabled = true;
-    releaseAll('keyfield'); // 押下中のキー（Shift など）が残っていれば先に離す
+    releaseAll('keyfield'); // release keys still held down (Shift and so on) first
     let r;
     let first = true;
     try {
@@ -523,25 +561,25 @@
       kf.send.disabled = false;
     }
     if (r.aborted) releaseAll('keyfield aborted');
-    setStatus(kf.status, r.message, r.kind);
+    setStatus(kf.status, r.text, r.kind);
     if (selftest) console.log('SELFTEST keyfield ' + r.kind);
   });
 
-  // ---------------- 送信数の表示（切り分け用） ----------------
+  // ---------------- Sent counts (for troubleshooting) ----------------
 
-  // チャネルごとの送信数と、チャネルが開いていないため送れなかった数、最後に送った入力の種類
+  // Per channel: messages sent, messages not sent because the channel was not open, and the kind of the last input sent
   const sent = { motion: 0, input: 0, motionSkipped: 0, inputSkipped: 0, last: '–', error: '' };
   let sentTimer = 0;
 
   function resetSent() {
-    Object.assign(sent, { motion: 0, input: 0, motionSkipped: 0, inputSkipped: 0, last: '–' }); // 例外の記録は残す
+    Object.assign(sent, { motion: 0, input: 0, motionSkipped: 0, inputSkipped: 0, last: '–' }); // keep the exception record
     showSent();
   }
 
   function countSent(chName, kind, ok) {
     if (ok) {
       sent[chName]++;
-      if (chName === 'input') sent.last = kind; // 移動は頻繁なので「最後」には含めない
+      if (chName === 'input') sent.last = kind; // motion is frequent, so it is not counted as "last"
     } else {
       sent[chName + 'Skipped']++;
     }
@@ -551,39 +589,46 @@
 
   function chState(name) {
     const c = ch[name];
-    if (!c) return '（なし）';
-    return c.readyState === 'open' ? '' : `（${c.readyState}）`;
+    if (!c) return msg('(none)');
+    return c.readyState === 'open' ? '' : msg('({state})', { state: c.readyState });
   }
 
   function showSent() {
-    let t = `motion ${sent.motion}${chState('motion')} / input ${sent.input}${chState('input')} · 最後 ${sent.last}`;
+    const parts = [
+      compose('motion {motion}{motionState} / input {input}{inputState}',
+        { motion: sent.motion, motionState: chState('motion'), input: sent.input, inputState: chState('input') }),
+      msg('last {kind}', { kind: sent.last }),
+    ];
     const skipped = sent.motionSkipped + sent.inputSkipped;
-    if (skipped) t += ` · 未送信 ${sent.motionSkipped}/${sent.inputSkipped}`;
-    if (sent.error) t += ` · 例外 ${sent.error}`;
-    ui.sent.textContent = t;
+    if (skipped) parts.push(msg('unsent {motion}/{input}', { motion: sent.motionSkipped, input: sent.inputSkipped }));
+    if (sent.error) parts.push(msg('exception {error}', { error: sent.error }));
+    const vars = {};
+    parts.forEach((p, i) => { vars['p' + i] = p; });
+    I.setText(ui.sent, compose(parts.map((_, i) => `{p${i}}`).join(' \u00b7 '), vars)); // separated by middle dots
     ui.sent.className = skipped || sent.error ? 'warn' : '';
   }
 
   function noteError(what, e) {
     sent.error = `${what}: ${(e && e.name) || e}`;
-    console.warn('入力処理で例外', what, e);
+    console.warn('exception in input handling', what, e);
     if (selftest) console.log('SELFTEST error ' + sent.error);
     showSent();
     reportError(what, e);
   }
 
-  // 例外の名前（NotFoundError など）と場所を control チャネルでゲートウェイに送り、ログに残す（タップの原因の切り分け用）。
-  // 送るのは英数字の名前だけ（メッセージ本文は送らない）。チャネルが開く前のものは少しだけためておく
+  // Send the exception's name (NotFoundError and so on) and where it happened to the gateway over the control channel,
+  // which logs it (for finding the cause of tap problems). Only alphanumeric names are sent (not the message text).
+  // A few reports from before the channel opens are kept
   const ERROR_TOKEN = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
   const pendingErrors = [];
 
   function reportError(what, e) {
     const name = e && typeof e.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,47}$/.test(e.name) ? e.name : 'Unknown';
     const where = ERROR_TOKEN.test(what) ? what : 'other';
-    const msg = { type: 'client_error', where, name };
+    const report = { type: 'client_error', where, name };
     const c = ch.control;
-    if (c && c.readyState === 'open') c.send(JSON.stringify(msg));
-    else if (pendingErrors.length < 8) pendingErrors.push(msg);
+    if (c && c.readyState === 'open') c.send(JSON.stringify(report));
+    else if (pendingErrors.length < 8) pendingErrors.push(report);
   }
 
   function flushErrorReports() {
@@ -594,8 +639,8 @@
   window.addEventListener('error', (ev) => noteError('script', ev.error || ev.message));
   window.addEventListener('unhandledrejection', (ev) => noteError('promise', ev.reason));
 
-  // 押しっぱなし防止：押下中のものをすべて離す。ゲートウェイとヘルパーにも release_all を送る。
-  // タッチの判定（touch.js）の状態も初めに戻す（判定器が自分で初めに戻したときの通知から呼ぶときは keepTouch）
+  // Against stuck keys: release everything held down, and send release_all to the gateway and the helper too.
+  // Also resets the touch recognizer (touch.js) (keepTouch when called from the recognizer's own reset notice)
   function releaseAll(reason, keepTouch) {
     pressed.clear();
     ptr.b = 0;
@@ -608,11 +653,11 @@
     if (sendInput({ t: 'release_all' }) && selftest) console.log('SELFTEST release_all sent reason=' + reason);
   }
 
-  // ---------------- ポインタ ----------------
+  // ---------------- Pointer ----------------
 
   const ptr = { x: 0.5, y: 0.5, b: 0, wx: 0, wy: 0, moved: false };
 
-  // object-fit: contain の余白を除いた映像領域に対する正規化座標
+  // Normalized coordinates relative to the video area without the object-fit: contain letterbox
   function normalize(clientX, clientY) {
     const r = video.getBoundingClientRect();
     const vw = video.videoWidth || r.width;
@@ -626,10 +671,10 @@
 
   const clamp16 = (v) => Math.max(-32768, Math.min(32767, Math.trunc(v)));
 
-  // 移動は、前の送信から MOTION_MIN_MS 経っていればすぐ送り、経っていなければその時刻に最後の位置を送る
-  // （描画の単位でまとめると、送信まで平均 8ms・最大 17ms 待つ。2026-12-15 の計測）。
-  // ゲートウェイの上限（motion 240 回/秒、バースト 1 秒分）を超えないよう、200 回/秒までにする。
-  // ホイールは requestAnimationFrame 単位でまとめる（移動の送り漏れも、そこで拾う）
+  // Motion is sent at once if MOTION_MIN_MS has passed since the previous send; otherwise the last position is sent at
+  // that time (batching per animation frame waits 8 ms on average and up to 17 ms before sending; measured 2026-12-15).
+  // To stay under the gateway's limit (motion 240 per second, burst of 1 second), send at most 200 per second.
+  // The wheel is batched per requestAnimationFrame (which also picks up any motion not yet sent)
   const MOTION_MIN_MS = 5;
   let lastMotionAt = -Infinity;
   let motionTimer = 0;
@@ -649,17 +694,17 @@
   }
 
   function sendMotionSoon() {
-    if (motionTimer) return; // 予約済み（その時刻に最後の位置を送る）
+    if (motionTimer) return; // already scheduled (the last position is sent at that time)
     const wait = lastMotionAt + MOTION_MIN_MS - performance.now();
     if (wait <= 0) sendMotionNow();
     else motionTimer = setTimeout(sendMotionNow, wait);
   }
 
   function flushMotion() {
-    if (!motionTimer) sendMotionNow(); // 予約済みなら、その時刻に送る（200 回/秒を超えないように）
+    if (!motionTimer) sendMotionNow(); // if scheduled, it is sent at that time (to stay under 200 per second)
     const dx = clamp16(ptr.wx), dy = clamp16(ptr.wy);
     if (dx !== 0 || dy !== 0) {
-      ptr.wx -= dx; // 端数は次のフレームへ持ち越す
+      ptr.wx -= dx; // carry the remainder over to the next frame
       ptr.wy -= dy;
       sendInput({ t: 'wheel', x: ptr.x, y: ptr.y, dx, dy });
     }
@@ -674,18 +719,19 @@
     [ptr.x, ptr.y] = normalize(ev.clientX, ev.clientY);
   }
 
-  // ボタンの変化は即時、input チャネルで座標と一緒に送る
+  // Button changes are sent at once on the input channel together with the coordinates
   function sendButtons(b) {
     if (b === ptr.b) return;
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
   }
 
-  // 押下中のボタンを求める。PointerEvent.buttons の値はブラウザ・入力機器によって揺れがあり
-  // （タッチやペンの pointerdown で 0 になる実装がある）、それに頼ると押下が送られない。
-  // そこでイベントの種類から決める：接触中のタッチ/ペンは左ボタン、マウスの pointerdown で 0 なら button から補う。
-  const BUTTON_BITS = [1, 4, 2, 8, 16]; // PointerEvent.button（0 左・1 中・2 右・3 戻る・4 進む）→ buttons のビット
-  let activePointer = null;             // 押下中のポインタ（ペンは 1 本だけ扱う。タッチは touchRec で扱う）
+  // Work out the buttons held down. PointerEvent.buttons varies between browsers and input devices (some
+  // implementations report 0 on pointerdown for touch or pen), and relying on it would lose presses.
+  // So decide from the event type: a touch or pen in contact is the left button; a mouse pointerdown with 0 is
+  // completed from button.
+  const BUTTON_BITS = [1, 4, 2, 8, 16]; // PointerEvent.button (0 left, 1 middle, 2 right, 3 back, 4 forward) -> buttons bit
+  let activePointer = null;             // pointer held down (only one pen is handled; touch is handled by touchRec)
 
   function buttonsOf(ev) {
     let b = ev.buttons & 0x1f;
@@ -697,7 +743,7 @@
     return ev.pointerId === activePointer ? (b || 1) : 0;
   }
 
-  // 例外が起きても入力の送信は止めない。内容は画面隅に出す（実機での切り分け用）
+  // An exception must not stop input from being sent. Its details are shown in the HUD (for troubleshooting on real devices)
   function attempt(what, fn) {
     try {
       fn();
@@ -717,12 +763,12 @@
     hostCursor.local(ptr.x, ptr.y, ev.pointerType);
     if (ev.pointerType === 'mouse') { lastPointerType = 'mouse'; setImeAnchor(ptr.x, ptr.y); }
     ptr.moved = true;
-    sendButtons(buttonsOf(ev)); // マウスのボタンやペンのボタンなど、move でだけ変化が来る場合
+    sendButtons(buttonsOf(ev)); // for changes that only arrive with move (mouse buttons, pen buttons and so on)
     sendMotionSoon();
   });
-  // マウスの移動は pointerrawupdate（Chrome。描画の単位に揃えずに届く）でも受けて、すぐ送る。
-  // pointermove は描画の単位に揃えて届くので、それだけだと送信まで平均 8〜12ms 待つ（2026-12-15 の計測）。
-  // 対応しないブラウザ（Safari）では、このイベントは来ない（pointermove で送る）
+  // Mouse movement is also taken from pointerrawupdate (Chrome; delivered without aligning to animation frames) and sent
+  // at once. pointermove is aligned to animation frames, so with it alone sending waits 8-12 ms on average (measured
+  // 2026-12-15). Browsers without it (Safari) never fire this event (pointermove sends instead)
   if ('onpointerrawupdate' in window) {
     video.addEventListener('pointerrawupdate', (ev) => {
       if (ev.pointerType !== 'mouse') return;
@@ -738,41 +784,41 @@
     ev.preventDefault();
     if (selftest) console.log(`SELFTEST pointer ${ev.type} type=${ev.pointerType} id=${ev.pointerId} buttons=${ev.buttons} active=${activePointer}`);
     if (ev.pointerType === 'touch') {
-      // タッチは判定器に任せる（クリック・ドラッグ・右クリック・スクロール・拡大などに変換する。web/touch.js）
+      // Touch goes to the recognizer (turned into clicks, drags, right clicks, scrolling, zoom and so on; web/touch.js)
       attempt('setPointerCapture', () => video.setPointerCapture(ev.pointerId));
       touchRec.down(ev.pointerId, ev.clientX, ev.clientY, ev.isPrimary);
       return;
     }
     if (ev.pointerType !== 'mouse') {
       if (activePointer !== null && ev.pointerId !== activePointer) {
-        // isPrimary は、画面に触れている指がほかにないことを表す。それでも追跡中の指が残っているなら、その指の
-        // pointerup/pointercancel を取りこぼしている（アプリの行き来など）ので、追跡を初めに戻してこの指を使う
-        if (!ev.isPrimary) return; // 2 本目以降の指は無視
+        // isPrimary means no other finger is touching the screen. If a tracked finger is still left, its
+        // pointerup/pointercancel was missed (switching apps and so on), so reset tracking and use this finger
+        if (!ev.isPrimary) return; // ignore the second and later fingers
         releaseAll('stale pointer');
         if (selftest) console.log('SELFTEST pointer reset reason=stale pointer');
       }
       activePointer = ev.pointerId;
     }
-    // 送信を先に行う（後続の処理が例外を投げても押下は届く）
+    // Send first (the press arrives even if the following code throws)
     updatePos(ev);
     sendButtons(buttonsOf(ev));
     lastPointerType = ev.pointerType;
     attempt('ime', () => setImeAnchor(ptr.x, ptr.y));
     attempt('hostCursor', () => hostCursor.local(ptr.x, ptr.y, ev.pointerType));
     attempt('setPointerCapture', () => video.setPointerCapture(ev.pointerId));
-    // マウスは押した時点で入力欄にフォーカスする（PC のキーボードの IME のため）。タッチ/ペンではフォーカスしない：
-    // タップのたびにソフトウェアキーボードが出て操作の邪魔になる（2026-12-15 の iPhone での確認）。
-    // 文字を入れるときは「キーボード」のボタンを押す。物理キーボードのキーは、フォーカスがなくても送る（onDocKey）
+    // A mouse focuses the input field on press (for the IME of a PC keyboard). Touch and pen do not: the software
+    // keyboard would open on every tap and get in the way (checked on an iPhone 2026-12-15).
+    // To type text, press the "Keyboard" button. Physical keyboard keys are sent even without the focus (onDocKey)
     if (ev.pointerType === 'mouse') attempt('focus', activateInput);
   });
 
-  // pointerup/pointercancel は、キャプチャが効かず映像の外で離した場合にも拾えるよう window で受ける
+  // pointerup/pointercancel are taken on window so that a release outside the video is caught even when capture fails
   function onPointerEnd(ev) {
-    // HUD の取っ手の指は映像の操作ではない（取っ手の側で伝播を止めているが、念のため）
+    // A finger on the HUD grip is not a video action (the grip already stops propagation; this is a safety net)
     if (ev.target && ev.target.id === 'hud-grip') return;
     if (selftest) console.log(`SELFTEST pointer ${ev.type} type=${ev.pointerType} id=${ev.pointerId} active=${activePointer} target=${ev.target.id || ev.target.tagName}`);
     if (ev.pointerType === 'touch') {
-      if (ev.type === 'pointercancel') touchRec.cancel(ev.pointerId); // cancel の座標は当てにならない
+      if (ev.type === 'pointercancel') touchRec.cancel(ev.pointerId); // cancel coordinates are unreliable
       else touchRec.up(ev.pointerId, ev.clientX, ev.clientY);
       return;
     }
@@ -780,21 +826,21 @@
       if (ev.pointerId !== activePointer) return;
       activePointer = null;
     }
-    if (ev.type === 'pointerup' && ev.target === video) updatePos(ev); // cancel の座標は当てにならない（0,0 のことがある）
+    if (ev.type === 'pointerup' && ev.target === video) updatePos(ev); // cancel coordinates are unreliable (sometimes 0,0)
     sendButtons(buttonsOf(ev));
   }
   window.addEventListener('pointerup', onPointerEnd);
   window.addEventListener('pointercancel', onPointerEnd);
 
-  // ---------------- タッチ操作（web/touch.js の判定器の出力） ----------------
+  // ---------------- Touch actions (output of the web/touch.js recognizer) ----------------
 
-  // 2 本指のスクロールの量：ホストの画面で 100px 動かすと 1 ノッチ（120）。マウスのホイール（ブラウザの 100px）と同じ換算
+  // Two-finger scroll amount: moving 100 px on the host screen is one notch (120). Same conversion as the mouse wheel (100 browser px)
   const SCROLL_PER_HOST_PX = 1.2;
-  // ホストのタッチパッドの「自然なスクロール」（helper が scroll_pref で知らせる）。知らせがなければ true
-  // （画面に触れて動かす操作なので、内容が指に付いて動く向きを既定にする）
+  // The host touchpad's "natural scrolling" (reported by the helper with scroll_pref). true when not reported
+  // (this is touching and moving the screen, so by default the content follows the finger)
   let scrollNatural = true;
 
-  // 画面の 1 CSS px が、ホストの画面の何 px か（拡大・object-fit の縮小を含む）
+  // How many host screen px one CSS px on screen is (including zoom and object-fit scaling)
   function hostPxPerCssPx() {
     const r = video.getBoundingClientRect();
     const vw = video.videoWidth || r.width, vh = video.videoHeight || r.height;
@@ -807,7 +853,7 @@
       case 'button':
         [ptr.x, ptr.y] = normalize(a.x, a.y);
         sendButtons(a.b);
-        if (a.b) { lastPointerType = 'touch'; setImeAnchor(ptr.x, ptr.y); } // タップ・長押しの位置
+        if (a.b) { lastPointerType = 'touch'; setImeAnchor(ptr.x, ptr.y); } // position of the tap or long press
         attempt('hostCursor', () => hostCursor.local(ptr.x, ptr.y, 'touch'));
         if (selftest) console.log(`SELFTEST touch button b=${a.b}`);
         break;
@@ -818,7 +864,7 @@
         sendMotionSoon();
         break;
       case 'scroll': {
-        // 指が上へ動く（dy < 0）と、自然なスクロールでは内容が上へ動く＝下へスクロール（ホイールの dy > 0）
+        // Fingers moving up (dy < 0) move the content up with natural scrolling = scroll down (wheel dy > 0)
         const k = hostPxPerCssPx() * SCROLL_PER_HOST_PX * (scrollNatural ? -1 : 1);
         [ptr.x, ptr.y] = normalize(a.x, a.y);
         ptr.wx += a.dx * k;
@@ -841,9 +887,9 @@
 
   touchRec = window.Y2Touch.createRecognizer({ emit: (a) => attempt('touch', () => onTouchAction(a)) });
 
-  // ---------------- 映像の拡大（クライアント側だけ。ホストには送らない） ----------------
-  // #video に transform（translate と scale、原点は左上）をかける。normalize は getBoundingClientRect を使うので、
-  // 拡大・表示位置を反映した座標の変換になる（変換の後の矩形に対する正規化座標）
+  // ---------------- Video zoom (client side only; nothing is sent to the host) ----------------
+  // #video gets a transform (translate and scale, origin at the top left). normalize uses getBoundingClientRect, so the
+  // coordinate conversion includes zoom and pan (normalized coordinates relative to the transformed rectangle)
   const ZOOM_MAX = 5;
   const view = { s: 1, tx: 0, ty: 0 };
   let viewBase = { ...view };
@@ -851,7 +897,7 @@
   function clampView() {
     const W = video.clientWidth, H = video.clientHeight;
     view.s = Math.min(ZOOM_MAX, Math.max(1, view.s));
-    // 拡大した映像の外側（何もない部分）が見えないように、表示位置を制限する
+    // Limit the pan so that the area outside the zoomed video (nothing) never shows
     view.tx = Math.min(0, Math.max(W - W * view.s, view.tx));
     view.ty = Math.min(0, Math.max(H - H * view.s, view.ty));
   }
@@ -860,13 +906,13 @@
     clampView();
     video.style.transform = view.s === 1 ? '' : `translate(${view.tx}px, ${view.ty}px) scale(${view.s})`;
     zoomBtn.hidden = view.s === 1;
-    zoomBtn.textContent = `等倍（${Math.round(view.s * 100)}%）`;
-    hostCursor.relayout(); // 拡大で、表示の大きさと位置が変わる
+    I.setText(zoomBtn, msg('Fit ({percent}%)', { percent: Math.round(view.s * 100) }));
+    hostCursor.relayout(); // zoom changes the displayed size and position
     queueImePlace();
     if (selftest) console.log(`SELFTEST zoom s=${view.s.toFixed(3)} tx=${view.tx.toFixed(1)} ty=${view.ty.toFixed(1)}`);
   }
 
-  // ピンチ：開始時の指の中心にあった映像の点が、今の指の中心に来るようにする（中心の移動で表示位置も動く）
+  // Pinch: the video point under the fingers' center at the start stays under the current center (moving the center pans too)
   function applyGestureView(a) {
     const s = Math.min(ZOOM_MAX, Math.max(1, viewBase.s * a.ratio));
     const px = (a.cx0 - viewBase.tx) / viewBase.s, py = (a.cy0 - viewBase.ty) / viewBase.s;
@@ -883,7 +929,7 @@
     applyView();
   });
   window.addEventListener('resize', () => { if (view.s !== 1) applyView(); });
-  // iOS の Safari のページ全体の拡大（ジェスチャ）を止める。映像の拡大は上の処理で行う
+  // Stop Safari on iOS from zooming the whole page (gestures). The video zoom is handled above
   for (const t of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(t, (ev) => ev.preventDefault(), { passive: false });
   }
@@ -891,20 +937,22 @@
   video.addEventListener('wheel', (ev) => {
     ev.preventDefault();
     const unit = ev.deltaMode === 1 ? 40 : (ev.deltaMode === 2 ? 800 : 1);
-    // 100px ≒ 1 ノッチ（120）として換算
+    // 100 px is about one notch (120)
     ptr.wx += ev.deltaX * unit * 1.2;
     ptr.wy += ev.deltaY * unit * 1.2;
     updatePos(ev);
   }, { passive: false });
 
-  // ---------------- HUD の置き場所と詳細の開閉 ----------------
-  // 普段は帯（接続の状態と、よく使うボタン）だけ。「詳細」で全項目を開く（開閉の状態は端末に保存する）。
-  // 置き場所は、映像（object-fit: contain）の余白が HUD の大きさに足りるかで決める：
-  //   below：縦向きなど、映像の上下に余白があるとき。HUD を下端に置き、#stage の下端を HUD の高さだけ上げる
-  //          （映像の幅は画面の幅で決まるので、映像は小さくならない）。詳細まで収まらなければ、詳細だけを浮かせて映像に重ねる
-  //   side：横向きなど、映像の左右に余白があるとき。HUD を右端に縦に置き、#stage の右端を HUD の幅だけ寄せる
-  //   overlay：どちらも足りないとき。帯（と開いた詳細）を映像の右上に重ねる
-  // HUD が覆う部分のタップは HUD が受け、それ以外は映像（ホスト）に送られる
+  // ---------------- HUD placement and opening Details ----------------
+  // Normally only the bar (connection status and the most used buttons). "Details" opens all items (the open/closed state
+  // is saved on the device). The place depends on whether the space around the video (object-fit: contain) fits the HUD:
+  //   below: when there is space above and below the video (portrait and so on). The HUD goes at the bottom and the
+  //          bottom of #stage moves up by the HUD's height (the video width is set by the screen width, so the video
+  //          does not get smaller). If Details do not fit, only Details float over the video
+  //   side: when there is space left and right of the video (landscape and so on). The HUD goes down the right edge and
+  //         the right edge of #stage moves left by the HUD's width
+  //   overlay: when neither fits. The bar (and open Details) go over the top right of the video
+  // Taps on the area the HUD covers go to the HUD; everything else goes to the video (the host)
   const stage = $('stage');
   const hud = $('hud');
   const hudBar = $('hud-bar');
@@ -920,14 +968,14 @@
   function setDetailsOpen(open, save) {
     hudDetails.hidden = !open;
     moreBtn.setAttribute('aria-expanded', String(open));
-    // 文言は変えない（帯の幅を変えない）。開いていることはボタンの色（aria-expanded）で示す
+    // The label does not change (so the bar width does not change). The button color (aria-expanded) shows it is open
     let saved = '';
     if (save) {
       try {
         localStorage.setItem(HUD_KEY, open ? '1' : '0');
         saved = ' saved=' + localStorage.getItem(HUD_KEY);
       } catch (_) {
-        saved = ' saved=failed'; // プライベートブラウズなどで保存できない（開閉は効く）
+        saved = ' saved=failed'; // cannot be saved in private browsing and the like (opening and closing still works)
       }
     }
     if (selftest) console.log(`SELFTEST hud details=${open ? 'open' : 'closed'}${save ? saved : ' (restored)'}`);
@@ -938,15 +986,15 @@
     return video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
   }
 
-  // ---- 利用者が動かした位置（取っ手のドラッグ） ----
-  // 位置は、縦向き・横向きごとに「動かせる範囲の中の割合」（fx, fy：0〜1）で持つ。割合なので、画面の大きさや
-  // HUD の大きさ（詳細の開閉）が変わっても、はみ出さない位置に直る（0 と 1 は端にそろえた状態のまま保たれる）。
-  // 端末の保存領域（localStorage）に保存する。読み書きに失敗しても、このページを開いている間はメモリの値で動く
+  // ---- Position chosen by the user (dragging the grip) ----
+  // Kept per orientation as "fraction of the movable range" (fx, fy: 0 to 1). Being fractions, the position stays inside
+  // the screen when the screen size or the HUD size (Details open or closed) changes (0 and 1 stay snapped to the edge).
+  // Saved in the device storage (localStorage). If reading or writing fails, the in-memory value is used while the page is open
   const POS_KEY = 'y2-remote.hud.pos.';
-  const SNAP_PX = 16; // 端からこの距離より近づけたら端にそろえる
+  const SNAP_PX = 16; // closer to an edge than this snaps to the edge
   const hudGrip = $('hud-grip');
   const hudReset = $('hud-reset');
-  const hudPos = {}; // orientation → {fx, fy}（null は自動の配置）
+  const hudPos = {}; // orientation -> {fx, fy} (null is automatic placement)
 
   function hudOrient() { return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait'; }
   function clamp01(v) { return Math.min(1, Math.max(0, v)); }
@@ -957,7 +1005,7 @@
     try {
       const v = JSON.parse(localStorage.getItem(POS_KEY + o) || 'null');
       if (v && Number.isFinite(v.fx) && Number.isFinite(v.fy)) p = { fx: clamp01(v.fx), fy: clamp01(v.fy) };
-    } catch (_) { /* 読めなければ自動の配置 */ }
+    } catch (_) { /* unreadable: automatic placement */ }
     hudPos[o] = p;
     return p;
   }
@@ -968,11 +1016,11 @@
       else localStorage.removeItem(POS_KEY + o);
       return 'ok';
     } catch (_) {
-      return 'failed'; // プライベートブラウズなど。位置はメモリの値で保たれる
+      return 'failed'; // private browsing and the like. The position is kept in memory
     }
   }
 
-  // HUD を置ける範囲（画面から安全領域を除いたもの）と、今の HUD の大きさで、左上の座標の範囲を返す
+  // The range of the top-left corner, from where the HUD can go (the screen minus the safe areas) and the HUD's current size
   function hudBounds() {
     const cs = getComputedStyle(document.documentElement);
     const sa = (n) => parseFloat(cs.getPropertyValue('--y2-sa-' + n)) || 0;
@@ -988,7 +1036,7 @@
     const pos = loadHudPos(hudOrient());
     hudReset.disabled = !loadHudPos('portrait') && !loadHudPos('landscape');
     if (pos) {
-      // 動かした位置に置く。映像は画面全体を使い、HUD は映像に重なる（重なった部分のタップは HUD が受ける）
+      // Put it where it was moved. The video uses the whole screen and the HUD overlaps it (taps on the overlap go to the HUD)
       hud.classList.remove('details-float');
       hud.dataset.layout = 'free';
       stage.style.bottom = '';
@@ -1008,7 +1056,7 @@
     }
     hud.style.left = '';
     hud.style.top = '';
-    // 置き場所ごとに HUD の大きさを測る（詳細を含むものと、帯だけのもの）
+    // Measure the HUD for each placement (with Details, and the bar only)
     hud.classList.remove('details-float');
     hud.dataset.layout = 'below';
     const fullH = hud.offsetHeight;
@@ -1033,12 +1081,12 @@
     const state = `layout=${mode} details=${open ? 'open' : 'closed'}${float ? ' float' : ''} stage=${W - right}x${H - bottom}`;
     if (state !== hudState) {
       hudState = state;
-      if (view.s !== 1) applyView(); // 映像の領域が変わったので、拡大の表示位置を制限し直す
+      if (view.s !== 1) applyView(); // the video area changed, so limit the zoom pan again
       if (selftest) console.log('SELFTEST hud ' + state);
     }
   }
 
-  // HUD の中身（接続の状態の文言、警告の表示など）の大きさが変わったら置き直す（次のフレームでまとめて）
+  // Re-place the HUD when its content (connection status text, warnings and so on) changes size (batched to the next frame)
   let layoutQueued = false;
   function queueLayout() {
     if (layoutQueued) return;
@@ -1046,7 +1094,7 @@
     requestAnimationFrame(() => {
       layoutQueued = false;
       layoutHud();
-      queueImePlace(); // HUD の位置・大きさが変わったら、入力欄を HUD と重ならない位置に置き直す
+      queueImePlace(); // when the HUD moves or resizes, move the input field to a place that does not overlap it
     });
   }
   if (window.ResizeObserver) {
@@ -1057,17 +1105,17 @@
   window.addEventListener('resize', queueLayout);
   window.addEventListener('orientationchange', queueLayout);
   video.addEventListener('loadedmetadata', queueLayout);
-  video.addEventListener('resize', queueLayout); // 映像の解像度が変わった
-  // 映像の表示の大きさ（HUD の配置・ウィンドウ・解像度）が変わったら、カーソルの大きさを作り直す
+  video.addEventListener('resize', queueLayout); // the video resolution changed
+  // When the displayed video size changes (HUD placement, window, resolution), rebuild the cursor at the new size
   if (window.ResizeObserver) new ResizeObserver(() => hostCursor.relayout()).observe(video);
   video.addEventListener('resize', () => hostCursor.relayout());
 
-  // ---- 取っ手のドラッグ ----
-  // 取っ手に触れた指（マウス・ペンも）は、映像のタッチ操作の判定にもホストへの入力にも渡さない：
-  // 取っ手は #video の外の要素なので映像の pointer のイベントは起きず、pointerup・pointercancel は
-  // ここで伝播を止める（window で受ける onPointerEnd に届かない。届いても取っ手の分は無視する）
+  // ---- Dragging the grip ----
+  // A finger (or mouse or pen) on the grip goes neither to the video touch recognizer nor to the host: the grip is
+  // outside #video, so no video pointer events fire, and pointerup/pointercancel stop propagating here (they do not
+  // reach onPointerEnd on window; if they did, the grip's are ignored)
   let hudDragging = false;
-  let drag = null; // {id, dx, dy}：ドラッグ中の指と、指から HUD の左上までのずれ
+  let drag = null; // {id, dx, dy}: the dragging finger and the offset from the finger to the HUD's top left
 
   function moveHudTo(x, y) {
     const o = hudOrient(), b = hudBounds();
@@ -1082,11 +1130,11 @@
   }
 
   hudGrip.addEventListener('pointerdown', (ev) => {
-    ev.preventDefault(); // フォーカスを移さない（ソフトウェアキーボードを閉じない）・選択を始めない
+    ev.preventDefault(); // do not move the focus (keep the software keyboard open) or start a selection
     ev.stopPropagation();
-    if (drag) return; // 2 本目の指は無視
+    if (drag) return; // ignore a second finger
     const r = hud.getBoundingClientRect();
-    // 指が DRAG_START_PX 以上動いてから動かし始める（取っ手を触っただけでは、自動の配置のままにする）
+    // Start moving only after the finger moved DRAG_START_PX or more (just touching the grip keeps automatic placement)
     drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, dx: ev.clientX - r.left, dy: ev.clientY - r.top, moving: false };
     hud.classList.add('dragging');
     attempt('setPointerCapture', () => hudGrip.setPointerCapture(ev.pointerId));
@@ -1119,7 +1167,7 @@
     hud.classList.remove('dragging');
     if (!moved) return;
     const o = hudOrient(), saved = saveHudPos(o);
-    hudState = ''; // 最後の位置をログに出し直す
+    hudState = ''; // log the final position again
     layoutHud();
     if (selftest) console.log(`SELFTEST hud drag end orient=${o} saved=${saved}`);
   }
@@ -1127,7 +1175,7 @@
   hudGrip.addEventListener('pointercancel', endHudDrag);
   hudGrip.addEventListener('lostpointercapture', (ev) => { if (drag && ev.pointerId === drag.id) endHudDrag(ev); });
 
-  // 「HUD の位置を自動に戻す」：縦向き・横向きの両方の保存を消し、自動の配置に戻す
+  // "Reset HUD position": clear the saved positions of both orientations and return to automatic placement
   for (const t of ['pointerdown', 'mousedown']) hudReset.addEventListener(t, (ev) => ev.preventDefault());
   hudReset.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -1141,7 +1189,7 @@
     if (selftest) console.log(`SELFTEST hud pos reset ${res.join(' ')}`);
   });
 
-  // 「詳細」のボタン：押し始めでフォーカスを移さない（ソフトウェアキーボードを閉じない）
+  // The "Details" button: do not move the focus when pressed (keep the software keyboard open)
   for (const t of ['pointerdown', 'mousedown']) moreBtn.addEventListener(t, (ev) => ev.preventDefault());
   moreBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -1150,25 +1198,25 @@
   });
   setDetailsOpen(savedDetailsOpen(), false);
 
-  // ---------------- キーボードとテキスト ----------------
+  // ---------------- Keyboard and text ----------------
 
   const CODE_RE = /^[A-Z][A-Za-z0-9]{0,31}$/;
   const pressed = new Set();
-  const TEXT_MAX = 1024; // UTF-8 バイト数の上限（IPC v1）
+  const TEXT_MAX = 1024; // limit in UTF-8 bytes (IPC v1)
 
   function mods(ev) {
     return (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 4 : 0) |
       (ev.metaKey ? 8 : 0) | (ev.getModifierState && ev.getModifierState('CapsLock') ? 16 : 0);
   }
 
-  // src は、どのイベントから送ったか（keydown、beforeinput.insertText、compositionend など）。
-  // ゲートウェイの -debug のときだけログに出る（文字入力の経路の切り分け用。IPC には載らない）
+  // src is the event the input came from (keydown, beforeinput.insertText, compositionend and so on).
+  // It is logged only with the gateway's -debug (for troubleshooting the text input paths; it is not carried over IPC)
   function sendKey(code, down, m, src) {
     if (!sendInput({ t: 'key', code, down, mods: m, src })) return;
     if (down) pressed.add(code); else pressed.delete(code);
   }
 
-  // 改行・タブ以外の制御文字は送らない（ゲートウェイでも拒否される）
+  // Control characters other than newline and tab are not sent (the gateway rejects them as well)
   function sendText(s, src) {
     s = s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
     if (!s) return;
@@ -1185,13 +1233,12 @@
     if (document.activeElement !== sink) sink.focus({ preventScroll: true });
   }
 
-  const FOCUS_IDLE = '物理キーボードは送信中。文字入力は「キーボード」';
-
   function showFocus() {
     const on = document.activeElement === sink;
     document.body.classList.toggle('input-active', on);
-    setStatus(ui.focus, on ? '有効（ソフトウェアキーボード・IME を送信中）' : FOCUS_IDLE, on ? 'ok' : '');
-    kbdBtn.textContent = on ? 'キーボードを閉じる' : 'キーボード';
+    setStatus(ui.focus, on ? msg('Active (sending the software keyboard and IME)')
+      : msg('Physical keyboard is sent. For text input, use "Keyboard"'), on ? 'ok' : '');
+    I.setText(kbdBtn, on ? msg('Close keyboard') : msg('Keyboard'));
     kbdBtn.setAttribute('aria-pressed', String(on));
   }
   showFocus();
@@ -1199,13 +1246,13 @@
   sink.addEventListener('blur', () => {
     releaseAll('blur');
     showFocus();
-    attempt('preedit', () => showPreedit('')); // フォーカスが外れると変換は終わる（compositionend が来ない環境の保険）
+    attempt('preedit', () => showPreedit('')); // losing the focus ends composition (safety net where compositionend does not come)
   });
   sink.addEventListener('focus', () => attempt('ime', placeIme));
 
-  // 「キーボード」のボタン：入力欄にフォーカスして、ソフトウェアキーボードを出す（もう一度押すと閉じる）。
-  // ボタンを押した時点で入力欄からフォーカスが外れないよう、pointerdown/mousedown の既定の動作を止める。
-  // それでも外れる環境のために、押し始めの時点の状態で出す・閉じるを決める
+  // The "Keyboard" button: focus the input field to open the software keyboard (press again to close it).
+  // The default action of pointerdown/mousedown is stopped so that pressing the button does not take the focus away from
+  // the input field. For environments where it is lost anyway, open or close according to the state when the press began
   let kbdWasOpen = false;
   for (const t of ['pointerdown', 'mousedown']) {
     kbdBtn.addEventListener(t, (ev) => {
@@ -1215,7 +1262,7 @@
   }
   kbdBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    const open = ev.detail === 0 ? document.activeElement === sink : kbdWasOpen; // detail 0 はキーボードなどからの click
+    const open = ev.detail === 0 ? document.activeElement === sink : kbdWasOpen; // detail 0 is a click from the keyboard and the like
     if (open) {
       sink.blur();
     } else {
@@ -1225,12 +1272,12 @@
     if (selftest) console.log('SELFTEST keyboard ' + (document.activeElement === sink ? 'open' : 'closed'));
   });
 
-  // ---- ページが隠れた・表示に戻ったとき ----
-  // 隠れたとき：押されたままの入力と指の追跡を初めに戻す（releaseAll は、送った入力があるときだけ release_all を送る）。
-  // 表示に戻ったとき：もう一度初めに戻し（隠れている間の取りこぼしに備える）、Safari が止めた映像を再生し直して、
-  // 新しい画面を求める
-  // ページが隠れた・表示に戻ったことは、client_event（page_hidden / page_visible）でもゲートウェイに知らせる
-  // （その後の切断の理由の切り分け用。監査ログの client_disconnected の last_client_event に出る）
+  // ---- When the page is hidden or shown again ----
+  // Hidden: reset held input and finger tracking (releaseAll sends release_all only when input was sent).
+  // Shown again: reset once more (in case something was missed while hidden), restart video that Safari paused, and ask
+  // for a new picture
+  // Hiding and showing the page are also reported to the gateway with client_event (page_hidden / page_visible)
+  // (to tell the reason for a later disconnect; it appears as last_client_event of client_disconnected in the audit log)
   function onHidden(reason) {
     releaseAll(reason);
     if (selftest) console.log('SELFTEST pointer reset reason=' + reason);
@@ -1240,8 +1287,8 @@
   function onVisible(reason) {
     releaseAll(reason);
     if (selftest) console.log('SELFTEST pointer reset reason=' + reason);
-    // ページの終了（pagehide）で閉じた接続は、戻る/進むのキャッシュから戻ったとき（pageshow）に張り直す。
-    // 終了の途中（pagehide の後）に届く visibilitychange では張り直さない
+    // A connection closed on page exit (pagehide) is re-established when the page comes back from the back/forward
+    // cache (pageshow). Not on a visibilitychange that arrives during exit (after pagehide)
     if (pageGone) return;
     if (!ws && !retryTimer && !replaced && !idleClosed) {
       connect('pageshow');
@@ -1252,9 +1299,9 @@
     requestKeyframe(reason);
   }
 
-  let pageGone = false; // pagehide の後、pageshow までは接続しない
+  let pageGone = false; // after pagehide, do not connect until pageshow
   window.addEventListener('blur', () => onHidden('window blur'));
-  // ページの終了（タブを閉じる・別のページへ移る・戻る/進むのキャッシュに入る）：接続を閉じ、理由を知らせる
+  // Page exit (closing the tab, going to another page, entering the back/forward cache): close the connection and report why
   window.addEventListener('pagehide', () => {
     pageGone = true;
     onHidden('pagehide');
@@ -1269,48 +1316,51 @@
     pageGone = false;
     onVisible('pageshow');
   });
-  // 表示中に映像が止められた（Safari の省電力など）ときは再生し直す
+  // If the video is paused while shown (Safari power saving and the like), play it again
   video.addEventListener('pause', () => {
     if (document.visibilityState === 'visible' && video.srcObject) video.play().catch(() => {});
   });
 
-  // ---- 入力欄の内容の管理 ----
-  // 入力欄は常に「ゼロ幅スペース 1 文字＋末尾のカーソル」にしておく。
-  // - 空だと、iOS のソフトキーボードの Backspace で beforeinput/input が発生しないことがある
-  // - 入力した文字を欄に溜めないので、自動修正・予測変換が置き換える対象の文字がない
+  // ---- Keeping the input field's content ----
+  // The input field always holds "one zero-width space + the caret at the end".
+  // - When empty, Backspace on the iOS software keyboard sometimes fires no beforeinput/input
+  // - Typed characters do not accumulate in the field, so autocorrect and predictive text have nothing to replace
   const SENTINEL = '\u200b';
   let composing = false;
 
   function resetSink() {
-    if (composing) return; // 変換中に触ると IME が壊れる
+    if (composing) return; // touching it while composing breaks the IME
     if (sink.value !== SENTINEL) sink.value = SENTINEL;
-    try { sink.setSelectionRange(1, 1); } catch (_) { /* フォーカス前など */ }
+    try { sink.setSelectionRange(1, 1); } catch (_) { /* before focus and the like */ }
   }
   sink.addEventListener('focus', resetSink);
 
-  // 最後のキーボードイベントの種類を画面隅に出す（実機での切り分け用。入力した文字そのものは出さない）
+  // Show the kind of the last keyboard event in the HUD (for troubleshooting on real devices; never the typed characters).
+  // desc is a message or a plain string; the selftest log is English
   function noteKeyEvent(desc) {
-    ui.kbd.textContent = desc;
-    if (selftest) console.log('SELFTEST kbd ' + desc);
+    I.setText(ui.kbd, desc);
+    if (selftest) console.log('SELFTEST kbd ' + I.text(desc, true));
   }
 
-  // ---- 物理キー（event.code が取れるもの） ----
+  // ---- Physical keys (those with event.code) ----
   function onKey(ev, down) {
-    // IME の変換中（keyCode 229 を含む）は送らない。確定文字列は compositionend で送る
+    // Not sent while the IME is composing (including keyCode 229). The committed text is sent on compositionend
     if (ev.isComposing || ev.keyCode === 229) {
-      noteKeyEvent(`${ev.type}（変換中）`);
+      noteKeyEvent(msg('{type} (composing)', { type: ev.type }));
       return;
     }
-    // code が空のもの（iPhone のソフトキーボードなど）は KEY として送らない。文字や編集操作は beforeinput で扱う
+    // Keys with an empty code (the iPhone software keyboard and the like) are not sent as KEY. Characters and editing
+    // actions are handled in beforeinput
     if (!CODE_RE.test(ev.code)) {
-      noteKeyEvent(`${ev.type}（code なし）`);
+      noteKeyEvent(msg('{type} (no code)', { type: ev.type }));
       return;
     }
-    ev.preventDefault(); // 既定の文字入力を止める（beforeinput は発生しない）ので二重送信にならない
-    // 解放は、自分が押下を送ったキーに対してだけ送る。iOS の日本語キーボードでは、変換中の押下（送らない）の
-    // 解放が、変換の終了後に code=ShiftLeft などで届くことがある（2026-12-14 の実機確認）
+    ev.preventDefault(); // stop the default text input (no beforeinput follows), so nothing is sent twice
+    // A release is sent only for keys whose press we sent. With the iOS Japanese keyboard, the release of a press made
+    // during composition (not sent) sometimes arrives after composition ends, as code=ShiftLeft and the like (checked
+    // on a real device 2026-12-14)
     if (!down && !pressed.has(ev.code)) {
-      noteKeyEvent(`keyup ${ev.code}（押下を送っていないため送らない）`);
+      noteKeyEvent(msg('keyup {code} (not sent: its keydown was not sent)', { code: ev.code }));
       return;
     }
     noteKeyEvent(`${ev.type} ${ev.code}`);
@@ -1320,42 +1370,42 @@
   sink.addEventListener('keydown', (ev) => onKey(ev, true));
   sink.addEventListener('keyup', (ev) => onKey(ev, false));
 
-  // 入力欄にフォーカスがないとき（タッチの端末で、ソフトウェアキーボードを出していないとき）の物理キーボード
-  // （iPad の Magic Keyboard や、PC で HUD をクリックした後など）。code の付いたキーだけを送る。
-  // 文字の入力欄やボタンに向いたキー（鍵入力の欄、ボタンの Space など）は送らない。
-  // IME の変換（日本語など）は入力欄がないと使えないので、「キーボード」のボタンでフォーカスしてから使う
+  // Physical keyboard while the input field has no focus (on touch devices without the software keyboard open)
+  // (an iPad Magic Keyboard, or a PC after clicking the HUD, and so on). Only keys with a code are sent.
+  // Keys aimed at text fields or buttons (the keystroke field, Space on a button and so on) are not sent.
+  // IME composition (Japanese and so on) needs the input field, so focus it with the "Keyboard" button first
   function onDocKey(ev, down) {
     const t = ev.target;
-    if (t === sink) return; // 入力欄のキーは上で扱う
+    if (t === sink) return; // keys in the input field are handled above
     if (t && t !== document.body && t !== document.documentElement && t !== video) return;
     onKey(ev, down);
   }
   document.addEventListener('keydown', (ev) => onDocKey(ev, true));
   document.addEventListener('keyup', (ev) => onDocKey(ev, false));
 
-  // ---- 日本語などの IME ----
+  // ---- IMEs (Japanese and so on) ----
   sink.addEventListener('compositionstart', () => {
     composing = true;
     noteKeyEvent('compositionstart');
   });
-  // 変換中の文字を、入力欄の位置の枠に出す（案 A。中身はゲートウェイに送らず、ログにも出さない）
+  // Show the text being composed in the box at the input field (plan A; the content is neither sent to the gateway nor logged)
   sink.addEventListener('compositionupdate', (ev) => attempt('preedit', () => showPreedit(ev.data || '')));
   sink.addEventListener('compositionend', (ev) => {
     composing = false;
     attempt('preedit', () => showPreedit(''));
     noteKeyEvent('compositionend');
     if (ev.data) sendText(ev.data, 'compositionend');
-    // Safari は compositionend の後に input が来ることがあるので、欄を戻すのは次のタスクで行う
+    // Safari sometimes fires input after compositionend, so restore the field in the next task
     setTimeout(resetSink, 0);
   });
 
-  // ---- code が取れない入力（ソフトキーボード・音声入力・予測候補など） ----
+  // ---- Input without a code (software keyboards, dictation, predictive candidates and so on) ----
   function tapKey(code, src) {
     sendKey(code, true, 0, src);
     sendKey(code, false, 0, src);
   }
 
-  // 置き換えの対象範囲が空（カーソル位置への挿入）かどうか
+  // Whether the target range of the replacement is empty (an insertion at the caret)
   function isPlainInsert(ev) {
     const ranges = ev.getTargetRanges ? ev.getTargetRanges() : [];
     return ranges.every((r) => r.collapsed);
@@ -1364,7 +1414,7 @@
   sink.addEventListener('beforeinput', (ev) => {
     const it = ev.inputType;
     noteKeyEvent(`beforeinput ${it}`);
-    if (composing || ev.isComposing) return; // 変換中の操作は IME に任せる
+    if (composing || ev.isComposing) return; // actions during composition are left to the IME
     const text = ev.data ?? (ev.dataTransfer && ev.dataTransfer.getData('text/plain')) ?? '';
     const src = /^[a-z][A-Za-z]{0,39}$/.test(it) ? 'beforeinput.' + it : 'beforeinput';
     switch (it) {
@@ -1373,11 +1423,11 @@
         if (text) sendText(text, src);
         break;
       case 'insertReplacementText':
-        // 予測候補・自動修正の置き換え。置き換え範囲が空のときだけ挿入として送る。
-        // 範囲がある（すでに送った文字の置き換え）ときは、リモートと食い違うので送らない
+        // Replacement by predictive candidates or autocorrect. Sent as an insertion only when the replaced range is
+        // empty. With a range (replacing characters already sent) it would diverge from the remote, so it is not sent
         ev.preventDefault();
         if (text && isPlainInsert(ev)) sendText(text, src);
-        else noteKeyEvent('beforeinput insertReplacementText（置き換えは送らない）');
+        else noteKeyEvent(msg('beforeinput insertReplacementText (replacements are not sent)'));
         break;
       case 'insertLineBreak':
       case 'insertParagraph':
@@ -1388,7 +1438,7 @@
       case 'deleteWordBackward':
       case 'deleteSoftLineBackward':
       case 'deleteHardLineBackward':
-        // 単語・行単位の削除も Backspace 1 回にする（リモート側の単語境界は分からないため）
+        // Deleting a word or line is also a single Backspace (word boundaries on the remote side are unknown)
         ev.preventDefault();
         tapKey('Backspace', src);
         break;
@@ -1405,16 +1455,16 @@
       case 'insertCompositionText':
       case 'deleteCompositionText':
       case 'insertFromComposition':
-        // 変換の途中経過と確定。確定文字列は compositionend で送るので、ここでは何もしない
+        // Composition progress and commit. The committed text is sent on compositionend, so nothing happens here
         break;
       default:
-        // 取り消し・書式など、リモートへ送れない操作は無視する
+        // Undo, formatting and other actions that cannot be sent to the remote are ignored
         ev.preventDefault();
     }
   });
 
-  // beforeinput を取り消せなかった場合の保険：変換中でなければ欄を元に戻す。
-  // beforeinput に対応していない環境のために、insertText だけはここでも送る
+  // Safety net when beforeinput could not be cancelled: restore the field unless composing.
+  // For environments without beforeinput, insertText alone is also sent here
   const hasBeforeInput = 'onbeforeinput' in sink;
   sink.addEventListener('input', (ev) => {
     noteKeyEvent(`input ${ev.inputType || ''}`.trim());
@@ -1423,13 +1473,14 @@
     resetSink();
   });
 
-  // ---------------- 日本語入力：入力欄の位置と変換中の文字（2026-12-19。案 A・案 B） ----------------
-  // 手元の IME の候補の窓は、フォーカスのある入力欄（#sink）の文字カーソルの位置に出る。入力欄を、最後にクリック・タップした
-  // 位置（マウスではホストのカーソルの位置）の少し下に置き、変換中の文字は同じ位置の枠（#preedit）に見える形で出す。
-  // 置き場所は、画面（ソフトウェアキーボードで狭まった表示領域を含む）の中で、HUD と重ならないように選ぶ。
-  // 変換中は入力欄を動かさない（候補の窓が跳ばないように）
-  const IME_GAP = 6;     // 基準の点と枠の間
-  const IME_MARGIN = 4;  // 画面の端との間
+  // ---------------- Japanese input: input field position and the text being composed (2026-12-19; plans A and B) ----------------
+  // The local IME's candidate window appears at the caret of the focused input field (#sink). The input field is put a
+  // little below the last click or tap (with a mouse, the host cursor position), and the text being composed is shown in
+  // a box (#preedit) at the same place. The place is chosen inside the screen (including the visible area narrowed by
+  // the software keyboard) so that it does not overlap the HUD.
+  // While composing, the input field does not move (so the candidate window does not jump)
+  const IME_GAP = 6;     // between the anchor point and the box
+  const IME_MARGIN = 4;  // from the screen edge
   let lastPointerType = '';
 
   function setImeAnchor(x, y) {
@@ -1446,7 +1497,8 @@
     });
   }
 
-  // 基準の点の画面上の座標（拡大・object-fit の余白を含めた映像の表示に合わせる。normalize の逆）
+  // Screen coordinates of the anchor point (matching the displayed video including zoom and the object-fit
+  // letterbox; the inverse of normalize)
   function imeAnchorPoint() {
     const a = imeAnchor || { x: 0.5, y: 0.5 };
     const r = video.getBoundingClientRect();
@@ -1456,7 +1508,7 @@
     return [r.left + (r.width - cw) / 2 + a.x * cw, r.top + (r.height - chh) / 2 + a.y * chh];
   }
 
-  // 置ける範囲（表示領域。iOS ではソフトウェアキーボードの分だけ狭まる visualViewport を使う）
+  // Where it can go (the visible area; on iOS the visualViewport, which shrinks by the software keyboard)
   function imeBounds() {
     const v = window.visualViewport;
     const l = v ? v.offsetLeft : 0, t = v ? v.offsetTop : 0;
@@ -1474,16 +1526,17 @@
     return { left, top, right: left + w, bottom: top + h };
   }
 
-  // 入力欄と枠の位置を決める。変換中は入力欄を動かさず、枠だけを画面の中に収める
+  // Decide where the input field and the box go. While composing, the input field stays and only the box is kept on screen
   function placeIme() {
     const bd = imeBounds();
     const h = preedit.offsetHeight || 24;
-    const w = preedit.hidden ? Math.min(160, bd.r - bd.l) : preedit.offsetWidth; // 空のときは短い語の幅を見込む
+    const w = preedit.hidden ? Math.min(160, bd.r - bd.l) : preedit.offsetWidth; // when empty, allow for the width of a short word
     if (!composing || !imeSinkPos) {
       const [ax, ay] = imeAnchorPoint();
       const hr = hud.getBoundingClientRect();
       const hudRect = { left: hr.left, top: hr.top, right: hr.right, bottom: hr.bottom };
-      // 基準の下、上の順に、HUD と重ならない位置を探す。どちらも重なれば、HUD の上（下半分にあるとき）か下に出す
+      // Look for a place that does not overlap the HUD, below the anchor first, then above. If both overlap, put it
+      // above the HUD (when the HUD is in the lower half) or below it
       let pos = null;
       for (const top of [ay + IME_GAP, ay - IME_GAP - h]) {
         const c = clampRect(ax, top, w, h, bd);
@@ -1502,7 +1555,7 @@
       const c = clampRect(imeSinkPos.left, imeSinkPos.top, w, h, bd);
       preedit.style.left = Math.round(c.left) + 'px';
       preedit.style.top = Math.round(c.top) + 'px';
-      preedit.scrollLeft = preedit.scrollWidth; // 長いときは末尾（入力中の所）を見せる
+      preedit.scrollLeft = preedit.scrollWidth; // when long, show the end (where typing happens)
     }
   }
 
@@ -1512,7 +1565,7 @@
     preedit.hidden = !text;
     if (text) placeIme();
     if (!selftest) return;
-    if (text) console.log(`SELFTEST ime preedit len=${[...text].length}`); // 中身は出さない
+    if (text) console.log(`SELFTEST ime preedit len=${[...text].length}`); // never the content
     else if (was) console.log('SELFTEST ime preedit hidden');
   }
 
@@ -1524,21 +1577,23 @@
   video.addEventListener('resize', queueImePlace);
   queueImePlace();
 
-  // ---- 知らせ（数秒で消える） ----
+  // ---- Notices (disappear after a few seconds) ----
+  const TOAST_MS = 6000;
   let toastTimer = 0;
-  function showToast(text, ms, tag) {
-    toast.textContent = text;
+  function showToast(m, ms, tag) {
+    I.setText(toast, m);
     toast.hidden = false;
-    // 自己テストは、ページの時計で表示の長さを測る（試験の側の待ちに左右されないように）
+    // The self-test measures how long it is shown with the page's clock (not affected by the test side's waits)
     if (selftest) toast.dataset.shownAt = String(performance.now());
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toast.hidden = true;
       if (selftest) console.log('SELFTEST notice hidden ' + tag);
-    }, ms);
+    }, ms || TOAST_MS);
   }
 
-  // ホストの入力ソース（IBus のグローバルエンジン）が外から変えられ、ヘルパーが戻した（ime_reverted）。接続ごとに一度だけ知らせる
+  // The host's input source (IBus global engine) was changed from outside and the helper switched it back (ime_reverted).
+  // Shown once per connection
   const IME_NOTICE_MS = 6000;
   function onImeReverted() {
     if (imeNoticeShown) {
@@ -1546,18 +1601,18 @@
       return;
     }
     imeNoticeShown = true;
-    showToast('ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください', IME_NOTICE_MS, 'ime');
+    showToast(msg('The host input source cannot be used. Use the IME on this device to convert and commit Japanese text'), IME_NOTICE_MS, 'ime');
     if (selftest) console.log('SELFTEST notice ime shown');
   }
 
-  // ---- 無操作の切断の予告（ゲートウェイの idle_warning。予告の間に操作すれば idle_cleared で消える） ----
+  // ---- Warning before disconnecting for inactivity (the gateway's idle_warning; input during the warning clears it with idle_cleared) ----
   let idleTimer = 0;
   function showIdleWarning(m) {
     const secs = Number.isFinite(m.remaining_s) ? Math.max(0, Math.round(m.remaining_s)) : 60;
     const deadline = performance.now() + secs * 1000;
     const tick = () => {
       const left = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
-      idleWarnEl.textContent = `操作がないため、あと ${left} 秒で切断します（操作すると続きます）`;
+      I.setText(idleWarnEl, msg('No activity: disconnecting in {seconds} s (any input keeps the connection)', { seconds: left }));
     };
     clearInterval(idleTimer);
     tick();
@@ -1572,31 +1627,31 @@
     idleWarnEl.hidden = true;
   }
 
-  // ---------------- 再接続 ----------------
-  // ページを再読み込みせずに WebRTC の接続を張り直し、クライアントの状態を初めに戻す
-  // （ホーム画面に追加したアイコンから起動した場合など、再読み込みしにくいときの復旧用）。
-  // 別のクライアントに置き換えられた後でも押せる（押すと、こちらが接続を取り戻す）
+  // ---------------- Reconnect ----------------
+  // Re-establish the WebRTC connection without reloading the page and reset the client state
+  // (for recovery when reloading is awkward, e.g. when started from a home-screen icon).
+  // It works even after being replaced by another client (pressing it takes the connection back)
   reconnectBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
     reconnectBtn.blur();
     if (selftest) console.log('SELFTEST reconnect');
     sink.blur();
-    releaseAll('reconnect'); // teardown でも呼ばれるが、チャネルが開いているうちに送る
+    releaseAll('reconnect'); // teardown calls it too, but send it while the channels are still open
     teardown('close_reconnect');
     replaced = false;
     idleClosed = false;
     lastDecoded = null;
-    ui.platform.textContent = '–';
+    I.setText(ui.platform, '–');
     ui.platform.className = '';
     ui.alert.hidden = true;
-    ui.size.textContent = '';
-    ui.echo.textContent = '';
-    ui.kbd.textContent = '–';
+    I.setText(ui.size, '');
+    I.setText(ui.echo, '');
+    I.setText(ui.kbd, '–');
     setStatus(kf.status, '', '');
     connect('reconnect');
   });
 
-  // ---------------- ログアウト ----------------
+  // ---------------- Log out ----------------
 
   $('logout').addEventListener('click', async () => {
     releaseAll('logout');
@@ -1608,7 +1663,13 @@
     }
   });
 
-  // ---------------- 自己テスト（#selftest、ヘッドレスブラウザでの確認用） ----------------
+  // ---------------- Self-test (#selftest; for checks with a headless browser) ----------------
+
+  // Committed text sent by the self-test: Japanese test data (the words "Japanese text" and "after switching"), written
+  // with escapes so that the source has no Japanese characters. gateway/cmd/selftest-cdp expects exactly these strings
+  // in the echo lines (main.go: the TEXT round trip and the text method checks)
+  const SELFTEST_TEXT_JA = '\u65e5\u672c\u8a9e\u30c6\u30ad\u30b9\u30c8';
+  const SELFTEST_TEXT_AFTER_SWITCH = '\u5207\u308a\u66ff\u3048\u5f8c';
 
   function runSelftest() {
     console.log('SELFTEST control open');
@@ -1618,8 +1679,8 @@
       sendInput({ t: 'button', x: 0.25, y: 0.75, b: 0 });
       ptr.wy = 120; flushMotion();
       sendKey('KeyA', true, 1, 'selftest'); sendKey('KeyA', false, 1, 'selftest');
-      sendText('日本語テキスト', 'selftest');
-      sendKey('KeyB', true, 0, 'selftest'); // 押したまま release_all で離す
+      sendText(SELFTEST_TEXT_JA, 'selftest');
+      sendKey('KeyB', true, 0, 'selftest'); // left pressed; released by release_all
       console.log('SELFTEST input sent');
       const t = pc && pc.getTransceivers()[0];
       console.log('SELFTEST video direction=' + (t && t.currentDirection));
@@ -1631,10 +1692,12 @@
     }, 1500);
   }
 
-  // 設定「ホストのカーソルを手元で描く」を切って入れ直し、ヘルパーの描き方が embedded → client と往復し、
-  // 接続が同じまま続くことを確かめる（入力は送らない。実際の helper でも使う：selftest-cdp -cursor-toggle）
+  // Turn the setting "Draw the host cursor locally" off and on again, and check that the helper's drawing mode goes
+  // embedded -> client and back while the same connection continues (no input is sent; also used with the real helper:
+  // selftest-cdp -cursor-toggle)
   if (selftest) {
-    // 日本語入力の確認（selftest-cdp -ime）：拡大の設定と、入力欄・変換中の文字・HUD の位置（中身は返さない）
+    // Japanese input check (selftest-cdp -ime): set the zoom, and report the positions of the input field, the text being
+    // composed and the HUD (never the content)
     window.__y2SelftestView = (s, tx, ty) => {
       Object.assign(view, { s, tx, ty });
       applyView();
@@ -1650,11 +1713,11 @@
       const waitMode = (m) => new Promise((resolve, reject) => {
         const t0 = performance.now();
         const id = setInterval(() => {
-          if (cursorMode && cursorMode.mode === m) { clearInterval(id); resolve(); } else if (performance.now() - t0 > 5000) { clearInterval(id); reject(new Error(m + ' にならない')); }
+          if (cursorMode && cursorMode.mode === m) { clearInterval(id); resolve(); } else if (performance.now() - t0 > 5000) { clearInterval(id); reject(new Error('cursor mode did not become ' + m)); }
         }, 50);
       });
       try {
-        if (!cursorMode) throw new Error('cursor_mode が届いていない');
+        if (!cursorMode) throw new Error('cursor_mode not received');
         const before = pc;
         if (!curBox.checked) { curBox.click(); await waitMode('client'); }
         curBox.click();
@@ -1668,13 +1731,13 @@
     };
   }
 
-  // ホストのカーソル：手元のマウスの移動で CSS の cursor になり、ホスト側の動きで重ねて描き、
-  // 設定を切ると映像に描き込む方式に（接続を切らずに）切り替わり、入れ直すと戻る
+  // Host cursor: local mouse movement makes it the CSS cursor, host-side movement draws it on top, turning the setting
+  // off switches to drawing into the video (without disconnecting), and turning it on again switches back
   async function selftestCursor() {
     const waitFor = (cond, ms) => new Promise((resolve, reject) => {
       const t0 = performance.now();
       const id = setInterval(() => {
-        if (cond()) { clearInterval(id); resolve(); } else if (performance.now() - t0 > ms) { clearInterval(id); reject(new Error('時間切れ')); }
+        if (cond()) { clearInterval(id); resolve(); } else if (performance.now() - t0 > ms) { clearInterval(id); reject(new Error('timed out')); }
       }, 50);
     });
     const moveMouse = (fx, fy) => {
@@ -1684,16 +1747,16 @@
     };
     const cssApplied = () => /image-set\(|url\(/.test(getComputedStyle(video).cursor);
     if (!cursorMode || !cursorMode.modes.includes('embedded')) return;
-    // ヘッドレス Chrome はマウスのない端末として始まる（タッチの描き方）。マウスの移動でマウスの描き方になる
+    // Headless Chrome starts as a device without a mouse (touch drawing). Mouse movement switches to mouse drawing
     await waitFor(() => cursorMode.mode === 'client' && hostCursor.desc.startsWith('overlay'), 8000);
     moveMouse(0.3, 0.3);
     await waitFor(() => hostCursor.desc.startsWith('css kind=mouse'), 3000);
     console.log('SELFTEST cursor css applied=' + cssApplied());
-    // ホスト側の動き（モックは 3 秒ごと）で、その位置に重ねて描く
+    // Host-side movement (every 3 seconds with the mock) draws it on top at that position
     await waitFor(() => hostCursor.desc === 'overlay kind=mouse pos=host', 5000);
     const o = $('host-cursor').getBoundingClientRect();
     console.log(`SELFTEST cursor overlay visible=${!$('host-cursor').hidden && o.width > 0}`);
-    // 設定を切る → embedded → 入れ直す → client（接続は切らない）
+    // Setting off -> embedded -> on again -> client (without disconnecting)
     const pcBefore = pc;
     curBox.click();
     await waitFor(() => cursorMode && cursorMode.mode === 'embedded', 3000);
@@ -1705,21 +1768,41 @@
     console.log(`SELFTEST cursor restored css=${cssApplied()} same_connection=${pc === pcBefore && pc.connectionState === 'connected'}`);
   }
 
-  // 確定文字列の入れ方の切り替え：ボタンを押してクリップボード方式にし、確定文字列を送る（切り替えられなければ何もしない）
+  // Switching how committed text is entered: press the button to switch to the clipboard method and send committed text
+  // (does nothing if it cannot switch)
   function selftestTextMethod() {
     if (!textMethod || tmToggle.disabled || textMethod.method !== 'ibus') return;
     tmToggle.click();
     const wait = setInterval(() => {
       if (textMethod && textMethod.method === 'clipboard') {
         clearInterval(wait);
-        sendText('切り替え後', 'selftest');
+        sendText(SELFTEST_TEXT_AFTER_SWITCH, 'selftest');
       }
     }, 50);
   }
 
-  // ---------------- サーバーの設定（docs/SETTINGS.md） ----------------
+  // ---------------- Display language ----------------
+  // The HUD Details select: "auto" (the server's default for devices, then the browser language), "en" or "ja".
+  // The choice is saved per device (Y2I18n.setDevicePref). Static texts and the texts shown with messages
+  // (Y2I18n.setText) switch at once, without reconnecting
+  const langSel = $('lang-select');
+  langSel.value = I.devicePref();
+  langSel.addEventListener('change', () => {
+    I.setDevicePref(langSel.value);
+    langSel.value = I.devicePref();
+    langSel.blur(); // do not keep the focus on the select (physical keys go to the host again)
+    if (selftest) console.log(`SELFTEST lang pref=${I.devicePref()} lang=${I.lang()}`);
+  });
+  I.onChange((l) => {
+    langSel.value = I.devicePref();
+    queueLayout(); // the HUD's texts changed length
+    if (selftest) console.log('SELFTEST lang changed lang=' + l);
+  });
 
-  // 端末の既定値（サーバーの client_defaults）を、端末で変えていない項目に使う。端末で変えた値（localStorage）が優先する
+  // ---------------- Server settings (docs/SETTINGS.md) ----------------
+
+  // Use the device defaults (the server's client_defaults) for items not changed on this device. Values changed on the
+  // device (localStorage) take precedence
   function applyClientDefaults(d) {
     if (!d || typeof d !== 'object') return;
     const used = [];
@@ -1739,10 +1822,16 @@
       setDetailsOpen(d.hud_details, false);
       used.push('hud=' + (d.hud_details ? 1 : 0));
     }
+    // Display language ("auto", "en" or "ja"): used only when the device has no choice of its own (Y2I18n resolves it)
+    if (typeof d.language === 'string') {
+      I.setServerDefault(d.language);
+      if (I.devicePref() === 'auto') used.push('lang=' + d.language);
+    }
     if (selftest) console.log('SELFTEST client_defaults ' + (used.join(' ') || 'none'));
   }
 
-  // 確定待ちの帯（新しい設定で接続したとき）。残り時間を数え、期限が来たら消す
+  // The banner while a settings change waits for confirmation (when connected with new settings). Counts down the time
+  // left and disappears at the deadline
   const trialBox = $('settings-trial');
   const trialText = $('settings-trial-text');
   let trialTimer = null;
@@ -1756,7 +1845,7 @@
     const tick = () => {
       const left = Math.ceil((trialDeadline - performance.now()) / 1000);
       if (left <= 0) { hideSettingsTrial(); return; }
-      trialText.textContent = `新しい設定を試しています。残り ${left} 秒で元の設定に戻ります。`;
+      I.setText(trialText, msg('Trying the new settings. They will be reverted in {seconds} s.', { seconds: left }));
     };
     tick();
     if (!trialTimer) trialTimer = setInterval(tick, 1000);
@@ -1775,9 +1864,12 @@
       if (selftest) console.log(`SELFTEST settings_${action} status=${r.status}`);
       hideSettingsTrial();
       if (r.ok) {
-        showToast(action === 'confirm' ? '新しい設定を残しました。' : '元の設定に戻します。ゲートウェイが起動し直すと、つなぎ直します。');
+        showToast(action === 'confirm' ? msg('The new settings were kept.')
+          : msg('Reverting to the previous settings. The page reconnects when the gateway has restarted.'), TOAST_MS, 'settings');
       } else {
-        showToast(j.message || '設定の変更を確定・取り消しできませんでした。');
+        // The gateway's message (English) is the key, so a translation can be added to web/i18n/ja.js
+        showToast(typeof j.message === 'string' && j.message ? msg(j.message)
+          : msg('Could not confirm or revert the settings change.'), TOAST_MS, 'settings');
       }
     } catch (e) {
       noteError('settings ' + action, e);
@@ -1788,8 +1880,9 @@
   $('settings-keep').addEventListener('click', () => settingsAction('confirm'));
   $('settings-revert').addEventListener('click', () => settingsAction('revert'));
 
-  // ログインしたクライアントへの情報（ホストのキー配列、端末の既定値、確定待ち）を受け取ってから接続する
-  // （低遅延の再生は接続のときに決まるので、既定値を先に知る）。受け取れなければ既定のまま
+  // Receive the information for the logged-in client (host keyboard layout, device defaults, pending confirmation) before
+  // connecting (low-latency playback is decided when connecting, so the defaults must be known first). If it cannot be
+  // received, the built-in defaults stay
   async function loadSession() {
     try {
       const r = await fetch('/api/session', { credentials: 'same-origin' });
@@ -1797,7 +1890,7 @@
       if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
       applyClientDefaults(s.client_defaults);
       showSettingsTrial(s.settings_trial);
-    } catch (_) { /* 既定のまま */ }
+    } catch (_) { /* keep the defaults */ }
   }
 
   loadSession().finally(() => connect('initial'));

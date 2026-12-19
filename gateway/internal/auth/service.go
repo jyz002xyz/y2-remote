@@ -1,5 +1,5 @@
-// Package auth は WebAuthn（パスキー）による認証、資格情報ストア、登録トークン、セッション、
-// 失敗回数制限を担う。HTTP の API は /api/ 以下（docs/ARCHITECTURE.md）。
+// Package auth handles WebAuthn (passkey) authentication, the credential store, enrollment tokens, sessions
+// and failure limits. The HTTP API lives under /api/ (docs/ARCHITECTURE.md).
 package auth
 
 import (
@@ -23,31 +23,31 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 )
 
-// CookieName はセッション Cookie の名前。
+// CookieName is the name of the session cookie.
 const CookieName = "y2_session"
 
-// ceremonyTTL は登録・ログインの開始から完了までの猶予。
+// ceremonyTTL is the time allowed between the start and the completion of an enrollment or login.
 const ceremonyTTL = 5 * time.Minute
 
-// maxCeremonies は同時に進行中の儀式（begin 済みで finish 前）の上限。
+// maxCeremonies is the maximum number of ceremonies in progress (begun but not finished) at once.
 const maxCeremonies = 64
 
 const maxBody = 64 << 10
 
-// Config は認証の設定。
+// Config is the authentication configuration.
 type Config struct {
 	RPID    string
 	RPName  string
-	Origins []string // AllowedOrigins で決めた許可 Origin（完全一致で比較する）
-	// SessionExtra は、ログインしたクライアントにだけ /api/session で知らせるもの（ホストのキー配列、端末の既定値、確定待ち）
+	Origins []string // allowed Origins decided by AllowedOrigins (compared by exact match)
+	// SessionExtra returns what /api/session tells logged-in clients only (host keyboard layout, client defaults, pending confirmation)
 	SessionExtra func(admin bool) map[string]any
 
-	// PerSourceLimit が true なら、失敗回数を送信元 IP ごとに数える（直接 TLS 待ち受け）。
-	// false なら全体共通のカウンタにする（serve 構成。送信元がすべて 127.0.0.1 に見えるため）
+	// If PerSourceLimit is true, failures are counted per source IP (direct TLS listener).
+	// If false, a single shared counter is used (serve setup, where every source appears as 127.0.0.1)
 	PerSourceLimit bool
 }
 
-// Service は認証 API と状態を持つ。
+// Service holds the authentication API and its state.
 type Service struct {
 	cfg      Config
 	wa       *webauthn.WebAuthn
@@ -66,12 +66,12 @@ type Service struct {
 type ceremony struct {
 	kind    string // "register" / "login"
 	data    *webauthn.SessionData
-	token   string // register のみ
-	key     string // 失敗回数のキー
+	token   string // register only
+	key     string // failure-count key
 	expires time.Time
 }
 
-// owner は WebAuthn の利用者（固定の所有者 1 人）。
+// owner is the WebAuthn user (the single fixed owner).
 type owner struct {
 	id    []byte
 	creds []webauthn.Credential
@@ -79,13 +79,13 @@ type owner struct {
 
 func (o *owner) WebAuthnID() []byte                         { return o.id }
 func (o *owner) WebAuthnName() string                       { return "owner" }
-func (o *owner) WebAuthnDisplayName() string                { return "y2-remote 所有者" }
+func (o *owner) WebAuthnDisplayName() string                { return "y2-remote owner" }
 func (o *owner) WebAuthnCredentials() []webauthn.Credential { return o.creds }
 
-// NewService は WebAuthn の設定（userVerification=required、residentKey=required、attestation=none）で Service を作る。
+// NewService creates a Service with the WebAuthn settings userVerification=required, residentKey=required, attestation=none.
 func NewService(cfg Config, store *Store, al *audit.Log, log *slog.Logger) (*Service, error) {
 	if len(cfg.Origins) == 0 {
-		return nil, errors.New("許可 Origin がありません")
+		return nil, errors.New("no allowed Origins")
 	}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:                  cfg.RPID,
@@ -103,7 +103,7 @@ func NewService(cfg Config, store *Store, al *audit.Log, log *slog.Logger) (*Ser
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("WebAuthn の設定: %w", err)
+		return nil, fmt.Errorf("WebAuthn configuration: %w", err)
 	}
 	return &Service{
 		cfg: cfg, wa: wa, Store: store, Tokens: NewTokens(), Sessions: NewSessions(), Limiter: NewLimiter(),
@@ -111,16 +111,17 @@ func NewService(cfg Config, store *Store, al *audit.Log, log *slog.Logger) (*Ser
 	}, nil
 }
 
-// Origins は許可 Origin を返す。
+// Origins returns the allowed Origins.
 func (s *Service) Origins() []string { return slices.Clone(s.cfg.Origins) }
 
-// OriginAllowed は Origin ヘッダが許可 Origin と完全一致するかを返す。
+// OriginAllowed reports whether the Origin header exactly matches an allowed Origin.
 func (s *Service) OriginAllowed(origin string) bool {
 	return origin != "" && slices.Contains(s.cfg.Origins, origin)
 }
 
-// SecureCookie は Set-Cookie に Secure を付けるかを返す。
-// ゲートウェイ自身が TLS で受けた場合と、https の許可 Origin（serve 構成。TLS は tailscale serve が終端）からの要求の場合に付ける。
+// SecureCookie reports whether Set-Cookie should carry Secure.
+// It does when the gateway itself received the request over TLS, and when the request comes from an allowed https
+// Origin (serve setup, where tailscale serve terminates TLS).
 func (s *Service) SecureCookie(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
@@ -129,7 +130,7 @@ func (s *Service) SecureCookie(r *http.Request) bool {
 	return strings.HasPrefix(o, "https://") && s.OriginAllowed(o)
 }
 
-// SessionFromRequest は Cookie から有効なセッションを返す（最終利用時刻も更新する）。
+// SessionFromRequest returns the valid session from the cookie (and updates its last-used time).
 func (s *Service) SessionFromRequest(r *http.Request) (Session, bool) {
 	c, err := r.Cookie(CookieName)
 	if err != nil {
@@ -142,7 +143,8 @@ func (s *Service) owner() *owner {
 	return &owner{id: s.Store.UserID(), creds: s.Store.Credentials()}
 }
 
-// EnrollURLs は登録用 URL（許可 Origin ごと）を返す。トークンはサーバーのログに残らないよう URL のフラグメントに入れる。
+// EnrollURLs returns the enrollment URLs (one per allowed Origin). The token goes in the URL fragment so that it
+// does not end up in server logs.
 func (s *Service) EnrollURLs(token string) []string {
 	out := make([]string, len(s.cfg.Origins))
 	for i, o := range s.cfg.Origins {
@@ -151,7 +153,7 @@ func (s *Service) EnrollURLs(token string) []string {
 	return out
 }
 
-// IssueEnroll は登録トークンを発行する（管理用ソケットから呼ばれる）。
+// IssueEnroll issues an enrollment token (called from the admin socket).
 func (s *Service) IssueEnroll(admin bool, label string) (token string, e EnrollToken, err error) {
 	if label != "" {
 		if err := ValidateLabel(label); err != nil {
@@ -166,7 +168,7 @@ func (s *Service) IssueEnroll(admin bool, label string) (token string, e EnrollT
 	return token, e, nil
 }
 
-// Register は /api/ 以下のハンドラを登録する。
+// Register registers the handlers under /api/.
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/session", s.handleSession)
 	mux.HandleFunc("POST /api/register/begin", s.post(s.handleRegisterBegin))
@@ -179,26 +181,26 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/credentials/delete", s.post(s.handleDelete))
 }
 
-// Post は、状態を変える API の共通検査（post）を、ほかのパッケージの API に付ける。
+// Post applies the common checks for state-changing APIs (post) to APIs from other packages.
 func (s *Service) Post(h func(http.ResponseWriter, *http.Request, []byte)) http.HandlerFunc {
 	return s.post(h)
 }
 
-// post は状態を変える API の共通検査（Origin の完全一致・JSON・大きさ）を行う。
-// SameSite=Strict の Cookie に加え、Origin の検査で CSRF を防ぐ。
+// post performs the common checks for state-changing APIs (exact Origin match, JSON, size).
+// Together with the SameSite=Strict cookie, the Origin check prevents CSRF.
 func (s *Service) post(h func(http.ResponseWriter, *http.Request, []byte)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.OriginAllowed(r.Header.Get("Origin")) {
-			writeErr(w, http.StatusForbidden, "forbidden_origin", "許可されていない Origin です")
+			writeErr(w, http.StatusForbidden, "forbidden_origin", "Origin not allowed")
 			return
 		}
 		if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-			writeErr(w, http.StatusUnsupportedMediaType, "bad_content_type", "JSON で送ってください")
+			writeErr(w, http.StatusUnsupportedMediaType, "bad_content_type", "Send the request as JSON")
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 		if err != nil {
-			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "要求が大きすぎます")
+			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "Request too large")
 			return
 		}
 		h(w, r, body)
@@ -222,12 +224,12 @@ func strictJSON(b []byte, v any) error {
 		return err
 	}
 	if dec.More() {
-		return errors.New("余分なデータがあります")
+		return errors.New("trailing data")
 	}
 	return nil
 }
 
-// ---- 儀式（begin〜finish）の保持 ----
+// ---- Keeping ceremonies (begin to finish) ----
 
 func (s *Service) putCeremony(c *ceremony) (string, error) {
 	raw := make([]byte, 16)
@@ -245,13 +247,13 @@ func (s *Service) putCeremony(c *ceremony) (string, error) {
 		}
 	}
 	if len(s.ceremonies) >= maxCeremonies {
-		return "", errors.New("進行中の認証が多すぎます")
+		return "", errors.New("too many authentications in progress")
 	}
 	s.ceremonies[id] = c
 	return id, nil
 }
 
-// takeCeremony は儀式を取り出して消す（1 回限り）。
+// takeCeremony takes a ceremony out and deletes it (one use only).
 func (s *Service) takeCeremony(id, kind string) *ceremony {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -263,9 +265,9 @@ func (s *Service) takeCeremony(id, kind string) *ceremony {
 	return c
 }
 
-// ---- 失敗の記録 ----
+// ---- Recording failures ----
 
-// sourceKey は失敗回数を数える単位を返す（Config.PerSourceLimit）。
+// sourceKey returns the unit by which failures are counted (Config.PerSourceLimit).
 func (s *Service) sourceKey(r *http.Request) string {
 	if !s.cfg.PerSourceLimit {
 		return GlobalKey
@@ -276,7 +278,7 @@ func (s *Service) sourceKey(r *http.Request) string {
 func (s *Service) checkLocked(w http.ResponseWriter, key string) bool {
 	if ok, wait := s.Limiter.Allowed(key); !ok {
 		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "locked", fmt.Sprintf("失敗が続いたため %d 秒間受け付けません", int(wait.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "locked", fmt.Sprintf("Too many failures; try again in %d seconds", int(wait.Seconds())+1))
 		return true
 	}
 	return false
@@ -286,16 +288,16 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reaso
 	locked := s.Limiter.Fail(key)
 	fields := map[string]any{"reason": reason, "source": key, "remote": r.RemoteAddr}
 	s.audit.Write(event, fields)
-	s.log.Warn("認証に失敗", "event", event, "reason", reason, "source", key, "err", err)
+	s.log.Warn("authentication failed", "event", event, "reason", reason, "source", key, "err", err)
 	if locked {
 		s.audit.Write("lockout", map[string]any{"source": key, "seconds": int(LockoutPeriod.Seconds())})
-		s.log.Warn("失敗が続いたためロックしました", "source", key, "period", LockoutPeriod)
+		s.log.Warn("locked out after repeated failures", "source", key, "period", LockoutPeriod)
 	}
-	writeErr(w, http.StatusForbidden, "auth_failed", "認証に失敗しました")
+	writeErr(w, http.StatusForbidden, "auth_failed", "Authentication failed")
 }
 
 func (s *Service) startSession(w http.ResponseWriter, r *http.Request, credID []byte, admin bool) (Session, error) {
-	// 既存のセッションは置き換える（セッション固定化を防ぐ）
+	// Replace any existing session (prevents session fixation)
 	if c, err := r.Cookie(CookieName); err == nil {
 		s.Sessions.Revoke(c.Value)
 	}
@@ -311,7 +313,7 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, credID []
 	return ss, nil
 }
 
-// ---- ハンドラ ----
+// ---- Handlers ----
 
 func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 	ss, ok := s.SessionFromRequest(r)
@@ -339,7 +341,7 @@ func (s *Service) handleRegisterBegin(w http.ResponseWriter, r *http.Request, bo
 		Token string `json:"token"`
 	}
 	if err := strictJSON(body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", "要求を解釈できません")
+		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
 	tok, ok := s.Tokens.Lookup(req.Token)
@@ -353,8 +355,8 @@ func (s *Service) handleRegisterBegin(w http.ResponseWriter, r *http.Request, bo
 		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation))
 	if err != nil {
-		s.log.Error("登録を開始できません", "err", err)
-		writeErr(w, http.StatusInternalServerError, "internal", "登録を開始できません")
+		s.log.Error("cannot begin registration", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot begin registration")
 		return
 	}
 	id, err := s.putCeremony(&ceremony{kind: "register", data: data, token: req.Token, key: key})
@@ -377,7 +379,7 @@ func (s *Service) handleRegisterFinish(w http.ResponseWriter, r *http.Request, b
 	}
 	var req finishReq
 	if err := strictJSON(body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", "要求を解釈できません")
+		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
 	c := s.takeCeremony(req.Ceremony, "register")
@@ -395,7 +397,7 @@ func (s *Service) handleRegisterFinish(w http.ResponseWriter, r *http.Request, b
 		s.fail(w, r, key, "register_failure", "verify", err)
 		return
 	}
-	// 検証が済んでからトークンを消費する（同じトークンでの並行登録は片方だけが成功する）
+	// Consume the token only after verification (of concurrent enrollments with the same token, only one succeeds)
 	tok, ok := s.Tokens.Consume(c.token)
 	if !ok {
 		s.fail(w, r, key, "register_failure", "token_expired_or_used", nil)
@@ -403,24 +405,24 @@ func (s *Service) handleRegisterFinish(w http.ResponseWriter, r *http.Request, b
 	}
 	label := tok.Label
 	if label == "" {
-		label = "パスキー " + s.now().Format("2006-01-02 15:04")
+		label = "Passkey " + s.now().Format("2006-01-02 15:04")
 	}
 	if err := s.Store.Add(Record{Credential: *cred, Label: label, Admin: tok.Admin}); err != nil {
-		s.log.Error("資格情報を保存できません", "err", err)
-		writeErr(w, http.StatusInternalServerError, "internal", "資格情報を保存できません")
+		s.log.Error("cannot save credential", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot save the credential")
 		return
 	}
 	s.Limiter.Success(key)
 	ss, err := s.startSession(w, r, cred.ID, tok.Admin)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "セッションを作れません")
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot create a session")
 		return
 	}
 	s.audit.Write("register_success", map[string]any{
 		"credential": EncodeID(cred.ID), "label": label, "admin": tok.Admin,
 		"session": audit.Ref(ss.ID), "source": key, "remote": r.RemoteAddr,
 	})
-	s.log.Info("パスキーを登録しました", "label", label, "admin", tok.Admin)
+	s.log.Info("passkey registered", "label", label, "admin", tok.Admin)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": tok.Admin, "label": label})
 }
 
@@ -431,13 +433,13 @@ func (s *Service) handleLoginBegin(w http.ResponseWriter, r *http.Request, body 
 	}
 	var req struct{}
 	if err := strictJSON(body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", "要求を解釈できません")
+		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
 	opts, data, err := s.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
-		s.log.Error("ログインを開始できません", "err", err)
-		writeErr(w, http.StatusInternalServerError, "internal", "ログインを開始できません")
+		s.log.Error("cannot begin login", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot begin login")
 		return
 	}
 	id, err := s.putCeremony(&ceremony{kind: "login", data: data, key: key})
@@ -455,7 +457,7 @@ func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request, body
 	}
 	var req finishReq
 	if err := strictJSON(body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", "要求を解釈できません")
+		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
 	c := s.takeCeremony(req.Ceremony, "login")
@@ -471,7 +473,7 @@ func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request, body
 	o := s.owner()
 	cred, err := s.wa.ValidateDiscoverableLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
 		if !bytes.Equal(userHandle, o.id) {
-			return nil, errors.New("未知の user handle")
+			return nil, errors.New("unknown user handle")
 		}
 		return o, nil
 	}, *c.data, parsed)
@@ -486,25 +488,25 @@ func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request, body
 	}
 	regressed, err := s.Store.UpdateAfterLogin(cred)
 	if err != nil {
-		s.log.Error("資格情報を更新できません", "err", err)
+		s.log.Error("cannot update credential", "err", err)
 	}
 	if regressed {
-		// 同期パスキーはカウンタが 0 のままのことがあるため拒否しない
-		s.log.Warn("署名カウンタが後退しました（警告のみ）", "label", rec.Label, "stored", rec.Credential.Authenticator.SignCount, "got", cred.Authenticator.SignCount)
+		// Not rejected, because synced passkeys may keep the counter at 0
+		s.log.Warn("signature counter went backwards (warning only)", "label", rec.Label, "stored", rec.Credential.Authenticator.SignCount, "got", cred.Authenticator.SignCount)
 		s.audit.Write("sign_count_regressed", map[string]any{"credential": rec.ID(), "label": rec.Label,
 			"stored": rec.Credential.Authenticator.SignCount, "got": cred.Authenticator.SignCount})
 	}
 	s.Limiter.Success(key)
 	ss, err := s.startSession(w, r, cred.ID, rec.Admin)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "セッションを作れません")
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot create a session")
 		return
 	}
 	s.audit.Write("login_success", map[string]any{
 		"credential": rec.ID(), "label": rec.Label, "admin": rec.Admin,
 		"session": audit.Ref(ss.ID), "source": key, "remote": r.RemoteAddr,
 	})
-	s.log.Info("ログインしました", "label", rec.Label, "admin", rec.Admin)
+	s.log.Info("logged in", "label", rec.Label, "admin", rec.Admin)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": rec.Admin, "label": rec.Label})
 }
 
@@ -517,19 +519,20 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request, _ []byte)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// requireFreshAdmin は管理操作の前提（直前 5 分以内に管理者資格情報で認証したセッション）を確認する。
+// requireFreshAdmin checks the precondition for admin operations (a session authenticated with an admin credential
+// within the last 5 minutes).
 func (s *Service) requireFreshAdmin(w http.ResponseWriter, r *http.Request) (Session, bool) {
 	ss, ok := s.SessionFromRequest(r)
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "unauthenticated", "ログインしてください")
+		writeErr(w, http.StatusUnauthorized, "unauthenticated", "Please log in")
 		return Session{}, false
 	}
 	if !ss.Admin {
-		writeErr(w, http.StatusForbidden, "not_admin", "管理者のパスキーでログインしてください")
+		writeErr(w, http.StatusForbidden, "not_admin", "Log in with an admin passkey")
 		return Session{}, false
 	}
 	if !s.Sessions.AdminFresh(ss) {
-		writeErr(w, http.StatusForbidden, "reauth_required", "管理操作の前に再認証してください（5 分以内）")
+		writeErr(w, http.StatusForbidden, "reauth_required", "Re-authenticate before admin operations (within 5 minutes)")
 		return Session{}, false
 	}
 	return ss, true
@@ -567,7 +570,7 @@ func (s *Service) handleCredentials(w http.ResponseWriter, r *http.Request) {
 func decodeID(s string) ([]byte, error) {
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil || len(b) == 0 || len(b) > 1023 {
-		return nil, errors.New("資格情報 ID が不正です")
+		return nil, errors.New("invalid credential ID")
 	}
 	return b, nil
 }
@@ -582,7 +585,7 @@ func (s *Service) handleRename(w http.ResponseWriter, r *http.Request, body []by
 		Label string `json:"label"`
 	}
 	if err := strictJSON(body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", "要求を解釈できません")
+		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
 	id, err := decodeID(req.ID)
@@ -612,7 +615,7 @@ func (s *Service) handleDelete(w http.ResponseWriter, r *http.Request, body []by
 		ID string `json:"id"`
 	}
 	if err := strictJSON(body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", "要求を解釈できません")
+		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
 	id, err := decodeID(req.ID)
@@ -630,11 +633,11 @@ func (s *Service) handleDelete(w http.ResponseWriter, r *http.Request, body []by
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, "internal", "削除できません")
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot delete")
 		return
 	}
 	n := s.Sessions.RevokeCredential(id)
 	s.audit.Write("admin_delete", map[string]any{"session": audit.Ref(ss.ID), "credential": req.ID, "label": rec.Label, "admin": rec.Admin, "revoked_sessions": n})
-	s.log.Info("パスキーを削除しました", "label", rec.Label)
+	s.log.Info("passkey deleted", "label", rec.Label)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_sessions": n})
 }

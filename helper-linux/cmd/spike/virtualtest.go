@@ -16,17 +16,20 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// runVirtualTest は、helper-linux の仮想モニタのモード（-capture virtual）を seat0 のセッションで確かめる（2026-12-15）。
-// ゲートウェイの代わりに helper-linux へ接続し、次の順に進める。
+// runVirtualTest checks helper-linux's virtual monitor mode (-capture virtual) in the seat0 session (2026-12-15).
+// It connects to helper-linux in place of the gateway and proceeds in this order:
 //
-//  1. capture_start → 仮想モニタ（Meta-<番号>）が増え、video_info が仮想モニタの大きさになることを確かめる
-//  2. ポインタを仮想モニタの中央へ動かす（新しいウィンドウは、ポインタのあるモニタに置かれる。mutter の place.c）。
-//     flagDir に ready を作り、スクリプトが Chrome の試験用のウィンドウを開いて next を作るまで待つ
-//  3. 試験用のウィンドウが仮想モニタの上にある（screen が仮想モニタの大きさ）ことと、フォーカスを確かめてから、
-//     クリック・キー・IBus 方式の確定文字列・release_all・キーフレームの要求を送る（各グループの前にフォーカスを確認）
-//  4. capture_stop → 仮想モニタが消えたことを確かめる
+//  1. capture_start -> check that a virtual monitor (Meta-<number>) appears and video_info has the virtual monitor's
+//     size
+//  2. Move the pointer to the center of the virtual monitor (new windows are placed on the monitor with the pointer;
+//     mutter's place.c). Create ready in flagDir and wait until the script opens the Chrome test window and creates next
+//  3. After checking that the test window is on the virtual monitor (its size is the virtual monitor's) and has focus,
+//     send clicks, keys, committed text via IBus, release_all and a keyframe request (focus is checked before each
+//     group)
+//  4. capture_stop -> check that the virtual monitor is gone
 //
-// 確認できなければ、入力を送らずに中止する（中止すると接続を閉じ、helper-linux が画面共有を止める）。
+// If a check fails, it aborts without sending input (aborting closes the connection and helper-linux stops screen
+// sharing).
 func runVirtualTest(sock, winDir, flagDir string, wantW, wantH int) error {
 	nc, err := ipc.Dial(sock)
 	if err != nil {
@@ -34,11 +37,11 @@ func runVirtualTest(sock, winDir, flagDir string, wantW, wantH int) error {
 	}
 	c, err := ipc.Handshake(nc, ipc.Hello{Role: ipc.RoleGateway, Capabilities: []string{}}, 15*time.Second)
 	if err != nil {
-		return fmt.Errorf("ハンドシェイク: %w", err)
+		return fmt.Errorf("handshake: %w", err)
 	}
 	defer c.Close()
 	if !c.Remote().Has(ipc.CapCaptureOnDemand) {
-		return errors.New("helper-linux が capture_on_demand を宣言していません")
+		return errors.New("helper-linux does not declare capture_on_demand")
 	}
 	var mu sync.Mutex
 	var info string
@@ -59,7 +62,7 @@ func runVirtualTest(sock, winDir, flagDir string, wantW, wantH int) error {
 			case *ipc.Control:
 				if v.Kind == ipc.CtrlVideoInfo {
 					info = fmt.Sprintf("%dx%d@%d %s", v.Width, v.Height, v.FPS, v.Encoder)
-					fmt.Println("  helper-linux からの通知 video_info:", info)
+					fmt.Println("  video_info notification from helper-linux:", info)
 				}
 			}
 			mu.Unlock()
@@ -83,40 +86,40 @@ func runVirtualTest(sock, winDir, flagDir string, wantW, wantH int) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("モニタ（開始の前）:", before)
+	fmt.Println("monitors (before starting):", before)
 	send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
-	fmt.Println("capture_start を送りました。仮想モニタの作成を待ちます（2 秒）")
+	fmt.Println("sent capture_start; waiting for the virtual monitor to be created (2 s)")
 	time.Sleep(2 * time.Second)
 	during, err := monitors()
 	if err != nil {
 		return err
 	}
-	fmt.Println("モニタ（画面共有中）:", during)
+	fmt.Println("monitors (during screen sharing):", during)
 	if !strings.Contains(during, "Meta-") || !strings.Contains(during, fmt.Sprintf("%dx%d", wantW, wantH)) {
-		return fmt.Errorf("仮想モニタ（%dx%d）が見つかりません。入力は送らずに中止します", wantW, wantH)
+		return fmt.Errorf("virtual monitor (%dx%d) not found; aborting without sending input", wantW, wantH)
 	}
 	mu.Lock()
 	gotInfo := info
 	mu.Unlock()
 	if !strings.HasPrefix(gotInfo, fmt.Sprintf("%dx%d@", wantW, wantH)) {
-		return fmt.Errorf("video_info が仮想モニタの大きさではありません（%q）", gotInfo)
+		return fmt.Errorf("video_info does not have the virtual monitor's size (%q)", gotInfo)
 	}
 	if f, k := counts(); f == 0 || k == 0 {
-		return fmt.Errorf("映像が届いていません（フレーム %d、キーフレーム %d）", f, k)
+		return fmt.Errorf("no video arriving (frames %d, keyframes %d)", f, k)
 	}
 
-	fmt.Println("ポインタを仮想モニタの中央へ動かします（クリックはしない）")
+	fmt.Println("moving the pointer to the center of the virtual monitor (no click)")
 	send(&ipc.Motion{X: 0.5, Y: 0.5})
 	if err := os.WriteFile(filepath.Join(flagDir, "ready"), nil, 0o600); err != nil {
 		return err
 	}
-	fmt.Println("Chrome の試験用のウィンドウの準備を待ちます（最大 60 秒）")
+	fmt.Println("waiting for the Chrome test window to be ready (up to 60 seconds)")
 	if err := waitFile(filepath.Join(flagDir, "next"), 60*time.Second); err != nil {
 		return err
 	}
-	// 仮想モニタの上にあることの確認：キオスクモードの全画面のウィンドウの内側が、仮想モニタの大きさであること。
-	// 物理モニタ（拡大率 1.67 の 1536x960）の上なら 1536x960 になる。Chrome（Wayland）の screen は
-	// 主モニタの大きさを返すことがある（2026-12-15 の 1 回目で 1536x960）ため、参考として記録するだけにする
+	// Check that it is on the virtual monitor: the inside of the fullscreen kiosk window has the virtual monitor's size.
+	// On the physical monitor (1536x960 at scale 1.67) it would be 1536x960. Chrome (Wayland) may report the primary
+	// monitor's size as screen (1536x960 in the first run on 2026-12-15), so screen is only recorded for reference
 	want := fmt.Sprintf("%dx%d", wantW, wantH)
 	var inner, scr string
 	for i := 0; i < 15; i++ {
@@ -136,9 +139,9 @@ func runVirtualTest(sock, winDir, flagDir string, wantW, wantH int) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	fmt.Printf("試験用のウィンドウ：内側 %s、screen %s（参考）\n", inner, scr)
+	fmt.Printf("test window: inner %s, screen %s (reference)\n", inner, scr)
 	if inner != want {
-		return fmt.Errorf("試験用のウィンドウの内側が仮想モニタの大きさではありません（%s）。入力は送らずに中止します", inner)
+		return fmt.Errorf("the inside of the test window does not have the virtual monitor's size (%s); aborting without sending input", inner)
 	}
 
 	f0, k0 := counts()
@@ -146,22 +149,22 @@ func runVirtualTest(sock, winDir, flagDir string, wantW, wantH int) error {
 		name string
 		f    func()
 	}{
-		{"テキスト欄をクリック（0.30, 0.40）", func() {
+		{"click the text field (0.30, 0.40)", func() {
 			send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 1})
 			send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 0})
 		}},
-		{"右クリック（0.30, 0.50）→ テキスト欄に戻る", func() {
+		{"right click (0.30, 0.50) -> back to the text field", func() {
 			send(&ipc.Button{X: 0.3, Y: 0.5, Buttons: 2})
 			send(&ipc.Button{X: 0.3, Y: 0.5, Buttons: 0})
 			tap("Escape")
 			send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 1})
 			send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 0})
 		}},
-		{"ホイール（記録欄、0.80, 0.50）：下 1 ノッチ・上 1 ノッチ", func() {
+		{"wheel (log field, 0.80, 0.50): 1 notch down, 1 notch up", func() {
 			send(&ipc.Wheel{X: 0.8, Y: 0.5, DY: 120})
 			send(&ipc.Wheel{X: 0.8, Y: 0.5, DY: -120})
 		}},
-		{"キー：h i Shift+a Enter", func() {
+		{"keys: h i Shift+a Enter", func() {
 			tap("KeyH")
 			tap("KeyI")
 			key("ShiftLeft", true)
@@ -169,46 +172,48 @@ func runVirtualTest(sock, winDir, flagDir string, wantW, wantH int) error {
 			key("ShiftLeft", false)
 			tap("Enter")
 		}},
-		{"確定文字列（IBus）：「仮想モニタ」→ Enter →「漢字😀」→ Enter", func() {
-			send(&ipc.Text{Text: "仮想モニタ"})
+		// Japanese text and an emoji on purpose: committing non-ASCII text through IBus is what is being tested
+		{"committed text (IBus): Japanese word -> Enter -> kanji and an emoji -> Enter", func() {
+			send(&ipc.Text{Text: "日本語"})
 			tap("Enter")
 			send(&ipc.Text{Text: "漢字😀"})
 			tap("Enter")
 		}},
-		{"release_all：KeyC を押したまま release_all → Enter", func() {
+		{"release_all: release_all while KeyC is held -> Enter", func() {
 			key("KeyC", true)
 			send(&ipc.Control{Kind: ipc.CtrlReleaseAll})
 			tap("Enter")
 		}},
-		{"キーフレームの要求", func() { send(&ipc.Control{Kind: ipc.CtrlKeyframeRequest}) }},
+		{"keyframe request", func() { send(&ipc.Control{Kind: ipc.CtrlKeyframeRequest}) }},
 	}
 	for _, g := range groups {
 		if ok, err := focused(winDir); err != nil || !ok {
-			return fmt.Errorf("試験用のウィンドウにフォーカスがないため中止します（%s の前、err=%v）", g.name, err)
+			return fmt.Errorf("aborting because the test window does not have focus (before %s, err=%v)", g.name, err)
 		}
-		fmt.Println("送信:", g.name)
+		fmt.Println("sending:", g.name)
 		g.f()
 		time.Sleep(300 * time.Millisecond)
 	}
 	time.Sleep(1200 * time.Millisecond)
 	f1, k1 := counts()
-	fmt.Printf("入力の間の映像：フレーム %d、キーフレーム %d\n", f1-f0, k1-k0)
+	fmt.Printf("video during input: frames %d, keyframes %d\n", f1-f0, k1-k0)
 
 	send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
-	fmt.Println("capture_stop を送りました。仮想モニタが消えるのを待ちます（2 秒）")
+	fmt.Println("sent capture_stop; waiting for the virtual monitor to disappear (2 s)")
 	time.Sleep(2 * time.Second)
 	after, err := monitors()
 	if err != nil {
 		return err
 	}
-	fmt.Println("モニタ（終了の後）:", after)
+	fmt.Println("monitors (after stopping):", after)
 	if strings.Contains(after, "Meta-") {
-		return errors.New("画面共有の終了の後も仮想モニタが残っています")
+		return errors.New("the virtual monitor is still there after screen sharing stopped")
 	}
 	return nil
 }
 
-// monitors は DisplayConfig.GetCurrentState のモニタ（connector と現在のモード、論理モニタの位置）を要約する（読み取りのみ）。
+// monitors summarizes the monitors from DisplayConfig.GetCurrentState (connector and current mode, logical monitor
+// position) (read-only).
 func monitors() (string, error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
@@ -253,5 +258,5 @@ func waitFile(p string, d time.Duration) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return fmt.Errorf("%s を待ちきれません", p)
+	return fmt.Errorf("timed out waiting for %s", p)
 }

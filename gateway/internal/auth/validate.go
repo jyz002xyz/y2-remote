@@ -9,32 +9,32 @@ import (
 	"unicode/utf8"
 )
 
-// ValidateDNSName は小文字の DNS 名（ポート・IP・ワイルドカード不可）であることを確認する。
-// minLabels はラベル数の下限（FQDN を求めるなら 2）。
+// ValidateDNSName checks that h is a lowercase DNS name (no port, IP address or wildcard).
+// minLabels is the minimum number of labels (2 to require an FQDN).
 func ValidateDNSName(h string, minLabels int) error {
 	if len(h) == 0 || len(h) > 253 || net.ParseIP(h) != nil {
-		return fmt.Errorf("%q は DNS 名ではありません", h)
+		return fmt.Errorf("%q is not a DNS name", h)
 	}
 	labels := strings.Split(h, ".")
 	if len(labels) < minLabels {
-		return fmt.Errorf("%q は FQDN ではありません", h)
+		return fmt.Errorf("%q is not an FQDN", h)
 	}
 	for _, l := range labels {
 		if len(l) == 0 || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
-			return fmt.Errorf("%q は DNS 名として不正です", h)
+			return fmt.Errorf("%q is not a valid DNS name", h)
 		}
 		for i := 0; i < len(l); i++ {
 			c := l[i]
 			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
-				return fmt.Errorf("%q は DNS 名として不正です（小文字英数字とハイフンのみ、ポートは不可）", h)
+				return fmt.Errorf("%q is not a valid DNS name (only lowercase letters, digits and hyphens; no port)", h)
 			}
 		}
 	}
 	return nil
 }
 
-// ValidateRPID は RP ID の書式を確認する。localhost か、2 ラベル以上の小文字 DNS 名。
-// ファイル名にも使うため、この書式以外（スラッシュ等）は通さない。
+// ValidateRPID checks the format of an RP ID: localhost, or a lowercase DNS name with at least two labels.
+// The RP ID is also used in a file name, so nothing outside this format (slashes etc.) is accepted.
 func ValidateRPID(rpID string) error {
 	if rpID == "localhost" {
 		return nil
@@ -45,36 +45,36 @@ func ValidateRPID(rpID string) error {
 	return nil
 }
 
-// ValidateLabel は資格情報のラベル（1〜64 文字、制御文字なし）を確認する。
+// ValidateLabel checks a credential label (1 to 64 characters, no control characters).
 func ValidateLabel(s string) error {
 	if s == "" || utf8.RuneCountInString(s) > 64 || !utf8.ValidString(s) {
-		return errors.New("ラベルは 1〜64 文字で指定してください")
+		return errors.New("label must be 1 to 64 characters")
 	}
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
-			return errors.New("ラベルに制御文字は使えません")
+			return errors.New("label must not contain control characters")
 		}
 	}
 	return nil
 }
 
-// OriginParams は許可 Origin を決めるための待ち受け設定。
+// OriginParams holds the listener settings used to decide the allowed Origins.
 type OriginParams struct {
 	RPID       string
 	ListenPort int
-	Loopback   bool     // -listen がループバック
-	TLS        bool     // ゲートウェイ自身が TLS で待ち受ける
-	AllowHosts []string // -allow-host（ポートなしの名前）
+	Loopback   bool     // -listen is a loopback address
+	TLS        bool     // the gateway itself listens with TLS
+	AllowHosts []string // -allow-host (names without a port)
 }
 
-// AllowedOrigins は WebAuthn とシグナリングで受け付ける Origin を決める。
+// AllowedOrigins decides which Origins are accepted for WebAuthn and signaling.
 //
-//   - RP ID が localhost：http://localhost:<port>（TLS 待ち受けなら https）。ループバック待ち受けに限る
-//   - それ以外：-allow-host の各名前について https://<名前>。
-//     serve 構成（ループバックで平文待ち受け、TLS は tailscale serve が 443 で終端）ではポートなし。
-//     ゲートウェイ自身が TLS で待ち受ける場合はそのポート（443 以外なら https://<名前>:<port>）
+//   - RP ID localhost: http://localhost:<port> (https if listening with TLS). Only with a loopback listener
+//   - otherwise: https://<name> for each -allow-host name.
+//     In the serve setup (plain HTTP on loopback, TLS terminated by tailscale serve on 443) there is no port.
+//     If the gateway itself listens with TLS, that port is used (https://<name>:<port> unless it is 443)
 //
-// どの Origin のホストも RP ID と一致するかそのサブドメインでなければエラー（起動拒否）。
+// It is an error (startup is refused) unless every Origin's host equals the RP ID or is a subdomain of it.
 func AllowedOrigins(p OriginParams) ([]string, error) {
 	if err := ValidateRPID(p.RPID); err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func AllowedOrigins(p OriginParams) ([]string, error) {
 	var origins []string
 	if p.RPID == "localhost" {
 		if !p.Loopback {
-			return nil, errors.New("RP ID localhost はループバックで待ち受けるときだけ使えます")
+			return nil, errors.New("RP ID localhost can only be used when listening on loopback")
 		}
 		scheme := "http"
 		if p.TLS {
@@ -91,7 +91,7 @@ func AllowedOrigins(p OriginParams) ([]string, error) {
 		origins = append(origins, fmt.Sprintf("%s://localhost:%d", scheme, p.ListenPort))
 	} else {
 		if len(p.AllowHosts) == 0 {
-			return nil, fmt.Errorf("RP ID %q に対応する -allow-host がありません", p.RPID)
+			return nil, fmt.Errorf("no -allow-host matches RP ID %q", p.RPID)
 		}
 		for _, h := range p.AllowHosts {
 			o := "https://" + h
@@ -108,7 +108,7 @@ func AllowedOrigins(p OriginParams) ([]string, error) {
 		}
 		h := u.Hostname()
 		if h != p.RPID && !strings.HasSuffix(h, "."+p.RPID) {
-			return nil, fmt.Errorf("RP ID %q は許可 Origin %s のホストと一致せず、その親ドメインでもありません", p.RPID, o)
+			return nil, fmt.Errorf("RP ID %q neither matches the host of allowed Origin %s nor is its parent domain", p.RPID, o)
 		}
 	}
 	return origins, nil

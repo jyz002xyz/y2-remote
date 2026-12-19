@@ -1,5 +1,6 @@
-/* clang（libFuzzer）がないときに、fuzz の対象へ乱数の入力を流す（gcc とサニタイザで作る）。
- * 入力は、正しい形のカーソルのメタデータ・画素の領域を作ってから、一部のバイトを書き換えたもの（形を保った変異）。 */
+/* Feeds random inputs to the fuzz targets when clang (libFuzzer) is not available (built with gcc and sanitizers).
+ * Each input is a well-formed cursor metadata or pixel region with some bytes then overwritten (structure-preserving
+ * mutation). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,13 +57,13 @@ int main(int argc, char **argv)
 			n = 1 + sizeof(mc) + sizeof(mb) + (size_t)mb.stride * h;
 			for (size_t k = 1 + sizeof(mc) + sizeof(mb); k < n; k++)
 				in[k] = (uint8_t)rnd();
-			/* 変異：構造体のバイトを書き換え、長さを切り詰める */
+			/* mutation: overwrite bytes of the structs and truncate the length */
 			for (int k = rnd() % 4; k > 0; k--)
 				in[1 + rnd() % (sizeof(mc) + sizeof(mb))] = (uint8_t)rnd();
 			if (rnd() % 3 == 0)
 				n = 1 + rnd() % n;
 		} else {
-			in[0] = (uint8_t)(rnd() % 2 ? 1 : 3); /* 3 は BGR の並びとして合成する */
+			in[0] = (uint8_t)(rnd() % 2 ? 1 : 3); /* 3 composites in BGR order */
 			uint32_t w = 1 + rnd() % 64, h = 1 + rnd() % 64;
 			uint32_t stride = w * 4 + (rnd() % 2) * 16;
 			uint32_t region = stride * h + rnd() % 64;
@@ -70,7 +71,7 @@ int main(int argc, char **argv)
 			put32(in + 5, rnd() % 4 ? stride * h : rnd());
 			put32(in + 9, rnd() % 5 ? stride : rnd());
 			put32(in + 13, rnd() % 6 ? 0 : 1);
-			/* 上位のビットは合成の位置に使う（幅・高さは 512 で割った余り） */
+			/* the upper bits are used for the compositing position (width and height are taken modulo 512) */
 			put32(in + 17, rnd() % 8 ? w | (uint32_t)rnd() << 9 : rnd());
 			put32(in + 21, rnd() % 8 ? h | (uint32_t)rnd() << 9 : rnd());
 			n = 1 + 24 + region;
@@ -82,6 +83,6 @@ int main(int argc, char **argv)
 		LLVMFuzzerTestOneInput(in, n);
 	}
 	free(in);
-	printf("fuzz（gcc、%ld 回）：完了\n", iters);
+	printf("fuzz (gcc, %ld iterations): done\n", iters);
 	return 0;
 }

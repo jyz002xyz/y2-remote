@@ -1,4 +1,4 @@
-/* 画素の領域の検証と写し（frame.h を参照）。 */
+/* Validation and copying of pixel regions (see frame.h). */
 #include "frame.h"
 
 #include <string.h>
@@ -13,28 +13,28 @@ enum y2_frame_kind y2_frame_check(const struct y2_frame_src *s, uint32_t w, uint
 	if (s->size == 0 || (s->flags & 1u))
 		return Y2_FRAME_EMPTY;
 	if (w == 0 || h == 0 || w > Y2_FRAME_MAX_W || h > Y2_FRAME_MAX_H) {
-		*why = "取り決めた大きさが範囲外";
+		*why = "negotiated size out of range";
 		return Y2_FRAME_INVALID;
 	}
 	if (s->data == NULL || s->maxsize == 0) {
-		*why = "画素の領域がない";
+		*why = "no pixel region";
 		return Y2_FRAME_INVALID;
 	}
 	uint64_t row = (uint64_t)w * 4u;
 	if (s->stride <= 0 || (uint64_t)s->stride < row || (uint64_t)s->stride > row * 2u + 4096u) {
-		*why = "ストライドが範囲外";
+		*why = "stride out of range";
 		return Y2_FRAME_INVALID;
 	}
-	/* chunk.offset は maxsize で割った余りとして扱う（spa の定義）。size は maxsize に収める */
+	/* chunk.offset is taken modulo maxsize (as spa defines it); size must fit in maxsize */
 	uint64_t off = s->offset % s->maxsize;
 	uint64_t size = s->size;
 	if (size > s->maxsize - off) {
-		*why = "画素の領域が maxsize を超える";
+		*why = "pixel region exceeds maxsize";
 		return Y2_FRAME_INVALID;
 	}
 	uint64_t need = (uint64_t)s->stride * (h - 1u) + row;
 	if (need > size) {
-		*why = "画素の領域が大きさに足りない";
+		*why = "pixel region too small for the size";
 		return Y2_FRAME_INVALID;
 	}
 	*row_off = (size_t)off;
@@ -59,7 +59,7 @@ void y2_frame_blend(uint8_t *frame, uint32_t w, uint32_t h, size_t stride, int b
 	if (frame == NULL || img == NULL || w == 0 || h == 0 || w > Y2_FRAME_MAX_W || h > Y2_FRAME_MAX_H ||
 	    stride < (size_t)w * 4u || iw == 0 || ih == 0 || iw > Y2_FRAME_MAX_W || ih > Y2_FRAME_MAX_H)
 		return;
-	/* 重なる範囲（frame の座標）。x0・y0 は任意の値を受ける（64 ビットで計算するのであふれない） */
+	/* overlapping range (frame coordinates). x0 and y0 may be any value (computed in 64 bits, so no overflow) */
 	int64_t fx0 = x0 < 0 ? 0 : x0, fy0 = y0 < 0 ? 0 : y0;
 	int64_t fx1 = x0 + (int64_t)iw, fy1 = y0 + (int64_t)ih;
 	if (fx1 > (int64_t)w)
@@ -77,7 +77,8 @@ void y2_frame_blend(uint8_t *frame, uint32_t w, uint32_t h, size_t stride, int b
 			if (a == 0)
 				continue;
 			unsigned k = 255u - a;
-			/* 乗算済み：出力 = 元 + 先 × (1 − α)。乗算済みとして不正な値（色 > α）でも 255 に収める */
+			/* premultiplied: out = src + dst * (1 - alpha). Values invalid for premultiplied alpha
+			 * (color > alpha) are still clamped to 255 */
 			unsigned vr = s[0] + (d[r] * k + 127u) / 255u;
 			unsigned vg = s[1] + (d[1] * k + 127u) / 255u;
 			unsigned vb = s[2] + (d[b] * k + 127u) / 255u;

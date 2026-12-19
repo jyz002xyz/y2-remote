@@ -30,6 +30,7 @@ func TestParseClientMessageValid(t *testing.T) {
 		{LabelInput, `{"seq":3,"t":"wheel","x":0.5,"y":0.5,"dy":-120}`, &ipc.Wheel{Seq: ipc.Seq{N: 3}, X: 0.5, Y: 0.5, DY: -120}, 3},
 		{LabelInput, `{"seq":4,"t":"key","code":"ShiftLeft","down":true,"mods":1}`, &ipc.Key{Seq: ipc.Seq{N: 4}, Code: "ShiftLeft", Down: true, Mods: 1}, 4},
 		{LabelInput, `{"seq":5,"t":"key","code":"KeyA","down":false}`, &ipc.Key{Seq: ipc.Seq{N: 5}, Code: "KeyA"}, 5},
+		// Japanese (multi-byte UTF-8) committed text on purpose
 		{LabelInput, `{"seq":6,"t":"text","text":"変換済み\n"}`, &ipc.Text{Seq: ipc.Seq{N: 6}, Text: "変換済み\n"}, 6},
 		{LabelInput, `{"seq":7,"t":"release_all"}`, &ipc.Control{Kind: ipc.CtrlReleaseAll}, 7},
 		{LabelControl, `{"type":"keyframe_request"}`, &ipc.Control{Kind: ipc.CtrlKeyframeRequest}, 0},
@@ -57,20 +58,20 @@ func TestParseClientMessageInvalid(t *testing.T) {
 		{LabelMotion, `{"x":1.5,"y":0}`},
 		{LabelMotion, `{"x":-0.1,"y":0}`},
 		{LabelMotion, `{"y":0}`},
-		{LabelMotion, `{"x":0,"y":0,"b":1}`}, // ボタンは input で送る
+		{LabelMotion, `{"x":0,"y":0,"b":1}`}, // buttons are sent on input
 		{LabelMotion, `{"x":0,"y":0}{}`},
 		{LabelMotion, `not json`},
-		{LabelInput, `{"t":"key","code":"KeyA","down":true}`},          // seq なし
+		{LabelInput, `{"t":"key","code":"KeyA","down":true}`},          // no seq
 		{LabelInput, `{"seq":0,"t":"key","code":"KeyA","down":true}`},  // seq 0
-		{LabelInput, `{"seq":-1,"t":"key","code":"KeyA","down":true}`}, // 負
-		{LabelInput, `{"seq":1,"t":"key","code":"KeyA"}`},              // down なし
+		{LabelInput, `{"seq":-1,"t":"key","code":"KeyA","down":true}`}, // negative
+		{LabelInput, `{"seq":1,"t":"key","code":"KeyA"}`},              // no down
 		{LabelInput, `{"seq":1,"t":"key","code":"<script>","down":true}`},
 		{LabelInput, `{"seq":1,"t":"key","code":"KeyA","down":true,"mods":128}`},
-		{LabelInput, `{"seq":1,"t":"key","code":"KeyA","down":true,"x":0.5}`}, // 関係のないフィールド
-		{LabelInput, `{"seq":1,"t":"button","x":0,"y":0}`},                    // b なし
+		{LabelInput, `{"seq":1,"t":"key","code":"KeyA","down":true,"x":0.5}`}, // unrelated field
+		{LabelInput, `{"seq":1,"t":"button","x":0,"y":0}`},                    // no b
 		{LabelInput, `{"seq":1,"t":"button","x":0,"y":0,"b":64}`},
 		{LabelInput, `{"seq":1,"t":"button","x":2,"y":0,"b":1}`},
-		{LabelInput, `{"seq":1,"t":"wheel","x":0,"y":0}`}, // 移動量 0
+		{LabelInput, `{"seq":1,"t":"wheel","x":0,"y":0}`}, // zero delta
 		{LabelInput, `{"seq":1,"t":"wheel","x":0,"y":0,"dy":40000}`},
 		{LabelInput, `{"seq":1,"t":"text","text":""}`},
 		{LabelInput, `{"seq":1,"t":"text","text":"\u001b[2J"}`},
@@ -78,39 +79,40 @@ func TestParseClientMessageInvalid(t *testing.T) {
 		{LabelInput, `{"seq":1,"t":"release_all","code":"KeyA"}`},
 		{LabelInput, `{"seq":1,"t":"pointer","x":0,"y":0}`},
 		{LabelControl, `{"type":"video_info","width":640,"height":480,"fps":30}`},
-		{LabelControl, `{"type":"ime_reverted"}`}, // ヘルパー → ゲートウェイの通知。クライアントからは送れない
+		{LabelControl, `{"type":"ime_reverted"}`}, // helper -> gateway notification; the client cannot send it
 		{LabelControl, `{"type":"input_echo"}`},
-		{LabelControl, `{"type":"release_all"}`}, // release_all は input で（入力と順序を揃えるため）
+		{LabelControl, `{"type":"release_all"}`}, // release_all goes on input (to keep it in order with input)
 		{LabelControl, `{"type":"set_video","width":1,"height":1,"fps":30}`},
-		{LabelControl, `{"type":"set_text_method"}`},                          // method なし
-		{LabelControl, `{"type":"set_text_method","method":"xim"}`},           // 未知の方法
-		{LabelControl, `{"type":"set_text_method","method":"ibus","fps":30}`}, // 関係のないフィールド
+		{LabelControl, `{"type":"set_text_method"}`},                          // no method
+		{LabelControl, `{"type":"set_text_method","method":"xim"}`},           // unknown method
+		{LabelControl, `{"type":"set_text_method","method":"ibus","fps":30}`}, // unrelated field
 		{LabelControl, `{"type":"set_text_method","method":"ibus","mode":"client"}`},
 		{LabelControl, `{"type":"set_cursor_mode"}`},
 		{LabelControl, `{"type":"set_cursor_mode","mode":"software"}`},
 		{LabelControl, `{"type":"set_cursor_mode","mode":"client","method":"ibus"}`},
 		{LabelControl, `{"type":"set_cursor_mode","mode":"client","modes":["client"]}`},
-		{LabelControl, `{"type":"cursor_mode","mode":"client"}`}, // ヘルパー → クライアントの種別
+		{LabelControl, `{"type":"cursor_mode","mode":"client"}`}, // helper -> client type
 		{LabelControl, `{"type":"keyframe_request","mode":"client"}`},
 		{LabelControl, `{"type":"client_event","event":"page_hidden","mode":"client"}`},
-		{LabelCursor, `{"id":1,"x":0.5,"y":0.5}`},                               // cursor チャネルはゲートウェイから送るだけ
-		{LabelControl, `{"type":"set_text_method","method":"ibus","name":"x"}`}, // 関係のないフィールド
+		{LabelCursor, `{"id":1,"x":0.5,"y":0.5}`},                               // the cursor channel is send-only from the gateway
+		{LabelControl, `{"type":"set_text_method","method":"ibus","name":"x"}`}, // unrelated field
 		{LabelControl, `{"type":"set_text_method","method":"ibus","methods":["ibus"]}`},
-		{LabelControl, `{"type":"text_method","method":"ibus"}`}, // ヘルパーからの通知はクライアントから送れない
+		{LabelControl, `{"type":"text_method","method":"ibus"}`}, // a helper notification cannot be sent by the client
 		{LabelControl, `{"type":"keyframe_request","method":"ibus"}`},
 		{LabelControl, `{"type":"client_error","where":"x","name":"Y","method":"ibus"}`},
-		{"pointer", `{"x":0,"y":0}`}, // v0 のラベル
+		{"pointer", `{"x":0,"y":0}`}, // v0 label
 		{"key", `{"code":"KeyA","down":true}`},
 	}
 	for _, c := range cases {
 		if _, _, err := ParseClientMessage(c.label, []byte(c.data)); err == nil {
-			t.Errorf("%s %q は拒否されるはず", c.label, c.data)
+			t.Errorf("%s %q should be rejected", c.label, c.data)
 		}
 	}
 }
 
-// 1024 バイトちょうどの TEXT は受理する
+// TEXT of exactly 1024 bytes is accepted
 func TestParseTextLimit(t *testing.T) {
+	// a 3-byte UTF-8 character on purpose, to fill the byte limit exactly
 	data := `{"seq":1,"t":"text","text":"` + strings.Repeat("あ", 341) + `a"}` // 341*3+1 = 1024
 	if _, _, err := ParseClientMessage(LabelInput, []byte(data)); err != nil {
 		t.Fatal(err)
@@ -121,8 +123,8 @@ type nopWriter struct{}
 
 func (nopWriter) WriteSample(media.Sample) error { return nil }
 
-// testPeer は PeerConnection なしで入力処理だけを試すピアを作る。
-// testPeer のレート制限は止まった時計を使う（遅い環境や -race で、試験の途中にトークンが補充されないように）
+// testPeer creates a peer for testing only the input handling, without a PeerConnection.
+// testPeer's rate limits use a frozen clock (so that tokens are not refilled mid-test on slow machines or with -race)
 func testPeer(sink Sink, inputRate float64) *Peer {
 	t0 := time.Now()
 	frozen := func() time.Time { return t0 }
@@ -153,9 +155,9 @@ func codes(msgs []ipc.Message) []string {
 	for _, m := range msgs {
 		switch v := m.(type) {
 		case *ipc.Key:
-			s := v.Code + "↑"
+			s := v.Code + ":up"
 			if v.Down {
-				s = v.Code + "↓"
+				s = v.Code + ":down"
 			}
 			out = append(out, s)
 		case *ipc.Control:
@@ -167,7 +169,7 @@ func codes(msgs []ipc.Message) []string {
 	return out
 }
 
-// 欠番・逆行・重複は破棄して数える。欠番の後は基準を進めて以降を通す
+// Gaps, regressions and duplicates are discarded and counted. After a gap the baseline advances and later messages pass
 func TestInputSequence(t *testing.T) {
 	rec := &recSink{}
 	p := testPeer(rec, InputRate)
@@ -178,10 +180,10 @@ func TestInputSequence(t *testing.T) {
 	}{
 		{1, "KeyA", true},
 		{2, "KeyB", true},
-		{2, "KeyC", false}, // 重複
-		{1, "KeyD", false}, // 逆行
-		{5, "KeyE", false}, // 欠番（3, 4 が抜けた）
-		{6, "KeyF", true},  // 基準が 5 に進んだので通る
+		{2, "KeyC", false}, // duplicate
+		{1, "KeyD", false}, // regression
+		{5, "KeyE", false}, // gap (3 and 4 are missing)
+		{6, "KeyF", true},  // passes because the baseline advanced to 5
 	}
 	for _, s := range steps {
 		err := send(t, p, LabelInput, keyMsg(s.seq, s.code, true))
@@ -189,39 +191,39 @@ func TestInputSequence(t *testing.T) {
 			t.Errorf("seq=%d: err=%v", s.seq, err)
 		}
 		if !s.ok && !errors.Is(err, errSeq) {
-			t.Errorf("seq=%d: errSeq のはず: %v", s.seq, err)
+			t.Errorf("seq=%d: expected errSeq: %v", s.seq, err)
 		}
 	}
-	if got := codes(rec.sent()); !reflect.DeepEqual(got, []string{"KeyA↓", "KeyB↓", "KeyF↓"}) {
-		t.Fatalf("送られたもの: %v", got)
+	if got := codes(rec.sent()); !reflect.DeepEqual(got, []string{"KeyA:down", "KeyB:down", "KeyF:down"}) {
+		t.Fatalf("sent: %v", got)
 	}
 	if st := p.Stats(); st.SeqErrors != 3 {
-		t.Fatalf("SeqErrors=%d、3 のはず", st.SeqErrors)
+		t.Fatalf("SeqErrors=%d, want 3", st.SeqErrors)
 	}
 }
 
-// input のレート超過分は破棄して数えるが、押下中のキー・ボタンの解放は通す
+// Input over the rate is discarded and counted, but releases of held keys and buttons pass
 func TestInputRateLimitKeepsReleases(t *testing.T) {
 	rec := &recSink{}
-	p := testPeer(rec, 4) // バースト 4
+	p := testPeer(rec, 4) // burst of 4
 	seq := 0
 	next := func() int { seq++; return seq }
 	_ = send(t, p, LabelInput, keyMsg(next(), "KeyA", true))
 	_ = send(t, p, LabelInput, keyMsg(next(), "KeyB", true))
 	_ = send(t, p, LabelInput, keyMsg(next(), "KeyC", true))
-	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"button","x":0.5,"y":0.5,"b":3}`) // ここでバーストを使い切る
-	_ = send(t, p, LabelInput, keyMsg(next(), "KeyD", true))                                          // 破棄
-	_ = send(t, p, LabelInput, keyMsg(next(), "KeyZ", false))                                         // 押していないキーの解放は制限対象 → 破棄
-	_ = send(t, p, LabelInput, keyMsg(next(), "KeyA", false))                                         // 押下中の解放は通す
-	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"button","x":0.5,"y":0.5,"b":1}`) // ボタンの一部解放も通す
-	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"button","x":0.5,"y":0.5,"b":5}`) // 新たな押下は破棄
-	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"text","text":"x"}`)              // 破棄
+	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"button","x":0.5,"y":0.5,"b":3}`) // the burst is used up here
+	_ = send(t, p, LabelInput, keyMsg(next(), "KeyD", true))                                          // discarded
+	_ = send(t, p, LabelInput, keyMsg(next(), "KeyZ", false))                                         // release of a key not held is rate limited -> discarded
+	_ = send(t, p, LabelInput, keyMsg(next(), "KeyA", false))                                         // release of a held key passes
+	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"button","x":0.5,"y":0.5,"b":1}`) // partial button release passes too
+	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"button","x":0.5,"y":0.5,"b":5}`) // a new press is discarded
+	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"text","text":"x"}`)              // discarded
 	got := codes(rec.sent())
-	if !reflect.DeepEqual(got, []string{"KeyA↓", "KeyB↓", "KeyC↓", "BUTTON", "KeyA↑", "BUTTON"}) {
-		t.Fatalf("送られたもの: %v", got)
+	if !reflect.DeepEqual(got, []string{"KeyA:down", "KeyB:down", "KeyC:down", "BUTTON", "KeyA:up", "BUTTON"}) {
+		t.Fatalf("sent: %v", got)
 	}
 	if st := p.Stats(); st.InputDropped != 4 || st.SeqErrors != 0 {
-		t.Fatalf("統計: %+v", st)
+		t.Fatalf("stats: %+v", st)
 	}
 }
 
@@ -232,40 +234,40 @@ func TestMotionRateLimit(t *testing.T) {
 		_ = send(t, p, LabelMotion, `{"x":0.5,"y":0.5}`)
 	}
 	if n := len(rec.sent()); n != MotionRate {
-		t.Fatalf("通過 %d、%d のはず", n, MotionRate)
+		t.Fatalf("passed %d, want %d", n, MotionRate)
 	}
 	if st := p.Stats(); st.MotionDropped != 10 {
 		t.Fatalf("MotionDropped=%d", st.MotionDropped)
 	}
 }
 
-// release_all：クライアント要求は常に送り、切断時は入力を送っていた場合だけ 1 回送る
+// release_all: a client request is always sent; on disconnect it is sent once, only if input was sent
 func TestReleaseAll(t *testing.T) {
 	rec := &recSink{}
 	p := testPeer(rec, InputRate)
 	var reasons []string
 	p.hooks.OnReleaseAll = func(r string) { reasons = append(reasons, r) }
 
-	p.releaseAll("input DataChannel 切断") // 何も送っていなければ送らない
+	p.releaseAll("input DataChannel closed") // not sent if nothing was sent
 	if len(rec.sent()) != 0 {
-		t.Fatal("入力がなければ release_all は不要")
+		t.Fatal("release_all is not needed without input")
 	}
 	_ = send(t, p, LabelInput, keyMsg(1, "KeyA", true))
 	_ = send(t, p, LabelInput, `{"seq":2,"t":"button","x":0.5,"y":0.5,"b":1}`)
 	_ = send(t, p, LabelInput, `{"seq":3,"t":"release_all"}`)
 	if len(p.heldKeys) != 0 || p.buttons != 0 {
-		t.Fatal("release_all 後は押下状態が空のはず")
+		t.Fatal("pressed state should be empty after release_all")
 	}
 	_ = send(t, p, LabelInput, keyMsg(4, "KeyB", true))
-	p.releaseAll("input DataChannel 切断")
-	p.releaseAll("ピア切断") // 直前に送ったので 2 回目は送らない
+	p.releaseAll("input DataChannel closed")
+	p.releaseAll("peer closed") // just sent, so the second one is not sent
 	got := codes(rec.sent())
-	want := []string{"KeyA↓", "BUTTON", "release_all", "KeyB↓", "release_all"}
+	want := []string{"KeyA:down", "BUTTON", "release_all", "KeyB:down", "release_all"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
-	if !reflect.DeepEqual(reasons, []string{"クライアント要求", "input DataChannel 切断"}) {
-		t.Fatalf("理由: %v", reasons)
+	if !reflect.DeepEqual(reasons, []string{"client request", "input DataChannel closed"}) {
+		t.Fatalf("reasons: %v", reasons)
 	}
 }
 
@@ -273,7 +275,7 @@ type blockWriter struct{ ch chan struct{} }
 
 func (b blockWriter) WriteSample(media.Sample) error { <-b.ch; return nil }
 
-// 背圧：キューがあふれたら次のキーフレームまで捨て、キーフレームを要求する
+// Backpressure: when the queue overflows, drop until the next keyframe and request a keyframe
 func TestVideoQueueBackpressure(t *testing.T) {
 	block := blockWriter{make(chan struct{})}
 	kf := make(chan struct{}, 10)
@@ -281,41 +283,41 @@ func TestVideoQueueBackpressure(t *testing.T) {
 	defer func() { close(block.ch); v.close() }()
 
 	s := media.Sample{Data: []byte{0, 0, 1, 0x65}}
-	v.enqueue(s, false) // 接続直後のキーフレーム待ちは破棄数に数えない
+	v.enqueue(s, false) // waiting for a keyframe right after connecting is not counted as dropped
 	if v.Dropped() != 0 {
-		t.Fatal("接続直後の P フレームは数えない")
+		t.Fatal("P-frames right after connecting should not be counted")
 	}
-	v.enqueue(s, true) // 送信ゴルーチンが取り出して詰まる
+	v.enqueue(s, true) // the send goroutine takes it and blocks
 	for i := 0; i < VideoQueueLen+2; i++ {
 		v.enqueue(s, false)
 	}
 	if v.Dropped() == 0 {
-		t.Fatal("あふれた分が数えられていません")
+		t.Fatal("overflowed frames were not counted")
 	}
 	select {
 	case <-kf:
 	case <-time.After(time.Second):
-		t.Fatal("あふれたときにキーフレームを要求していません")
+		t.Fatal("no keyframe was requested on overflow")
 	}
 	d := v.Dropped()
-	v.enqueue(s, false) // キーフレームまで捨てる
+	v.enqueue(s, false) // dropped until the keyframe
 	if v.Dropped() != d+1 {
-		t.Fatal("キーフレーム待ちの P フレームは捨てて数えるはず")
+		t.Fatal("P-frames while waiting for a keyframe should be dropped and counted")
 	}
 }
 
 func TestFingerprintFormat(t *testing.T) {
 	fp := Fingerprint([]byte("x"))
 	if len(fp) != 32*3-1 || strings.ToUpper(fp) != fp || strings.Count(fp, ":") != 31 {
-		t.Fatalf("書式が SDP の a=fingerprint と違います: %s", fp)
+		t.Fatalf("format differs from SDP a=fingerprint: %s", fp)
 	}
 	sdp := "v=0\r\na=fingerprint:sha-256 " + fp + "\r\n"
 	if m := fingerprintRE.FindStringSubmatch(sdp); m == nil || m[1] != fp {
-		t.Fatalf("SDP から取り出せません: %v", m)
+		t.Fatalf("cannot extract from SDP: %v", m)
 	}
 }
 
-// 入力の経路（src）は任意で、書式を限る。IPC には載らない
+// The input path (src) is optional and its format is restricted. It is not carried over IPC
 func TestParseInputSrc(t *testing.T) {
 	ok := []string{"keydown", "keyup", "compositionend", "beforeinput.insertText", "beforeinput.insertReplacementText", "input.insertText"}
 	for _, src := range ok {
@@ -327,12 +329,12 @@ func TestParseInputSrc(t *testing.T) {
 	bad := []string{"KeyDown", "key down", "a.b.c", "<x>", "keydown.", strings.Repeat("a", 25), "beforeinput.insert-Text", "1abc"}
 	for _, src := range bad {
 		if _, _, err := ParseClientMessage(LabelInput, []byte(`{"seq":1,"t":"key","code":"KeyA","down":true,"src":"`+src+`"}`)); err == nil {
-			t.Errorf("src %q は拒否するはず", src)
+			t.Errorf("src %q should be rejected", src)
 		}
 	}
 }
 
-// 例外の報告（client_error）は英数字の名前と場所だけを受け付け、IPC には送らない
+// Exception reports (client_error) accept only alphanumeric names and locations, and are not sent over IPC
 func TestParseClientError(t *testing.T) {
 	m, meta, err := ParseClientMessage(LabelControl, []byte(`{"type":"client_error","where":"setPointerCapture","name":"NotFoundError"}`))
 	if err != nil || m != nil || meta.ClientError == nil || *meta.ClientError != (ClientError{"setPointerCapture", "NotFoundError"}) {
@@ -351,12 +353,12 @@ func TestParseClientError(t *testing.T) {
 	}
 	for _, d := range bad {
 		if _, _, err := ParseClientMessage(LabelControl, []byte(d)); err == nil {
-			t.Errorf("%s は拒否するはず", d)
+			t.Errorf("%s should be rejected", d)
 		}
 	}
 }
 
-// 出来事の通知（client_event）は決まった名前だけを受け付け、IPC には送らない
+// Event notifications (client_event) accept only fixed names, and are not sent over IPC
 func TestParseClientEvent(t *testing.T) {
 	for ev := range ClientEvents {
 		m, meta, err := ParseClientMessage(LabelControl, []byte(`{"type":"client_event","event":"`+ev+`"}`))
@@ -377,15 +379,15 @@ func TestParseClientEvent(t *testing.T) {
 	}
 	for _, d := range bad {
 		if _, _, err := ParseClientMessage(LabelControl, []byte(d)); err == nil {
-			t.Errorf("%s は拒否するはず", d)
+			t.Errorf("%s should be rejected", d)
 		}
 	}
 	if !IsCloseEvent("close_reconnect") || IsCloseEvent("page_hidden") || IsCloseEvent("close_x") {
-		t.Error("IsCloseEvent の判定が違います")
+		t.Error("IsCloseEvent returned the wrong result")
 	}
 }
 
-// 出来事の通知はフックに渡り、ヘルパーには送らない。レート制限（バースト 10）を超えた分は捨てる
+// Event notifications go to the hook and not to the helper. Those over the rate limit (burst 10) are discarded
 func TestClientEventHook(t *testing.T) {
 	sink := &recSink{}
 	p := testPeer(sink, 1000)
@@ -397,10 +399,10 @@ func TestClientEventHook(t *testing.T) {
 		}
 	}
 	if len(got) != ClientEventBurst {
-		t.Errorf("フックに渡った数 %d（期待 %d）", len(got), ClientEventBurst)
+		t.Errorf("%d passed to the hook (want %d)", len(got), ClientEventBurst)
 	}
 	if n := len(sink.sent()); n != 0 {
-		t.Errorf("ヘルパーに %d 件送られました", n)
+		t.Errorf("%d messages were sent to the helper", n)
 	}
 }
 
@@ -421,7 +423,7 @@ func (l *logBuf) String() string {
 	return l.b.String()
 }
 
-// 例外の報告はレート制限つきでログに残り、ヘルパーには何も送らない
+// Exception reports are logged with a rate limit, and nothing is sent to the helper
 func TestClientErrorLoggedWithRateLimit(t *testing.T) {
 	rec := &recSink{}
 	p := testPeer(rec, InputRate)
@@ -432,21 +434,21 @@ func TestClientErrorLoggedWithRateLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := strings.Count(logs.String(), "クライアントの入力処理で例外"); n != ClientErrorBurst {
-		t.Fatalf("ログは %d 件までのはず: %d\n%s", ClientErrorBurst, n, logs)
+	if n := strings.Count(logs.String(), "exception in client input handling"); n != ClientErrorBurst {
+		t.Fatalf("expected at most %d log lines: %d\n%s", ClientErrorBurst, n, logs)
 	}
 	if !strings.Contains(logs.String(), "where=setPointerCapture name=NotFoundError") {
-		t.Fatalf("場所と名前がありません: %s", logs)
+		t.Fatalf("location and name missing: %s", logs)
 	}
 	if len(rec.sent()) != 0 {
-		t.Fatalf("ヘルパーに送ってはいけない: %v", rec.sent())
+		t.Fatalf("must not send to the helper: %v", rec.sent())
 	}
 	if p.errorRL.Dropped() != 3 {
-		t.Fatalf("超過分は数えるはず: %d", p.errorRL.Dropped())
+		t.Fatalf("excess reports should be counted: %d", p.errorRL.Dropped())
 	}
 }
 
-// 入力の経路は -debug のときだけログに出す。キーや文字の内容は出さない
+// The input path is logged only with -debug. Key and character content is never logged
 func TestInputSrcLoggedOnlyInDebug(t *testing.T) {
 	for _, debug := range []bool{false, true} {
 		p := testPeer(&recSink{}, InputRate)
@@ -456,6 +458,7 @@ func TestInputSrcLoggedOnlyInDebug(t *testing.T) {
 			level = slog.LevelDebug
 		}
 		p.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: level}))
+		// Japanese text on purpose: it must not appear in the log
 		if err := send(t, p, LabelInput, `{"seq":1,"t":"text","text":"秘密の文字","src":"compositionend"}`); err != nil {
 			t.Fatal(err)
 		}
@@ -467,12 +470,13 @@ func TestInputSrcLoggedOnlyInDebug(t *testing.T) {
 			t.Fatalf("debug=%v: %s", debug, out)
 		}
 		if strings.Contains(out, "秘密の文字") || strings.Contains(out, "KeyQ") {
-			t.Fatalf("入力の内容を出してはいけない: %s", out)
+			t.Fatalf("input content must not be logged: %s", out)
 		}
 	}
 }
 
-// 入力の件数：経路別に数え、文字の経路は文字数も足す。中身は残さない（InputCounts には数だけ）
+// Input counts: counted per path, with character counts added for text paths. No content is kept (InputCounts
+// has only numbers)
 func TestInputCounts(t *testing.T) {
 	sink := &recSink{}
 	p := testPeer(sink, 1000)
@@ -488,15 +492,15 @@ func TestInputCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 普通のキー：押下だけを数える（KeyA 2 回、Shift 1 回）
+	// Ordinary keys: only key-downs are counted (KeyA twice, Shift once)
 	in(`"t":"key","code":"ShiftLeft","down":true,"src":"keydown"`)
 	in(`"t":"key","code":"KeyA","down":true,"src":"keydown"`)
 	in(`"t":"key","code":"KeyA","down":false,"src":"keyup"`)
 	in(`"t":"key","code":"KeyA","down":true,"src":"keydown"`)
 	in(`"t":"key","code":"KeyA","down":false,"src":"keyup"`)
 	in(`"t":"key","code":"ShiftLeft","down":false,"src":"keyup"`)
-	// キー入力として送る欄：2 回送信する（1 回目は Shift・P・a・1・Enter、2 回目は x・Enter）。
-	// 数えるのは送信の回数だけ（最初のキーの src が keyfield.start）。キーの件数と文字数は数えない
+	// Key-input field: two sends (first Shift, P, a, 1, Enter; second x, Enter).
+	// Only the number of sends is counted (the first key's src is keyfield.start). Keys and characters are not counted
 	for _, send := range [][]string{{"ShiftLeft", "KeyP", "KeyA", "Digit1", "Enter"}, {"KeyX", "Enter"}} {
 		for i, c := range send {
 			src := "keyfield"
@@ -507,14 +511,15 @@ func TestInputCounts(t *testing.T) {
 			in(`"t":"key","code":"` + c + `","down":false,"src":"keyfield"`)
 		}
 	}
-	// 確定文字列：IBus で 2 件（4 文字・1 文字）、クリップボードで 1 件（3 文字）
+	// Committed text: 2 via IBus (4 characters and 1 character), 1 via the clipboard (3 characters).
+	// Japanese (multi-byte) text on purpose, to check that characters, not bytes, are counted
 	in(`"t":"text","text":"秘密の文","src":"compositionend"`)
 	in(`"t":"text","text":"x"`)
 	method = ipc.TextMethodClipboard
 	in(`"t":"text","text":"あいう"`)
 	method = ""
 	in(`"t":"text","text":"zz"`)
-	// ボタン：左を押す→左と右を押す（右だけ新しい）→離す→左を押す ＝ 押下 3 回。ホイール 2 件
+	// Buttons: press left -> press left and right (only right is new) -> release -> press left = 3 presses. 2 wheel events
 	in(`"t":"button","x":0.5,"y":0.5,"b":1`)
 	in(`"t":"button","x":0.5,"y":0.5,"b":3`)
 	in(`"t":"button","x":0.5,"y":0.5,"b":0`)
@@ -522,7 +527,7 @@ func TestInputCounts(t *testing.T) {
 	in(`"t":"button","x":0.5,"y":0.5,"b":0`)
 	in(`"t":"wheel","x":0.5,"y":0.5,"dy":120`)
 	in(`"t":"wheel","x":0.5,"y":0.5,"dx":-40`)
-	// release_all と移動は数えない
+	// release_all and motion are not counted
 	in(`"t":"release_all"`)
 	if err := send(t, p, LabelMotion, `{"x":0.1,"y":0.2}`); err != nil {
 		t.Fatal(err)
@@ -530,35 +535,35 @@ func TestInputCounts(t *testing.T) {
 	want := InputCounts{Keys: 3, KeyFieldSends: 2, TextIBus: 2, TextIBusChars: 5, TextClipboard: 1, TextClipboardChar: 3,
 		TextUnknown: 1, TextUnknownChars: 2, Buttons: 3, Wheels: 2}
 	if got := p.InputCounts(); got != want {
-		t.Fatalf("件数\n got  %+v\n want %+v", got, want)
+		t.Fatalf("counts\n got  %+v\n want %+v", got, want)
 	}
-	// キー入力として送る欄の経路は、-debug のログにも出さない
+	// The key-input field path is not written even to the -debug log
 	if strings.Contains(logs.String(), "keyfield") || strings.Contains(logs.String(), "秘密") {
-		t.Fatalf("ログに出してはいけない: %s", logs.String())
+		t.Fatalf("must not be logged: %s", logs.String())
 	}
-	// 監査ログに書く形（JSON）には、数のほかは何も入らない
+	// The form written to the audit log (JSON) contains nothing but numbers
 	b, err := json.Marshal(p.InputCounts())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"秘密", "あいう", "KeyP", "Digit1", "zz", "keyfield_keys", "keyfield_chars"} {
 		if strings.Contains(string(b), bad) {
-			t.Fatalf("中身・鍵入力の件数が入っている: %s", b)
+			t.Fatalf("contains content or key-input field counts: %s", b)
 		}
 	}
-	// 鍵入力の欄は送信の回数だけ（JSON の keyfield で始まる名前は keyfield_sends だけ）
+	// For the key-input field only the number of sends (the only JSON name starting with keyfield is keyfield_sends)
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
 	for k := range m {
 		if strings.HasPrefix(k, "keyfield") && k != "keyfield_sends" {
-			t.Fatalf("鍵入力の欄 %s がある: %s", k, b)
+			t.Fatalf("has key-input field %s: %s", k, b)
 		}
 	}
 }
 
-// ヘルパーへ送れなかった入力は数えない
+// Input that could not be sent to the helper is not counted
 func TestInputCountsOnlySent(t *testing.T) {
 	p := testPeer(failSink{}, 1000)
 	_ = send(t, p, LabelInput, `{"seq":1,"t":"key","code":"KeyA","down":true}`)
@@ -570,11 +575,11 @@ func TestInputCountsOnlySent(t *testing.T) {
 
 type failSink struct{}
 
-func (failSink) Send(ipc.Message) error { return errors.New("送れない") }
+func (failSink) Send(ipc.Message) error { return errors.New("cannot send") }
 func (failSink) RequestKeyframe()       {}
 
-// 最後の入力の時刻（無操作の切断の判断用）：motion と input のメッセージで進み、control・client_event・release_all・
-// 解釈できないメッセージでは進まない
+// Time of last input (for the idle disconnect decision): advanced by motion and input messages, not by control,
+// client_event, release_all or unparseable messages
 func TestLastInput(t *testing.T) {
 	p := testPeer(nopSink{}, InputRate)
 	base := time.Now().Add(-time.Hour)
@@ -582,7 +587,7 @@ func TestLastInput(t *testing.T) {
 	notMoved := func(what string) {
 		t.Helper()
 		if !p.LastInput().Equal(base) {
-			t.Fatalf("%s で最後の入力の時刻が進みました", what)
+			t.Fatalf("%s advanced the last input time", what)
 		}
 	}
 	_ = send(t, p, LabelControl, `{"type":"keyframe_request"}`)
@@ -592,15 +597,15 @@ func TestLastInput(t *testing.T) {
 	_ = send(t, p, LabelInput, `{"seq":1,"t":"release_all"}`)
 	notMoved("release_all")
 	_ = send(t, p, LabelMotion, `not json`)
-	notMoved("解釈できないメッセージ")
+	notMoved("an unparseable message")
 
 	_ = send(t, p, LabelMotion, `{"x":0.5,"y":0.5}`)
 	if !p.LastInput().After(base) {
-		t.Fatal("ポインタの移動で最後の入力の時刻が進みません")
+		t.Fatal("pointer motion did not advance the last input time")
 	}
 	p.lastInput.Store(base.UnixNano())
 	_ = send(t, p, LabelInput, keyMsg(2, "KeyA", true))
 	if !p.LastInput().After(base) {
-		t.Fatal("キー入力で最後の入力の時刻が進みません")
+		t.Fatal("key input did not advance the last input time")
 	}
 }

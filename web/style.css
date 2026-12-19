@@ -9,8 +9,8 @@ html, body {
 
 #stage {
   position: fixed;
-  inset: 0; /* HUD を余白に置くときは、app.js が右端・下端を HUD の分だけ寄せる */
-  overflow: hidden; /* 拡大した映像が HUD の領域にはみ出さないように */
+  inset: 0; /* when the HUD goes into the free space, app.js pulls in the right or bottom edge by the HUD's size */
+  overflow: hidden; /* so that the zoomed video does not spill into the HUD's area */
 }
 
 #video {
@@ -19,9 +19,9 @@ html, body {
   object-fit: contain;
   background: #000;
   touch-action: none;
-  transform-origin: 0 0; /* 拡大（app.js の view）の原点 */
-  /* マウスでは、ブラウザの通常の矢印を手元の位置にすぐ出す（映像の中のホストのカーソルは、映像の遅れの分だけ後から付いてくる）。
-     指で直接触る操作では、ブラウザはカーソルを出さない */
+  transform-origin: 0 0; /* origin of the zoom (view in app.js) */
+  /* With a mouse, the browser's normal arrow appears at the local position at once (the host cursor in the video follows
+     later, by the video's delay). With direct finger input, the browser shows no cursor */
   cursor: default;
   outline: none;
 }
@@ -30,8 +30,8 @@ body.input-active #video {
   box-shadow: inset 0 0 0 2px #3a8;
 }
 
-/* 見えないが IME を受け付けられる入力欄。位置は app.js の placeIme が、最後にクリック・タップした位置の近くに決める
-   （手元の IME の候補の窓は、この欄の文字カーソルの位置に出る。高さは #preedit の 1 行にそろえる） */
+/* Invisible input field that can take IME input. placeIme in app.js puts it near the last click or tap
+   (the local IME's candidate window appears at this field's caret. Its height matches one line of #preedit) */
 #sink {
   position: fixed;
   left: 0;
@@ -39,15 +39,16 @@ body.input-active #video {
   width: 1px;
   height: 24px;
   opacity: 0;
-  pointer-events: none; /* 映像の上に置くので、指やマウスの操作は受けない（フォーカスは app.js が focus() で移す） */
+  pointer-events: none; /* it sits over the video, so it takes no finger or mouse input (app.js moves the focus with focus()) */
   border: 0;
   padding: 0;
   resize: none;
-  font-size: 16px; /* iOS のズームを防ぐ */
+  font-size: 16px; /* prevents iOS zoom */
 }
 
-/* ---- HUD（帯と詳細。置き場所は app.js の layoutHud が data-layout で決める） ----
-   HUD が覆う部分のタップは HUD が受ける（pointer-events: auto）。映像に重ねるのは、余白が足りないときの帯（と開いた詳細）だけ */
+/* ---- HUD (bar and Details. layoutHud in app.js decides the place with data-layout) ----
+   Taps on the area the HUD covers go to the HUD (pointer-events: auto). Only the bar (and open Details) go over the video,
+   when there is not enough free space */
 #hud {
   position: fixed;
   z-index: 2;
@@ -59,7 +60,7 @@ body.input-active #video {
   overscroll-behavior: contain;
 }
 
-/* 映像の右上に重ねる（余白が足りないとき） */
+/* Over the top right of the video (when there is not enough free space) */
 #hud[data-layout=overlay] {
   top: calc(8px + env(safe-area-inset-top));
   right: calc(8px + env(safe-area-inset-right));
@@ -68,7 +69,7 @@ body.input-active #video {
   border-radius: 6px;
 }
 
-/* 映像の下の余白に置く（縦向き）。#stage の下端を HUD の高さだけ上げる */
+/* In the space below the video (portrait). The bottom of #stage moves up by the HUD's height */
 #hud[data-layout=below] {
   left: 0;
   right: 0;
@@ -79,12 +80,12 @@ body.input-active #video {
   padding-bottom: calc(6px + env(safe-area-inset-bottom));
 }
 
-/* 映像の右の余白に置く（横向き）。#stage の右端を HUD の幅だけ左へ寄せる。ボタンは縦に並べる */
+/* In the space to the right of the video (landscape). The right edge of #stage moves left by the HUD's width. Buttons are stacked */
 #hud[data-layout=side] {
   top: 0;
   right: 0;
   bottom: 0;
-  width: calc(132px + env(safe-area-inset-right)); /* 幅は固定（文言が変わっても映像の位置が動かないように） */
+  width: calc(132px + env(safe-area-inset-right)); /* fixed width (so that the video does not move when texts change) */
   padding-top: calc(6px + env(safe-area-inset-top));
   padding-right: calc(10px + env(safe-area-inset-right));
   padding-bottom: calc(6px + env(safe-area-inset-bottom));
@@ -92,16 +93,16 @@ body.input-active #video {
 #hud[data-layout=side] .tools { white-space: normal; }
 #hud[data-layout=side] .tools button { display: block; width: 100%; margin: 0 0 6px; }
 
-/* 利用者が取っ手で動かした位置に置く。left・top は app.js が決める（画面の端と安全領域からはみ出さない） */
+/* Where the user moved it with the grip. app.js sets left and top (never outside the screen edges and safe areas) */
 #hud[data-layout=free] {
   max-width: min(calc(100vw - 16px), 380px);
   max-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   border-radius: 6px;
 }
-/* 詳細を開いて HUD の中をスクロールしても、取っ手のある帯は見えたままにする */
+/* Keep the bar with the grip visible when Details are open and the HUD scrolls */
 #hud[data-layout=free] #hud-bar { position: sticky; top: -6px; background: rgba(0, 0, 0, 0.9); }
 
-/* 取っ手（ドラッグで HUD を動かす）。タッチの既定の動作（スクロール・拡大）はさせない */
+/* The grip (drag to move the HUD). No default touch actions (scrolling, zoom) */
 #hud-grip {
   display: inline-block;
   min-width: 32px;
@@ -123,7 +124,7 @@ body.input-active #video {
 #hud.dragging #hud-grip { background: #3a8; color: #fff; cursor: grabbing; }
 #hud .hudpos { margin-top: 6px; }
 
-/* 安全領域の幅を app.js から読むための値（HUD を動かせる範囲の計算に使う） */
+/* Safe-area widths for app.js to read (used to compute where the HUD can be moved) */
 :root {
   --y2-sa-top: env(safe-area-inset-top, 0px);
   --y2-sa-right: env(safe-area-inset-right, 0px);
@@ -131,7 +132,7 @@ body.input-active #video {
   --y2-sa-left: env(safe-area-inset-left, 0px);
 }
 
-/* 詳細が余白に収まらないときは、帯の外に浮かせて映像に重ねる（開いている間だけ） */
+/* When Details do not fit in the free space, they float outside the bar over the video (only while open) */
 #hud.details-float { overflow: visible; }
 #hud.details-float #hud-details {
   position: absolute;
@@ -145,11 +146,11 @@ body.input-active #video {
 #hud[data-layout=overlay].details-float #hud-details { right: 0; top: 100%; width: min(360px, calc(100vw - 16px)); max-height: 70vh; }
 
 #hud .status { margin-bottom: 4px; }
-/* 帯のボタンは折り返さない（等倍に戻すボタンの表示・文言の変化で帯の高さが変わり、映像の位置が動くのを避ける）。
-   収まらなければ横にスクロールする */
+/* Bar buttons do not wrap (showing the zoom reset button or changing texts would change the bar height and move the
+   video). If they do not fit, the bar scrolls sideways */
 #hud .tools { white-space: nowrap; overflow-x: auto; }
 #hud-details { margin-top: 2px; border-top: 1px solid #333; padding-top: 4px; }
-/* 詳細の各行は 1 行に収める（統計などの文言の変化で高さが変わらないように） */
+/* Each Details row stays on one line (so that changing texts such as the statistics do not change the height) */
 #hud-details > div:not(.links) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #hud-details[hidden], #hud [hidden] { display: none; }
 
@@ -158,9 +159,11 @@ body.input-active #video {
   width: 3.5em;
   color: #9ab;
 }
+/* English labels are longer than the Japanese ones */
+html:lang(en) #hud .label { width: 5em; }
 
 #hud .echo {
-  min-height: 1.4em; /* 空でも 1 行分の高さを取る（中身が出たときに HUD の高さが変わらないように） */
+  min-height: 1.4em; /* one line high even when empty (so that the HUD height does not change when something appears) */
   margin-top: 4px;
   color: #bdf;
   font-family: ui-monospace, monospace;
@@ -178,20 +181,25 @@ body.input-active #video {
 #hud a { color: #9cf; margin-right: 8px; }
 #hud .tm button { margin-left: 4px; }
 
-/* 帯のボタン（キーボード・再接続・等倍に戻す・詳細）。指で押しやすい大きさにする */
+/* Bar buttons (Keyboard, Reconnect, zoom reset, Details). Large enough to press with a finger */
 #hud .tools button { min-height: 32px; padding: 4px 10px; margin: 0 6px 0 0; font-size: 14px; }
 #hud .tools button[aria-pressed=true], #hud .tools button[aria-expanded=true] { background: #3a8; color: #fff; }
-/* HUD の操作部品は、ダブルタップの判定（拡大）を待たずに押せるようにする（映像のタップの直後でも click が遅れない・失われない） */
-#hud button, #hud input, #hud label { touch-action: manipulation; }
+/* HUD controls respond without waiting for double-tap detection (zoom) (clicks right after a tap on the video are
+   neither delayed nor lost) */
+#hud button, #hud input, #hud label, #hud select { touch-action: manipulation; }
 
-/* キー入力として送る欄（パスワード用） */
+/* Field sent as keystrokes (for passwords) */
 #hud .kf { margin-top: 4px; }
-#hud .kf input[type=password] { width: 9em; font-size: 16px; /* iOS の自動拡大を防ぐ */ }
+#hud .kf input[type=password] { width: 9em; font-size: 16px; /* prevents iOS auto-zoom */ }
 #hud .kf label { margin-left: 4px; }
 #hud .lowlat label { margin-right: 4px; }
 #kf-status { font-size: 11px; min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* クリップボード方式の警告（帯の先頭。詳細を閉じていても見える） */
+/* Display language */
+#hud .lang { margin-top: 4px; }
+#hud .lang select { font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
+
+/* Clipboard method warning (at the start of the bar; visible even with Details closed) */
 #tm-warning {
   margin-bottom: 4px;
   padding: 4px 8px;
@@ -201,7 +209,7 @@ body.input-active #video {
   font-weight: bold;
 }
 
-/* ---- ログイン・登録・管理画面 ---- */
+/* ---- Login, enrollment and management pages ---- */
 
 body.page {
   overflow: auto;
@@ -244,14 +252,14 @@ table { width: 100%; border-collapse: collapse; margin: 12px 0; }
 th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #333; vertical-align: middle; }
 td input { width: 12em; font: inherit; padding: 4px; background: #111; color: #eee; border: 1px solid #444; border-radius: 4px; }
 
-/* 操作画面ではページ全体をパン・ズーム・引っ張りの対象にしない。
-   入力欄にフォーカスがあると、映像上のドラッグがブラウザのパンと判定されて pointercancel になることがあるため */
+/* On the remote screen the whole page is not panned, zoomed or pulled.
+   With the input field focused, a drag over the video can be taken as a browser pan and end in pointercancel */
 html:has(#stage), html:has(#stage) body {
   touch-action: none;
   overscroll-behavior: none;
 }
 
-/* ホストのカーソルを重ねて描く要素（web/cursor.js が位置と大きさを決める）。映像の上、HUD の下 */
+/* Element that draws the host cursor on top (web/cursor.js sets its position and size). Above the video, below the HUD */
 #host-cursor {
   position: fixed;
   left: 0;
@@ -259,17 +267,17 @@ html:has(#stage), html:has(#stage) body {
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
-  z-index: 1; /* HUD（z-index 2）の下 */
+  z-index: 1; /* below the HUD (z-index 2) */
   image-rendering: auto;
 }
 #host-cursor[hidden] { display: none; }
 
-/* 変換中の文字（app.js の placeIme が #sink と同じ位置に置く）。指やマウスの操作は受けない */
+/* Text being composed (placeIme in app.js puts it at the same position as #sink). Takes no finger or mouse input */
 #preedit {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 3; /* HUD（z-index 2）の上。置き場所は HUD と重ならないように選ぶ */
+  z-index: 3; /* above the HUD (z-index 2). Its place is chosen so that it does not overlap the HUD */
   box-sizing: border-box;
   height: 24px;
   max-width: calc(100vw - 8px);
@@ -288,7 +296,7 @@ html:has(#stage), html:has(#stage) body {
 }
 #preedit[hidden] { display: none; }
 
-/* 数秒で消える知らせと、無操作の切断の予告（画面の上の中央） */
+/* Notices that disappear after a few seconds, and the warning before disconnecting for inactivity (top center of the screen) */
 #toast, #idle-warn {
   position: fixed;
   left: 50%;
@@ -305,9 +313,9 @@ html:has(#stage), html:has(#stage) body {
   text-align: center;
 }
 #toast { background: rgba(30, 60, 110, 0.95); }
-#idle-warn { background: rgba(140, 70, 0, 0.95); top: calc(60px + env(safe-area-inset-top)); } /* 知らせと重ならないように */
+#idle-warn { background: rgba(140, 70, 0, 0.95); top: calc(60px + env(safe-area-inset-top)); } /* so that it does not overlap the notice */
 #toast[hidden], #idle-warn[hidden] { display: none; }
-/* 設定の変更の確定待ち（ボタンを押せるよう、pointer-events を戻す） */
+/* Waiting for a settings change to be confirmed (pointer-events restored so that the buttons can be pressed) */
 #settings-trial {
   position: fixed;
   left: 50%;

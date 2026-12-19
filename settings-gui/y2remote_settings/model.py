@@ -1,50 +1,91 @@
-"""設定の項目と、編集中の値（GTK に依存しない。ヘッドレスで試験する）。
+"""Setting items and the values being edited (no GTK dependency; tested headless).
 
-画面（app）はここを通して、管理用ソケットの config_get・config_validate・config_set・status を使う。
-値の最終的な検証はゲートウェイが行う（ここの検証は、入力中にすぐ知らせるための簡単なもの）。
+The window (app) uses the admin socket's config_get, config_validate, config_set and status through this module.
+The gateway does the final validation (the checks here are simple ones that give immediate feedback while typing).
 """
 
 import re
 from dataclasses import dataclass, field
 
 from . import protocol
+from .i18n import N_, _, join
 
-# 画面のページ（docs/SETTINGS.md の 7 章）と、その項目
+# Pages of the window (docs/SETTINGS.md, chapter 7) and their items. Keys the gateway does not send are skipped.
 PAGES = [
-    ("connection", "接続", "network-wired-symbolic", ["listen", "ice-ip", "ice-port", "allow-host"]),
-    ("auth", "認証と証明書", "dialog-password-symbolic", ["rp-id", "rp-name", "tls-cert", "tls-key"]),
-    ("session", "セッション", "preferences-system-time-symbolic", ["idle-timeout", "idle-warn", "host-layout"]),
-    ("client", "端末の既定値", "computer-symbolic", ["client-low-latency", "client-cursor-local", "client-hud-details", "client-text-method"]),
+    ("connection", N_("Connection"), "network-wired-symbolic", ["listen", "ice-ip", "ice-port", "allow-host"]),
+    ("auth", N_("Authentication and Certificates"), "dialog-password-symbolic", ["rp-id", "rp-name", "tls-cert", "tls-key"]),
+    ("session", N_("Session"), "preferences-system-time-symbolic", ["idle-timeout", "idle-warn", "host-layout"]),
+    ("client", N_("Device Defaults"), "computer-symbolic",
+     ["client-language", "client-low-latency", "client-cursor-local", "client-hud-details", "client-text-method"]),
 ]
 
+# Item labels by key. The gateway also sends a label; it is used only for keys that are not listed here
+# (a newer gateway), so that labels follow the GUI's language.
+ITEM_LABELS = {
+    "listen": N_("Listen address (IP:port)"),
+    "ice-ip": N_("ICE IP address"),
+    "ice-port": N_("ICE port"),
+    "rp-id": N_("RP ID"),
+    "rp-name": N_("RP display name"),
+    "allow-host": N_("Allowed hosts"),
+    "tls-cert": N_("TLS certificate"),
+    "tls-key": N_("TLS private key"),
+    "idle-timeout": N_("Idle timeout"),
+    "idle-warn": N_("Idle warning"),
+    "host-layout": N_("Host keyboard layout"),
+    "client-language": N_("Language"),
+    "client-low-latency": N_("Low-latency playback"),
+    "client-cursor-local": N_("Draw the host cursor locally"),
+    "client-hud-details": N_("Keep the HUD details open"),
+    "client-text-method": N_("Committed-text input method"),
+}
+
+# Words shown for choice values, by (key, value). Values not listed are shown as they are.
+CHOICE_LABELS = {
+    ("host-layout", "us"): N_("US"),
+    ("host-layout", "jp"): N_("Japanese (JIS)"),
+    ("client-text-method", "ibus"): N_("IBus"),
+    ("client-text-method", "clipboard"): N_("Clipboard"),
+    ("client-language", "auto"): N_("Browser language"),
+    ("client-language", "en"): N_("English"),
+    ("client-language", "ja"): N_("Japanese"),
+}
+
 SOURCE_LABELS = {
-    "default": "既定",
-    "system": "システムの設定",
-    "user": "利用者の設定",
-    "file": "設定ファイル",
-    "command-line": "コマンドライン",
+    "default": N_("Default"),
+    "system": N_("System settings"),
+    "user": N_("User settings"),
+    "file": N_("Settings file"),
+    "command-line": N_("Command line"),
 }
 
 REASON_LABELS = {
-    "request": "取り消しました",
-    "timeout": "期限までに確定されなかったため、元に戻しました",
-    "start_failed": "新しい設定では起動できなかったため、元に戻しました",
-    "recover": "y2-remotectl recover で元に戻しました",
+    "request": N_("Cancelled"),
+    "timeout": N_("Not confirmed in time, so the previous settings were restored"),
+    "start_failed": N_("Could not start with the new settings, so the previous settings were restored"),
+    "recover": N_("Restored with y2-remotectl recover"),
 }
 
-_DURATION_RE = re.compile(r"^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$")
-_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)")
-_UNIT = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
+# "\u00b5s" is the micro sign form of "us" that Go also accepts
+_DURATION_RE = re.compile(r"^(?:\d+(?:\.\d+)?(?:ns|us|\u00b5s|ms|s|m|h))+$")
+_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ns|us|\u00b5s|ms|s|m|h)")
+_UNIT = {"ns": 1e-9, "us": 1e-6, "\u00b5s": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
 
 
 def parse_duration(v):
-    """Go の time.ParseDuration と同じ書き方（30m、1m30s、0）を秒に直す。書き方が不正なら ValueError。"""
+    """Convert a duration written like Go's time.ParseDuration (30m, 1m30s, 0) to seconds. ValueError if malformed."""
     v = v.strip()
     if v == "0":
         return 0.0
     if not _DURATION_RE.match(v):
-        raise ValueError(f"時間の書き方が不正です（例 30m、90s）: {v!r}")
+        raise ValueError(_("Invalid duration (e.g. 30m, 90s): {value}").format(value=repr(v)))
     return sum(float(n) * _UNIT[u] for n, u in _DURATION_PART.findall(v))
+
+
+def choice_label(key, value):
+    """The word shown for a choice value (the value itself if there is none)."""
+    label = CHOICE_LABELS.get((key, value))
+    return _(label) if label else value
 
 
 @dataclass
@@ -57,7 +98,7 @@ class Item:
     source: str
     restart: bool
     locked: bool
-    label: str
+    label: str  # as sent by the gateway; the window uses display_label()
     choices: list = field(default_factory=list)
     min: str = ""
     max: str = ""
@@ -69,31 +110,41 @@ class Item:
                    locked=bool(d.get("locked")), label=d.get("label", d["key"]), choices=d.get("choices") or [],
                    min=d.get("min", ""), max=d.get("max", ""))
 
+    def display_label(self):
+        """The label in the GUI's language (the gateway's label for unknown keys)."""
+        label = ITEM_LABELS.get(self.key)
+        return _(label) if label else self.label
+
+    def choice_labels(self):
+        """The words shown for self.choices, in the same order."""
+        return [choice_label(self.key, c) for c in self.choices]
+
     def subtitle(self):
-        """行の補足（出どころ・再起動の要否・変更できない理由）。"""
-        parts = [SOURCE_LABELS.get(self.source, self.source)]
+        """Details for the row (where the value comes from, whether a change restarts, why it cannot be changed)."""
+        src = SOURCE_LABELS.get(self.source)
+        parts = [_(src) if src else self.source]
         if self.restart:
-            parts.append("変えると再起動")
+            parts.append(_("Restarts when changed"))
         if self.locked:
-            parts.append("コマンドラインで指定しているので変えられません")
-        return "・".join(parts)
+            parts.append(_("Cannot be changed because it is set on the command line"))
+        return join(parts)
 
 
 def local_check(item, value):
-    """入力中の値を簡単に確かめる。誤りがあれば文を、なければ None を返す。"""
+    """Quickly check a value being typed. Returns a message if it is wrong, otherwise None."""
     v = value.strip()
     t = item.type
     if t == "port":
         if not v.isdigit() or not 1 <= int(v) <= 65535:
-            return "ポート番号は 1〜65535 の整数にしてください"
+            return _("Enter a port number from 1 to 65535")
         if int(v) < 1024:
-            return "1024 未満のポートは使えません"
+            return _("Ports below 1024 cannot be used")
     elif t == "addr":
         host, sep, port = v.rpartition(":")
         if not sep or not host or not port.isdigit():
-            return "「IP:ポート」の形で書いてください"
+            return _('Use the form "IP:port"')
         if not 1024 <= int(port) <= 65535:
-            return "ポートは 1024〜65535 にしてください"
+            return _("Use a port from 1024 to 65535")
     elif t == "duration":
         try:
             parse_duration(v)
@@ -101,33 +152,33 @@ def local_check(item, value):
             return str(e)
     elif t == "bool":
         if v not in ("true", "false"):
-            return "true か false にしてください"
+            return _("Enter true or false")
     elif t == "enum":
         if v not in item.choices:
-            return "・".join(item.choices) + " のどれかにしてください"
+            return _("Choose one of: {choices}").format(choices=join(item.choices))
     elif t == "path":
         if not v.startswith("/"):
-            return "絶対パスで書いてください"
+            return _("Enter an absolute path")
     elif t == "string":
         if not v:
-            return "空にはできません"
+            return _("Cannot be empty")
     return None
 
 
 class SettingsModel:
-    """項目と編集中の値。call は protocol.call と同じ形の関数（試験で置き換える）。"""
+    """Items and edited values. call is a function shaped like protocol.call (replaced in tests)."""
 
     def __init__(self, call=None, socket_path=None):
         self._call = call or (lambda req: protocol.call(req, socket_path))
         self.items = {}
         self.order = []
-        self.edits = {}  # key -> 新しい値（文字列）。既定に戻すのは RESET
+        self.edits = {}  # key -> new value (string); RESET to go back to the default
         self.status = None
 
     RESET = object()
 
     def load(self):
-        """config_get と status を読む。ゲートウェイが動いていなければ protocol.Unavailable。"""
+        """Read config_get and status. protocol.Unavailable if the gateway is not running."""
         resp = self._call({"cmd": "config_get"})
         self.items = {}
         self.order = []
@@ -143,7 +194,7 @@ class SettingsModel:
         return self.status
 
     def set_edit(self, key, value):
-        """編集した値を覚える（今の値と同じなら忘れる）。"""
+        """Remember an edited value (forget it if it equals the current value)."""
         it = self.items[key]
         if value == it.value:
             self.edits.pop(key, None)
@@ -151,7 +202,7 @@ class SettingsModel:
             self.edits[key] = value
 
     def reset_edit(self, key):
-        """既定に戻す（設定ファイルの行を消す）。"""
+        """Go back to the default (remove the line from the settings file)."""
         self.edits[key] = self.RESET
 
     def discard(self):
@@ -180,11 +231,11 @@ class SettingsModel:
         return errs
 
     def validate(self):
-        """config_validate の結果（dict）。"""
+        """The result of config_validate (dict)."""
         return self._call({"cmd": "config_validate", "changes": self.changes()}).get("result", {})
 
     def apply(self, restart_ok):
-        """config_set。成功したら編集を忘れる。結果（dict）を返す。"""
+        """config_set. Forgets the edits on success. Returns the result (dict)."""
         resp = self._call({"cmd": "config_set", "changes": self.changes(), "restart_ok": restart_ok})
         self.edits = {}
         return resp.get("result", {})
@@ -197,7 +248,7 @@ class SettingsModel:
 
 
 def trial_of(status):
-    """status の確定待ち（なければ None）。"""
+    """The pending trial in status (None if there is none)."""
     return (status or {}).get("trial")
 
 
@@ -205,17 +256,18 @@ def describe_last(last):
     if not last:
         return ""
     if last.get("result") == "confirmed":
-        return "確定しました"
-    msg = REASON_LABELS.get(last.get("reason", ""), "元に戻しました")
+        return _("Confirmed")
+    reason = REASON_LABELS.get(last.get("reason", ""))
+    msg = _(reason) if reason else _("Reverted")
     if last.get("error"):
-        msg += f"（{last['error']}）"
+        msg = _("{message} ({error})").format(message=msg, error=last["error"])
     return msg
 
 
 def restart_outcome(status, since_pid, applied_at):
-    """再起動の後の status から結果を判断する。'trial'・'reverted'・None（まだ分からない）を返す。
+    """Judge the result from status after a restart. Returns 'trial', 'reverted' or None (not known yet).
 
-    applied_at は config_set を送った時刻（UNIX 秒）。それより後の取り消しの記録だけを見る。
+    applied_at is when config_set was sent (UNIX seconds). Only reverts recorded after that are considered.
     """
     if not status:
         return None

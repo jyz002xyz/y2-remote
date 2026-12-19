@@ -12,7 +12,7 @@ type nopSink struct{}
 func (nopSink) Send(ipc.Message) error { return nil }
 func (nopSink) RequestKeyframe()       {}
 
-// recSink は送られたメッセージとキーフレーム要求を記録する。
+// recSink records the messages sent to it and the keyframe requests.
 type recSink struct {
 	mu   sync.Mutex
 	msgs []ipc.Message

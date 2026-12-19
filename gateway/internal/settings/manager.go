@@ -18,55 +18,55 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 )
 
-// 確定待ちの時間の既定と範囲（-settings-trial）
+// Default and range of the confirmation period (-settings-trial)
 const (
 	DefaultTrial = 2 * time.Minute
 	MinTrial     = 3 * time.Second
 	MaxTrial     = 30 * time.Minute
 )
 
-// 層の名前（値の出どころ。後のものが前のものを上書きする）
+// Layer names (where a value comes from; later layers override earlier ones)
 const (
 	SourceDefault     = "default"
 	SourceSystem      = "system"       // /etc/y2-remote/gateway.conf
 	SourceUser        = "user"         // ~/.config/y2-remote/gateway.conf
-	SourceFile        = "file"         // -config で指定したファイル
-	SourceCommandLine = "command-line" // コマンドラインのフラグ
+	SourceFile        = "file"         // file given with -config
+	SourceCommandLine = "command-line" // command-line flags
 )
 
-// Layer は値の層（1 つの設定ファイルかコマンドライン）。
+// Layer is one layer of values (a settings file or the command line).
 type Layer struct {
 	Source string
 	Path   string
 	Values map[string][]string
 }
 
-// Live は、再起動せずに反映する設定（server.Server.ApplyLive に渡す）。
+// Live holds the settings applied without a restart (passed to server.Server.ApplyLive).
 type Live = server.Live
 
-// Applier は即時の設定を反映する（server.Server）。
+// Applier applies the live settings (server.Server).
 type Applier interface {
 	ApplyLive(Live)
 }
 
-// Info はゲートウェイの今の状態（status。server.Server）。
+// Info reports the gateway's current state (status; server.Server).
 type Info interface {
 	Info() server.Info
 }
 
-// Prober は、ポートが空いているかを確かめる（試験で置き換える）。
+// Prober checks whether a port is free (replaced in tests).
 type Prober interface {
 	TCP(addr string) error
 	UDP(addr string) error
 }
 
-// Options は Manager の作り方。
+// Options describes how to build a Manager.
 type Options struct {
-	Defaults  map[string]string // 項目の既定値（フラグの既定）
-	Layers    []Layer           // 読んだ順（system・user・file・command-line）
-	WritePath string            // 変更を書く設定ファイル（空なら変更を断る）
-	StateDir  string            // 確定待ちの状態の置き場所
-	Trial     time.Duration     // 確定待ちの時間
+	Defaults  map[string]string // default value of each setting (the flag defaults)
+	Layers    []Layer           // in the order read (system, user, file, command-line)
+	WritePath string            // settings file that changes are written to (changes are refused if empty)
+	StateDir  string            // where the pending state is kept
+	Trial     time.Duration     // confirmation period
 	Version   string
 
 	Now              func() time.Time
@@ -74,25 +74,25 @@ type Options struct {
 	Prober           Prober
 	ResolveTailscale func(v string, withPort bool) (string, error)
 	LoadCert         func(cert, key string) error
-	Restart          func() // 再起動を求める（gateway の main）
+	Restart          func() // requests a restart (gateway main)
 	Log              *slog.Logger
 }
 
-// Manager は設定の読み書きと、確定待ちの状態を持つ。
+// Manager reads and writes settings and holds the pending-confirmation state.
 type Manager struct {
 	opt Options
 
 	mu      sync.Mutex
 	applier Applier
 	info    Info
-	pending *Pending // 確定待ち（なければ nil）
+	pending *Pending // change awaiting confirmation (nil if none)
 	timer   *time.Timer
 	started time.Time
-	// restarting は再起動を求めた後（ほかの変更を断る）
+	// restarting is set once a restart has been requested (other changes are refused)
 	restarting bool
 }
 
-// New は Manager を作る。
+// New creates a Manager.
 func New(opt Options) *Manager {
 	if opt.Now == nil {
 		opt.Now = time.Now
@@ -112,15 +112,15 @@ func New(opt Options) *Manager {
 	return &Manager{opt: opt, started: opt.Now()}
 }
 
-// ValidateTrial は -settings-trial の値を確かめる。
+// ValidateTrial checks the value of -settings-trial.
 func ValidateTrial(d time.Duration) error {
 	if d < MinTrial || d > MaxTrial {
-		return fmt.Errorf("確定待ちの時間は %v〜%v にしてください（指定: %v）", MinTrial, MaxTrial, d)
+		return fmt.Errorf("confirmation period must be from %v to %v (given: %v)", MinTrial, MaxTrial, d)
 	}
 	return nil
 }
 
-// Attach は、起動した server を結び付ける（即時の反映と状態の取得）。
+// Attach connects the started server (for applying live settings and reading its state).
 func (m *Manager) Attach(a Applier, i Info) {
 	m.mu.Lock()
 	m.applier, m.info = a, i
@@ -130,7 +130,7 @@ func (m *Manager) Attach(a Applier, i Info) {
 	}
 }
 
-// ---- 値 ----
+// ---- Values ----
 
 func (m *Manager) writableLayer() int {
 	for i, l := range m.opt.Layers {
@@ -141,7 +141,7 @@ func (m *Manager) writableLayer() int {
 	return -1
 }
 
-// effective は、層を重ねた今の値を返す（並びの項目は全層を足す。フラグの複数指定と同じ）。
+// effective returns the current value with all layers applied (list items add up every layer, like repeating a flag).
 func effective(it *item, defaults map[string]string, layers []Layer) (vals []string, source string) {
 	source = SourceDefault
 	if it.list() {
@@ -192,7 +192,7 @@ func (m *Manager) locked(key string) bool {
 	return false
 }
 
-// present は、項目がどれかの層（既定以外）に書かれているか。
+// present reports whether the setting is written in any layer (other than the defaults).
 func present(key string, layers []Layer) bool {
 	for _, l := range layers {
 		if _, ok := l.Values[key]; ok {
@@ -202,7 +202,7 @@ func present(key string, layers []Layer) bool {
 	return false
 }
 
-// Items は全項目の今の値（config_get）。
+// Items returns the current values of all settings (config_get).
 func (m *Manager) Items() []admin.Item {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -217,7 +217,7 @@ func (m *Manager) Items() []admin.Item {
 	return out
 }
 
-// Live は即時の設定の今の値を返す。
+// Live returns the current values of the live settings.
 func (m *Manager) Live() Live {
 	return liveFrom(func(k string) string { return m.scalar(k) })
 }
@@ -231,19 +231,19 @@ func liveFrom(get func(string) string) Live {
 		IdleTimeout: t, IdleWarn: w, HostLayout: get("host-layout"),
 		Client: server.ClientDefaults{
 			LowLatency: b("client-low-latency"), CursorLocal: b("client-cursor-local"), HUDDetails: b("client-hud-details"),
-			TextMethod: get("client-text-method"),
+			TextMethod: get("client-text-method"), Language: get("client-language"),
 		},
 	}
 }
 
-// ---- 検証 ----
+// ---- Validation ----
 
-// plan は検証の結果と、書き込みに要るもの。
+// plan holds the validation result and what is needed to write it.
 type plan struct {
 	res     admin.Result
-	write   map[string][]string // 書き込む層の、キーごとの新しい行（nil は行を消す）
+	write   map[string][]string // new lines per key in the layer being written (nil deletes the lines)
 	order   []string
-	layers  []Layer // 変更後の層
+	layers  []Layer // layers after the change
 	restart bool
 }
 
@@ -251,7 +251,10 @@ func fieldErr(key, format string, a ...any) admin.FieldError {
 	return admin.FieldError{Key: key, Message: fmt.Sprintf(format, a...)}
 }
 
-// Validate は変更を確かめる（書かない）。
+// msgLocked is the error for a setting given on the command line. Set uses it to choose the "locked" code.
+const msgLocked = "set by a command-line flag, so changing it would have no effect"
+
+// Validate checks changes (without writing).
 func (m *Manager) Validate(changes []admin.Change) admin.Result {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -262,15 +265,15 @@ func (m *Manager) validateLocked(changes []admin.Change) *plan {
 	p := &plan{write: map[string][]string{}}
 	bad := func(e admin.FieldError) { p.res.Errors = append(p.res.Errors, e) }
 	if len(changes) == 0 {
-		bad(fieldErr("", "変更する項目がありません"))
+		bad(fieldErr("", "no settings to change"))
 		return p
 	}
 	wl := m.writableLayer()
 	if m.opt.WritePath == "" || wl < 0 {
-		bad(fieldErr("", "設定ファイルを使わない起動（-config none）なので、設定を変えられません"))
+		bad(fieldErr("", "the gateway was started without a settings file (-config none), so settings cannot be changed"))
 		return p
 	}
-	// 変更後の層を作る（書き込む層だけを差し替える）
+	// Build the layers after the change (only the layer being written is replaced)
 	p.layers = make([]Layer, len(m.opt.Layers))
 	copy(p.layers, m.opt.Layers)
 	nl := Layer{Source: m.opt.Layers[wl].Source, Path: m.opt.Layers[wl].Path, Values: map[string][]string{}}
@@ -282,16 +285,16 @@ func (m *Manager) validateLocked(changes []admin.Change) *plan {
 		it := itemByKey[c.Key]
 		switch {
 		case it == nil && unmanaged[c.Key]:
-			bad(fieldErr(c.Key, "%s は管理用ソケットからは変えられません（設定ファイルかフラグで変えてください）", c.Key))
+			bad(fieldErr(c.Key, "%s cannot be changed through the admin socket (change it in the settings file or with a flag)", c.Key))
 			continue
 		case it == nil:
-			bad(fieldErr(c.Key, "知らない項目です"))
+			bad(fieldErr(c.Key, "unknown setting"))
 			continue
 		case seen[c.Key]:
-			bad(fieldErr(c.Key, "同じ項目が 2 回あります"))
+			bad(fieldErr(c.Key, "the same setting appears twice"))
 			continue
 		case m.locked(c.Key):
-			bad(fieldErr(c.Key, "コマンドラインのフラグで指定されているので、変えても効きません"))
+			bad(fieldErr(c.Key, msgLocked))
 			continue
 		}
 		seen[c.Key] = true
@@ -314,7 +317,7 @@ func (m *Manager) validateLocked(changes []admin.Change) *plan {
 					continue
 				}
 				if slices.Contains(vals, n) {
-					bad(fieldErr(c.Key, "%s が重なっています", n))
+					bad(fieldErr(c.Key, "%s is listed more than once", n))
 					continue
 				}
 				vals = append(vals, n)
@@ -335,7 +338,7 @@ func (m *Manager) validateLocked(changes []admin.Change) *plan {
 	}
 	p.layers[wl] = nl
 
-	// 変更前後の値
+	// Values before and after the change
 	get := func(layers []Layer) func(string) []string {
 		return func(k string) []string { v, _ := effective(itemByKey[k], m.opt.Defaults, layers); return v }
 	}
@@ -344,12 +347,12 @@ func (m *Manager) validateLocked(changes []admin.Change) *plan {
 	for _, k := range p.order {
 		o, n := strings.Join(oldV(k), ","), strings.Join(newV(k), ",")
 		if o == n {
-			// 今の値と同じ（ファイルの行だけが変わる）。書くが、変更としては数えない
+			// Same as the current value (only the file's line changes). It is written but not counted as a change
 			continue
 		}
 		it := itemByKey[k]
 		if it.secret {
-			o, n = "（秘密のため省略）", "（秘密のため省略）"
+			o, n = "(omitted: secret)", "(omitted: secret)"
 		}
 		p.res.Changes = append(p.res.Changes, admin.ValueChange{Key: k, Old: o, New: n})
 		if o != n {
@@ -359,15 +362,15 @@ func (m *Manager) validateLocked(changes []admin.Change) *plan {
 			}
 		}
 		if it.list() && present(k, m.opt.Layers[:wl]) {
-			p.res.Warnings = append(p.res.Warnings, fmt.Sprintf("%s はシステムの設定にも書かれているので、その値は残ります", k))
+			p.res.Warnings = append(p.res.Warnings, fmt.Sprintf("%s is also set in the system settings, so those values remain", k))
 		}
 	}
 	if len(p.res.Changes) == 0 {
-		bad(fieldErr("", "値が今と同じです"))
+		bad(fieldErr("", "the values are the same as now"))
 		return p
 	}
 
-	// 項目をまたぐ確認（起動のときと同じ規則と、変更のときだけの規則）
+	// Checks across settings (the same rules as at startup, plus rules that apply only to changes)
 	scalar := func(k string) string {
 		v := newV(k)
 		if len(v) == 0 {
@@ -379,14 +382,14 @@ func (m *Manager) validateLocked(changes []admin.Change) *plan {
 		bad(e)
 	}
 	if changed["rp-id"] {
-		p.res.Warnings = append(p.res.Warnings, "RP ID を変えると、それまでに登録したパスキーは使えません（新しい RP ID で登録し直す）。確定待ちの間は、CLI か GUI で確定・取り消しをしてください")
+		p.res.Warnings = append(p.res.Warnings, "Changing the RP ID makes previously registered passkeys unusable (register again with the new RP ID). While the change awaits confirmation, confirm or revert it with the CLI or the GUI")
 	}
 	p.res.Restart = p.restart
 	p.res.OK = len(p.res.Errors) == 0
 	return p
 }
 
-// crossCheck は、変更後の値全体を確かめる。
+// crossCheck checks the complete set of values after the change.
 func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layers []Layer, changed map[string]bool) (errs []admin.FieldError) {
 	resolve := m.opt.ResolveTailscale
 	if resolve == nil {
@@ -405,7 +408,7 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	if err != nil {
 		return []admin.FieldError{fieldErr("listen", "%v", err)}
 	}
-	// TLS にするかは起動のときと同じ（ループバック以外か、証明書・鍵がどこかに書かれているとき）
+	// Whether TLS is used follows the startup rule (non-loopback, or a certificate/key written somewhere)
 	cert, key := "", ""
 	if !lip.IsLoopback() || present("tls-cert", layers) || present("tls-key", layers) {
 		cert, key = get("tls-cert"), get("tls-key")
@@ -420,12 +423,12 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	if _, _, err := server.EffectiveIdle(t, w); err != nil {
 		errs = append(errs, fieldErr("idle-warn", "%v", err))
 	}
-	// 変更のときだけの規則：1024 未満のポート、ほかのプログラムが使っているポート
+	// Rules only for changes: ports below 1024, ports used by other programs
 	if changed["listen"] && lport < MinPort {
-		errs = append(errs, fieldErr("listen", "1024 未満のポート（%d）は使えません", lport))
+		errs = append(errs, fieldErr("listen", "ports below 1024 (%d) cannot be used", lport))
 	}
 	if changed["ice-port"] && icePort < MinPort {
-		errs = append(errs, fieldErr("ice-port", "1024 未満のポート（%d）は使えません", icePort))
+		errs = append(errs, fieldErr("ice-port", "ports below 1024 (%d) cannot be used", icePort))
 	}
 	if len(errs) > 0 {
 		return errs
@@ -441,14 +444,14 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	iceAddr := net.JoinHostPort(iceIPUsed, strconv.Itoa(icePort))
 	if (changed["listen"]) && !sameAddr(listen, cur.Listen) {
 		if err := m.opt.Prober.TCP(listen); err != nil {
-			errs = append(errs, fieldErr("listen", "%s はほかのプログラムが使っています（%v）", listen, err))
+			errs = append(errs, fieldErr("listen", "%s is in use by another program (%v)", listen, err))
 		}
 	}
 	if (changed["listen"] || changed["ice-ip"] || changed["ice-port"]) && !sameAddr(iceAddr, cur.ICE) {
 		if err := m.opt.Prober.UDP(iceAddr); err != nil {
-			errs = append(errs, fieldErr("ice-port", "%s（UDP）はほかのプログラムが使っています（%v）", iceAddr, err))
+			errs = append(errs, fieldErr("ice-port", "%s (UDP) is in use by another program (%v)", iceAddr, err))
 		} else if err := m.opt.Prober.TCP(iceAddr); err != nil {
-			errs = append(errs, fieldErr("ice-port", "%s（TCP）はほかのプログラムが使っています（%v）", iceAddr, err))
+			errs = append(errs, fieldErr("ice-port", "%s (TCP) is in use by another program (%v)", iceAddr, err))
 		}
 	}
 	if cert != "" && (changed["listen"] || changed["tls-cert"] || changed["tls-key"]) && m.opt.LoadCert != nil {
@@ -490,18 +493,18 @@ func (netProber) UDP(addr string) error {
 	return c.Close()
 }
 
-// ---- 変更 ----
+// ---- Changes ----
 
 func errResp(code, format string, a ...any) admin.Response {
 	return admin.Response{Code: code, Error: fmt.Sprintf(format, a...)}
 }
 
-// Set は変更を確かめて書く。再起動が要るのに restartOK が偽なら書かない。
+// Set checks and writes changes. If a restart is required and restartOK is false, nothing is written.
 func (m *Manager) Set(changes []admin.Change, restartOK bool, by string) admin.Response {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.pending != nil || m.restarting {
-		return errResp("busy", "確定待ちの変更があります。先に確定（config confirm）か取り消し（config revert）をしてください")
+		return errResp("busy", "a change is awaiting confirmation; confirm it (config confirm) or revert it (config revert) first")
 	}
 	p := m.validateLocked(changes)
 	if !p.res.OK {
@@ -511,7 +514,7 @@ func (m *Manager) Set(changes []admin.Change, restartOK bool, by string) admin.R
 			code = "not_writable"
 		}
 		for _, e := range r.Errors {
-			if strings.Contains(e.Message, "コマンドラインのフラグ") {
+			if e.Message == msgLocked {
 				code = "locked"
 			}
 		}
@@ -519,32 +522,32 @@ func (m *Manager) Set(changes []admin.Change, restartOK bool, by string) admin.R
 	}
 	if p.restart && !restartOK {
 		r := p.res
-		return admin.Response{Code: "restart_required", Error: "この変更にはゲートウェイの再起動が要ります（接続中の端末は切れます）", Result: &r}
+		return admin.Response{Code: "restart_required", Error: "this change requires restarting the gateway (connected clients will be disconnected)", Result: &r}
 	}
 	old, existed, err := readFile(m.opt.WritePath)
 	if err != nil {
-		return errResp("", "設定ファイル %s を読めません: %v", m.opt.WritePath, err)
+		return errResp("", "cannot read settings file %s: %v", m.opt.WritePath, err)
 	}
 	content := conffile.Edit(old, p.write, p.order)
 	if p.restart {
-		// 先に元の内容を残してから書く（途中で落ちても戻せるように）
+		// Save the original content before writing (so it can be restored if the process dies midway)
 		pd := &Pending{Version: 1, Phase: PhaseApplying, File: m.opt.WritePath, Backup: string(old), BackupExisted: existed,
 			Changes: p.res.Changes, By: by, Created: m.opt.Now(), TrialSeconds: int(m.opt.Trial / time.Second)}
 		if err := savePending(m.opt.StateDir, pd); err != nil {
-			return errResp("", "確定待ちの状態を保存できません: %v", err)
+			return errResp("", "cannot save the pending state: %v", err)
 		}
 		if err := conffile.WriteAtomic(m.opt.WritePath, content); err != nil {
 			_ = removePending(m.opt.StateDir)
-			return errResp("", "設定ファイル %s を書けません: %v", m.opt.WritePath, err)
+			return errResp("", "cannot write settings file %s: %v", m.opt.WritePath, err)
 		}
 		m.pending = pd
 		m.restarting = true
 	} else if err := conffile.WriteAtomic(m.opt.WritePath, content); err != nil {
-		return errResp("", "設定ファイル %s を書けません: %v", m.opt.WritePath, err)
+		return errResp("", "cannot write settings file %s: %v", m.opt.WritePath, err)
 	}
 	m.opt.Layers = p.layers
 	m.opt.Audit("settings_change", map[string]any{"by": orUnknown(by), "restart": p.restart, "changes": p.res.Changes, "file": m.opt.WritePath})
-	m.opt.Log.Info("設定を変えました", "by", orUnknown(by), "restart", p.restart, "keys", keysOf(p.res.Changes))
+	m.opt.Log.Info("settings changed", "by", orUnknown(by), "restart", p.restart, "keys", keysOf(p.res.Changes))
 	r := p.res
 	r.Applied = true
 	resp := admin.Response{Result: &r}
@@ -576,7 +579,7 @@ func joinErrors(es []admin.FieldError) string {
 			parts = append(parts, e.Message)
 		}
 	}
-	return strings.Join(parts, "。")
+	return strings.Join(parts, "; ")
 }
 
 func keysOf(cs []admin.ValueChange) []string {
@@ -594,30 +597,30 @@ func orUnknown(by string) string {
 	return by
 }
 
-// ---- 確定待ち ----
+// ---- Pending confirmation ----
 
-// StartAction は、起動の前の確定待ちの扱い。
+// StartAction says how to handle a pending change before starting.
 type StartAction int
 
 const (
-	StartNormal  StartAction = iota // そのまま起動する
-	StartRestart                    // 元に戻したので、起動し直す
+	StartNormal  StartAction = iota // start as usual
+	StartRestart                    // the change was reverted, so restart
 )
 
-// Begin は、起動の前に確定待ちの状態を読む。期限を過ぎた確定待ちは、ここで元に戻す（StartRestart）。
+// Begin reads the pending state before starting. A pending change past its deadline is reverted here (StartRestart).
 func (m *Manager) Begin() StartAction {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, err := LoadPending(m.opt.StateDir)
 	if err != nil {
-		m.opt.Log.Warn("確定待ちの状態を読めません（無視します）", "err", err)
+		m.opt.Log.Warn("cannot read the pending state (ignored)", "err", err)
 		return StartNormal
 	}
 	if p == nil {
 		return StartNormal
 	}
 	if p.File != m.opt.WritePath {
-		m.opt.Log.Info("ほかの設定ファイルの確定待ちがあります（触れません）", "file", p.File)
+		m.opt.Log.Info("a change to another settings file is pending (left untouched)", "file", p.File)
 		return StartNormal
 	}
 	m.pending = p
@@ -625,11 +628,12 @@ func (m *Manager) Begin() StartAction {
 		m.revertLocked(ReasonTimeout, "", "")
 		return StartRestart
 	}
-	m.opt.Log.Info("確定待ちの変更があります", "phase", p.Phase, "keys", keysOf(p.Changes))
+	m.opt.Log.Info("a settings change is awaiting confirmation", "phase", p.Phase, "keys", keysOf(p.Changes))
 	return StartNormal
 }
 
-// StartFailed は、起動に失敗したときに呼ぶ。確定待ちなら元に戻して true を返す（呼び出し側は起動し直す）。
+// StartFailed is called when starting fails. If a change is pending, it is reverted and true is returned (the caller
+// restarts).
 func (m *Manager) StartFailed(cause error) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -640,7 +644,8 @@ func (m *Manager) StartFailed(cause error) bool {
 	return true
 }
 
-// Listening は、待ち受けを始めたときに呼ぶ。新しい設定の確定待ちを始める（期限を数える）。
+// Listening is called once listening starts. It starts the confirmation period for the new settings (counting down
+// to the deadline).
 func (m *Manager) Listening() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -652,13 +657,13 @@ func (m *Manager) Listening() {
 		p.Phase = PhaseTrial
 		p.Deadline = m.opt.Now().Add(time.Duration(p.TrialSeconds) * time.Second)
 		if err := savePending(m.opt.StateDir, p); err != nil {
-			m.opt.Log.Error("確定待ちの状態を保存できません。元に戻します", "err", err)
+			m.opt.Log.Error("cannot save the pending state; reverting", "err", err)
 			m.revertLocked(ReasonStartFailed, "", err.Error())
 			go m.opt.Restart()
 			return
 		}
 		m.opt.Audit("settings_trial", map[string]any{"deadline": p.Deadline, "changes": p.Changes})
-		m.opt.Log.Info("新しい設定で起動しました。期限までに確定しないと元に戻します", "deadline", p.Deadline.Format(time.TimeOnly))
+		m.opt.Log.Info("started with the new settings; they will be reverted unless confirmed by the deadline", "deadline", p.Deadline.Format(time.TimeOnly))
 	}
 	d := p.Deadline.Sub(m.opt.Now())
 	m.timer = time.AfterFunc(max(d, 0), m.expire)
@@ -674,7 +679,7 @@ func (m *Manager) expire() {
 	go m.opt.Restart()
 }
 
-// Trial は確定待ちの状態を返す（なければ nil）。
+// Trial returns the pending state (nil if none).
 func (m *Manager) Trial() *admin.Trial {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -693,7 +698,7 @@ func (m *Manager) trialLocked() *admin.Trial {
 	return t
 }
 
-// TrialDeadline は、確定待ち（待ち受け中）の期限を返す（クライアントに知らせる）。
+// TrialDeadline returns the deadline of the pending change while listening (to tell clients).
 func (m *Manager) TrialDeadline() (time.Time, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -703,10 +708,10 @@ func (m *Manager) TrialDeadline() (time.Time, bool) {
 	return m.pending.Deadline, true
 }
 
-// ErrNoTrial は、確定待ちの変更がないことを表す。
-var ErrNoTrial = errors.New("確定待ちの変更はありません")
+// ErrNoTrial means there is no change awaiting confirmation.
+var ErrNoTrial = errors.New("no change is awaiting confirmation")
 
-// Confirm は確定待ちを確定する。
+// Confirm confirms the pending change.
 func (m *Manager) Confirm(by string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -723,11 +728,12 @@ func (m *Manager) Confirm(by string) error {
 	m.pending = nil
 	_ = saveLast(m.opt.StateDir, admin.Last{Result: "confirmed", By: orUnknown(by), At: m.opt.Now()})
 	m.opt.Audit("settings_confirm", map[string]any{"by": orUnknown(by), "changes": changes})
-	m.opt.Log.Info("設定の変更を確定しました", "by", orUnknown(by))
+	m.opt.Log.Info("settings change confirmed", "by", orUnknown(by))
 	return nil
 }
 
-// Revert は確定待ちを取り消して元の設定に戻す。戻したら呼び出し側が再起動を求める（admin では応答の後）。
+// Revert cancels the pending change and restores the previous settings. Afterwards the caller requests a restart
+// (in admin, after the response).
 func (m *Manager) Revert(by string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -738,20 +744,21 @@ func (m *Manager) Revert(by string) error {
 	return nil
 }
 
-// revertLocked は、設定ファイルを確定待ちの前に戻し、状態を消して記録する（再起動は呼び出し側）。
+// revertLocked restores the settings file from before the pending change, removes the state and records it (the
+// caller restarts).
 func (m *Manager) revertLocked(reason, by, cause string) {
 	p := m.pending
 	if m.timer != nil {
 		m.timer.Stop()
 	}
 	if err := restoreFile(p); err != nil {
-		// 戻せなければ状態は残す（次の起動か y2-remotectl recover でやり直す）
-		m.opt.Log.Error("設定ファイルを元に戻せません", "file", p.File, "err", err)
+		// If it cannot be restored, keep the state (retried at the next start or with y2-remotectl recover)
+		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
 		m.opt.Audit("settings_revert_failed", map[string]any{"reason": reason, "error": err.Error()})
 		return
 	}
 	if err := removePending(m.opt.StateDir); err != nil {
-		m.opt.Log.Error("確定待ちの状態を消せません", "err", err)
+		m.opt.Log.Error("cannot remove the pending state", "err", err)
 	}
 	m.pending = nil
 	m.restarting = true
@@ -764,12 +771,12 @@ func (m *Manager) revertLocked(reason, by, cause string) {
 	}
 	_ = saveLast(m.opt.StateDir, admin.Last{Result: "reverted", Reason: reason, By: by, Error: cause, At: m.opt.Now()})
 	m.opt.Audit("settings_revert", rec)
-	m.opt.Log.Warn("設定の変更を取り消し、元の設定に戻しました", "reason", reason, "error", cause)
+	m.opt.Log.Warn("settings change reverted; previous settings restored", "reason", reason, "error", cause)
 }
 
-// ---- 状態 ----
+// ---- Status ----
 
-// Status はゲートウェイの状態（status）。
+// Status returns the gateway's status (status).
 func (m *Manager) Status() admin.Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -785,7 +792,7 @@ func (m *Manager) Status() admin.Status {
 	return st
 }
 
-// Handle は管理用ソケットの要求（enroll 以外）を処理する。
+// Handle handles admin socket requests (other than enroll).
 func (m *Manager) Handle(req admin.Request) admin.Response {
 	switch req.Cmd {
 	case "status":
@@ -815,5 +822,5 @@ func (m *Manager) Handle(req admin.Request) admin.Response {
 		}
 		return admin.Response{After: m.opt.Restart}
 	}
-	return errResp("invalid", "未知のコマンド %q", req.Cmd)
+	return errResp("invalid", "unknown command %q", req.Cmd)
 }

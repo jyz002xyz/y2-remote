@@ -1,47 +1,51 @@
-/* PipeWire のカーソルのメタデータ（SPA_META_Cursor）を検証して読む（y2-capture の段階 0。2026-12-15）。
+/* Validates and reads PipeWire cursor metadata (SPA_META_Cursor) (y2-capture stage 0, 2026-12-15).
  *
- * PipeWire（Mutter）から受け取るメタデータは信頼しない：長さ・オフセット・大きさ・ストライドを、上限と整合性を
- * 確かめてから使う。範囲外なら Y2_CURSOR_INVALID を返し、呼び出し側はそのフレームのカーソルの情報を捨ててログに残す。
- * この部分は PipeWire に依存しない（構造体の定義だけを使う）ので、単体テストと fuzz の対象にする。 */
+ * Metadata received from PipeWire (Mutter) is not trusted: length, offsets, size and stride are checked against
+ * limits and for consistency before use. If anything is out of range, Y2_CURSOR_INVALID is returned, and the caller
+ * drops the cursor information of that frame and logs it.
+ * This part does not depend on PipeWire (it only uses the struct definitions), so it is covered by unit tests and
+ * fuzzing. */
 #ifndef Y2_CURSOR_META_H
 #define Y2_CURSOR_META_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* カーソルの画像の上限（Mutter は 384×384 までを求める。CURSOR_META_SIZE(384, 384)） */
+/* upper bound of the cursor image (Mutter asks for up to 384x384; CURSOR_META_SIZE(384, 384)) */
 #define Y2_CURSOR_MAX_W 384u
 #define Y2_CURSOR_MAX_H 384u
-/* メタデータ全体の長さの上限（カーソルの構造体＋画像の構造体＋画像。余裕を見て 1 MiB） */
+/* upper bound of the whole metadata length (cursor struct + bitmap struct + image; 1 MiB to leave headroom) */
 #define Y2_CURSOR_META_MAX (1u << 20)
-/* 位置の絶対値の上限（ストリームの座標。画面外の大きな値は異常とみなす） */
+/* upper bound of the absolute position (stream coordinates; large values far off screen are treated as invalid) */
 #define Y2_CURSOR_POS_MAX 65536
 
 enum y2_cursor_kind {
-	Y2_CURSOR_INVALID = -1, /* 範囲外・不整合（捨てる） */
-	Y2_CURSOR_HIDDEN = 0,   /* id 0：カーソルが画面の外か非表示（新しい情報なし） */
-	Y2_CURSOR_POSITION,     /* 位置だけ（形は前のまま） */
-	Y2_CURSOR_SHAPE,        /* 位置と、新しい形の画像 */
-	Y2_CURSOR_EMPTY_SHAPE,  /* 位置と、空の形（画像なし＝見えないカーソル） */
+	Y2_CURSOR_INVALID = -1, /* out of range or inconsistent (drop it) */
+	Y2_CURSOR_HIDDEN = 0,   /* id 0: the cursor is off screen or hidden (no new information) */
+	Y2_CURSOR_POSITION,     /* position only (shape unchanged) */
+	Y2_CURSOR_SHAPE,        /* position and a new shape image */
+	Y2_CURSOR_EMPTY_SHAPE,  /* position and an empty shape (no image = invisible cursor) */
 };
 
 struct y2_cursor {
 	uint32_t id;
-	int32_t x, y;           /* ストリームの画素の座標 */
-	int32_t hot_x, hot_y;   /* 形の画像の中のホットスポット（SHAPE のときだけ意味がある） */
-	uint32_t format;        /* enum spa_video_format（SHAPE のとき） */
-	uint32_t width, height; /* 画像の大きさ（SHAPE のとき） */
-	uint32_t stride;        /* 1 行のバイト数（SHAPE のとき。width * 4 以上） */
-	const uint8_t *pixels;  /* 画像の先頭（SHAPE のとき。meta の中を指す。height 行 × stride） */
+	int32_t x, y;           /* stream pixel coordinates */
+	int32_t hot_x, hot_y;   /* hotspot inside the shape image (meaningful only for SHAPE) */
+	uint32_t format;        /* enum spa_video_format (for SHAPE) */
+	uint32_t width, height; /* image size (for SHAPE) */
+	uint32_t stride;        /* bytes per row (for SHAPE; at least width * 4) */
+	const uint8_t *pixels;  /* start of the image (for SHAPE; points into meta; height rows x stride) */
 };
 
-/* meta_data・meta_size（spa_meta の data と size）を検証して out に入れる。why には INVALID の理由（静的な文字列）を入れる。 */
+/* validates meta_data and meta_size (spa_meta's data and size) and fills out. why is set to the reason for INVALID
+ * (a static string). */
 enum y2_cursor_kind y2_cursor_parse(const void *meta_data, uint32_t meta_size, struct y2_cursor *out, const char **why);
 
-/* 画像の内容のハッシュ（FNV-1a 64 ビット。行ごとに width * 4 バイト。行の詰め物は含めない） */
+/* hash of the image content (FNV-1a 64-bit; width * 4 bytes per row; row padding is not included) */
 uint64_t y2_cursor_hash(const struct y2_cursor *c);
 
-/* 乗算済みのアルファか（すべての画素で、色の成分 <= アルファ）。RGBA・BGRA・ARGB・ABGR のアルファの位置に従う */
+/* whether alpha is premultiplied (color components <= alpha for every pixel); follows the alpha position of RGBA,
+ * BGRA, ARGB or ABGR */
 int y2_cursor_premultiplied(const struct y2_cursor *c);
 
 #endif

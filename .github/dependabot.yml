@@ -1,5 +1,5 @@
-# 依存するものの更新を週 1 回確かめる（Go のモジュールと GitHub Actions）。
-# Actions はコミットの SHA で固定しているので、Dependabot が SHA とタグのコメントを合わせて更新する。
+# Check for dependency updates once a week (Go modules and GitHub Actions).
+# Actions are pinned by commit SHA, so Dependabot updates the SHA together with the tag comment.
 version: 2
 updates:
   - package-ecosystem: gomod

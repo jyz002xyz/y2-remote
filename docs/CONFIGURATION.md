@@ -21,7 +21,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
   The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines
 - Startup is refused (exit code 2; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself
-- The files that were read are shown in the 「設定ファイル」 ("configuration file") line of the startup log
+- The files that were read are shown in the "configuration files" line of the startup log
 
 ### Gateway keys
 
@@ -36,7 +36,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS certificate and private key. Always used when listening on anything other than loopback (on loopback, only when given explicitly). Reloaded automatically when renewed |
 | `host-layout` | `us` | Host keyboard layout (`us`, `jp`). Used to convert characters into keys in the key-input field |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and how long before that the client is warned (capped at half of `idle-timeout`) |
-| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method` | `true`・`true`・`false`・`ibus` | Defaults for per-device settings (low-latency playback, drawing the host cursor on the client, keeping the HUD details open, committed-text input method). A value changed on a device takes precedence on that device ([SETTINGS.md](SETTINGS.md)) |
+| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | Defaults for per-device settings (low-latency playback, drawing the host cursor on the client, keeping the HUD details open, committed-text input method, UI language: `auto`, `en` or `ja`). A value changed on a device takes precedence on that device ([SETTINGS.md](SETTINGS.md)) |
 | `settings-trial` | `2m` | When a setting that needs a restart is changed while running, how long to wait for confirmation before reverting (3 seconds to 30 minutes) |
 | `cred-dir` | `~/.config/y2-remote/credentials` | Location of credentials |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | Audit log |
@@ -158,7 +158,7 @@ allow-host = host1.rd.example.net
   printf 'idle-timeout = 2m\nidle-warn = 1m\n' >> ~/.config/y2-remote/gateway.conf
   chmod 0600 ~/.config/y2-remote/gateway.conf
   systemctl --user restart y2-remote-gateway.service
-  journalctl --user -u y2-remote-gateway --since -1min | grep '無操作の切断'   # 「2m0s で切る（1m0s 前に予告）」 (closes after 2m0s, warns 1m0s before)
+  journalctl --user -u y2-remote-gateway --since -1min | grep 'idle disconnect'   # setting="disconnect after 2m0s (warn 1m0s before)"
   ```
 
   After checking, remove the two added lines and run `systemctl --user restart y2-remote-gateway.service` again

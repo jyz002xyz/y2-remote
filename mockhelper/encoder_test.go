@@ -15,7 +15,7 @@ func TestAUSplitter(t *testing.T) {
 	au3 := bytes.Join([][]byte{aud, p}, nil)
 	stream := bytes.Join([][]byte{au1, au2, au3}, nil)
 
-	// 1 バイトずつ流しても、まとめて流しても同じ結果になること
+	// The result must be the same whether the data is fed one byte at a time or all at once
 	for _, chunk := range []int{1, 3, len(stream)} {
 		var got [][]byte
 		s := &auSplitter{}
@@ -23,12 +23,12 @@ func TestAUSplitter(t *testing.T) {
 			end := min(i+chunk, len(stream))
 			s.push(stream[i:end], func(au []byte) { got = append(got, au) })
 		}
-		// 最後の AU は次の AUD が来るまで確定しない
+		// The last AU is not complete until the next AUD arrives
 		if len(got) != 2 || !bytes.Equal(got[0], au1) || !bytes.Equal(got[1], au2) {
 			t.Fatalf("chunk=%d: got %x", chunk, got)
 		}
 		if !hasIDR(got[0]) || hasIDR(got[1]) {
-			t.Fatalf("chunk=%d: IDR 判定が誤り", chunk)
+			t.Fatalf("chunk=%d: wrong IDR detection", chunk)
 		}
 	}
 }

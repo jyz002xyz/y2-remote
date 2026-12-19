@@ -1,6 +1,7 @@
-// Package audit は監査ログ（JSON Lines、0600、追記のみ）を書く。
-// 記録する出来事：登録・ログイン成功/失敗・管理操作・接続置き換え・release_all・DTLS フィンガープリントなど。
-// セッション ID やトークンそのものは書かない（ハッシュの先頭だけを書く）。
+// Package audit writes the audit log (JSON Lines, 0600, append-only).
+// Recorded events: registration, login success/failure, admin operations, connection replacement, release_all,
+// DTLS fingerprints, and so on.
+// Session IDs and tokens themselves are never written (only the first part of their hash).
 package audit
 
 import (
@@ -16,7 +17,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/fsutil"
 )
 
-// Log は監査ログ。nil の *Log に対する Write は何もしない（テスト用）。
+// Log is the audit log. Write on a nil *Log does nothing (for tests).
 type Log struct {
 	mu   sync.Mutex
 	f    *os.File
@@ -24,7 +25,7 @@ type Log struct {
 	now  func() time.Time
 }
 
-// DefaultPath は $XDG_STATE_HOME/y2-remote/audit.log（未設定なら ~/.local/state/y2-remote/audit.log）を返す。
+// DefaultPath returns $XDG_STATE_HOME/y2-remote/audit.log (~/.local/state/y2-remote/audit.log if unset).
 func DefaultPath() (string, error) {
 	d, err := fsutil.StateDir()
 	if err != nil {
@@ -33,13 +34,13 @@ func DefaultPath() (string, error) {
 	return filepath.Join(d, "audit.log"), nil
 }
 
-// Open は path を追記用に開く。ディレクトリは 0700、ファイルは 0600。
+// Open opens path for appending. The directory is 0700 and the file is 0600.
 func Open(path string) (*Log, error) {
 	if err := fsutil.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-		return nil, fmt.Errorf("監査ログのディレクトリ: %w", err)
+		return nil, fmt.Errorf("audit log directory: %w", err)
 	}
 	if err := fsutil.CheckPrivateFile(path); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("監査ログ: %w", err)
+		return nil, fmt.Errorf("audit log: %w", err)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
@@ -48,7 +49,7 @@ func Open(path string) (*Log, error) {
 	return &Log{f: f, path: path, now: time.Now}, nil
 }
 
-// Path は監査ログのパスを返す。
+// Path returns the path of the audit log.
 func (l *Log) Path() string {
 	if l == nil {
 		return ""
@@ -56,7 +57,7 @@ func (l *Log) Path() string {
 	return l.path
 }
 
-// Write は 1 行の JSON を追記する。fields の "time" と "event" は上書きされる。
+// Write appends one line of JSON. "time" and "event" in fields are overwritten.
 func (l *Log) Write(event string, fields map[string]any) {
 	if l == nil {
 		return
@@ -76,7 +77,7 @@ func (l *Log) Write(event string, fields map[string]any) {
 	_, _ = l.f.Write(append(b, '\n'))
 }
 
-// Close はファイルを閉じる。
+// Close closes the file.
 func (l *Log) Close() error {
 	if l == nil {
 		return nil
@@ -84,7 +85,8 @@ func (l *Log) Close() error {
 	return l.f.Close()
 }
 
-// Ref は秘密の値（セッション ID など）を監査ログに書くための参照（SHA-256 の先頭 16 桁）を返す。
+// Ref returns a reference (the first 16 hex digits of SHA-256) for writing a secret value (such as a session ID)
+// to the audit log.
 func Ref(secret string) string {
 	if secret == "" {
 		return ""

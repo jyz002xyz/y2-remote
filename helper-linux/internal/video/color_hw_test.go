@@ -1,10 +1,11 @@
 package video
 
-// 実機（GPU）での色のずれの試験。Y2_VA_COLORTEST=1 のときだけ動かす（scripts/colortest-helper-linux.sh）。
+// Color shift tests on real hardware (GPU). Run only with Y2_VA_COLORTEST=1 (scripts/colortest-helper-linux.sh).
 //
-// helper と同じパイプライン（PipelineFrom。元だけ pipewiresrc の代わりに videotestsrc）で既知の模様（colors。
-// 画素ごとに色が違う）をエンコードし、ffmpeg のソフトウェアの復号器で戻して、エンコード前の模様と画素ごとに比べる。
-// 色の面や行がずれると、ほとんどの画素の色が大きく違う（2026-12-15 の計測では 75〜100%。ずれがなければ 0〜5%）。
+// A known pattern (colors; every pixel has a different color) is encoded with the same pipeline as the helper
+// (PipelineFrom; only the source is videotestsrc instead of pipewiresrc), decoded back with ffmpeg's software decoder,
+// and compared pixel by pixel with the pattern before encoding. If the chroma plane or rows shift, most pixels have
+// clearly wrong colors (75-100% in the 2026-12-15 measurements; 0-5% without a shift).
 
 import (
 	"bytes"
@@ -22,16 +23,16 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 )
 
-// 色が大きく違う（どれかのチャネルの差が 40 を超える）画素の割合の上限
+// Maximum ratio of pixels with clearly wrong colors (a difference above 40 in any channel)
 const colorBadLimit = 0.10
 
 func TestVAColorHardware(t *testing.T) {
 	if os.Getenv("Y2_VA_COLORTEST") != "1" {
-		t.Skip("Y2_VA_COLORTEST=1 のときだけ動かす（実機の GPU と gst-launch-1.0・ffmpeg が必要）")
+		t.Skip("runs only with Y2_VA_COLORTEST=1 (needs a real GPU, gst-launch-1.0 and ffmpeg)")
 	}
 	for _, tool := range []string{"gst-launch-1.0", "ffmpeg"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			t.Fatalf("%s がありません", tool)
+			t.Fatalf("%s not found", tool)
 		}
 	}
 	sizes := []string{"1280x720", "1536x960", "1280x768", "1920x1080", "1440x900", "1360x768", "1360x720"}
@@ -44,22 +45,23 @@ func TestVAColorHardware(t *testing.T) {
 	for _, s := range sizes {
 		var w, h int
 		if _, err := fmt.Sscanf(s, "%dx%d", &w, &h); err != nil {
-			t.Fatalf("大きさの書き方が違います: %q", s)
+			t.Fatalf("invalid size format: %q", s)
 		}
 		elem, conv, err := e.Pick(w, h)
 		if err != nil {
 			t.Fatal(err)
 		}
 		bad := colorCheck(t, dir, elem, conv, w, h)
-		t.Logf("%dx%d: %s %s 色が大きく違う画素 %.1f%%", w, h, elem, orDash(conv), bad*100)
+		t.Logf("%dx%d: %s %s pixels with clearly wrong colors %.1f%%", w, h, elem, orDash(conv), bad*100)
 		if bad > colorBadLimit {
-			t.Errorf("%dx%d（%s %s）: 色が大きく違う画素が %.1f%%（色の面や行がずれている）", w, h, elem, orDash(conv), bad*100)
+			t.Errorf("%dx%d (%s %s): %.1f%% of pixels have clearly wrong colors (chroma plane or rows shifted)", w, h, elem, orDash(conv), bad*100)
 		}
-		// 比較のため、選ばなかった VA-API の経路も測る（失敗にはしない。ずれる経路がずれることを記録に残す）
+		// For comparison, also measure the VA-API path that was not chosen (not a failure; records that the shifting
+		// path does shift)
 		if strings.HasPrefix(elem, "va") {
 			for _, other := range []string{ConvCPU, ConvGPU} {
 				if other != conv {
-					t.Logf("    参考：%s %s では %.1f%%", elem, other, colorCheck(t, dir, elem, other, w, h)*100)
+					t.Logf("    for reference: %s %s gives %.1f%%", elem, other, colorCheck(t, dir, elem, other, w, h)*100)
 				}
 			}
 		}
@@ -73,10 +75,10 @@ func orDash(s string) string {
 	return s
 }
 
-// colorCheck は、w×h の模様をエンコードして戻し、色が大きく違う画素の割合を返す。
+// colorCheck encodes and decodes a w x h pattern and returns the ratio of pixels with clearly wrong colors.
 func colorCheck(t *testing.T, dir, elem, conv string, w, h int) float64 {
 	t.Helper()
-	// pipewiresrc の直後と同じく identity sync=true を通す（Pipeline と同じ並び）
+	// Pass through identity sync=true as right after pipewiresrc (the same order as Pipeline)
 	src := []string{"videotestsrc", "num-buffers=6", "pattern=colors", "!",
 		fmt.Sprintf("video/x-raw,format=BGRx,width=%d,height=%d,framerate=30/1", w, h), "!", "identity", "sync=true"}
 	args := PipelineFrom(src, elem, conv, w, h, Params{FPS: 30, BitrateKbps: 8000})
@@ -84,25 +86,25 @@ func colorCheck(t *testing.T, dir, elem, conv string, w, h int) float64 {
 	cmd := exec.Command("gst-launch-1.0", args...)
 	cmd.Stdout, cmd.Stderr = &stream, &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("%dx%d %s %s のエンコードに失敗: %v %s", w, h, elem, conv, err, stderr.String())
+		t.Fatalf("%dx%d %s %s: encoding failed: %v %s", w, h, elem, conv, err, stderr.String())
 	}
 	h264 := filepath.Join(dir, "s.h264")
 	if err := os.WriteFile(h264, stream.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// 4 コマ目を BGRx（1 画素 4 バイト。行の詰め物がない）で取り出す
+	// Extract the 4th frame as BGRx (4 bytes per pixel, no row padding)
 	dec, err := exec.Command("ffmpeg", "-v", "error", "-i", h264, "-vf", `select=eq(n\,3)`, "-frames:v", "1",
 		"-f", "rawvideo", "-pix_fmt", "bgr0", "-").Output()
 	if err != nil {
-		t.Fatalf("%dx%d の復号に失敗: %v", w, h, err)
+		t.Fatalf("%dx%d: decoding failed: %v", w, h, err)
 	}
 	ref, err := exec.Command("gst-launch-1.0", "-q", "videotestsrc", "num-buffers=1", "pattern=colors", "!",
 		fmt.Sprintf("video/x-raw,format=BGRx,width=%d,height=%d", w, h), "!", "fdsink", "fd=1").Output()
 	if err != nil {
-		t.Fatalf("%dx%d の基準の模様を作れません: %v", w, h, err)
+		t.Fatalf("%dx%d: cannot create the reference pattern: %v", w, h, err)
 	}
 	if len(dec) != w*h*4 || len(ref) != w*h*4 {
-		t.Fatalf("%dx%d: 大きさが合いません（復号 %d、基準 %d バイト）", w, h, len(dec), len(ref))
+		t.Fatalf("%dx%d: size mismatch (decoded %d, reference %d bytes)", w, h, len(dec), len(ref))
 	}
 	bad, n := 0, 0
 	for i := 0; i < len(ref); i += 4 * 7 {
@@ -118,17 +120,19 @@ func colorCheck(t *testing.T, dir, elem, conv string, w, h int) float64 {
 	return float64(bad) / float64(n)
 }
 
-// TestCaptureColorHardware は、y2-capture の経路（PipeWire → y2-capture の appsrc → Downstream）でも色や行がずれないことを
-// 確かめる。Y2_CAPTURE_COLORTEST に y2-capture のパスを入れたときだけ動かす（scripts/colortest-helper-linux.sh --capture）。
-// 既知の模様を pipewiresink（提供側）で PipeWire に流し、y2-capture に読ませる（画面には触れない）。
+// TestCaptureColorHardware checks that colors and rows do not shift on the y2-capture path either (PipeWire ->
+// y2-capture's appsrc -> Downstream). Runs only when Y2_CAPTURE_COLORTEST holds the y2-capture path
+// (scripts/colortest-helper-linux.sh --capture).
+// A known pattern is fed into PipeWire with pipewiresink (as a provider) and read by y2-capture (the screen is not
+// touched).
 func TestCaptureColorHardware(t *testing.T) {
 	bin := os.Getenv("Y2_CAPTURE_COLORTEST")
 	if bin == "" {
-		t.Skip("Y2_CAPTURE_COLORTEST=<y2-capture のパス> のときだけ動かす（実機の GPU と PipeWire が必要）")
+		t.Skip("runs only with Y2_CAPTURE_COLORTEST=<path of y2-capture> (needs a real GPU and PipeWire)")
 	}
 	for _, tool := range []string{"gst-launch-1.0", "ffmpeg", "pw-dump"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			t.Fatalf("%s がありません", tool)
+			t.Fatalf("%s not found", tool)
 		}
 	}
 	sizes := []string{"1280x720", "1536x960", "1280x768", "1920x1080", "1440x900", "1360x768", "1360x720"}
@@ -141,16 +145,16 @@ func TestCaptureColorHardware(t *testing.T) {
 	for _, s := range sizes {
 		var w, h int
 		if _, err := fmt.Sscanf(s, "%dx%d", &w, &h); err != nil {
-			t.Fatalf("大きさの書き方が違います: %q", s)
+			t.Fatalf("invalid size format: %q", s)
 		}
 		elem, conv, err := e.Pick(w, h)
 		if err != nil {
 			t.Fatal(err)
 		}
 		bad := captureColorCheck(t, bin, dir, elem, conv, w, h)
-		t.Logf("%dx%d（y2-capture）: %s %s 色が大きく違う画素 %.1f%%", w, h, elem, orDash(conv), bad*100)
+		t.Logf("%dx%d (y2-capture): %s %s pixels with clearly wrong colors %.1f%%", w, h, elem, orDash(conv), bad*100)
 		if bad > colorBadLimit {
-			t.Errorf("%dx%d（y2-capture、%s %s）: 色が大きく違う画素が %.1f%%", w, h, elem, orDash(conv), bad*100)
+			t.Errorf("%dx%d (y2-capture, %s %s): %.1f%% of pixels have clearly wrong colors", w, h, elem, orDash(conv), bad*100)
 		}
 	}
 }
@@ -171,7 +175,7 @@ func captureColorCheck(t *testing.T, bin, dir, elem, conv string, w, h int) floa
 		node = pwNodeByName(t, name)
 	}
 	if node == 0 {
-		t.Fatalf("提供側のノード %s が見つかりません", name)
+		t.Fatalf("provider node %s not found", name)
 	}
 	st := backend.Stream{Node: node, Width: w, Height: h, CursorMetadata: true}
 	cmd := exec.Command(bin, CaptureArgs(elem, conv, st, Params{FPS: 30, BitrateKbps: 8000})...)
@@ -183,7 +187,7 @@ func captureColorCheck(t *testing.T, bin, dir, elem, conv string, w, h int) floa
 	}
 	devnull, _ := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	defer devnull.Close()
-	cmd.ExtraFiles = []*os.File{devnull} // fd 3（カーソル）は捨てる
+	cmd.ExtraFiles = []*os.File{devnull} // discard fd 3 (cursor)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +196,7 @@ func captureColorCheck(t *testing.T, bin, dir, elem, conv string, w, h int) floa
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("%dx%d: y2-capture: %v %s", w, h, err, stderr.String())
 	}
-	// --framed の頭を外して、H.264 のバイト列にする
+	// Strip the --framed headers to get an H.264 byte stream
 	var es []byte
 	hdr := make([]byte, framedHeader)
 	for {
@@ -209,7 +213,7 @@ func captureColorCheck(t *testing.T, bin, dir, elem, conv string, w, h int) floa
 	dec, err := exec.Command("ffmpeg", "-v", "error", "-i", f, "-vf", `select=eq(n\,10)`, "-frames:v", "1",
 		"-f", "rawvideo", "-pix_fmt", "bgr0", "-").Output()
 	if err != nil {
-		t.Fatalf("%dx%d の復号に失敗: %v", w, h, err)
+		t.Fatalf("%dx%d: decoding failed: %v", w, h, err)
 	}
 	ref, err := exec.Command("gst-launch-1.0", "-q", "videotestsrc", "num-buffers=1", "pattern=colors", "!",
 		fmt.Sprintf("video/x-raw,format=BGRx,width=%d,height=%d", w, h), "!", "fdsink", "fd=1").Output()
@@ -217,7 +221,7 @@ func captureColorCheck(t *testing.T, bin, dir, elem, conv string, w, h int) floa
 		t.Fatal(err)
 	}
 	if len(dec) != w*h*4 || len(ref) != w*h*4 {
-		t.Fatalf("%dx%d: 大きさが合いません（復号 %d、基準 %d バイト。%s）", w, h, len(dec), len(ref), stderr.String())
+		t.Fatalf("%dx%d: size mismatch (decoded %d, reference %d bytes; %s)", w, h, len(dec), len(ref), stderr.String())
 	}
 	bad, n := 0, 0
 	for i := 0; i < len(ref); i += 4 * 7 {
@@ -233,7 +237,7 @@ func captureColorCheck(t *testing.T, bin, dir, elem, conv string, w, h int) floa
 	return float64(bad) / float64(n)
 }
 
-// pwNodeByName は pw-dump から node.name のノードの ID を探す（なければ 0）。
+// pwNodeByName looks up the ID of the node with the given node.name in pw-dump (0 if none).
 func pwNodeByName(t *testing.T, name string) uint32 {
 	out, err := exec.Command("pw-dump").Output()
 	if err != nil {
@@ -247,7 +251,7 @@ func pwNodeByName(t *testing.T, name string) uint32 {
 		} `json:"info"`
 	}
 	if err := json.Unmarshal(out, &objs); err != nil {
-		t.Logf("pw-dump を読めません: %v", err)
+		t.Logf("cannot parse pw-dump: %v", err)
 		return 0
 	}
 	for _, o := range objs {

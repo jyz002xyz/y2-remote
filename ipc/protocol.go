@@ -1,5 +1,5 @@
-// Package ipc は y2-remote のゲートウェイとヘルパーの間の IPC プロトコル v1 を実装する。
-// 仕様は docs/IPC.md を参照。ゲートウェイ・モックヘルパー・将来の helper-linux で共有する。
+// Package ipc implements IPC protocol v1 between the y2-remote gateway and the helper.
+// See docs/IPC.md for the specification. It is shared by the gateway, the mock helper and the future helper-linux.
 package ipc
 
 import (
@@ -7,29 +7,29 @@ import (
 	"fmt"
 )
 
-// ProtocolVersion は本パッケージが話す IPC プロトコルのバージョン。
-// v1 で入力系メッセージに通し番号を追加し、POINTER を MOTION / BUTTON / WHEEL に分けた（docs/IPC.md の 6 章）。
+// ProtocolVersion is the IPC protocol version this package speaks.
+// v1 added sequence numbers to input messages and split POINTER into MOTION / BUTTON / WHEEL (docs/IPC.md, chapter 6).
 const ProtocolVersion = 1
 
-// MaxFrameLength は長さフィールド（type バイト + payload）の上限。これを超えたら即切断する。
+// MaxFrameLength is the upper limit of the length field (type byte + payload). Exceeding it closes the connection immediately.
 const MaxFrameLength = 8 << 20 // 8 MiB
 
-// HeaderSize は長さフィールド（4 バイト）と type（1 バイト）の合計。
+// HeaderSize is the length field (4 bytes) plus the type (1 byte).
 const HeaderSize = 5
 
-// MsgType はメッセージ種別（1 バイト）。
+// MsgType is the message type (1 byte).
 type MsgType uint8
 
 const (
 	TypeHello      MsgType = 0x01
 	TypeVideoFrame MsgType = 0x02
-	TypeMotion     MsgType = 0x03 // v0 の POINTER を置き換え（座標のみ、通し番号なし）
+	TypeMotion     MsgType = 0x03 // replaces v0's POINTER (coordinates only, no sequence number)
 	TypeKey        MsgType = 0x04
 	TypeText       MsgType = 0x05
 	TypeControl    MsgType = 0x06
 	TypeButton     MsgType = 0x07
 	TypeWheel      MsgType = 0x08
-	// カーソルの形と状態（helper → gateway。cursor_metadata capability。2026-12-15 追加）
+	// Cursor shape and state (helper -> gateway, cursor_metadata capability, added 2026-12-15)
 	TypeCursorShape MsgType = 0x09
 	TypeCursorState MsgType = 0x0a
 
@@ -63,13 +63,13 @@ func (t MsgType) String() string {
 	return fmt.Sprintf("UNKNOWN(0x%02x)", uint8(t))
 }
 
-// 役割
+// Roles
 const (
 	RoleGateway = "gateway"
 	RoleHelper  = "helper"
 )
 
-// プラットフォーム
+// Platforms
 const (
 	PlatformMacOS        = "macos"
 	PlatformLinuxWayland = "linux-wayland"
@@ -77,56 +77,59 @@ const (
 	PlatformMock         = "mock"
 )
 
-// 既知の capability。未知の capability は前方互換のため受理して無視する（書式のみ検証）。
+// Known capabilities. Unknown capabilities are accepted and ignored for forward compatibility (only their format is validated).
 const (
 	CapWindowCapture = "window_capture"
 	CapTextInput     = "text_input"
 	CapClipboard     = "clipboard"
 	CapInputEcho     = "input_echo"
-	// CapCaptureOnDemand はヘルパーが「capture_start を受けてから画面の取得と入力の注入を始め、capture_stop で止める」こと。
-	// 宣言したヘルパーには、ゲートウェイがクライアントの有無に合わせて capture_start / capture_stop を送る（2026-12-14 追加）。
-	// 宣言しないヘルパー（モックなど）は、従来どおり接続中ずっと映像を送る
+	// CapCaptureOnDemand means the helper starts capturing the screen and injecting input only after receiving
+	// capture_start, and stops on capture_stop.
+	// For helpers that declare it, the gateway sends capture_start / capture_stop according to whether clients
+	// are connected (added 2026-12-14).
+	// Helpers that do not declare it (such as the mock) keep sending video for the whole connection, as before
 	CapCaptureOnDemand = "capture_on_demand"
-	// CapTextMethodSelect はヘルパーが「確定文字列の入れ方（TextMethod*）をクライアントの操作で切り替えられる」こと。
-	// 宣言したヘルパーは、画面共有の開始時と変更時に CONTROL text_method で現在の方法と使える方法を知らせ、
-	// set_text_method を受け付ける（2026-12-15 追加）
+	// CapTextMethodSelect means the client can switch how the helper inserts committed text (TextMethod*).
+	// Helpers that declare it report the current method and the available methods with CONTROL text_method when
+	// screen sharing starts and whenever it changes, and accept set_text_method (added 2026-12-15)
 	CapTextMethodSelect = "text_method_select"
-	// CapCursorMetadata はヘルパーが「ホストのカーソルを映像に描き込まず、CURSOR_SHAPE / CURSOR_STATE で知らせられる」こと。
-	// 宣言したヘルパーは、画面共有の開始時と変更時に CONTROL cursor_mode で現在の方式と使える方式を知らせ、
-	// set_cursor_mode を受け付ける（2026-12-15 追加）
+	// CapCursorMetadata means the helper can report the host cursor with CURSOR_SHAPE / CURSOR_STATE instead of
+	// drawing it into the video.
+	// Helpers that declare it report the current mode and the available modes with CONTROL cursor_mode when
+	// screen sharing starts and whenever it changes, and accept set_cursor_mode (added 2026-12-15)
 	CapCursorMetadata = "cursor_metadata"
 )
 
-// カーソルの描き方（CONTROL の cursor_mode / set_cursor_mode の mode）
+// Cursor drawing modes (the mode of CONTROL cursor_mode / set_cursor_mode)
 const (
-	CursorModeClient   = "client"   // 映像に描き込まず、CURSOR_SHAPE / CURSOR_STATE で知らせる（クライアントが描く）
-	CursorModeEmbedded = "embedded" // 映像に描き込む
+	CursorModeClient   = "client"   // not drawn into the video; reported with CURSOR_SHAPE / CURSOR_STATE (the client draws it)
+	CursorModeEmbedded = "embedded" // drawn into the video
 )
 
-// IsCursorMode は m が既知のカーソルの描き方かを返す。
+// IsCursorMode reports whether m is a known cursor drawing mode.
 func IsCursorMode(m string) bool { return m == CursorModeClient || m == CursorModeEmbedded }
 
-// 確定文字列の入れ方（CONTROL の text_method / set_text_method の method）
+// Methods for inserting committed text (the method of CONTROL text_method / set_text_method)
 const (
-	TextMethodIBus      = "ibus"      // 入力メソッド（IBus のエンジン）で確定文字列を渡す。クリップボードは使わない
-	TextMethodClipboard = "clipboard" // クリップボードに入れて貼り付けキーを注入する。クリップボードを上書きする
+	TextMethodIBus      = "ibus"      // pass committed text through the input method (an IBus engine); does not use the clipboard
+	TextMethodClipboard = "clipboard" // put the text on the clipboard and inject the paste key; overwrites the clipboard
 )
 
-// IsTextMethod は m が既知の確定文字列の入れ方かを返す。
+// IsTextMethod reports whether m is a known method for inserting committed text.
 func IsTextMethod(m string) bool { return m == TextMethodIBus || m == TextMethodClipboard }
 
-// 各種上限
+// Limits
 const (
-	MaxHelloPayload   = 4 << 10  // HELLO の JSON
-	MaxControlPayload = 16 << 10 // CONTROL の JSON
-	MaxTextBytes      = 1024     // TEXT の UTF-8 バイト数（v0 は 4096）
-	MaxKeyCodeLen     = 32       // KeyboardEvent.code の長さ
+	MaxHelloPayload   = 4 << 10  // HELLO JSON
+	MaxControlPayload = 16 << 10 // CONTROL JSON
+	MaxTextBytes      = 1024     // UTF-8 bytes of TEXT (4096 in v0)
+	MaxKeyCodeLen     = 32       // length of KeyboardEvent.code
 	MaxCapabilities   = 32
 	MaxCapabilityLen  = 32
 	MaxEchoLen        = 256
 )
 
-// ポインタのボタンビット（W3C PointerEvent.buttons と同じ割り当て）
+// Pointer button bits (same assignment as W3C PointerEvent.buttons)
 const (
 	ButtonLeft    uint8 = 1 << 0
 	ButtonRight   uint8 = 1 << 1
@@ -136,7 +139,7 @@ const (
 	buttonMask          = ButtonLeft | ButtonRight | ButtonMiddle | ButtonBack | ButtonForward
 )
 
-// 修飾キーのビット
+// Modifier key bits
 const (
 	ModShift    uint8 = 1 << 0
 	ModCtrl     uint8 = 1 << 1
@@ -146,16 +149,16 @@ const (
 	modMask           = ModShift | ModCtrl | ModAlt | ModMeta | ModCapsLock
 )
 
-// エラー。いずれも受け取った側は接続を切断する。
+// Errors. For all of them, the receiving side closes the connection.
 var (
-	ErrFrameTooLarge  = errors.New("ipc: フレーム長が上限を超えています")
-	ErrEmptyFrame     = errors.New("ipc: フレーム長が 0 です")
-	ErrUnknownType    = errors.New("ipc: 未知のメッセージ種別です")
-	ErrInvalidPayload = errors.New("ipc: payload が不正です")
-	ErrWrongDirection = errors.New("ipc: この向きでは受理しないメッセージ種別です")
-	ErrHandshake      = errors.New("ipc: HELLO ハンドシェイクに失敗しました")
-	ErrPeerUID        = errors.New("ipc: 接続相手の UID が一致しません")
-	ErrSequence       = errors.New("ipc: 入力メッセージの通し番号が連続していません")
+	ErrFrameTooLarge  = errors.New("ipc: frame length exceeds the limit")
+	ErrEmptyFrame     = errors.New("ipc: frame length is 0")
+	ErrUnknownType    = errors.New("ipc: unknown message type")
+	ErrInvalidPayload = errors.New("ipc: invalid payload")
+	ErrWrongDirection = errors.New("ipc: message type not accepted in this direction")
+	ErrHandshake      = errors.New("ipc: HELLO handshake failed")
+	ErrPeerUID        = errors.New("ipc: peer UID does not match")
+	ErrSequence       = errors.New("ipc: input message sequence numbers are not contiguous")
 )
 
 func invalid(format string, a ...any) error {

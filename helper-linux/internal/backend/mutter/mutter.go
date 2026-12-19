@@ -1,7 +1,8 @@
-// Package mutter は、GNOME の Mutter の API（org.gnome.Mutter.RemoteDesktop / ScreenCast）を直接使うバックエンド。
+// Package mutter is a backend that uses GNOME Mutter's API (org.gnome.Mutter.RemoteDesktop / ScreenCast) directly.
 //
-// 同じユーザーのプロセスなら承認なしで使える（docs/ARCHITECTURE.md）。画面共有中は GNOME の上部バーに表示が出る。
-// セッションは自分の D-Bus 接続に結び付く。接続が切れると（ヘルパーの異常終了を含む）Mutter がセッションを閉じる。
+// Processes of the same user can use it without approval (docs/ARCHITECTURE.md). While the screen is shared, GNOME
+// shows an indicator in the top bar. The session is bound to our own D-Bus connection; when the connection drops
+// (including an abnormal exit of the helper), Mutter closes the session.
 package mutter
 
 import (
@@ -33,19 +34,19 @@ const (
 	dcBus     = "org.gnome.Mutter.DisplayConfig"
 	dcPath    = "/org/gnome/Mutter/DisplayConfig"
 
-	cursorEmbedded = 1 // カーソルを映像に描き込む（クライアントはカーソルを描かない）
+	cursorEmbedded = 1 // draw the cursor into the video (the client does not draw a cursor)
 
-	axisSourceContinuous = 1 << 3 // NotifyPointerAxis の flags：慣性スクロールなしの連続量
+	axisSourceContinuous = 1 << 3 // NotifyPointerAxis flags: continuous amount without kinetic scrolling
 )
 
-// カーソルの扱い（Opener.CursorMode。Mutter の ScreenCast の cursor-mode）。
+// Cursor handling (Opener.CursorMode; cursor-mode of Mutter's ScreenCast).
 const (
-	CursorEmbedded = "embedded" // 映像に描き込む（既定）
-	CursorHidden   = "hidden"   // 描かない
-	CursorMetadata = "metadata" // 描かず、PipeWire のバッファのメタデータ（SPA_META_Cursor）で位置と形を渡す
+	CursorEmbedded = "embedded" // draw into the video (default)
+	CursorHidden   = "hidden"   // do not draw
+	CursorMetadata = "metadata" // do not draw; deliver position and shape as PipeWire buffer metadata (SPA_META_Cursor)
 )
 
-// cursorModeValue は Opener.CursorMode を Mutter の値にする（空は embedded）。
+// cursorModeValue converts Opener.CursorMode to Mutter's value (empty means embedded).
 func cursorModeValue(mode string) (uint32, error) {
 	switch mode {
 	case "", CursorEmbedded:
@@ -55,38 +56,39 @@ func cursorModeValue(mode string) (uint32, error) {
 	case CursorMetadata:
 		return 2, nil
 	}
-	return 0, fmt.Errorf("不明なカーソルの扱い: %q", mode)
+	return 0, fmt.Errorf("unknown cursor mode: %q", mode)
 }
 
-// ClipboardMimeTypes は確定文字列を渡すときに提示する MIME 型。Xwayland のアプリ向けに X11 の型も含める。
+// ClipboardMimeTypes are the MIME types offered when delivering committed text. X11 types are included for Xwayland
+// applications.
 var ClipboardMimeTypes = []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"}
 
-// 画面の取得の方式（Opener.Capture）。
+// Screen capture methods (Opener.Capture).
 const (
-	CaptureAuto    = "auto"    // 物理モニタがなければ（ヘッドレスセッション）仮想モニタ、あれば物理モニタ
-	CaptureMonitor = "monitor" // 物理モニタ（RecordMonitor）
-	CaptureVirtual = "virtual" // 仮想モニタ（RecordVirtual）。画面共有の間だけ、指定の大きさのモニタが増える
+	CaptureAuto    = "auto"    // virtual monitor if there is no physical monitor (headless session), otherwise the physical monitor
+	CaptureMonitor = "monitor" // physical monitor (RecordMonitor)
+	CaptureVirtual = "virtual" // virtual monitor (RecordVirtual): a monitor of the given size is added only while the screen is shared
 )
 
-// Opener は Mutter のセッションを作る。
+// Opener creates Mutter sessions.
 type Opener struct {
-	Capture string // CaptureAuto / CaptureMonitor / CaptureVirtual（空は auto）
-	Monitor string // 物理モニタの connector 名。空なら主モニタ
-	// VirtualWidth・VirtualHeight・VirtualRefresh は仮想モニタのモード（拡大率は 1）。
+	Capture string // CaptureAuto / CaptureMonitor / CaptureVirtual (empty means auto)
+	Monitor string // connector name of the physical monitor; empty means the primary monitor
+	// VirtualWidth, VirtualHeight and VirtualRefresh are the mode of the virtual monitor (scale 1).
 	VirtualWidth, VirtualHeight int
 	VirtualRefresh              float64
-	// CursorMode はカーソルの扱い（CursorEmbedded / CursorHidden / CursorMetadata。空は embedded）
+	// CursorMode is the cursor handling (CursorEmbedded / CursorHidden / CursorMetadata; empty means embedded)
 	CursorMode string
 	Log        *slog.Logger
 }
 
 func (o *Opener) Name() string { return "mutter" }
 
-// Open は RemoteDesktop と、それに結び付けた ScreenCast のセッションを作り、モニタの取得を始める。
+// Open creates a RemoteDesktop session and a ScreenCast session bound to it, and starts capturing the monitor.
 func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return nil, fmt.Errorf("セッションバスに接続できません（DBUS_SESSION_BUS_ADDRESS を確認してください）: %w", err)
+		return nil, fmt.Errorf("cannot connect to the session bus (check DBUS_SESSION_BUS_ADDRESS): %w", err)
 	}
 	s := &session{conn: conn, log: o.Log, done: make(chan struct{})}
 	ok := false
@@ -102,7 +104,7 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 	}
 	cs := conn.Object(dcBus, dcPath).Call(dcBus+".GetCurrentState", 0)
 	if cs.Err != nil {
-		return nil, fmt.Errorf("モニタの構成を取得できません（GNOME のセッションが動いていない可能性）: %w", cs.Err)
+		return nil, fmt.Errorf("cannot get the monitor configuration (the GNOME session may not be running): %w", cs.Err)
 	}
 	capture, err := ChooseCapture(o.Capture, cs.Body)
 	if err != nil {
@@ -123,10 +125,11 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 		}
 	} else {
 		if o.VirtualWidth <= 0 || o.VirtualHeight <= 0 {
-			return nil, errors.New("仮想モニタの大きさが指定されていません")
+			return nil, errors.New("virtual monitor size not specified")
 		}
-		// 仮想モニタへの絶対座標は、ストリームの座標に論理モニタの位置を足すだけで使われる
-		// （mutter の meta_screen_cast_virtual_stream_transform_position）。拡大率 1 なので、範囲はモードの大きさ
+		// Absolute coordinates on a virtual monitor are used by just adding the logical monitor's position to the stream
+		// coordinates (mutter's meta_screen_cast_virtual_stream_transform_position). The scale is 1, so the range is the
+		// mode size
 		pw, ph = float64(o.VirtualWidth), float64(o.VirtualHeight)
 	}
 
@@ -136,7 +139,7 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 	s.rd = conn.Object(rdBus, s.rdPath)
 	idv, err := s.rd.GetProperty(rdSession + ".SessionId")
 	if err != nil {
-		return nil, fmt.Errorf("SessionId を取得できません: %w", err)
+		return nil, fmt.Errorf("cannot get SessionId: %w", err)
 	}
 	sid, _ := idv.Value().(string)
 
@@ -175,7 +178,7 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 	}
 	s.started = true
 
-	// PipeWire のノードが通知されるまで待つ
+	// Wait until the PipeWire node is announced
 	timeout := time.NewTimer(10 * time.Second)
 	defer timeout.Stop()
 	var node uint32
@@ -188,10 +191,10 @@ wait:
 				break wait
 			}
 			if v.Path == s.rdPath && v.Name == rdSession+".Closed" {
-				return nil, errors.New("開始の直後にセッションが閉じられました")
+				return nil, errors.New("session was closed right after starting")
 			}
 		case <-timeout.C:
-			return nil, errors.New("PipeWire のストリームが 10 秒以内に通知されません")
+			return nil, errors.New("PipeWire stream was not announced within 10 seconds")
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -206,19 +209,19 @@ wait:
 			}
 		}
 	} else {
-		// 仮想モニタのストリームは Parameters を持たない。モードを固定したので、大きさはモードの大きさ
+		// Virtual monitor streams have no Parameters. The mode is fixed, so the size is the mode size
 		w, h = o.VirtualWidth, o.VirtualHeight
-		name = fmt.Sprintf("仮想モニタ %dx%d", w, h)
+		name = fmt.Sprintf("virtual monitor %dx%d", w, h)
 	}
 	if w <= 0 || h <= 0 {
-		return nil, errors.New("ストリームの大きさを取得できません")
+		return nil, errors.New("cannot get the stream size")
 	}
 	s.stream = backend.Stream{Node: node, Width: w, Height: h, Name: name, Virtual: capture == CaptureVirtual,
 		PointerWidth: pw, PointerHeight: ph, CursorMetadata: cursorMode == 2}
 
-	// 確定文字列の注入に使う。失敗しても映像と入力は使えるので、警告にとどめる
+	// Used to inject committed text. Video and input still work if this fails, so it is only a warning
 	if err := s.rd.Call(rdSession+".EnableClipboard", 0, map[string]dbus.Variant{}).Err; err != nil {
-		o.Log.Warn("クリップボードを有効にできません（確定文字列は注入できません）", "err", err)
+		o.Log.Warn("cannot enable the clipboard (committed text cannot be injected)", "err", err)
 	} else {
 		s.clipboard = true
 	}
@@ -228,8 +231,9 @@ wait:
 	return s, nil
 }
 
-// ChooseCapture は取得の方式を決める。auto なら、物理モニタ（connector が Meta- で始まらないもの）が
-// なければ仮想モニタ、あれば物理モニタ（2026-12-15 決定：ヘッドレスセッションでは仮想モニタ、seat0 では物理モニタ）。
+// ChooseCapture decides the capture method. With auto, it is the virtual monitor if there is no physical monitor (one
+// whose connector does not start with Meta-), otherwise the physical monitor (decided 2026-12-15: virtual monitor in
+// headless sessions, physical monitor on seat0).
 func ChooseCapture(capture string, body []any) (string, error) {
 	switch capture {
 	case CaptureMonitor, CaptureVirtual:
@@ -240,11 +244,12 @@ func ChooseCapture(capture string, body []any) (string, error) {
 		}
 		return CaptureMonitor, nil
 	}
-	return "", fmt.Errorf("取得の方式 %q は auto / monitor / virtual のどれかです", capture)
+	return "", fmt.Errorf("capture method %q must be auto, monitor or virtual", capture)
 }
 
-// PhysicalMonitors は GetCurrentState の応答から、物理モニタの connector 名を返す。
-// Mutter の仮想モニタ（RecordVirtual で作られる）の connector 名は Meta-<番号>（mutter の meta-output-virtual.c）。
+// PhysicalMonitors returns the connector names of physical monitors from a GetCurrentState reply.
+// Mutter's virtual monitors (created with RecordVirtual) have connector names Meta-<number> (mutter's
+// meta-output-virtual.c).
 func PhysicalMonitors(body []any) []string {
 	if len(body) < 2 {
 		return nil
@@ -266,7 +271,8 @@ func PhysicalMonitors(body []any) []string {
 	return out
 }
 
-// VirtualMonitors は GetCurrentState の応答から、仮想モニタ（Meta-<番号>）の connector 名を返す（試験の確認用）。
+// VirtualMonitors returns the connector names of virtual monitors (Meta-<number>) from a GetCurrentState reply (for
+// checks in tests).
 func VirtualMonitors(body []any) []string {
 	if len(body) < 2 {
 		return nil
@@ -287,16 +293,18 @@ func VirtualMonitors(body []any) []string {
 	return out
 }
 
-// modeSize は RecordVirtual のモードの size（D-Bus の (uu)）。
+// modeSize is the size of a RecordVirtual mode (D-Bus (uu)).
 type modeSize struct{ W, H uint32 }
 
-// VirtualProperties は RecordVirtual の引数。モードを 1 つに固定する（PipeWire の取り決めで大きさが変わらない）。
-// カーソルは映像に描き込む。is-platform は指定しない（既定 false。Mutter 50.1 では画面共有の扱いの区別にだけ使う）。
+// VirtualProperties are the RecordVirtual arguments. The mode is fixed to a single one (so the size does not change
+// in the PipeWire negotiation). The cursor is drawn into the video. is-platform is not set (default false; in Mutter
+// 50.1 it is only used to distinguish how screen sharing is treated).
 func VirtualProperties(w, h int, refresh float64) map[string]dbus.Variant {
 	return virtualProperties(w, h, refresh, cursorEmbedded)
 }
 
-// VirtualPropertiesCursor は、カーソルの扱い（CursorEmbedded / CursorHidden / CursorMetadata）を指定する VirtualProperties。
+// VirtualPropertiesCursor is VirtualProperties with the cursor handling (CursorEmbedded / CursorHidden /
+// CursorMetadata) specified.
 func VirtualPropertiesCursor(w, h int, refresh float64, mode string) (map[string]dbus.Variant, error) {
 	v, err := cursorModeValue(mode)
 	if err != nil {
@@ -305,7 +313,7 @@ func VirtualPropertiesCursor(w, h int, refresh float64, mode string) (map[string
 	return virtualProperties(w, h, refresh, v), nil
 }
 
-// virtualProperties は、カーソルの扱い（Mutter の cursor-mode の値）を指定する VirtualProperties。
+// virtualProperties is VirtualProperties with the cursor handling (Mutter's cursor-mode value) specified.
 func virtualProperties(w, h int, refresh float64, cursorMode uint32) map[string]dbus.Variant {
 	mode := map[string]dbus.Variant{
 		"size":         dbus.MakeVariant(modeSize{uint32(w), uint32(h)}), // (uu)
@@ -320,15 +328,15 @@ func virtualProperties(w, h int, refresh float64, cursorMode uint32) map[string]
 	}
 }
 
-// PrimaryConnector は DisplayConfig.GetCurrentState の応答から、主モニタ（primary の論理モニタ）の
-// 最初のモニタの connector 名を返す。主モニタがなければ最初の論理モニタを使う。
+// PrimaryConnector returns, from a DisplayConfig.GetCurrentState reply, the connector name of the first monitor of the
+// primary logical monitor. If there is no primary, the first logical monitor is used.
 func PrimaryConnector(body []any) (string, error) {
 	if len(body) < 3 {
-		return "", errors.New("GetCurrentState の応答が短すぎます")
+		return "", errors.New("GetCurrentState reply is too short")
 	}
 	lms, ok := body[2].([][]any)
 	if !ok || len(lms) == 0 {
-		return "", fmt.Errorf("論理モニタがありません（%T）", body[2])
+		return "", fmt.Errorf("no logical monitors (%T)", body[2])
 	}
 	pick := lms[0]
 	for _, lm := range lms {
@@ -340,29 +348,31 @@ func PrimaryConnector(body []any) (string, error) {
 		}
 	}
 	if len(pick) < 6 {
-		return "", errors.New("論理モニタの形式が想定外です")
+		return "", errors.New("unexpected logical monitor format")
 	}
 	mons, ok := pick[5].([][]any)
 	if !ok || len(mons) == 0 || len(mons[0]) == 0 {
-		return "", errors.New("論理モニタにモニタがありません")
+		return "", errors.New("logical monitor has no monitors")
 	}
 	c, _ := mons[0][0].(string)
 	if c == "" {
-		return "", errors.New("connector 名が空です")
+		return "", errors.New("connector name is empty")
 	}
 	return c, nil
 }
 
-// PointerExtent は、connector のモニタへの NotifyPointerMotionAbsolute の座標の範囲（幅・高さ）を返す。
-// モニタの現在のモードの大きさ（物理ピクセル）で、論理モニタが 90 度・270 度回転していれば幅と高さを入れ替える。
+// PointerExtent returns the coordinate range (width, height) of NotifyPointerMotionAbsolute for the connector's
+// monitor: the size of the monitor's current mode (physical pixels), with width and height swapped if the logical
+// monitor is rotated by 90 or 270 degrees.
 //
-// Mutter はストリームへの絶対座標を、論理レイアウト（GNOME の既定）ではモニタの拡大率で割ってから論理座標にし、
-// 物理レイアウトではそのまま使う（mutter の meta_screen_cast_monitor_stream_transform_position）。
-// どちらでも「論理モニタの大きさ × 拡大率」＝「モードの大きさ」が範囲になるので、レイアウトの方式にも、
-// ストリーム（映像）の大きさが論理ピクセルか物理ピクセルかにも依存しない（2026-12-14 決定）。
+// Mutter divides absolute stream coordinates by the monitor scale to get logical coordinates with the logical layout
+// (GNOME's default) and uses them as they are with the physical layout (mutter's
+// meta_screen_cast_monitor_stream_transform_position). Either way the range is "logical monitor size x scale" = "mode
+// size", so it depends neither on the layout mode nor on whether the stream (video) size is in logical or physical
+// pixels (decided 2026-12-14).
 func PointerExtent(body []any, connector string) (w, h float64, err error) {
 	if len(body) < 3 {
-		return 0, 0, errors.New("GetCurrentState の応答が短すぎます")
+		return 0, 0, errors.New("GetCurrentState reply is too short")
 	}
 	mons, _ := body[1].([][]any)
 	found := false
@@ -388,22 +398,22 @@ func PointerExtent(body []any, connector string) (w, h float64, err error) {
 			mw, ok1 := md[1].(int32)
 			mh, ok2 := md[2].(int32)
 			if !ok1 || !ok2 || mw <= 0 || mh <= 0 {
-				return 0, 0, fmt.Errorf("%s の現在のモードの大きさが不正です", connector)
+				return 0, 0, fmt.Errorf("invalid size of the current mode of %s", connector)
 			}
 			w, h = float64(mw), float64(mh)
-			if t := transformOf(body, connector); t%2 == 1 { // 1・3（90°・270°）と 5・7（反転つき）
+			if t := transformOf(body, connector); t%2 == 1 { // 1, 3 (90, 270 degrees) and 5, 7 (flipped)
 				w, h = h, w
 			}
 			return w, h, nil
 		}
 	}
 	if !found {
-		return 0, 0, fmt.Errorf("モニタ %q が見つかりません", connector)
+		return 0, 0, fmt.Errorf("monitor %q not found", connector)
 	}
-	return 0, 0, fmt.Errorf("モニタ %q の現在のモードが見つかりません", connector)
+	return 0, 0, fmt.Errorf("current mode of monitor %q not found", connector)
 }
 
-// transformOf は connector を含む論理モニタの transform（0〜7）を返す。見つからなければ 0。
+// transformOf returns the transform (0-7) of the logical monitor containing connector, or 0 if not found.
 func transformOf(body []any, connector string) uint32 {
 	lms, _ := body[2].([][]any)
 	for _, lm := range lms {
@@ -443,12 +453,12 @@ type session struct {
 	clipboard bool
 
 	mu       sync.Mutex
-	clipText string        // 自分がクリップボードの持ち主のときに渡す内容
-	owner    bool          // 自分がクリップボードの持ち主か
-	served   chan struct{} // clipText が渡されたら閉じる
+	clipText string        // content handed out while we own the clipboard
+	owner    bool          // whether we own the clipboard
+	served   chan struct{} // closed when clipText has been handed out
 	servedOK bool
 
-	stopping  atomic.Bool // 自分で止めている（このあと届く Closed は外からの停止ではない）
+	stopping  atomic.Bool // we are stopping it ourselves (a Closed arriving after this is not an external stop)
 	closeOnce sync.Once
 	done      chan struct{}
 }
@@ -461,7 +471,7 @@ func (s *session) call(method string, args ...any) error {
 }
 
 func (s *session) MotionAbs(x, y float64) error {
-	// 移動は頻度が高いので応答を待たない（同じ接続上の順序は保たれる）
+	// Motion is frequent, so do not wait for the reply (order on the same connection is preserved)
 	return s.rd.Call(rdSession+".NotifyPointerMotionAbsolute", dbus.FlagNoReplyExpected, string(s.stPath), x, y).Err
 }
 
@@ -483,7 +493,7 @@ func (s *session) Key(keycode uint32, down bool) error {
 
 func (s *session) SetClipboardText(text string) (<-chan struct{}, error) {
 	if !s.clipboard {
-		return nil, errors.New("クリップボードが有効になっていません")
+		return nil, errors.New("clipboard is not enabled")
 	}
 	served := make(chan struct{})
 	s.mu.Lock()
@@ -512,7 +522,7 @@ func (s *session) ClearClipboard(wait time.Duration) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// GNOME のクリップボードの保存の仕組みが、新しい（空の）内容を読み取るまで待つ。読まれなければ、そのまま進める
+	// Wait until GNOME's clipboard persistence reads the new (empty) content. If it is not read, just continue
 	select {
 	case <-served:
 	case <-time.After(wait):
@@ -520,7 +530,7 @@ func (s *session) ClearClipboard(wait time.Duration) (bool, error) {
 	return true, nil
 }
 
-// dispatch は Mutter からのシグナルを処理する。
+// dispatch handles signals from Mutter.
 func (s *session) dispatch(sig chan *dbus.Signal) {
 	for v := range sig {
 		switch {
@@ -528,7 +538,7 @@ func (s *session) dispatch(sig chan *dbus.Signal) {
 			if s.stopping.Load() {
 				continue
 			}
-			s.log.Warn("Mutter がセッションを閉じました（上部バーの停止ボタン、モニタの構成の変化など）")
+			s.log.Warn("Mutter closed the session (stop button in the top bar, monitor configuration change, etc.)")
 			s.markDone()
 		case v.Path == s.rdPath && v.Name == rdSession+".SelectionOwnerChanged" && len(v.Body) == 1:
 			opts, _ := v.Body[0].(map[string]dbus.Variant)
@@ -547,7 +557,7 @@ func (s *session) dispatch(sig chan *dbus.Signal) {
 	}
 }
 
-// transfer は、貼り付け先のアプリが求めたクリップボードの内容を書き込む。
+// transfer writes the clipboard content requested by the application being pasted into.
 func (s *session) transfer(mime string, serial uint32) {
 	s.mu.Lock()
 	text, owner, served := s.clipText, s.owner, s.served
@@ -562,7 +572,7 @@ func (s *session) transfer(mime string, serial uint32) {
 	}
 	var fd dbus.UnixFD
 	if err := s.rd.Call(rdSession+".SelectionWrite", 0, serial).Store(&fd); err != nil {
-		s.log.Warn("クリップボードの書き込み口を開けません", "err", err)
+		s.log.Warn("cannot open the clipboard write fd", "err", err)
 		_ = s.call("SelectionWriteDone", serial, false)
 		return
 	}
@@ -571,10 +581,10 @@ func (s *session) transfer(mime string, serial uint32) {
 	cerr := f.Close()
 	ok := werr == nil && cerr == nil
 	if !ok {
-		s.log.Warn("クリップボードの内容を書き込めません", "err", errors.Join(werr, cerr))
+		s.log.Warn("cannot write the clipboard content", "err", errors.Join(werr, cerr))
 	}
 	if err := s.call("SelectionWriteDone", serial, ok); err != nil {
-		s.log.Warn("SelectionWriteDone に失敗", "err", err)
+		s.log.Warn("SelectionWriteDone failed", "err", err)
 	}
 	if ok {
 		s.mu.Lock()
@@ -584,14 +594,14 @@ func (s *session) transfer(mime string, serial uint32) {
 		}
 		s.mu.Unlock()
 	}
-	s.log.Debug("クリップボードの内容を渡しました", "mime", mime, "bytes", len(text))
+	s.log.Debug("clipboard content handed out", "mime", mime, "bytes", len(text))
 }
 
 func (s *session) markDone() {
 	s.closeOnce.Do(func() { close(s.done) })
 }
 
-// Close はセッションを止める。Done は閉じない（Done は外から閉じられたときだけ閉じる）。
+// Close stops the session. It does not close Done (Done is closed only when the session is closed from outside).
 func (s *session) Close() error {
 	if !s.stopping.CompareAndSwap(false, true) {
 		return nil

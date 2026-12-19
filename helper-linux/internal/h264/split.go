@@ -1,35 +1,35 @@
-// Package h264 は H.264 Annex-B のバイト列をアクセスユニット（1 フレーム分）に分ける。
+// Package h264 splits an H.264 Annex-B byte stream into access units (one frame each).
 //
-// エンコーダが AUD を出すかどうかに依存しないよう、次のどちらかを新しいアクセスユニットの始まりとみなす
-// （ITU-T H.264 7.4.1.2.3 の「最初の VCL NAL の検出」を簡略化したもの）。
-//   - 直前のアクセスユニットにスライスがあり、AUD（9）・SPS（7）・PPS（8）・SEI（6）が来た
-//   - 直前のアクセスユニットにスライスがあり、first_mb_in_slice が 0 のスライス（1 または 5）が来た
+// To avoid depending on whether the encoder emits AUDs, either of the following is treated as the start of a new
+// access unit (a simplification of "detection of the first VCL NAL unit" in ITU-T H.264 7.4.1.2.3):
+//   - the previous access unit has a slice, and an AUD (9), SPS (7), PPS (8) or SEI (6) arrives
+//   - the previous access unit has a slice, and a slice (1 or 5) with first_mb_in_slice 0 arrives
 //
-// アクセスユニットは、次のアクセスユニットの始まりが見えた時点で確定する（1 フレーム分の遅れ）。
-// 映像は一定の fps（videorate）で流すので、遅れは 1 フレームの間隔（30 fps なら 33 ms）に収まる。
+// An access unit is complete when the start of the next one is seen (a delay of one frame). The video flows at a
+// constant fps (videorate), so the delay stays within one frame interval (33 ms at 30 fps).
 package h264
 
-// MaxAU を超えるアクセスユニットは異常として捨てる（IPC の上限 8 MiB より十分小さく）。
+// Access units larger than MaxAU are dropped as abnormal (well below the IPC limit of 8 MiB).
 const MaxAU = 4 << 20
 
-// Splitter は Push で受け取ったバイト列を、アクセスユニットごとに emit へ渡す。
+// Splitter passes the bytes received with Push to emit one access unit at a time.
 type Splitter struct {
 	buf      []byte
-	scan     int  // 次にスタートコードを探し始める位置
-	hasSlice bool // buf の先頭からのアクセスユニットに、スライスが含まれているか
+	scan     int  // position from which to search for the next start code
+	hasSlice bool // whether the access unit starting at the beginning of buf contains a slice
 	dropped  int
 }
 
-// Dropped は大きすぎて捨てたアクセスユニットの数。
+// Dropped is the number of access units dropped for being too large.
 func (s *Splitter) Dropped() int { return s.dropped }
 
-// Push は data を追加し、確定したアクセスユニットを順に emit へ渡す（渡したスライスは呼び出し側が所有してよい）。
+// Push appends data and passes completed access units to emit in order (the caller may own the slices passed).
 func (s *Splitter) Push(data []byte, emit func(au []byte)) {
 	s.buf = append(s.buf, data...)
 	for {
 		i := startCode(s.buf, s.scan)
 		if i < 0 || i+4 >= len(s.buf) {
-			// NAL のヘッダと、スライスの最初の 1 バイト（first_mb_in_slice）が揃うまで待つ
+			// Wait until the NAL header and the first byte of the slice (first_mb_in_slice) are available
 			if i < 0 {
 				s.scan = max(len(s.buf)-3, 0)
 			} else {
@@ -39,7 +39,7 @@ func (s *Splitter) Push(data []byte, emit func(au []byte)) {
 		}
 		start := i
 		if start > 0 && s.buf[start-1] == 0 {
-			start-- // 4 バイトのスタートコード
+			start-- // 4-byte start code
 		}
 		typ := s.buf[i+3] & 0x1f
 		slice := typ == 1 || typ == 5
@@ -48,7 +48,7 @@ func (s *Splitter) Push(data []byte, emit func(au []byte)) {
 			switch {
 			case typ == 9 || typ == 7 || typ == 8 || typ == 6:
 				boundary = true
-			case slice && s.buf[i+4]&0x80 != 0: // ue(v) の first_mb_in_slice が 0 なら先頭のビットが 1
+			case slice && s.buf[i+4]&0x80 != 0: // if first_mb_in_slice (ue(v)) is 0, the first bit is 1
 				boundary = true
 			}
 		}
@@ -75,7 +75,7 @@ func (s *Splitter) Push(data []byte, emit func(au []byte)) {
 	}
 }
 
-// Flush は残っているアクセスユニット（ストリームの終わり）を渡す。
+// Flush passes the remaining access unit (end of stream).
 func (s *Splitter) Flush(emit func(au []byte)) {
 	if s.hasSlice && len(s.buf) > 0 {
 		au := make([]byte, len(s.buf))
@@ -85,7 +85,7 @@ func (s *Splitter) Flush(emit func(au []byte)) {
 	s.buf, s.scan, s.hasSlice = s.buf[:0], 0, false
 }
 
-// startCode は from 以降で最初の 00 00 01 の位置を返す。なければ -1。
+// startCode returns the position of the first 00 00 01 at or after from, or -1 if none.
 func startCode(b []byte, from int) int {
 	for i := from; i+2 < len(b); i++ {
 		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
@@ -95,7 +95,7 @@ func startCode(b []byte, from int) int {
 	return -1
 }
 
-// HasIDR はアクセスユニットに IDR スライス（NAL type 5）が含まれるかを返す。
+// HasIDR reports whether the access unit contains an IDR slice (NAL type 5).
 func HasIDR(au []byte) bool {
 	for i := 0; i+3 < len(au); i++ {
 		if au[i] == 0 && au[i+1] == 0 && au[i+2] == 1 {
@@ -108,7 +108,7 @@ func HasIDR(au []byte) bool {
 	return false
 }
 
-// HasParameterSets はアクセスユニットに SPS（7）と PPS（8）が両方含まれるかを返す。
+// HasParameterSets reports whether the access unit contains both an SPS (7) and a PPS (8).
 func HasParameterSets(au []byte) bool {
 	var sps, pps bool
 	for i := 0; i+3 < len(au); i++ {

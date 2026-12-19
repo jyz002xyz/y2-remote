@@ -20,7 +20,7 @@ type fakeHooks struct {
 func (f *fakeHooks) TrialDeadline() (time.Time, bool) { return f.deadline, f.trial }
 func (f *fakeHooks) Confirm(by string) error {
 	if !f.trial {
-		return errors.New("確定待ちの変更はありません")
+		return errors.New("no change is awaiting confirmation")
 	}
 	f.confirmed = append(f.confirmed, by)
 	f.trial = false
@@ -28,7 +28,7 @@ func (f *fakeHooks) Confirm(by string) error {
 }
 func (f *fakeHooks) RevertAndRestart(by string) error {
 	if !f.trial {
-		return errors.New("確定待ちの変更はありません")
+		return errors.New("no change is awaiting confirmation")
 	}
 	f.revert = append(f.revert, by)
 	f.trial = false
@@ -57,11 +57,11 @@ func TestSettingsAPI(t *testing.T) {
 	const origin = "http://localhost:8443"
 
 	if rec := postSettings(h, "confirm", origin, nil); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("ログインなし: %d", rec.Code)
+		t.Fatalf("not logged in: %d", rec.Code)
 	}
 	user := login(t, s)
 	if rec := postSettings(h, "confirm", origin, user); rec.Code != http.StatusForbidden {
-		t.Fatalf("管理者でない: %d", rec.Code)
+		t.Fatalf("not an admin: %d", rec.Code)
 	}
 	ss, err := s.auth.Sessions.New([]byte("admin"), true)
 	if err != nil {
@@ -69,20 +69,20 @@ func TestSettingsAPI(t *testing.T) {
 	}
 	admin := &http.Cookie{Name: auth.CookieName, Value: ss.ID}
 	if rec := postSettings(h, "confirm", "http://localhost:9999", admin); rec.Code != http.StatusForbidden {
-		t.Fatalf("違う Origin: %d", rec.Code)
+		t.Fatalf("different Origin: %d", rec.Code)
 	}
 	if rec := postSettings(h, "confirm", origin, admin); rec.Code != http.StatusOK {
-		t.Fatalf("確定: %d %s", rec.Code, rec.Body)
+		t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
 	}
 	if len(hooks.confirmed) != 1 || hooks.confirmed[0] != "client" {
-		t.Fatalf("確定が届いていません: %v", hooks.confirmed)
+		t.Fatalf("confirm did not arrive: %v", hooks.confirmed)
 	}
 	if rec := postSettings(h, "revert", origin, admin); rec.Code != http.StatusConflict {
-		t.Fatalf("確定待ちがないのに取り消せました: %d", rec.Code)
+		t.Fatalf("revert succeeded with nothing awaiting confirmation: %d", rec.Code)
 	}
 	hooks.trial = true
 	if rec := postSettings(h, "revert", origin, admin); rec.Code != http.StatusOK || len(hooks.revert) != 1 {
-		t.Fatalf("取り消し: %d %v", rec.Code, hooks.revert)
+		t.Fatalf("revert: %d %v", rec.Code, hooks.revert)
 	}
 }
 
@@ -106,14 +106,14 @@ func TestSessionExtraAndLive(t *testing.T) {
 		t.Fatalf("settings_trial %v", ex["settings_trial"])
 	}
 	if _, ok := s.sessionExtra(false)["settings_trial"]; ok {
-		t.Fatal("管理者でない端末に確定待ちを知らせました")
+		t.Fatal("pending confirmation was shown to a non-admin device")
 	}
 	if l := s.liveNow(); l.IdleTimeout != time.Minute || l.Client.TextMethod != "clipboard" {
 		t.Fatalf("live %+v", l)
 	}
-	// 不正なキー配列と空の入れ方は既定にする
+	// An invalid keyboard layout and an empty input method fall back to the defaults
 	s.ApplyLive(Live{HostLayout: "xx"})
 	if l := s.liveNow(); l.HostLayout != DefaultHostLayout || l.Client.TextMethod != "ibus" {
-		t.Fatalf("既定に戻りません %+v", l)
+		t.Fatalf("did not fall back to defaults %+v", l)
 	}
 }

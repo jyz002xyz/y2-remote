@@ -1,6 +1,6 @@
-# リリース（v で始まるタグ）。.deb は Ubuntu 26.04 の、.rpm は Fedora のコンテナの中で作る
-# （y2-capture はその配布のライブラリにリンクするため）。作ったものと SHA256SUMS を GitHub の Releases に置く。
-# apt・dnf のリポジトリ（署名つき）は次の段階で追加する。
+# Release (tags starting with v). The .deb is built in an Ubuntu 26.04 container and the .rpm in a Fedora container
+# (because y2-capture links against that distribution's libraries). The packages and SHA256SUMS are put on GitHub
+# Releases. Signed apt and dnf repositories will be added in a later stage.
 name: release
 on:
   push:
@@ -17,14 +17,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: 依存するパッケージ
+      - name: Install dependencies
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git golang-go gcc make pkg-config \
             libpipewire-0.3-dev libspa-0.2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
           GOBIN=/usr/local/bin go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
-      - name: .deb を作る
+      - name: Build .deb
         run: make deb VERSION="${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -39,12 +39,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: 依存するパッケージ
+      - name: Install dependencies
         run: |
           dnf install -y git golang gcc make pkgconf-pkg-config pipewire-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel which
           GOBIN=/usr/local/bin go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
-      - name: .rpm を作る
+      - name: Build .rpm
         run: make rpm VERSION="${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -60,11 +60,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Releases に置く（下書き。中身を確かめてから公開する）
+      - name: Put on Releases (as a draft; published after checking the contents)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist && sha256sum -- *.deb *.rpm > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
-            --notes "Ubuntu 26.04（.deb）と Fedora（.rpm。未確認）のパッケージ。SHA256SUMS で確かめてください。" \
+            --notes "Packages for Ubuntu 26.04 (.deb) and Fedora (.rpm, untested). Verify them with SHA256SUMS." \
             -- *.deb *.rpm SHA256SUMS

@@ -11,18 +11,18 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// ToIPC は y2-capture の形（RGBA、アルファ乗算済み）を IPC の CURSOR_SHAPE（PNG、アルファは乗算しない）にする。
-// streamW・streamH は y2-capture が知らせた映像の元の大きさ（Format）。
+// ToIPC converts a y2-capture shape (RGBA, premultiplied alpha) to an IPC CURSOR_SHAPE (PNG, straight alpha).
+// streamW and streamH are the original video size reported by y2-capture (Format).
 //
-// 形が ipc.MaxCursorSize より大きいとき、または PNG が ipc.MaxCursorPNG を超えるときは、半分ずつ縮小する。
-// 縮小しても、表示の大きさ（DispW・DispH）は元の形の大きさのまま（クライアントは引き伸ばして描く）。
+// If the shape is larger than ipc.MaxCursorSize, or the PNG exceeds ipc.MaxCursorPNG, it is halved repeatedly.
+// Even when scaled down, the display size (DispW, DispH) stays that of the original shape (the client stretches it).
 func ToIPC(s Shape, streamW, streamH int) (*ipc.CursorShape, error) {
 	if streamW < 1 || streamH < 1 || streamW > MaxStreamSize || streamH > MaxStreamSize {
-		return nil, errors.New("映像の大きさが分かりません")
+		return nil, errors.New("video size unknown")
 	}
 	if s.ID == 0 || s.Width < 1 || s.Height < 1 || s.Width > MaxShapeSize || s.Height > MaxShapeSize ||
 		len(s.RGBA) != s.Width*s.Height*4 || s.HotX < 0 || s.HotY < 0 || s.HotX > s.Width || s.HotY > s.Height {
-		return nil, errors.New("形が不正です")
+		return nil, errors.New("invalid shape")
 	}
 	dispW := float32(s.Width) / float32(streamW)
 	dispH := float32(s.Height) / float32(streamH)
@@ -49,14 +49,14 @@ func ToIPC(s Shape, streamW, streamH int) (*ipc.CursorShape, error) {
 			}
 		}
 		if w < 16 || h < 16 {
-			return nil, errors.New("形を小さくしても PNG が上限に収まりません")
+			return nil, errors.New("PNG does not fit within the limit even after scaling the shape down")
 		}
 		img = halve(img)
 		hx, hy = min(hx/2, img.Rect.Dx()), min(hy/2, img.Rect.Dy())
 	}
 }
 
-// unpremultiply は乗算済みの RGBA を、乗算しない RGBA（image.NRGBA）にする。
+// unpremultiply converts premultiplied RGBA to straight-alpha RGBA (image.NRGBA).
 func unpremultiply(p []byte, w, h int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for i := 0; i+3 < len(p); i += 4 {
@@ -64,17 +64,17 @@ func unpremultiply(p []byte, w, h int) *image.NRGBA {
 		o := img.Pix[i : i+4 : i+4]
 		o[3] = a
 		if a == 0 {
-			continue // 色は意味を持たない（0 にしておく）
+			continue // the color has no meaning (left as 0)
 		}
 		for c := 0; c < 3; c++ {
 			v := (int(p[i+c])*255 + int(a)/2) / int(a)
-			o[c] = uint8(min(v, 255)) // 乗算済みとして不正な値（色 > アルファ）は 255 に収める
+			o[c] = uint8(min(v, 255)) // values invalid for premultiplied data (color > alpha) are clamped to 255
 		}
 	}
 	return img
 }
 
-// halve は 2×2 の画素をアルファで重み付けして平均し、幅と高さを半分（切り上げ）にする。
+// halve averages 2x2 pixels weighted by alpha and halves the width and height (rounding up).
 func halve(src *image.NRGBA) *image.NRGBA {
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
 	dw, dh := (sw+1)/2, (sh+1)/2
@@ -110,13 +110,14 @@ func halve(src *image.NRGBA) *image.NRGBA {
 	return dst
 }
 
-// HostMoves は、ヘルパーが注入したポインタの位置を覚えておき、カーソルの位置がホスト側で動いたものかを判断する。
-// 注入した位置（最近 hostMoveWindow のもの）のどれかに近ければ、注入による動きとみなす。
-// 画面の取得には遅れがあるので、最後の 1 点ではなく、最近の点のどれかと比べる。
+// HostMoves remembers the pointer positions injected by the helper and decides whether a cursor position comes from a
+// move on the host side. If it is close to any injected position (within the last hostMoveWindow), the move is
+// considered to come from injection. Screen capture has latency, so it is compared with any recent point rather than
+// only the last one.
 type HostMoves struct {
 	mu  sync.Mutex
 	pts [hostMovePoints]movePoint
-	n   int // 書いた点の数（pts は輪）
+	n   int // number of points written (pts is a ring)
 	now func() time.Time
 }
 
@@ -128,11 +129,12 @@ type movePoint struct {
 const (
 	hostMovePoints = 64
 	hostMoveWindow = time.Second
-	// HostMoveTolerance は注入した位置と同じとみなす距離（映像の画素）。座標の丸めと拡大縮小の誤差を吸収する
+	// HostMoveTolerance is the distance (video pixels) considered the same as an injected position. It absorbs
+	// coordinate rounding and scaling errors
 	HostMoveTolerance = 3
 )
 
-// Injected は注入した位置（正規化座標）を記録する。
+// Injected records an injected position (normalized coordinates).
 func (h *HostMoves) Injected(x, y float32) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -147,8 +149,8 @@ func (h *HostMoves) clock() time.Time {
 	return time.Now()
 }
 
-// Moved は、映像の画素の位置 (px, py)（映像の大きさ w×h）が、最近注入したどの位置とも離れているかを返す。
-// まだ何も注入していなければ true（ホスト側の位置）。
+// Moved reports whether the video pixel position (px, py) (video size w x hgt) is away from every recently injected
+// position. Returns true (a host-side position) if nothing has been injected yet.
 func (h *HostMoves) Moved(px, py, w, hgt int) bool {
 	if w < 1 || hgt < 1 {
 		return true
@@ -160,7 +162,7 @@ func (h *HostMoves) Moved(px, py, w, hgt int) bool {
 	for i := 0; i < k; i++ {
 		p := h.pts[(h.n-1-i)%hostMovePoints]
 		if now.Sub(p.t) > hostMoveWindow {
-			break // 新しいものから見ているので、以降はもっと古い
+			break // iterating from the newest, so the rest are even older
 		}
 		dx := float32(px) - p.x*float32(w)
 		dy := float32(py) - p.y*float32(hgt)
@@ -171,7 +173,8 @@ func (h *HostMoves) Moved(px, py, w, hgt int) bool {
 	return true
 }
 
-// StateToIPC は y2-capture の状態を IPC の CURSOR_STATE にする。位置は映像に対する正規化座標（0..1 に収める）。
+// StateToIPC converts a y2-capture state to an IPC CURSOR_STATE. The position is in normalized coordinates relative
+// to the video (clamped to 0..1).
 func StateToIPC(s State, w, h int, hostMoved bool) *ipc.CursorState {
 	clamp := func(v, n int) float32 {
 		if n < 1 {

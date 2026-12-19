@@ -1,6 +1,7 @@
-# 試験（push と pull request）。Ubuntu 26.04 のコンテナの中で、Go・web・capture・スクリプトの試験を行う。
-# ヘッドレス Chrome の通しの試験（make selftest）は、Chrome とモックの映像（ffmpeg）を入れて行う。
-# 秘密情報の検査（gitleaks の既定の規則。全履歴）も行う。誤検知の行には「gitleaks:allow」と理由を書く。
+# Tests (push and pull request). Runs the Go, web, capture and script tests in an Ubuntu 26.04 container.
+# The end-to-end headless Chrome test (make selftest) installs Chrome and mock video (ffmpeg).
+# Also scans for secrets (gitleaks default rules, full history). Mark false positives with "gitleaks:allow" and a
+# reason on that line.
 name: ci
 on:
   push:
@@ -18,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: gitleaks（版と SHA-256 を固定）
+      - name: gitleaks (pinned version and SHA-256)
         env:
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -37,18 +38,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: 依存するパッケージ
+      - name: Install dependencies
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git golang-go gcc clang libclang-rt-dev make pkg-config nodejs \
             libpipewire-0.3-dev libspa-0.2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             util-linux procps python3 curl
-      - name: 試験（一般のユーザーで。root ではファイルの権限の確かめがすり抜けるため）
+      - name: Tests (as a regular user; as root the file permission checks would be bypassed)
         run: |
           useradd -m tester
           chown -R tester: "$GITHUB_WORKSPACE"
-          # contrib/system/test-root-scripts.sh はユーザー名前空間が要る。コンテナで作れなければ飛ばす（手元では必ず行う）
+          # contrib/system/test-root-scripts.sh needs user namespaces; skipped if the container cannot create them (always run locally)
           su tester -c 'Y2_SKIP_IF_NO_USERNS=1 make test'
   selftest:
     permissions:
@@ -59,15 +60,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: 依存するパッケージ
+      - name: Install dependencies
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git golang-go make ffmpeg python3 procps
-          # Ubuntu の chromium は snap への移行用でコンテナでは動かないので、Google の Chrome を入れる
+          # Ubuntu's chromium package is a transitional package for the snap and does not work in a container, so install Google Chrome
           curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
           DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/chrome.deb
-      - name: ヘッドレス Chrome とモックヘルパーの通しの試験
+      - name: End-to-end test with headless Chrome and the mock helper
         run: ./scripts/selftest-chrome.sh 180
-      - name: 設定の変更のブラウザでの確認（新しいポートでのログイン、端末の既定値、確定待ちの帯）
+      - name: Settings changes in the browser (login on the new port, device defaults, pending-confirmation banner)
         run: ./scripts/test-settings-chrome.sh 180

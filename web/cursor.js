@@ -1,33 +1,37 @@
-// ホストのカーソルを手元で描く（段階 3。docs/ARCHITECTURE.md）。
-// ゲートウェイから control の cursor_shape（形、id ごとに 1 回）と cursor チャネルの状態（{id, x, y, host}）を受け、
-// 映像に重ねて描く。ヘルパーが映像に描き込む方式（embedded）のときは何もしない。
+// Draws the host cursor locally (stage 3; docs/ARCHITECTURE.md).
+// Receives cursor_shape on control (the shape, once per id) and the state on the cursor channel ({id, x, y, host}) from
+// the gateway and draws it over the video. Does nothing while the helper draws it into the video (embedded).
 //
-//   - マウス：ホストの形を、映像に表示している大きさに描き直して CSS の cursor にする（手元のポインタの位置に描くので、
-//     遅れがない）。拡大・ウィンドウの大きさ・形が変わったら作り直す。MAX_CSS を超える大きさは、要素を重ねて描く
-//   - ホスト側でカーソルが動いた（host）とき：その位置に要素を重ねて描き、手元のマウスが次に動くまで CSS の cursor は消す
-//   - タッチ（ポインタが見えない端末）：要素を重ねて描く。位置は手元で操作した位置。ホスト側で動いたときだけホストの位置
-//   - id 0（映像の外・隠れている・空の形）：描かない（マウスは cursor: none）
-//   - 状態が参照する形がまだ届いていない（チャネルが違うので起こりうる）ときは、届くまで描かない
+//   - Mouse: the host's shape is redrawn at the size shown on the video and becomes the CSS cursor (drawn at the local
+//     pointer position, so there is no lag). Rebuilt when the zoom, the window size or the shape changes. Shapes larger
+//     than MAX_CSS are drawn with an element on top
+//   - When the cursor moved on the host side (host): an element is drawn on top at that position, and the CSS cursor is
+//     hidden until the local mouse moves next
+//   - Touch (devices without a visible pointer): an element is drawn on top, at the position of the last local action;
+//     at the host position only when it moved on the host side
+//   - id 0 (outside the video, hidden, empty shape): not drawn (cursor: none for the mouse)
+//   - When the shape a state refers to has not arrived yet (possible, since they use different channels), nothing is
+//     drawn until it arrives
 'use strict';
 
 window.Y2Cursor = (() => {
-  const MAX_CSS = 128;     // CSS の cursor にする大きさの上限（CSS px。ブラウザが大きいカーソルを無視・縮小することがある）
-  const MAX_SHAPES = 256;  // 覚える形の数（ゲートウェイは 128 個まで送り直さずに覚えている）
+  const MAX_CSS = 128;     // largest size used as the CSS cursor (CSS px; browsers may ignore or shrink large cursors)
+  const MAX_SHAPES = 256;  // number of shapes kept (the gateway remembers up to 128 without resending)
 
   function create({ video, overlay, log }) {
-    const shapes = new Map(); // id → { m, url, img, ready }
-    let mode = null;          // ヘルパーの描き方（client / embedded）。cursor_mode で知る
-    let st = null;            // 最後の状態
+    const shapes = new Map(); // id -> { m, url, img, ready }
+    let mode = null;          // the helper's drawing mode (client / embedded), learned from cursor_mode
+    let st = null;            // last state
     let kind = matchMedia('(hover: hover) and (pointer: fine)').matches ? 'mouse' : 'touch';
-    let hostView = false;     // マウス：ホスト側の動きの位置に重ねて描いている（手元のマウスが動くまで）
-    let mouse = null;         // マウスの手元の位置（正規化座標。大きい形を重ねて描くとき用）
-    let local = null;         // タッチの手元の位置（正規化座標）
-    let appliedCursor = null; // video.style.cursor に入れた値
-    let desc = '';            // 描き方の要約（自己テストのログ用。変わったときだけ出す）
-    let lastReady = null;     // 最後に描いた形（新しい形の画像を展開し終えるまでは、これを描き続ける）
-    const cssCache = new Map(); // 「id|幅|高さ|dpr」→ CSS の cursor の値
+    let hostView = false;     // mouse: drawn on top at the host-side position (until the local mouse moves)
+    let mouse = null;         // local mouse position (normalized coordinates; for drawing large shapes on top)
+    let local = null;         // local touch position (normalized coordinates)
+    let appliedCursor = null; // the value put in video.style.cursor
+    let desc = '';            // summary of how it is drawn (for the self-test log; logged only when it changes)
+    let lastReady = null;     // shape drawn last (kept being drawn until the new shape's image is decoded)
+    const cssCache = new Map(); // "id|width|height|dpr" -> CSS cursor value
 
-    // object-fit: contain の余白を除いた、映像の表示領域（拡大を含む）
+    // Displayed video area without the object-fit: contain letterbox (including zoom)
     function area() {
       const r = video.getBoundingClientRect();
       const vw = video.videoWidth || r.width, vh = video.videoHeight || r.height;
@@ -37,7 +41,7 @@ window.Y2Cursor = (() => {
       return { ox: r.left + (r.width - cw) / 2, oy: r.top + (r.height - ch) / 2, cw, ch };
     }
 
-    // 形の表示の大きさ（CSS px）とホットスポット
+    // Displayed size of the shape (CSS px) and its hotspot
     function geom(e, a) {
       const w = e.m.dw * a.cw, h = e.m.dh * a.ch;
       return { w, h, hx: e.m.hx * w / e.m.w, hy: e.m.hy * h / e.m.h };
@@ -49,7 +53,8 @@ window.Y2Cursor = (() => {
       video.style.cursor = v;
     }
 
-    // 形を表示の大きさで描き直して、CSS の cursor の値を作る（画面の画素の密度に合わせ、image-set で渡す）
+    // Redraw the shape at the displayed size and build the CSS cursor value (matched to the screen's pixel density,
+    // passed with image-set)
     function cssFor(e, g) {
       const dpr = window.devicePixelRatio || 1;
       const pw = Math.max(1, Math.round(g.w * dpr)), ph = Math.max(1, Math.round(g.h * dpr));
@@ -66,7 +71,7 @@ window.Y2Cursor = (() => {
       const url = c.toDataURL('image/png');
       const hx = Math.min(Math.max(0, Math.round(g.hx)), Math.max(0, Math.ceil(g.w) - 1));
       const hy = Math.min(Math.max(0, Math.round(g.hy)), Math.max(0, Math.ceil(g.h) - 1));
-      // 受け付けられる書き方を順に試す（image-set は Chrome・Safari とも cursor で使える版がある）
+      // Try the accepted syntaxes in order (both Chrome and Safari have a version of image-set usable for cursor)
       v = null;
       for (const cand of [`image-set(url("${url}") ${dpr}x) ${hx} ${hy}, auto`,
         `-webkit-image-set(url("${url}") ${dpr}x) ${hx} ${hy}, auto`]) {
@@ -79,7 +84,7 @@ window.Y2Cursor = (() => {
     }
 
     function showOverlay(e, g, a, x, y) {
-      // 映像の領域（#stage）の外は描かない（拡大していると、ホットスポットが HUD の余白に出ることがある）
+      // Do not draw outside the video area (#stage) (when zoomed, the hotspot can land in the HUD's space)
       const r = video.parentElement.getBoundingClientRect();
       const px = a.ox + x * a.cw, py = a.oy + y * a.ch;
       if (px < r.left || px > r.right || py < r.top || py > r.bottom) {
@@ -107,7 +112,8 @@ window.Y2Cursor = (() => {
         return;
       }
       let e = st && st.id ? shapes.get(st.id) : null;
-      // 形が切り替わった直後で、新しい形の画像をまだ展開していない：前の形を描き続ける（一瞬消えるのを避ける）
+      // Right after the shape changed, before the new shape's image is decoded: keep drawing the previous shape (avoids
+      // a momentary disappearance)
       if (e && !e.ready && lastReady) e = lastReady;
       if (!st || st.id === 0 || !e || !e.ready) {
         overlay.hidden = true;
@@ -139,7 +145,7 @@ window.Y2Cursor = (() => {
         note(`css kind=mouse size=${Math.round(g.w)}x${Math.round(g.h)}`);
         return;
       }
-      // 大きい形：手元のマウスの位置に重ねて描く（重ねる要素は pointer-events: none）
+      // Large shape: drawn on top at the local mouse position (the element on top has pointer-events: none)
       setCursor('none');
       const p = mouse || st;
       showOverlay(e, g, a, p.x, p.y);
@@ -147,7 +153,7 @@ window.Y2Cursor = (() => {
     }
 
     return {
-      // ヘルパーの描き方（cursor_mode）
+      // The helper's drawing mode (cursor_mode)
       setMode(m) {
         mode = m;
         if (m !== 'client') hostView = false;
@@ -169,14 +175,14 @@ window.Y2Cursor = (() => {
         if (s.host && kind === 'mouse' && s.id !== 0) hostView = true;
         render();
       },
-      // 手元のポインタの操作（x, y は正規化座標、type は PointerEvent.pointerType か 'touch'）
+      // A local pointer action (x, y are normalized coordinates; type is PointerEvent.pointerType or 'touch')
       local(x, y, type) {
         const k = type === 'mouse' ? 'mouse' : 'touch';
         const changed = k !== kind;
         kind = k;
         if (k === 'mouse') {
           mouse = { x, y };
-          // CSS の cursor で描いている間は、動くたびに描き直す必要はない
+          // While drawn as the CSS cursor, there is no need to redraw on every move
           if (!changed && !hostView && overlay.hidden) return;
           hostView = false;
         } else {
@@ -184,9 +190,9 @@ window.Y2Cursor = (() => {
         }
         render();
       },
-      // 拡大・ウィンドウ・映像の大きさが変わった
+      // The zoom, the window or the video size changed
       relayout() { render(); },
-      // ヘルパーの切断・接続の張り直し：形と状態を忘れる（ゲートウェイが送り直す）
+      // Helper disconnected or connection re-established: forget the shapes and the state (the gateway sends them again)
       reset() {
         shapes.clear();
         cssCache.clear();

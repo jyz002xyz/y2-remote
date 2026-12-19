@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// VideoParams は ffmpeg に渡す映像パラメータ。
+// VideoParams are the video parameters passed to ffmpeg.
 type VideoParams struct {
 	Width, Height, FPS int
 }
 
-// level は解像度と fps に見合う H.264 レベルを返す（720p30 までは 3.1）。
+// level returns an H.264 level suitable for the resolution and fps (3.1 up to 720p30).
 func (p VideoParams) level() string {
 	switch mbps := (p.Width / 16) * (p.Height / 16) * p.FPS; {
 	case mbps <= 108000:
@@ -30,27 +30,27 @@ func (p VideoParams) level() string {
 }
 
 func ffmpegArgs(p VideoParams) []string {
-	gop := strconv.Itoa(2 * p.FPS) // 30fps なら GOP 60
+	gop := strconv.Itoa(2 * p.FPS) // GOP 60 at 30fps
 	return []string{
 		"-hide_banner", "-loglevel", "error", "-nostdin",
 		"-re", "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%dx%d:rate=%d", p.Width, p.Height, p.FPS),
 		"-c:v", "libx264", "-profile:v", "baseline", "-level:v", p.level(),
 		"-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p",
 		"-g", gop, "-keyint_min", gop, "-sc_threshold", "0", "-bf", "0",
-		// aud=1: アクセスユニット境界を AUD で示す / repeat-headers=1: IDR ごとに SPS/PPS を付ける
+		// aud=1: mark access unit boundaries with AUDs / repeat-headers=1: attach SPS/PPS to every IDR
 		"-x264-params", "aud=1:repeat-headers=1",
 		"-f", "h264", "-",
 	}
 }
 
-// AccessUnit は 1 フレーム分の Annex-B バイト列。
+// AccessUnit is the Annex-B bytes of one frame.
 type AccessUnit struct {
 	Data     []byte
 	Keyframe bool
 }
 
-// Encoder は ffmpeg を子プロセスとして動かし、アクセスユニット単位で out に送る。
-// Restart で ffmpeg を起動し直すと、次に出るフレームは必ず IDR になる（キーフレーム要求への応答）。
+// Encoder runs ffmpeg as a child process and sends its output to out one access unit at a time.
+// After a restart of ffmpeg, the next frame is always an IDR (this is how keyframe requests are answered).
 type Encoder struct {
 	ffmpeg string
 	log    *slog.Logger
@@ -67,26 +67,27 @@ func NewEncoder(ffmpeg string, p VideoParams, log *slog.Logger, out func(AccessU
 	return &Encoder{ffmpeg: ffmpeg, params: p, log: log, out: out, restartCh: make(chan struct{}, 1)}
 }
 
-// Params は現在の映像パラメータを返す。
+// Params returns the current video parameters.
 func (e *Encoder) Params() VideoParams {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.params
 }
 
-// RequestKeyframe は次の IDR を早めるため ffmpeg を再起動する。起動直後（1 秒以内）なら何もしない。
+// RequestKeyframe restarts ffmpeg to bring the next IDR forward. It does nothing right after startup (within 1
+// second).
 func (e *Encoder) RequestKeyframe() {
 	e.mu.Lock()
 	recent := time.Since(e.startedAt) < time.Second
 	e.mu.Unlock()
 	if recent {
-		e.log.Debug("起動直後なのでキーフレーム要求は不要（最初のフレームが IDR）")
+		e.log.Debug("keyframe request not needed right after startup (the first frame is an IDR)")
 		return
 	}
 	e.restart()
 }
 
-// SetParams は映像パラメータを変えて再起動する。
+// SetParams changes the video parameters and restarts.
 func (e *Encoder) SetParams(p VideoParams) {
 	e.mu.Lock()
 	e.params = p
@@ -106,11 +107,11 @@ func (e *Encoder) restart() {
 	e.mu.Unlock()
 }
 
-// Run は ctx が終わるか out がエラーを返すまで ffmpeg を動かし続ける。
+// Run keeps ffmpeg running until ctx is done or out returns an error.
 func (e *Encoder) Run(ctx context.Context) error {
 	for {
 		select {
-		case <-e.restartCh: // 起動前に溜まった要求は捨てる（起動直後は IDR）
+		case <-e.restartCh: // drop requests queued before startup (the first frame after startup is an IDR)
 		default:
 		}
 		err := e.runOnce(ctx)
@@ -121,11 +122,11 @@ func (e *Encoder) Run(ctx context.Context) error {
 			if _, isOut := err.(outError); isOut {
 				return err
 			}
-			e.log.Warn("ffmpeg が終了しました。再起動します", "err", err)
+			e.log.Warn("ffmpeg exited; restarting", "err", err)
 		}
 		select {
 		case <-e.restartCh:
-			e.log.Info("ffmpeg を再起動します（キーフレーム要求またはパラメータ変更）")
+			e.log.Info("restarting ffmpeg (keyframe request or parameter change)")
 		case <-ctx.Done():
 			return nil
 		case <-time.After(time.Second):
@@ -151,7 +152,7 @@ func (e *Encoder) runOnce(ctx context.Context) error {
 	e.cmd = cmd
 	e.startedAt = time.Now()
 	e.mu.Unlock()
-	e.log.Info("ffmpeg を起動しました", "size", fmt.Sprintf("%dx%d", p.Width, p.Height), "fps", p.FPS, "level", p.level())
+	e.log.Info("ffmpeg started", "size", fmt.Sprintf("%dx%d", p.Width, p.Height), "fps", p.FPS, "level", p.level())
 
 	var outErr error
 	sp := &auSplitter{}
@@ -168,7 +169,7 @@ func (e *Encoder) runOnce(ctx context.Context) error {
 			})
 		}
 		if rerr != nil {
-			break // 途中で終わった最後のアクセスユニットは不完全な可能性があるので捨てる
+			break // the last access unit may be incomplete if the stream ended mid-way, so drop it
 		}
 	}
 	_ = cmd.Process.Kill()
@@ -185,15 +186,15 @@ func (e *Encoder) runOnce(ctx context.Context) error {
 	return nil
 }
 
-// ---- Annex-B の分割 ----
+// ---- Annex-B splitting ----
 
-// maxAU を超えるアクセスユニットは異常として捨てる（IPC の上限 8 MiB より十分小さく）。
+// Access units larger than maxAU are treated as abnormal and dropped (well below the IPC limit of 8 MiB).
 const maxAU = 4 << 20
 
-// auSplitter は Annex-B ストリームを AUD（NAL type 9）の位置でアクセスユニットに分割する。
+// auSplitter splits an Annex-B stream into access units at AUDs (NAL type 9).
 type auSplitter struct {
 	buf  []byte
-	scan int // 次に探索を始める位置
+	scan int // position to start the next search from
 }
 
 func (s *auSplitter) push(data []byte, emit func([]byte)) {
@@ -206,7 +207,7 @@ func (s *auSplitter) push(data []byte, emit func([]byte)) {
 		}
 		start := p
 		if start > 0 && s.buf[start-1] == 0 {
-			start-- // 4 バイトのスタートコード
+			start-- // 4-byte start code
 		}
 		if start > 0 {
 			au := make([]byte, start)
@@ -221,7 +222,7 @@ func (s *auSplitter) push(data []byte, emit func([]byte)) {
 	}
 }
 
-// nextAUD は from 以降で「00 00 01 + AUD」の 00 00 01 の位置を返す。
+// nextAUD returns the position of the 00 00 01 of the first "00 00 01 + AUD" at or after from.
 func nextAUD(b []byte, from int) int {
 	for i := from; i+3 < len(b); i++ {
 		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 && b[i+3]&0x1f == 9 {
@@ -231,7 +232,7 @@ func nextAUD(b []byte, from int) int {
 	return -1
 }
 
-// hasIDR はアクセスユニットに IDR スライス（NAL type 5）が含まれるかを返す。
+// hasIDR reports whether the access unit contains an IDR slice (NAL type 5).
 func hasIDR(au []byte) bool {
 	for i := 0; i+3 < len(au); i++ {
 		if au[i] == 0 && au[i+1] == 0 && au[i+2] == 1 {

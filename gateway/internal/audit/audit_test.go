@@ -15,21 +15,21 @@ func TestAuditAppendsJSONLinesWithPrivatePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Write("login_success", map[string]any{"session": Ref("secret-session-id"), "event": "上書きされる"})
-	l.Write("release_all", map[string]any{"reason": "ピア切断"})
+	l.Write("login_success", map[string]any{"session": Ref("secret-session-id"), "event": "overwritten"})
+	l.Write("release_all", map[string]any{"reason": "peer disconnected"})
 	l.Close()
 
-	// 開き直して追記される
+	// Reopening appends
 	l, _ = Open(path)
 	l.Write("logout", nil)
 	l.Close()
 
 	fi, _ := os.Stat(path)
 	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("ファイル %v", fi.Mode())
+		t.Fatalf("file %v", fi.Mode())
 	}
 	if di, _ := os.Stat(filepath.Dir(path)); di.Mode().Perm() != 0o700 {
-		t.Fatalf("ディレクトリ %v", di.Mode())
+		t.Fatalf("directory %v", di.Mode())
 	}
 	f, _ := os.Open(path)
 	defer f.Close()
@@ -38,14 +38,14 @@ func TestAuditAppendsJSONLinesWithPrivatePermissions(t *testing.T) {
 	for sc.Scan() {
 		var m map[string]any
 		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
-			t.Fatalf("JSON Lines ではありません: %q", sc.Text())
+			t.Fatalf("not JSON Lines: %q", sc.Text())
 		}
 		if m["time"] == nil {
-			t.Fatal("time がありません")
+			t.Fatal("time is missing")
 		}
 		events = append(events, m["event"].(string))
 		if strings.Contains(sc.Text(), "secret-session-id") {
-			t.Fatal("セッション ID を平文で書いています")
+			t.Fatal("the session ID is written in plain text")
 		}
 	}
 	if strings.Join(events, ",") != "login_success,release_all,logout" {
@@ -55,7 +55,7 @@ func TestAuditAppendsJSONLinesWithPrivatePermissions(t *testing.T) {
 
 func TestRef(t *testing.T) {
 	if Ref("") != "" || len(Ref("x")) != 16 || Ref("a") == Ref("b") {
-		t.Fatal("Ref の書式")
+		t.Fatal("unexpected Ref format")
 	}
 }
 

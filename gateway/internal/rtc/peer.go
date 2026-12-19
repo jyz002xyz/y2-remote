@@ -23,78 +23,83 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// DataChannel のラベル（docs/ARCHITECTURE.md）
+// DataChannel labels (docs/ARCHITECTURE.md)
 const (
-	LabelMotion  = "motion"  // ポインタ移動のみ。順序あり・再送なし
-	LabelInput   = "input"   // ボタン・ホイール・キー・確定テキスト・release_all。信頼性あり・順序あり・通し番号つき
-	LabelControl = "control" // 制御。信頼性あり・順序あり
-	// LabelCursor はホストのカーソルの状態（ゲートウェイ → クライアントだけ）。順序あり・再送なし（新しい状態で上書きされるため）。
-	// クライアントが作り、ゲートウェイは送るだけ（クライアントからのメッセージは捨てる）。2026-12-15 追加
+	LabelMotion  = "motion"  // pointer motion only. Ordered, no retransmission
+	LabelInput   = "input"   // buttons, wheel, keys, committed text, release_all. Reliable, ordered, sequence-numbered
+	LabelControl = "control" // control. Reliable, ordered
+	// LabelCursor carries the host cursor state (gateway -> client only). Ordered, no retransmission (each new
+	// state overwrites the previous one). The client creates it; the gateway only sends on it (messages from the
+	// client are discarded). Added 2026-12-15
 	LabelCursor = "cursor"
 )
 
-// セッション（ピア）ごとの入力レートの上限（メッセージ/秒。バーストは 1 秒分）
+// Per-session (per-peer) input rate limits (messages/second; burst is one second's worth)
 const (
 	MotionRate = 240
 	InputRate  = 100
 )
 
-// クライアントからの DataChannel メッセージの上限（TEXT 1024 バイトを JSON でエスケープしても収まる大きさ）
+// Maximum size of a DataChannel message from the client (large enough for 1024 bytes of TEXT even after JSON escaping)
 const maxDCMessage = 8 << 10
 
 const maxHeldKeys = 32
 
-// クライアントの入力処理で起きた例外の報告（control の client_error）のレート（件/秒。バーストは 5 件）。
-// 例外名の確認用で、多数は要らない。超過分は捨て、切断時に件数だけ記録する
+// Rate of reports of exceptions raised in the client's input handling (control client_error), in reports/second
+// (burst of 5). They are only for checking exception names, so many are not needed. Excess reports are discarded
+// and only their count is logged on disconnect
 const (
 	ClientErrorRate  = 1
 	ClientErrorBurst = 5
 )
 
-// クライアントの出来事の通知（control の client_event）のレート（件/秒。バーストは 10 件）。
-// 接続の理由・ページの表示の変化・自分から切断する理由で、多数は要らない
+// Rate of client event notifications (control client_event), in events/second (burst of 10).
+// They are the reason for connecting, page visibility changes and the reason the client disconnects itself, so
+// many are not needed
 const (
 	ClientEventRate  = 2
 	ClientEventBurst = 10
 )
 
-// ClientEvents は、クライアントが control の client_event（と、WebSocket を閉じるときの理由）で知らせてよい出来事。
-// これ以外は拒否する（クライアントから来る文字列をそのままログに書かない）。
-//   - connect_*：この接続を始めた理由（最初の接続・切断の後の自動の再接続・「再接続」のボタン・ページの復帰）
-//   - page_*：ページが隠れた・表示に戻った（iPhone のアプリの切り替えなど。接続はそのまま）
-//   - close_*：クライアントが自分から切断する理由（「再接続」のボタン・ページの終了・ログアウト・WebRTC の失敗）
+// ClientEvents are the events a client may report with control client_event (and as the reason when closing the
+// WebSocket). Anything else is rejected (strings from the client are never written to the log as is).
+//   - connect_*: why this connection was started (first connection, automatic reconnect after a disconnect, the
+//     "Reconnect" button, the page being restored)
+//   - page_*: the page was hidden or became visible again (e.g. switching apps on an iPhone; the connection stays)
+//   - close_*: why the client disconnects itself (the "Reconnect" button, the page being unloaded, logout, WebRTC failure)
 var ClientEvents = map[string]bool{
 	"connect_initial": true, "connect_retry": true, "connect_reconnect": true, "connect_pageshow": true,
 	"page_hidden": true, "page_visible": true,
 	"close_reconnect": true, "close_pagehide": true, "close_logout": true, "close_failed": true,
 }
 
-// IsCloseEvent は、クライアントが自分から切断する理由（close_*）かどうかを返す。
+// IsCloseEvent reports whether ev is a reason for the client disconnecting itself (close_*).
 func IsCloseEvent(ev string) bool { return ClientEvents[ev] && strings.HasPrefix(ev, "close_") }
 
-// Sink はピアからヘルパーへの送り先（gateway/internal/ipc.Link が実装する）。
+// Sink is where a peer sends things for the helper (implemented by gateway/internal/ipc.Link).
 type Sink interface {
 	Send(m ipc.Message) error
 	RequestKeyframe()
 }
 
-// Hooks はピアの出来事の通知先。どれも nil でよい。
+// Hooks receive notifications of peer events. Any of them may be nil.
 type Hooks struct {
-	OnCandidate   func(webrtc.ICECandidateInit)         // ゲートウェイ側の ICE 候補
-	OnState       func(webrtc.PeerConnectionState)      // 接続状態の変化
-	OnControlOpen func()                                // control チャネルが開いた（初期状態の通知用）
-	OnReleaseAll  func(reason string)                   // ヘルパーへ release_all を送った
-	OnDTLS        func(remote, offered string, ok bool) // DTLS 確立時のリモート証明書のフィンガープリント
-	OnICEState    func(webrtc.ICEConnectionState)       // ICE の接続状態の変化（切断の理由の記録用）
-	OnClientEvent func(event string)                    // クライアントの出来事の通知（client_event。ClientEvents のどれか）
-	OnCursorOpen  func()                                // cursor チャネルが開いた（最後のカーソルの状態の通知用）
-	TextMethod    func() string                         // ヘルパーの今の確定文字列の入れ方（ipc.TextMethod*。分からなければ ""）
+	OnCandidate   func(webrtc.ICECandidateInit)         // gateway-side ICE candidate
+	OnState       func(webrtc.PeerConnectionState)      // connection state change
+	OnControlOpen func()                                // control channel opened (to send the initial state)
+	OnReleaseAll  func(reason string)                   // release_all was sent to the helper
+	OnDTLS        func(remote, offered string, ok bool) // remote certificate fingerprint when DTLS is established
+	OnICEState    func(webrtc.ICEConnectionState)       // ICE connection state change (to record why a connection ended)
+	OnClientEvent func(event string)                    // client event notification (client_event; one of ClientEvents)
+	OnCursorOpen  func()                                // cursor channel opened (to send the last cursor state)
+	TextMethod    func() string                         // how the helper currently enters committed text (ipc.TextMethod*; "" if unknown)
 }
 
-// SrcKeyField と SrcKeyFieldStart は、キー入力として送る欄（パスワードなど。web/keyinput.js）からのキーの src。
-// クライアントは、1 回の送信の最初のキーに SrcKeyFieldStart、残りに SrcKeyField を付ける。
-// この経路は、中身・文字数・キーの件数を一切記録しない（パスワードの長さを残さないため。2026-12-18）。
-// -debug のログにも書かず、InputCounts には送信の回数（SrcKeyFieldStart の押下の数）だけを数える。
+// SrcKeyField and SrcKeyFieldStart are the src of keys from the field that sends its content as key input
+// (passwords etc.; web/keyinput.js). The client tags the first key of one send with SrcKeyFieldStart and the rest
+// with SrcKeyField. Nothing about this path is recorded: not the content, the number of characters, or the
+// number of keys (so that password lengths are not left behind; 2026-12-18). It is not written even to the
+// -debug log, and InputCounts counts only the number of sends (key-downs with SrcKeyFieldStart).
 const (
 	SrcKeyField      = "keyfield"
 	SrcKeyFieldStart = "keyfield.start"
@@ -102,30 +107,30 @@ const (
 
 func isKeyField(src string) bool { return src == SrcKeyField || src == SrcKeyFieldStart }
 
-// InputCounts は、1 つの接続でヘルパーへ送った入力の経路別の件数（監査ログの切断の行に書く）。
-// 入力の中身、1 件ずつの時刻、キーの種類は持たない。
+// InputCounts are the per-path counts of input sent to the helper over one connection (written to the
+// disconnect line of the audit log). They hold no input content, no per-event timestamps and no key identities.
 type InputCounts struct {
-	Keys              uint64 `json:"keys"`                         // キー入力（押下の回数。キー入力として送る欄の分を除く）
-	KeyFieldSends     uint64 `json:"keyfield_sends"`               // キー入力として送る欄（鍵入力）で送信した回数（文字数・キーの件数は数えない）
-	TextIBus          uint64 `json:"text_ibus"`                    // 確定文字列（IBus）の件数
-	TextIBusChars     uint64 `json:"text_ibus_chars"`              // その文字数の合計
-	TextClipboard     uint64 `json:"text_clipboard"`               // 確定文字列（クリップボード）の件数
-	TextClipboardChar uint64 `json:"text_clipboard_chars"`         // その文字数の合計
-	TextUnknown       uint64 `json:"text_unknown,omitempty"`       // 入れ方の分からない確定文字列の件数（ヘルパーが知らせないとき）
-	TextUnknownChars  uint64 `json:"text_unknown_chars,omitempty"` // その文字数の合計
-	Buttons           uint64 `json:"buttons"`                      // ポインタのボタンの押下の回数
-	Wheels            uint64 `json:"wheels"`                       // ホイールの件数
+	Keys              uint64 `json:"keys"`                         // key input (number of key-downs, excluding the key-input field)
+	KeyFieldSends     uint64 `json:"keyfield_sends"`               // number of sends from the key-input field (characters and keys are not counted)
+	TextIBus          uint64 `json:"text_ibus"`                    // number of committed texts (IBus)
+	TextIBusChars     uint64 `json:"text_ibus_chars"`              // total characters in them
+	TextClipboard     uint64 `json:"text_clipboard"`               // number of committed texts (clipboard)
+	TextClipboardChar uint64 `json:"text_clipboard_chars"`         // total characters in them
+	TextUnknown       uint64 `json:"text_unknown,omitempty"`       // number of committed texts with an unknown method (when the helper did not report it)
+	TextUnknownChars  uint64 `json:"text_unknown_chars,omitempty"` // total characters in them
+	Buttons           uint64 `json:"buttons"`                      // number of pointer button presses
+	Wheels            uint64 `json:"wheels"`                       // number of wheel events
 }
 
-// Stats はピアごとの破棄・異常の統計。
+// Stats are per-peer drop and error statistics.
 type Stats struct {
-	VideoDropped  uint64 `json:"video_dropped"`  // 背圧で捨てた映像フレーム
-	MotionDropped uint64 `json:"motion_dropped"` // レート制限で捨てた motion
-	InputDropped  uint64 `json:"input_dropped"`  // レート制限で捨てた input
-	SeqErrors     uint64 `json:"seq_errors"`     // 通し番号の欠番・逆行で捨てた input
+	VideoDropped  uint64 `json:"video_dropped"`  // video frames dropped due to backpressure
+	MotionDropped uint64 `json:"motion_dropped"` // motion dropped by the rate limit
+	InputDropped  uint64 `json:"input_dropped"`  // input dropped by the rate limit
+	SeqErrors     uint64 `json:"seq_errors"`     // input dropped because of a sequence gap or regression
 }
 
-// Peer は 1 クライアント分の PeerConnection。
+// Peer is the PeerConnection for one client.
 type Peer struct {
 	engine *Engine
 	pc     *webrtc.PeerConnection
@@ -136,8 +141,8 @@ type Peer struct {
 
 	motionRL *ratelimit.Bucket
 	inputRL  *ratelimit.Bucket
-	errorRL  *ratelimit.Bucket // client_error の報告
-	eventRL  *ratelimit.Bucket // client_event の通知
+	errorRL  *ratelimit.Bucket // client_error reports
+	eventRL  *ratelimit.Bucket // client_event notifications
 
 	mu        sync.Mutex
 	channels  map[string]*webrtc.DataChannel
@@ -145,25 +150,26 @@ type Peer struct {
 	buttons   uint8
 	lastSeq   uint64
 	seqErrors uint64
-	dirty     bool // 最後の release_all 以降にヘルパーへ入力を送ったか
+	dirty     bool // whether input was sent to the helper since the last release_all
 	closed    bool
 	offerFP   string
-	plid      string // 映像の profile-level-id（answer の fmtp に書く）
+	plid      string // video profile-level-id (written to the answer's fmtp)
 	logAt     map[string]time.Time
-	counts    InputCounts // ヘルパーへ送った入力の件数（mu で守る）
+	counts    InputCounts // counts of input sent to the helper (guarded by mu)
 
-	// lastInput は、クライアントからの最後の入力（motion・input チャネルの、解釈できたメッセージ）の時刻（UnixNano）。
-	// 無操作の切断（server の idle）の判断に使う。レート制限で捨てた入力も、操作があったとみなして数える
+	// lastInput is the time (UnixNano) of the last input from the client (a parseable message on the motion or
+	// input channel). Used to decide the idle disconnect (server idle). Input dropped by the rate limit still
+	// counts as activity
 	lastInput atomic.Int64
 }
 
-// NewPeer は DefaultProfileLevelID で NewPeerH264 を呼ぶ。
+// NewPeer calls NewPeerH264 with DefaultProfileLevelID.
 func (e *Engine) NewPeer(sink Sink, log *slog.Logger, hooks Hooks) (*Peer, error) {
 	return e.NewPeerH264(DefaultProfileLevelID, sink, log, hooks)
 }
 
-// NewPeerH264 はピア専用の映像トラックと送信キューを持つ PeerConnection を作る。
-// profileLevelID（ProfileLevelID で実際のストリームの SPS から求めたもの）を SDP の H.264 に使う。
+// NewPeerH264 creates a PeerConnection with its own video track and send queue.
+// profileLevelID (derived from the actual stream's SPS by ProfileLevelID) is used for H.264 in the SDP.
 func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger, hooks Hooks) (*Peer, error) {
 	api, err := e.newAPI(profileLevelID)
 	if err != nil {
@@ -204,9 +210,9 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		}
 	})
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
-		log.Info("WebRTC 接続状態", "state", s.String())
+		log.Info("WebRTC connection state", "state", s.String())
 		if s == webrtc.PeerConnectionStateConnected {
-			// 新規ピアはキーフレームが届くまで映像を復号できない
+			// a new peer cannot decode video until a keyframe arrives
 			sink.RequestKeyframe()
 			go p.reportDTLS(sender)
 		}
@@ -215,7 +221,7 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		}
 	})
 	pc.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
-		log.Info("ICE の接続状態", "state", s.String())
+		log.Info("ICE connection state", "state", s.String())
 		if hooks.OnICEState != nil {
 			hooks.OnICEState(s)
 		}
@@ -227,8 +233,8 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 
 var fingerprintRE = regexp.MustCompile(`(?mi)^a=fingerprint:sha-256 ([0-9A-F:]+)\s*$`)
 
-// HandleOffer はクライアントの offer を適用して answer を返す。
-// offer は認証済みの /ws からのみ渡されること（DTLS 束縛の前提。docs/ARCHITECTURE.md）。
+// HandleOffer applies the client's offer and returns the answer.
+// The offer must come only from the authenticated /ws (a precondition of the DTLS binding; docs/ARCHITECTURE.md).
 func (p *Peer) HandleOffer(sdp string) (string, error) {
 	if m := fingerprintRE.FindStringSubmatch(sdp); m != nil {
 		p.mu.Lock()
@@ -245,13 +251,14 @@ func (p *Peer) HandleOffer(sdp string) (string, error) {
 	if err := p.pc.SetLocalDescription(ans); err != nil {
 		return "", err
 	}
-	// Pion は加工した SDP を SetLocalDescription で受け付けないため、クライアントへ返す文面だけを書き換える
-	// （Pion 側の送信は fmtp の level を使わない）
+	// Pion does not accept a modified SDP in SetLocalDescription, so only the text returned to the client is
+	// rewritten (Pion's sending side does not use the fmtp level)
 	return SetAnswerLevel(p.pc.LocalDescription().SDP, p.plid), nil
 }
 
-// reportDTLS は確立した DTLS のリモート証明書のフィンガープリントを、offer の a=fingerprint と照合して通知する。
-// Pion 自身も照合しており（検証は無効化していない）、ここでの不一致は起こらないはずだが、念のため切断する。
+// reportDTLS checks the fingerprint of the established DTLS remote certificate against the offer's a=fingerprint
+// and reports the result. Pion verifies it as well (verification is not disabled), so a mismatch here should
+// never happen, but the connection is closed just in case.
 func (p *Peer) reportDTLS(sender *webrtc.RTPSender) {
 	dt := sender.Transport()
 	if dt == nil {
@@ -270,12 +277,13 @@ func (p *Peer) reportDTLS(sender *webrtc.RTPSender) {
 		p.hooks.OnDTLS(fp, offered, ok)
 	}
 	if !ok {
-		p.log.Error("DTLS のリモート証明書が offer のフィンガープリントと一致しません。切断します")
+		p.log.Error("DTLS remote certificate does not match the offer fingerprint; disconnecting")
 		p.Close()
 	}
 }
 
-// Fingerprint は DER 証明書の SHA-256 フィンガープリントを SDP と同じ書式（大文字 16 進のコロン区切り）で返す。
+// Fingerprint returns the SHA-256 fingerprint of a DER certificate in the same format as SDP (uppercase hex,
+// colon-separated).
 func Fingerprint(der []byte) string {
 	sum := sha256.Sum256(der)
 	var b strings.Builder
@@ -288,15 +296,15 @@ func Fingerprint(der []byte) string {
 	return b.String()
 }
 
-// AddCandidate はクライアントの ICE 候補を追加する。
+// AddCandidate adds an ICE candidate from the client.
 func (p *Peer) AddCandidate(c webrtc.ICECandidateInit) error {
 	return p.pc.AddICECandidate(c)
 }
 
-// SendControl は control チャネルで JSON をクライアントへ送る（開いていなければ捨てる）。
+// SendControl sends JSON to the client on the control channel (dropped if it is not open).
 func (p *Peer) SendControl(v any) { p.sendJSON(LabelControl, v) }
 
-// SendCursor は cursor チャネルで JSON をクライアントへ送る（開いていなければ捨てる）。
+// SendCursor sends JSON to the client on the cursor channel (dropped if it is not open).
 func (p *Peer) SendCursor(v any) { p.sendJSON(LabelCursor, v) }
 
 func (p *Peer) sendJSON(label string, v any) {
@@ -313,7 +321,7 @@ func (p *Peer) sendJSON(label string, v any) {
 	_ = dc.SendText(string(b))
 }
 
-// Stats は破棄・異常の統計を返す。
+// Stats returns the drop and error statistics.
 func (p *Peer) Stats() Stats {
 	p.mu.Lock()
 	se := p.seqErrors
@@ -326,17 +334,18 @@ func (p *Peer) Stats() Stats {
 	}
 }
 
-// InputCounts は、この接続でヘルパーへ送った入力の経路別の件数を返す。
+// InputCounts returns the per-path counts of input sent to the helper over this connection.
 func (p *Peer) InputCounts() InputCounts {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.counts
 }
 
-// LastInput は、クライアントからの最後の入力（ポインタの移動を含む）の時刻を返す。入力がなければピアを作った時刻。
+// LastInput returns the time of the last input from the client (including pointer motion). If there has been no
+// input, it is the time the peer was created.
 func (p *Peer) LastInput() time.Time { return time.Unix(0, p.lastInput.Load()) }
 
-// Close は押下中の入力を解放（release_all）してから接続を閉じる。
+// Close releases held input (release_all) and then closes the connection.
 func (p *Peer) Close() {
 	p.mu.Lock()
 	if p.closed {
@@ -346,16 +355,16 @@ func (p *Peer) Close() {
 	p.closed = true
 	p.mu.Unlock()
 
-	p.releaseAll("ピア切断")
+	p.releaseAll("peer closed")
 	if n := p.errorRL.Dropped(); n > 0 {
-		p.log.Info("クライアントの例外の報告をレート制限で捨てました", "count", n)
+		p.log.Info("client exception reports dropped by rate limit", "count", n)
 	}
 	p.engine.unregister(p)
 	p.video.close()
 	_ = p.pc.Close()
 }
 
-// releaseAll はヘルパーへ release_all を送る。前回の release_all 以降に入力を送っていなければ何もしない。
+// releaseAll sends release_all to the helper. It does nothing if no input was sent since the previous release_all.
 func (p *Peer) releaseAll(reason string) {
 	p.mu.Lock()
 	if !p.dirty {
@@ -368,9 +377,9 @@ func (p *Peer) releaseAll(reason string) {
 	p.mu.Unlock()
 
 	if err := p.sink.Send(&ipc.Control{Kind: ipc.CtrlReleaseAll}); err != nil {
-		p.log.Warn("release_all を送れません", "reason", reason, "err", err)
+		p.log.Warn("cannot send release_all", "reason", reason, "err", err)
 	}
-	p.log.Info("release_all を送信", "reason", reason)
+	p.log.Info("release_all sent", "reason", reason)
 	if p.hooks.OnReleaseAll != nil {
 		p.hooks.OnReleaseAll(reason)
 	}
@@ -391,26 +400,26 @@ func (p *Peer) readRTCP(s *webrtc.RTPSender) {
 	}
 }
 
-// expectedReliability は各ラベルに要求する信頼性設定を確認する。
+// expectedReliability checks the reliability settings required for each label.
 func expectedReliability(dc *webrtc.DataChannel) error {
 	if !dc.Ordered() {
-		return errors.New("ordered=false は受理しません")
+		return errors.New("ordered=false is not accepted")
 	}
 	if dc.MaxPacketLifeTime() != nil {
-		return errors.New("maxPacketLifeTime は受理しません")
+		return errors.New("maxPacketLifeTime is not accepted")
 	}
 	mr := dc.MaxRetransmits()
 	switch dc.Label() {
 	case LabelMotion, LabelCursor:
 		if mr == nil || *mr != 0 {
-			return fmt.Errorf("%s は maxRetransmits=0 が必要です", dc.Label())
+			return fmt.Errorf("%s requires maxRetransmits=0", dc.Label())
 		}
 	case LabelInput, LabelControl:
 		if mr != nil {
-			return errors.New("信頼性ありのチャネルに maxRetransmits は指定できません")
+			return errors.New("maxRetransmits cannot be set on a reliable channel")
 		}
 	default:
-		return fmt.Errorf("未知のラベル %q", dc.Label())
+		return fmt.Errorf("unknown label %q", dc.Label())
 	}
 	return nil
 }
@@ -418,21 +427,21 @@ func expectedReliability(dc *webrtc.DataChannel) error {
 func (p *Peer) acceptDataChannel(dc *webrtc.DataChannel) {
 	label := dc.Label()
 	if err := expectedReliability(dc); err != nil {
-		p.log.Warn("DataChannel を拒否", "label", label, "err", err)
+		p.log.Warn("DataChannel rejected", "label", label, "err", err)
 		_ = dc.Close()
 		return
 	}
 	p.mu.Lock()
 	if p.channels[label] != nil {
 		p.mu.Unlock()
-		p.log.Warn("同じラベルの DataChannel が重複したため拒否", "label", label)
+		p.log.Warn("DataChannel rejected: duplicate label", "label", label)
 		_ = dc.Close()
 		return
 	}
 	p.channels[label] = dc
 	p.mu.Unlock()
-	// 実機で入力が届かないときの切り分け用に、受理と最初のメッセージを記録する（内容は出さない）
-	p.log.Info("DataChannel を受理", "label", label)
+	// Log acceptance and the first message to help diagnose input not arriving on real devices (content is not logged)
+	p.log.Info("DataChannel accepted", "label", label)
 	var first sync.Once
 
 	switch label {
@@ -443,8 +452,8 @@ func (p *Peer) acceptDataChannel(dc *webrtc.DataChannel) {
 			}
 		})
 	case LabelInput:
-		// 入力チャネルが閉じたら押しっぱなしを残さない
-		dc.OnClose(func() { p.releaseAll("input DataChannel 切断") })
+		// do not leave anything held down when the input channel closes
+		dc.OnClose(func() { p.releaseAll("input DataChannel closed") })
 	case LabelCursor:
 		dc.OnOpen(func() {
 			if p.hooks.OnCursorOpen != nil {
@@ -453,14 +462,14 @@ func (p *Peer) acceptDataChannel(dc *webrtc.DataChannel) {
 		})
 	}
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		first.Do(func() { p.log.Info("DataChannel の最初のメッセージを受信", "label", label) })
+		first.Do(func() { p.log.Info("first DataChannel message received", "label", label) })
 		if err := p.handle(label, msg); err != nil {
-			p.warnThrottled(label, "クライアント入力を破棄", "channel", label, "err", err)
+			p.warnThrottled(label, "client input discarded", "channel", label, "err", err)
 		}
 	})
 }
 
-// warnThrottled は key ごとに 1 秒に 1 回までログを出す。
+// warnThrottled logs at most once per second per key.
 func (p *Peer) warnThrottled(key, msg string, args ...any) {
 	p.mu.Lock()
 	now := time.Now()
@@ -476,13 +485,13 @@ func (p *Peer) warnThrottled(key, msg string, args ...any) {
 
 func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 	if label == LabelCursor {
-		return errors.New("cursor チャネルはゲートウェイから送るだけです")
+		return errors.New("the cursor channel is send-only from the gateway")
 	}
 	if !msg.IsString {
-		return errors.New("テキストメッセージのみ受理します")
+		return errors.New("only text messages are accepted")
 	}
 	if len(msg.Data) > maxDCMessage {
-		return fmt.Errorf("メッセージが大きすぎます (%d bytes)", len(msg.Data))
+		return fmt.Errorf("message too large (%d bytes)", len(msg.Data))
 	}
 	m, meta, err := ParseClientMessage(label, msg.Data)
 	if err != nil {
@@ -497,18 +506,19 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		return nil
 	}
 	if (label == LabelMotion || label == LabelInput) && !isReleaseAll(m) {
-		// 無操作の切断の判断用（中身は見ない）。release_all は、ページが隠れたときなどにクライアントが自動で送るので数えない
+		// For the idle disconnect decision (content is not inspected). release_all is not counted because the
+		// client sends it automatically, e.g. when the page is hidden
 		p.lastInput.Store(time.Now().UnixNano())
 	}
 	if meta.Src != "" && !isKeyField(meta.Src) {
-		// 文字入力の経路の切り分け用（-debug のときだけ）。入力の内容（キーや文字）は出さない。
-		// キー入力として送る欄（パスワードなど）の分は、1 件ずつの時刻が残らないよう書かない
-		p.log.Debug("入力の経路", "seq", meta.Seq, "t", inputKind(m), "src", meta.Src)
+		// For diagnosing the text input path (only with -debug). Input content (keys or characters) is not logged.
+		// Input from the key-input field (passwords etc.) is not written, so that no per-event timestamps remain
+		p.log.Debug("input path", "seq", meta.Seq, "t", inputKind(m), "src", meta.Src)
 	}
 	switch label {
 	case LabelMotion:
 		if !p.motionRL.Allow() {
-			return nil // 破棄数は Stats に出る
+			return nil // the drop count appears in Stats
 		}
 		return p.sendIfOpen(m)
 	case LabelControl:
@@ -521,22 +531,24 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 	return p.handleInput(meta.Seq, meta.Src, m)
 }
 
-// reportClientError は、クライアントの入力処理で起きた例外の名前を記録する（タップの原因の切り分け用）。
-// 名前と場所は ParseClientMessage で英数字だけに限っている。レート制限を超えた分は捨てる
+// reportClientError logs the name of an exception raised in the client's input handling (to diagnose the cause
+// of tap problems). ParseClientMessage restricts the name and location to alphanumerics. Reports over the rate
+// limit are discarded
 func (p *Peer) reportClientError(ce *ClientError) {
 	if !p.errorRL.Allow() {
 		return
 	}
-	p.log.Warn("クライアントの入力処理で例外", "where", ce.Where, "name", ce.Name)
+	p.log.Warn("exception in client input handling", "where", ce.Where, "name", ce.Name)
 }
 
-// reportClientEvent は、クライアントの出来事（接続の理由・ページの表示・切断の理由）を記録し、通知する。
-// 出来事の名前は ParseClientMessage で ClientEvents に限っている。レート制限を超えた分は捨てる
+// reportClientEvent logs and reports a client event (reason for connecting, page visibility, reason for
+// disconnecting). ParseClientMessage restricts the event name to ClientEvents. Events over the rate limit are
+// discarded
 func (p *Peer) reportClientEvent(ev string) {
 	if !p.eventRL.Allow() {
 		return
 	}
-	p.log.Info("クライアントの出来事", "event", ev)
+	p.log.Info("client event", "event", ev)
 	if p.hooks.OnClientEvent != nil {
 		p.hooks.OnClientEvent(ev)
 	}
@@ -570,16 +582,17 @@ func (p *Peer) sendIfOpen(m ipc.Message) error {
 	return p.sink.Send(m)
 }
 
-// handleInput は input チャネルのメッセージを通し番号・レート制限・押下状態の順に確認してヘルパーへ送る。
+// handleInput checks an input channel message for sequence number, rate limit and pressed state, in that order,
+// and sends it to the helper.
 func (p *Peer) handleInput(seq uint64, src string, m ipc.Message) error {
 	if c, ok := m.(*ipc.Control); ok && c.Kind == ipc.CtrlReleaseAll {
 		if err := p.checkSeq(seq); err != nil {
 			return err
 		}
 		p.mu.Lock()
-		p.dirty = true // クライアントからの明示要求は常に送る
+		p.dirty = true // an explicit request from the client is always sent
 		p.mu.Unlock()
-		p.releaseAll("クライアント要求")
+		p.releaseAll("client request")
 		return nil
 	}
 
@@ -591,7 +604,8 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message) error {
 	if err := p.checkSeqLocked(seq); err != nil {
 		return err
 	}
-	// 押下中のキー・ボタンの解放はレート制限の対象外（捨てると押しっぱなしになるため。数は押下中のものに限られる）
+	// Releases of held keys and buttons are exempt from the rate limit (dropping them would leave them held; their
+	// number is bounded by what is held)
 	if !p.isRelease(m) && !p.inputRL.Allow() {
 		return nil
 	}
@@ -600,7 +614,7 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message) error {
 	case *ipc.Key:
 		if v.Down {
 			if !p.heldKeys[v.Code] && len(p.heldKeys) >= maxHeldKeys {
-				return errors.New("同時押下キーが多すぎます")
+				return errors.New("too many keys held at once")
 			}
 			p.heldKeys[v.Code] = true
 		} else {
@@ -610,7 +624,7 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message) error {
 		p.buttons = v.Buttons
 	}
 	p.dirty = true
-	// Send は IPC 書き込み（最大 2 秒）を伴うが、input の順序を保つためロックを持ったまま送る
+	// Send involves an IPC write (up to 2 seconds), but it is done with the lock held to keep input in order
 	if err := p.sink.Send(m); err != nil {
 		return err
 	}
@@ -618,13 +632,14 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message) error {
 	return nil
 }
 
-// count は、ヘルパーへ送った入力を経路別に数える（mu を持って呼ぶ）。中身は数えるだけで残さない。
+// count counts input sent to the helper per path (call with mu held). Content is only counted, never kept.
 func (p *Peer) count(src string, m ipc.Message, prevButtons uint8) {
 	c := &p.counts
 	switch v := m.(type) {
 	case *ipc.Key:
 		if isKeyField(src) {
-			// 鍵入力は送信の回数だけ（最初のキーの押下）。キーの件数と文字数は数えない
+			// For the key-input field, count only the number of sends (the first key-down). Keys and characters
+			// are not counted
 			if v.Down && src == SrcKeyFieldStart {
 				c.KeyFieldSends++
 			}
@@ -673,8 +688,9 @@ func (p *Peer) checkSeq(seq uint64) error {
 	return p.checkSeqLocked(seq)
 }
 
-// checkSeqLocked は通し番号が直前 +1 であることを確認する。
-// 逆行・重複は破棄（基準は変えない）。欠番は破棄したうえで基準をその番号に進める（以降のメッセージは通す）。
+// checkSeqLocked checks that the sequence number is the previous one + 1.
+// Regressions and duplicates are discarded (the baseline is unchanged). On a gap, the message is discarded and
+// the baseline advances to that number (following messages pass).
 func (p *Peer) checkSeqLocked(seq uint64) error {
 	switch {
 	case seq == p.lastSeq+1:
@@ -682,19 +698,19 @@ func (p *Peer) checkSeqLocked(seq uint64) error {
 		return nil
 	case seq <= p.lastSeq:
 		p.seqErrors++
-		p.log.Warn("input の通し番号が逆行しました。破棄します", "expected", p.lastSeq+1, "got", seq)
+		p.log.Warn("input sequence number went backwards; discarding", "expected", p.lastSeq+1, "got", seq)
 		return errSeq
 	default:
 		p.seqErrors++
-		p.log.Warn("input の通し番号に欠番があります。破棄します", "expected", p.lastSeq+1, "got", seq)
+		p.log.Warn("input sequence number has a gap; discarding", "expected", p.lastSeq+1, "got", seq)
 		p.lastSeq = seq
 		return errSeq
 	}
 }
 
-var errSeq = errors.New("通し番号の異常")
+var errSeq = errors.New("sequence number error")
 
-// ---- クライアントからのメッセージ（JSON） ----
+// ---- Messages from the client (JSON) ----
 
 type motionMsg struct {
 	X *float64 `json:"x"`
@@ -703,7 +719,7 @@ type motionMsg struct {
 
 type inputMsg struct {
 	Seq  *uint64  `json:"seq"`
-	Src  string   `json:"src"` // どのイベントから送ったか（keydown、beforeinput.insertText、compositionend など）
+	Src  string   `json:"src"` // which event it was sent from (keydown, beforeinput.insertText, compositionend, etc.)
 	T    string   `json:"t"`
 	X    *float64 `json:"x"`
 	Y    *float64 `json:"y"`
@@ -721,27 +737,28 @@ type controlMsg struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
 	FPS    int    `json:"fps"`
-	Where  string `json:"where"`  // client_error：例外が起きた処理（setPointerCapture など）
-	Name   string `json:"name"`   // client_error：例外の名前（NotFoundError など）
-	Method string `json:"method"` // set_text_method：確定文字列の入れ方（ibus / clipboard）
-	Event  string `json:"event"`  // client_event：出来事（ClientEvents のどれか）
-	Mode   string `json:"mode"`   // set_cursor_mode：カーソルの描き方（client / embedded）
+	Where  string `json:"where"`  // client_error: the operation that raised the exception (setPointerCapture, etc.)
+	Name   string `json:"name"`   // client_error: the exception name (NotFoundError, etc.)
+	Method string `json:"method"` // set_text_method: how committed text is entered (ibus / clipboard)
+	Event  string `json:"event"`  // client_event: the event (one of ClientEvents)
+	Mode   string `json:"mode"`   // set_cursor_mode: how the cursor is drawn (client / embedded)
 }
 
-// Meta は、クライアントのメッセージのうち IPC に載せない情報。
+// Meta is the part of a client message that is not carried over IPC.
 type Meta struct {
-	Seq         uint64       // input の通し番号（IPC 上の番号は Conn.Send が振り直す）
-	Src         string       // input をどのイベントから送ったか（任意。-debug のときだけログに出す）
-	ClientError *ClientError // control の client_error（このとき IPC メッセージは nil）
-	ClientEvent string       // control の client_event（このとき IPC メッセージは nil）
+	Seq         uint64       // input sequence number (Conn.Send renumbers it on the IPC side)
+	Src         string       // which event the input was sent from (optional; logged only with -debug)
+	ClientError *ClientError // control client_error (the IPC message is nil in this case)
+	ClientEvent string       // control client_event (the IPC message is nil in this case)
 }
 
-// ClientError は、クライアントの入力処理で起きた例外の報告。
+// ClientError is a report of an exception raised in the client's input handling.
 type ClientError struct {
 	Where, Name string
 }
 
-// 例外の報告と入力の経路に使える文字列。クライアントから来る文字列をそのままログに書かないよう、英数字に限る
+// Strings allowed in exception reports and input paths. Restricted to alphanumerics so that strings from the
+// client are never written to the log as is
 var (
 	errorNameRE  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,47}$`)
 	errorWhereRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,31}$`)
@@ -750,10 +767,10 @@ var (
 
 func unit(v *float64) (float32, error) {
 	if v == nil {
-		return 0, errors.New("x, y は必須です")
+		return 0, errors.New("x and y are required")
 	}
 	if *v < 0 || *v > 1 {
-		return 0, fmt.Errorf("座標が範囲外です (%v)", *v)
+		return 0, fmt.Errorf("coordinate out of range (%v)", *v)
 	}
 	return float32(*v), nil
 }
@@ -767,10 +784,10 @@ func xy(x, y *float64) (float32, float32, error) {
 	return fx, fy, err
 }
 
-// ParseClientMessage はクライアントの DataChannel メッセージを検証して IPC メッセージに変換する。
-// input チャネルでは通し番号と経路も Meta で返す。
-// input の release_all は ipc.Control{Kind: release_all} として返す。
-// control の client_error は IPC に載せないので、メッセージは nil で Meta.ClientError に入れて返す。
+// ParseClientMessage validates a DataChannel message from the client and converts it to an IPC message.
+// For the input channel it also returns the sequence number and path in Meta.
+// An input release_all is returned as ipc.Control{Kind: release_all}.
+// A control client_error is not carried over IPC, so it is returned as a nil message with Meta.ClientError set.
 func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 	var m ipc.Message
 	var meta Meta
@@ -791,10 +808,10 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 			return nil, Meta{}, err
 		}
 		if v.Seq == nil || *v.Seq == 0 {
-			return nil, Meta{}, errors.New("seq（1 以上）は必須です")
+			return nil, Meta{}, errors.New("seq (1 or greater) is required")
 		}
 		if v.Src != "" && !srcRE.MatchString(v.Src) {
-			return nil, Meta{}, errors.New("src の書式が不正です")
+			return nil, Meta{}, errors.New("invalid src format")
 		}
 		meta.Seq, meta.Src = *v.Seq, v.Src
 		var err error
@@ -809,40 +826,40 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 		switch v.Type {
 		case "client_event":
 			if v.Width != 0 || v.Height != 0 || v.FPS != 0 || v.Method != "" || v.Where != "" || v.Name != "" || v.Mode != "" {
-				return nil, Meta{}, errors.New("client_event に関係のないフィールドがあります")
+				return nil, Meta{}, errors.New("client_event has unrelated fields")
 			}
 			if !ClientEvents[v.Event] {
-				return nil, Meta{}, errors.New("client_event の event が未知です")
+				return nil, Meta{}, errors.New("unknown client_event event")
 			}
 			return nil, Meta{ClientEvent: v.Event}, nil
 		case "client_error":
 			if v.Width != 0 || v.Height != 0 || v.FPS != 0 || v.Method != "" || v.Event != "" || v.Mode != "" {
-				return nil, Meta{}, errors.New("client_error に関係のないフィールドがあります")
+				return nil, Meta{}, errors.New("client_error has unrelated fields")
 			}
 			if !errorWhereRE.MatchString(v.Where) || !errorNameRE.MatchString(v.Name) {
-				return nil, Meta{}, errors.New("client_error の where / name は英数字に限ります")
+				return nil, Meta{}, errors.New("client_error where / name must be alphanumeric")
 			}
 			return nil, Meta{ClientError: &ClientError{Where: v.Where, Name: v.Name}}, nil
 		case ipc.CtrlSetTextMethod:
 			if v.Where != "" || v.Name != "" || v.Width != 0 || v.Height != 0 || v.FPS != 0 || v.Event != "" || v.Mode != "" {
-				return nil, Meta{}, errors.New("set_text_method に関係のないフィールドがあります")
+				return nil, Meta{}, errors.New("set_text_method has unrelated fields")
 			}
 			m = &ipc.Control{Kind: v.Type, Method: v.Method}
 		case ipc.CtrlSetCursorMode:
 			if v.Where != "" || v.Name != "" || v.Width != 0 || v.Height != 0 || v.FPS != 0 || v.Event != "" || v.Method != "" {
-				return nil, Meta{}, errors.New("set_cursor_mode に関係のないフィールドがあります")
+				return nil, Meta{}, errors.New("set_cursor_mode has unrelated fields")
 			}
 			m = &ipc.Control{Kind: v.Type, Mode: v.Mode}
 		case ipc.CtrlKeyframeRequest, ipc.CtrlSetVideo:
 			if v.Where != "" || v.Name != "" || v.Method != "" || v.Event != "" || v.Mode != "" {
-				return nil, Meta{}, fmt.Errorf("%s に関係のないフィールドがあります", v.Type)
+				return nil, Meta{}, fmt.Errorf("%s has unrelated fields", v.Type)
 			}
 			m = &ipc.Control{Kind: v.Type, Width: v.Width, Height: v.Height, FPS: v.FPS}
 		default:
-			return nil, Meta{}, fmt.Errorf("クライアントから送れない制御種別 %q", v.Type)
+			return nil, Meta{}, fmt.Errorf("control type %q cannot be sent by the client", v.Type)
 		}
 	default:
-		return nil, Meta{}, fmt.Errorf("未知のチャネル %q", label)
+		return nil, Meta{}, fmt.Errorf("unknown channel %q", label)
 	}
 	if err := m.Validate(); err != nil {
 		return nil, Meta{}, err
@@ -850,14 +867,14 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 	return m, meta, nil
 }
 
-// parseInput は input メッセージを種別ごとに変換する。種別に関係のないフィールドがあれば拒否する。
+// parseInput converts an input message by type. It rejects fields unrelated to the type.
 func parseInput(v *inputMsg, seq uint64) (ipc.Message, error) {
 	hasXY := v.X != nil || v.Y != nil
 	hasKey := v.Code != "" || v.Down != nil || v.Mods != 0
 	hasWheel := v.DX != 0 || v.DY != 0
 	extra := func(bad bool) error {
 		if bad {
-			return fmt.Errorf("%s に関係のないフィールドがあります", v.T)
+			return fmt.Errorf("%s has unrelated fields", v.T)
 		}
 		return nil
 	}
@@ -868,7 +885,7 @@ func parseInput(v *inputMsg, seq uint64) (ipc.Message, error) {
 			return nil, err
 		}
 		if v.B == nil {
-			return nil, errors.New("b は必須です")
+			return nil, errors.New("b is required")
 		}
 		x, y, err := xy(v.X, v.Y)
 		if err != nil {
@@ -889,7 +906,7 @@ func parseInput(v *inputMsg, seq uint64) (ipc.Message, error) {
 			return nil, err
 		}
 		if v.Down == nil {
-			return nil, errors.New("down は必須です")
+			return nil, errors.New("down is required")
 		}
 		return &ipc.Key{Seq: s, Code: v.Code, Down: *v.Down, Mods: v.Mods}, nil
 	case "text":
@@ -903,17 +920,17 @@ func parseInput(v *inputMsg, seq uint64) (ipc.Message, error) {
 		}
 		return &ipc.Control{Kind: ipc.CtrlReleaseAll}, nil
 	}
-	return nil, fmt.Errorf("未知の input 種別 %q", v.T)
+	return nil, fmt.Errorf("unknown input type %q", v.T)
 }
 
 func strictUnmarshal(b []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("JSON を解釈できません: %w", err)
+		return fmt.Errorf("cannot parse JSON: %w", err)
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("JSON の後ろに余分なデータがあります")
+		return errors.New("extra data after JSON")
 	}
 	return nil
 }

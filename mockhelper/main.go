@@ -1,7 +1,8 @@
-// mockhelper は実ヘルパーの代わりに動くモック（IPC v1）。
-// ffmpeg のテスト映像（testsrc2）を H.264 で送り、受け取った入力イベントを標準出力に表示する。
-// 押下中のキー・ボタンを追跡し、release_all を受けたとき・IPC が切れたときに「解放した」ことを表示する
-// （実ヘルパーはここで実際に解放イベントを注入する）。画面取得・入力注入は一切行わない。
+// mockhelper is a mock that runs in place of the real helper (IPC v1).
+// It sends ffmpeg's test video (testsrc2) as H.264 and prints received input events to standard output.
+// It tracks held keys and buttons, and prints that it "released" them when it receives release_all or when IPC is
+// closed (the real helper actually injects release events at that point). It never captures the screen or injects
+// input.
 package main
 
 import (
@@ -26,18 +27,20 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// textMethods は -text-methods（確定文字列の入れ方として知らせる一覧）。
+// textMethods is -text-methods (the list reported as methods for inserting committed text).
 var textMethods []string
 
-// imeReverted は -ime-reverted（確定文字列を受けるたびに、ホストの入力ソースを戻したことにして ime_reverted を送る。
-// クライアントが知らせを接続ごとに一度だけ出すことの確認用。2026-12-19 追加）
+// imeReverted is -ime-reverted (each time committed text is received, pretend the host input source was switched
+// back and send ime_reverted; used to check that the client shows the notice only once per connection; added
+// 2026-12-19)
 var imeReverted bool
 
-// naturalScroll は -natural-scroll（scroll_pref で知らせるホストのスクロールの向き）。
+// naturalScroll is -natural-scroll (the host scroll direction reported with scroll_pref).
 var naturalScroll bool
 
-// cursorModes は -cursor（cursor_mode で知らせる描き方の一覧。空なら cursor_metadata を宣言しない）。
-// cursorHostMove は -cursor-host-move（ホスト側でカーソルが動いたことにする間隔）。
+// cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
+// declared).
+// cursorHostMove is -cursor-host-move (the interval at which the cursor pretends to move on the host side).
 var (
 	cursorModes    []string
 	cursorHostMove time.Duration
@@ -49,17 +52,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	sock := flag.String("socket", defSock, "待ち受ける IPC ソケット")
-	ffmpeg := flag.String("ffmpeg", "ffmpeg", "ffmpeg の実行ファイル")
-	width := flag.Int("width", 1280, "映像の幅")
-	height := flag.Int("height", 720, "映像の高さ")
-	fps := flag.Int("fps", 30, "フレームレート")
-	debug := flag.Bool("debug", false, "デバッグログを出す")
-	methods := flag.String("text-methods", "ibus,clipboard", "確定文字列の入れ方として知らせる一覧（先頭が既定。例 clipboard で「IBus が使えない」状態を模す）")
-	flag.BoolVar(&imeReverted, "ime-reverted", false, "確定文字列を受けるたびに ime_reverted（ホストの入力ソースを戻した）を送る")
-	flag.BoolVar(&naturalScroll, "natural-scroll", true, "scroll_pref で知らせる「自然なスクロール」の設定")
-	cursorFlag := flag.String("cursor", "client,embedded", "カーソルの描き方として知らせる一覧（先頭が最初の描き方。none なら cursor_metadata を宣言しない）")
-	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "ホスト側でカーソルが動いたことにする間隔（0 でしない）")
+	sock := flag.String("socket", defSock, "IPC socket to listen on")
+	ffmpeg := flag.String("ffmpeg", "ffmpeg", "ffmpeg executable")
+	width := flag.Int("width", 1280, "video width")
+	height := flag.Int("height", 720, "video height")
+	fps := flag.Int("fps", 30, "frame rate")
+	debug := flag.Bool("debug", false, "enable debug logging")
+	methods := flag.String("text-methods", "ibus,clipboard", "methods to report for inserting committed text (the first is the default; e.g. clipboard simulates \"IBus not available\")")
+	flag.BoolVar(&imeReverted, "ime-reverted", false, "send ime_reverted (host input source switched back) each time committed text is received")
+	flag.BoolVar(&naturalScroll, "natural-scroll", true, "\"natural scrolling\" setting to report with scroll_pref")
+	cursorFlag := flag.String("cursor", "client,embedded", "cursor drawing modes to report (the first is the initial mode; none means cursor_metadata is not declared)")
+	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "interval at which the cursor pretends to move on the host side (0 disables)")
 	flag.Parse()
 	if *cursorFlag != "none" {
 		cursorModes = strings.Split(*cursorFlag, ",")
@@ -81,21 +84,21 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
 	if _, err := exec.LookPath(*ffmpeg); err != nil {
-		log.Error("ffmpeg が見つかりません（scripts/setup-ubuntu.sh を参照）", "err", err)
+		log.Error("ffmpeg not found (see scripts/setup-ubuntu.sh)", "err", err)
 		os.Exit(1)
 	}
 	params := VideoParams{Width: *width, Height: *height, FPS: *fps}
 	if err := (&ipc.Control{Kind: ipc.CtrlVideoInfo, Width: params.Width, Height: params.Height, FPS: params.FPS}).Validate(); err != nil {
-		log.Error("映像パラメータが不正です", "err", err)
+		log.Error("invalid video parameters", "err", err)
 		os.Exit(1)
 	}
 
 	l, err := ipc.Listen(*sock)
 	if err != nil {
-		log.Error("ソケットを開けません", "err", err)
+		log.Error("cannot open socket", "err", err)
 		os.Exit(1)
 	}
-	log.Info("待ち受け開始", "socket", *sock)
+	log.Info("listening", "socket", *sock)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -108,11 +111,11 @@ func main() {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Warn("接続を拒否しました", "err", err)
+			log.Warn("connection rejected", "err", err)
 			continue
 		}
 		if !busy.CompareAndSwap(false, true) {
-			log.Warn("既にゲートウェイが接続中のため、新しい接続を閉じます")
+			log.Warn("a gateway is already connected; closing the new connection")
 			c.Close()
 			continue
 		}
@@ -135,11 +138,11 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 		Capabilities: caps,
 	}, 3*time.Second)
 	if err != nil {
-		log.Error("ハンドシェイクに失敗。切断します", "err", err)
+		log.Error("handshake failed; disconnecting", "err", err)
 		return
 	}
-	log.Info("ゲートウェイが接続しました")
-	defer log.Info("ゲートウェイとの接続が終了しました")
+	log.Info("gateway connected")
+	defer log.Info("gateway connection closed")
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -150,7 +153,8 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if err := sendInfo(params); err != nil {
 		return
 	}
-	// 確定文字列の入れ方（モックは実際には入力しない。切り替えの往復と、クライアントの表示の確認用）
+	// Method for inserting committed text (the mock does not actually type anything; this is for checking the
+	// switching round trip and the client display)
 	textMethod := textMethods[0]
 	sendTextMethod := func() error {
 		return c.Send(&ipc.Control{Kind: ipc.CtrlTextMethod, Method: textMethod, Methods: textMethods})
@@ -187,7 +191,7 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	})
 	go func() {
 		if err := enc.Run(ctx); err != nil {
-			log.Warn("映像の送出を停止", "err", err)
+			log.Warn("video output stopped", "err", err)
 		}
 		cancel()
 		c.Close()
@@ -197,11 +201,11 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	go echo.run(ctx)
 
 	held := newHeldState()
-	// IPC が切れたら、ゲートウェイからの release_all を待たずに自分で全解放する
+	// When IPC is closed, release everything ourselves without waiting for release_all from the gateway
 	defer func() {
 		if s := held.releaseAll(); s != "" {
-			log.Info("IPC 切断のため押下中の入力をすべて解放しました", "released", s)
-			fmt.Println("RELEASE_ALL (IPC 切断) " + s)
+			log.Info("released all held input because IPC was closed", "released", s)
+			fmt.Println("RELEASE_ALL (IPC closed) " + s)
 		}
 	}()
 
@@ -209,7 +213,7 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 		m, err := c.Recv()
 		if err != nil {
 			if ctx.Err() == nil && !ipc.IsClosed(err) && !errors.Is(err, io.EOF) {
-				log.Error("不正なメッセージを受信。切断します", "err", err)
+				log.Error("received an invalid message; disconnecting", "err", err)
 			}
 			return
 		}
@@ -248,7 +252,7 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			case ipc.CtrlSetCursorMode:
 				if cur != nil {
 					mode := cur.setMode(v.Mode)
-					log.Info("カーソルの描き方の変更要求", "requested", v.Mode, "mode", mode)
+					log.Info("cursor mode change requested", "requested", v.Mode, "mode", mode)
 					s := "CURSOR_MODE " + mode
 					fmt.Println(s)
 					echo.now(s)
@@ -257,23 +261,23 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 				if slices.Contains(textMethods, v.Method) {
 					textMethod = v.Method
 				}
-				log.Info("確定文字列の入れ方の変更要求", "requested", v.Method, "method", textMethod)
+				log.Info("text method change requested", "requested", v.Method, "method", textMethod)
 				fmt.Println("TEXT_METHOD " + textMethod)
 				_ = sendTextMethod()
 			case ipc.CtrlKeyframeRequest:
-				log.Info("キーフレーム要求を受信")
+				log.Info("keyframe request received")
 				enc.RequestKeyframe()
 			case ipc.CtrlReleaseAll:
 				released := held.releaseAll()
-				log.Info("release_all を受信しました", "released", released)
+				log.Info("release_all received", "released", released)
 				s := "RELEASE_ALL " + released
 				fmt.Println(s)
 				echo.now(s)
 			case ipc.CtrlSetVideo:
 				p := VideoParams{Width: v.Width, Height: v.Height, FPS: v.FPS}
-				log.Info("映像パラメータ変更要求", "size", fmt.Sprintf("%dx%d", p.Width, p.Height), "fps", p.FPS)
+				log.Info("video parameter change requested", "size", fmt.Sprintf("%dx%d", p.Width, p.Height), "fps", p.FPS)
 				fpsMu.Lock()
-				// fps が変わっても pts が単調増加になるよう換算する
+				// Rescale so that pts stays monotonically increasing even when fps changes
 				frameNo = frameNo * uint64(p.FPS) / uint64(curFPS)
 				curFPS = p.FPS
 				fpsMu.Unlock()
@@ -287,7 +291,7 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 }
 
-// ---- 入力の表示とエコー ----
+// ---- Input display and echo ----
 
 func describeButtons(b uint8) string {
 	names := []string{"left", "right", "middle", "back", "forward"}
@@ -319,7 +323,7 @@ func describeKey(k *ipc.Key) string {
 	return fmt.Sprintf("KEY %s %s mods=%s #%d", k.Code, dir, describeMods(k.Mods), k.N)
 }
 
-// heldState は押下中のキーとボタン（実ヘルパーなら注入済みで未解放のもの）。
+// heldState is the set of held keys and buttons (for the real helper, those injected and not yet released).
 type heldState struct {
 	mu      sync.Mutex
 	keys    map[string]bool
@@ -344,8 +348,8 @@ func (h *heldState) button(b uint8) {
 	h.mu.Unlock()
 }
 
-// releaseAll は押下中のものをすべて解放したことにして、その内容を返す（何もなければ "keys=[] buttons=[]"）。
-// 実ヘルパーはここで各キー・ボタンの解放を注入する。
+// releaseAll marks everything held as released and returns what it was (or "keys=[] buttons=[]" if nothing).
+// The real helper injects the release of each key and button at this point.
 func (h *heldState) releaseAll() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -360,8 +364,8 @@ func (h *heldState) releaseAll() string {
 	return s
 }
 
-// echoer は受け取った入力の要約を input_echo でゲートウェイへ返す。
-// ポインタ移動は 100ms ごとに最新のものだけ、それ以外は即時。
+// echoer returns a summary of received input to the gateway with input_echo.
+// Pointer motion is sent only as the latest one every 100ms; everything else immediately.
 type echoer struct {
 	c *ipc.Conn
 
@@ -372,8 +376,8 @@ type echoer struct {
 
 func newEchoer(c *ipc.Conn) *echoer { return &echoer{c: c} }
 
-// motion はポインタ移動の要約を記録し、標準出力に出すべきなら (文字列, true) を返す（200ms に 1 回まで）。
-// エコーは 100ms ごとに最新のものだけを返す。
+// motion records a summary of the pointer motion and returns (string, true) if it should be printed to standard
+// output (at most once every 200ms). The echo sends only the latest one every 100ms.
 func (e *echoer) motion(p *ipc.Motion) (string, bool) {
 	s := fmt.Sprintf("MOTION x=%.3f y=%.3f", p.X, p.Y)
 	e.mu.Lock()

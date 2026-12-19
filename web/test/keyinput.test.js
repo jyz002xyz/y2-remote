@@ -1,5 +1,5 @@
-// web/keyinput.js（キー入力として送る欄）の単体テスト。実行: node --test web/test/*.test.js
-// このディレクトリはゲートウェイの配信対象ではない（配信するファイルは server.go の表で決まる）。
+// Unit tests for web/keyinput.js (the field sent as keystrokes). Run: node --test web/test/*.test.js
+// This directory is not served by the gateway (the served files are fixed by the table in server.go).
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,16 +7,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const K = require('../keyinput.js');
 
-const PRINTABLE = Array.from({ length: 0x7f - 0x20 }, (_, i) => String.fromCharCode(0x20 + i)); // 空白〜~
+const PRINTABLE = Array.from({ length: 0x7f - 0x20 }, (_, i) => String.fromCharCode(0x20 + i)); // space to ~
 
-test('英字・数字', () => {
+// Japanese characters used as test data (written as escapes so that the source has no Japanese characters)
+const HIRAGANA_DI = '\u3062';        // hiragana "di"
+const HIRAGANA_A_I = '\u3042\u3044'; // hiragana "a", "i"
+const FULLWIDTH_A = '\uff41';        // fullwidth Latin "a"
+
+test('letters and digits', () => {
   assert.deepEqual(K.charToKey('a', 'jp'), { code: 'KeyA', shift: false });
   assert.deepEqual(K.charToKey('Z', 'jp'), { code: 'KeyZ', shift: true });
   assert.deepEqual(K.charToKey('0', 'jp'), { code: 'Digit0', shift: false });
   assert.deepEqual(K.charToKey('7', 'jp'), { code: 'Digit7', shift: false });
 });
 
-test('日本語配列の記号（US 配列と位置が違うもの、Shift が要るもの）', () => {
+test('symbols on the Japanese layout (positions that differ from US, and those that need Shift)', () => {
   const cases = {
     '@': ['BracketLeft', false], '"': ['Digit2', true], "'": ['Digit7', true], '(': ['Digit8', true],
     ':': ['Quote', false], '*': ['Quote', true], ';': ['Semicolon', false], '+': ['Semicolon', true],
@@ -25,34 +30,34 @@ test('日本語配列の記号（US 配列と位置が違うもの、Shift が�
     '|': ['IntlYen', true], '`': ['BracketLeft', true], '?': ['Slash', true], ' ': ['Space', false],
   };
   for (const [ch, [code, shift]] of Object.entries(cases)) {
-    assert.deepEqual(K.charToKey(ch, 'jp'), { code, shift }, `文字 ${JSON.stringify(ch)}`);
+    assert.deepEqual(K.charToKey(ch, 'jp'), { code, shift }, `character ${JSON.stringify(ch)}`);
   }
-  // US 配列では違う位置になる（表を取り違えていないこと）
+  // On the US layout they are at different positions (the tables are not mixed up)
   assert.deepEqual(K.charToKey('@', 'us'), { code: 'Digit2', shift: true });
   assert.deepEqual(K.charToKey('"', 'us'), { code: 'Quote', shift: true });
 });
 
-test('印字可能な ASCII はすべて日本語配列で入力できる', () => {
-  for (const ch of PRINTABLE) assert.ok(K.charToKey(ch, 'jp'), `文字 ${JSON.stringify(ch)} が入力できない`);
-  for (const ch of PRINTABLE) assert.ok(K.charToKey(ch, 'us'), `US 配列: 文字 ${JSON.stringify(ch)}`);
+test('every printable ASCII character can be typed on the Japanese layout', () => {
+  for (const ch of PRINTABLE) assert.ok(K.charToKey(ch, 'jp'), `character ${JSON.stringify(ch)} cannot be typed`);
+  for (const ch of PRINTABLE) assert.ok(K.charToKey(ch, 'us'), `US layout: character ${JSON.stringify(ch)}`);
 });
 
-test('使う code はすべて helper-linux の対応表（keymap.go）にある', () => {
+test('every code used is in the helper-linux table (keymap.go)', () => {
   const src = fs.readFileSync(path.join(__dirname, '../../helper-linux/internal/keymap/keymap.go'), 'utf8');
   const known = new Set([...src.matchAll(/"([A-Za-z0-9]+)":\s*\d+/g)].map((m) => m[1]));
   for (const layout of ['jp', 'us']) {
     for (const ch of PRINTABLE) {
       const k = K.charToKey(ch, layout);
-      assert.ok(known.has(k.code), `${layout}: ${JSON.stringify(ch)} の code ${k.code} が keymap.go にない`);
+      assert.ok(known.has(k.code), `${layout}: code ${k.code} of ${JSON.stringify(ch)} is not in keymap.go`);
     }
   }
   assert.ok(known.has('ShiftLeft') && known.has('Enter'));
 });
 
-// ホストの xkb の定義（/usr/share/X11/xkb/symbols/jp）と突き合わせる（ファイルがなければ飛ばす）
-test('ホストの xkb の jp（common と 106）と一致する', (t) => {
+// Compare with the host's xkb definition (/usr/share/X11/xkb/symbols/jp) (skipped when the file does not exist)
+test('matches the host xkb jp layout (common and 106)', (t) => {
   const file = '/usr/share/X11/xkb/symbols/jp';
-  if (!fs.existsSync(file)) return t.skip('xkb の定義がない');
+  if (!fs.existsSync(file)) return t.skip('no xkb definition');
   const text = fs.readFileSync(file, 'utf8');
   const section = (name) => {
     const m = text.match(new RegExp(`xkb_symbols "${name}" \\{([\\s\\S]*?)\\n\\};`));
@@ -70,7 +75,7 @@ test('ホストの xkb の jp（common と 106）と一致する', (t) => {
     AC11: 'Quote', AC12: 'Backslash', AB08: 'Comma', AB09: 'Period', AB10: 'Slash', AB11: 'IntlRo',
   };
   for (let i = 1; i <= 10; i++) xkbToCode['AE' + String(i).padStart(2, '0')] = 'Digit' + (i % 10);
-  const xkb = {}; // 文字 → [{ code, shift }]（同じ文字が複数のキーにあることがある）
+  const xkb = {}; // character -> [{ code, shift }] (the same character can be on several keys)
   for (const body of [section('common'), section('106')]) {
     for (const m of body.matchAll(/key <(\w+)>\s*\{\s*\[\s*([\w]+)\s*(?:,\s*([\w]+))?\s*\]/g)) {
       const code = xkbToCode[m[1]];
@@ -81,31 +86,31 @@ test('ホストの xkb の jp（common と 106）と一致する', (t) => {
       });
     }
   }
-  assert.ok(Object.keys(xkb).length > 30, 'xkb の定義を読めない');
+  assert.ok(Object.keys(xkb).length > 30, 'cannot read the xkb definition');
   for (const ch of Object.keys(K.SYMBOLS.jp)) {
     if (ch === ' ') continue;
     const got = K.charToKey(ch, 'jp');
     assert.ok((xkb[ch] || []).some((k) => k.code === got.code && k.shift === got.shift),
-      `${JSON.stringify(ch)}：表は ${got.code}${got.shift ? '+Shift' : ''}、xkb は ${JSON.stringify(xkb[ch])}`);
+      `${JSON.stringify(ch)}: table has ${got.code}${got.shift ? '+Shift' : ''}, xkb has ${JSON.stringify(xkb[ch])}`);
   }
 });
 
-test('入力できない文字があれば、何も変換せず個数だけを返す', () => {
-  for (const [s, bad] of [['abcぢ', 'ぢ'], ['€uro', '€'], ['x¥', '¥'], ['tab\t', '\t'], ['nl\n', '\n'],
-    ['😀', '😀'], ['ａ', 'ａ'], ['é', 'é']]) {
+test('a character that cannot be typed: nothing is converted and only the count is returned', () => {
+  for (const [s, bad] of [['abc' + HIRAGANA_DI, HIRAGANA_DI], ['€uro', '€'], ['x¥', '¥'], ['tab\t', '\t'], ['nl\n', '\n'],
+    ['😀', '😀'], [FULLWIDTH_A, FULLWIDTH_A], ['é', 'é']]) {
     const r = K.toKeys(s, 'jp');
     assert.equal(r.ok, false, JSON.stringify(s));
-    assert.deepEqual(Object.keys(r).sort(), ['invalid', 'ok'], '個数だけを返す（文字や位置を返さない）');
+    assert.deepEqual(Object.keys(r).sort(), ['invalid', 'ok'], 'returns only the count (not the characters or positions)');
     assert.equal(r.invalid, 1);
     assert.ok(!JSON.stringify(r).includes(bad) && !String(r.invalid).includes(bad));
   }
-  assert.equal(K.toKeys('あい', 'jp').invalid, 2);
+  assert.equal(K.toKeys(HIRAGANA_A_I, 'jp').invalid, 2);
   assert.equal(K.toKeys('a'.repeat(K.MAX_CHARS + 1), 'jp').tooLong, true);
   assert.equal(K.toKeys('a'.repeat(K.MAX_CHARS), 'jp').ok, true);
   assert.throws(() => K.toKeys('a', 'fr'));
 });
 
-test('キー入力の列：Shift で囲み、押下と解放が対になり、Enter を付けられる', () => {
+test('key event list: wrapped in Shift, presses and releases pair up, Enter can be added', () => {
   const evs = K.keyEvents(K.toKeys('aB@"', 'jp').keys, true);
   assert.deepEqual(evs, [
     { code: 'KeyA', down: true, mods: 0 }, { code: 'KeyA', down: false, mods: 0 },
@@ -117,7 +122,7 @@ test('キー入力の列：Shift で囲み、押下と解放が対になり、En
     { code: 'Enter', down: true, mods: 0 }, { code: 'Enter', down: false, mods: 0 },
   ]);
   assert.equal(K.keyEvents(K.toKeys('a', 'jp').keys, false).length, 2);
-  // すべての印字可能な ASCII で、押下と解放が釣り合う（押しっぱなしが残らない）
+  // For all printable ASCII, presses and releases balance (nothing stays pressed)
   const all = K.keyEvents(K.toKeys(PRINTABLE.join(''), 'jp').keys, true);
   const held = new Set();
   for (const e of all) {
@@ -126,7 +131,7 @@ test('キー入力の列：Shift で囲み、押下と解放が対になり、En
   assert.equal(held.size, 0);
 });
 
-// console のすべての出力を記録する（内容がログに出ないことの確認）
+// Record all console output (to check that the content never reaches a log)
 function captureConsole(fn) {
   const out = [];
   const saved = {};
@@ -138,7 +143,7 @@ function captureConsole(fn) {
 }
 const noWait = () => Promise.resolve();
 
-test('送信：KEY だけを送り、送信の後に欄を消去し、内容をログ・表示に出さない', async () => {
+test('submit: sends only KEY, clears the field, and shows or logs nothing of the content', async () => {
   const secret = 'Pa55:w@rd_~';
   const field = { value: secret };
   const sent = [];
@@ -148,31 +153,36 @@ test('送信：KEY だけを送り、送信の後に欄を消去し、内容を�
     sent.push(e);
     return true;
   }, { layout: 'jp', wait: noWait }));
-  assert.equal(field.value, '', '欄が消去される');
-  assert.equal(clearedBeforeSend, true, '最初の KEY を送る前に消去済み');
+  assert.equal(field.value, '', 'the field is cleared');
+  assert.equal(clearedBeforeSend, true, 'cleared before the first KEY is sent');
   assert.equal(r.kind, 'ok');
   assert.deepEqual(sent, K.keyEvents(K.toKeys(secret, 'jp').keys, true));
   for (const e of sent) {
-    assert.deepEqual(Object.keys(e).sort(), ['code', 'down', 'mods'], 'src や text を含まない');
+    assert.deepEqual(Object.keys(e).sort(), ['code', 'down', 'mods'], 'no src or text');
   }
-  assert.equal(out.length, 0, 'console に何も出さない');
-  assert.ok(!r.message.includes(secret) && !/[Pw@_~]/.test(r.message.replace(/Enter/, '')), '表示に内容を含まない');
-  assert.match(r.message, /11 文字/);
+  assert.equal(out.length, 0, 'nothing on the console');
+  // The status message carries only the count (its translatable message and its English text)
+  assert.deepEqual(r.text, { key: 'Sent {n} characters as keystrokes (plus Enter)', vars: { n: 11 } });
+  assert.equal(r.message, 'Sent 11 characters as keystrokes (plus Enter)');
+  assert.ok(!r.message.includes(secret) && !JSON.stringify(r.text).includes(secret), 'the message has none of the content');
 });
 
-test('送信：入力できない文字があれば、何も送らずに欄を消去し、文字を表示しない', async () => {
-  const field = { value: 'xyzぢ€' };
+test('submit: with a character that cannot be typed, sends nothing, clears the field, and shows no character', async () => {
+  const input = 'xyz' + HIRAGANA_DI + '€';
+  const field = { value: input };
   let n = 0;
   const { r, out } = await captureConsole(() => K.submit(field, true, () => { n++; return true; }, { wait: noWait }));
-  assert.equal(n, 0, '何も送らない');
+  assert.equal(n, 0, 'nothing is sent');
   assert.equal(field.value, '');
   assert.equal(r.kind, 'bad');
-  assert.match(r.message, /入力できない文字が 2 文字/);
-  assert.ok(!/[xyzぢ€]/.test(r.message), '表示に文字を含まない');
+  assert.deepEqual(r.text, { key: 'Not sent: {n} characters cannot be typed with the host keyboard layout', vars: { n: 2 } });
+  assert.equal(r.message, 'Not sent: 2 characters cannot be typed with the host keyboard layout');
+  assert.ok(![HIRAGANA_DI, '€', 'xyz'].some((c) => r.message.includes(c) || JSON.stringify(r.text).includes(c)),
+    'the message shows no character of the input');
   assert.equal(out.length, 0);
 });
 
-test('送信：空なら何も送らない。途中で送れなくなれば中止を返す', async () => {
+test('submit: nothing is sent when empty; an abort is returned when sending stops part way', async () => {
   let n = 0;
   const empty = await K.submit({ value: '' }, true, () => { n++; return true; }, { wait: noWait });
   assert.equal(n, 0);
@@ -181,22 +191,22 @@ test('送信：空なら何も送らない。途中で送れなくなれば中�
   n = 0;
   const r = await K.submit(field, false, () => ++n <= 3, { wait: noWait });
   assert.equal(r.aborted, true);
-  assert.equal(n, 4, '送れなかった後は続けない');
+  assert.equal(n, 4, 'does not continue after a send failed');
   assert.equal(field.value, '');
 });
 
-test('送信：KEY の間に間隔を空ける（ゲートウェイのレート制限を超えない）', async () => {
+test('submit: waits between KEYs (stays under the gateway rate limit)', async () => {
   let waits = 0;
   const sent = [];
   await K.submit({ value: 'Ab' }, true, (e) => { sent.push(e); return true; }, { wait: () => { waits++; return Promise.resolve(); } });
   assert.equal(waits, sent.length - 1);
-  // 既定の間隔なら、押下は毎秒 100 を超えない（最悪でも 2 イベントに 1 回が押下）
+  // With the default interval, presses stay under 100 per second (at worst every second event is a press)
   assert.ok(1000 / (K.INTERVAL_MS * 2) < 100);
 });
 
-// src は経路の名前（最初のキーは 'keyfield.start'、残りは 'keyfield'）だけ。ゲートウェイは送信の回数だけを数える
-// （2026-12-18）。それ以外の src・TEXT は付けない
-test('app.js の欄は KEY だけを送り、src は keyfield.start と keyfield だけ', () => {
+// src is only the path name ('keyfield.start' for the first key, 'keyfield' for the rest). The gateway counts only the
+// number of submissions (2026-12-18). No other src and no TEXT are attached
+test('the app.js field sends only KEY, with src keyfield.start and keyfield only', () => {
   const src = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   const i = src.indexOf("kf.form.addEventListener('submit'");
   assert.ok(i > 0);
@@ -209,7 +219,7 @@ test('app.js の欄は KEY だけを送り、src は keyfield.start と keyfield
   assert.match(html, /id="kf-input" type="password"/);
 });
 
-test('ホストのキー配列の既定は us で、setHostLayout で変えられる', () => {
+test('the host keyboard layout defaults to us and can be changed with setHostLayout', () => {
   assert.equal(K.hostLayout(), 'us');
   assert.deepEqual(K.toKeys('@').keys, [{ code: 'Digit2', shift: true }]);
   K.setHostLayout('jp');

@@ -29,51 +29,51 @@ func TestKnownCodes(t *testing.T) {
 func TestUnknownCode(t *testing.T) {
 	for _, c := range []string{"", "keya", "Unidentified", "Fn", "KeyAA"} {
 		if _, ok := Evdev(c); ok {
-			t.Errorf("%q は表にないはず", c)
+			t.Errorf("%q should not be in the table", c)
 		}
 	}
 }
 
-// 表の code はすべて IPC の書式に合い、evdev のキーコードは重複せず、範囲内（1..255）にある。
+// Every code in the table matches the IPC format, and evdev key codes are unique and within range (1..255).
 func TestTableConsistency(t *testing.T) {
 	re := regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,31}$`)
 	seen := map[uint32]string{}
 	for code, k := range table {
 		if !re.MatchString(code) {
-			t.Errorf("code の書式が不正: %q", code)
+			t.Errorf("invalid code format: %q", code)
 		}
 		if k == 0 || k > 255 {
-			t.Errorf("%s: キーコードが範囲外 %d", code, k)
+			t.Errorf("%s: key code out of range %d", code, k)
 		}
 		if prev, dup := seen[k]; dup {
-			t.Errorf("キーコード %d が %s と %s で重複", k, prev, code)
+			t.Errorf("key code %d is duplicated in %s and %s", k, prev, code)
 		}
 		seen[k] = code
 	}
 	if Len() < 140 {
-		t.Errorf("表が小さすぎる: %d", Len())
+		t.Errorf("table too small: %d", Len())
 	}
 }
 
-// 文字を入力するキーは、ログに名前を出さない（キー入力として送る欄のパスワードなど。2026-12-15）
+// Keys that enter characters never have their names logged (passwords in fields sent as key input, etc.; 2026-12-15)
 func TestLogName(t *testing.T) {
 	for _, c := range []string{"KeyA", "KeyZ", "Digit0", "Digit9", "Minus", "Equal", "BracketLeft", "BracketRight",
 		"Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", "Space", "IntlRo", "IntlYen", "IntlBackslash",
-		"Numpad1", "NumpadAdd", "NumpadDecimal", "未知のキー", ""} {
-		if got := LogName(c); got != "（文字のキー）" {
-			t.Errorf("LogName(%q) = %q（伏せるべき）", c, got)
+		"Numpad1", "NumpadAdd", "NumpadDecimal", "UnknownKey", ""} {
+		if got := LogName(c); got != MaskedKey {
+			t.Errorf("LogName(%q) = %q (should be masked)", c, got)
 		}
 	}
 	for _, c := range []string{"ShiftLeft", "ControlRight", "Enter", "Escape", "Backspace", "Tab", "ArrowUp", "F5", "F24", "KanaMode"} {
 		if got := LogName(c); got != c {
-			t.Errorf("LogName(%q) = %q（そのまま出すべき）", c, got)
+			t.Errorf("LogName(%q) = %q (should be returned as is)", c, got)
 		}
 	}
-	// 表のすべての文字のキー（英字・数字）が伏せられること
+	// Every character key in the table (letters, digits) is masked
 	for c := range table {
 		if (len(c) == 4 && c[:3] == "Key") || (len(c) == 6 && c[:5] == "Digit") {
-			if LogName(c) != "（文字のキー）" {
-				t.Errorf("LogName(%q) が伏せられていない", c)
+			if LogName(c) != MaskedKey {
+				t.Errorf("LogName(%q) is not masked", c)
 			}
 		}
 	}

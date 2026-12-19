@@ -46,6 +46,7 @@ In the "Applies" column, **live** means the change takes effect while the gatewa
 | `client-cursor-local` | boolean | `true` | Draw the host cursor on the client |
 | `client-hud-details` | boolean | `false` | Keep the HUD "details" open |
 | `client-text-method` | `ibus`・`clipboard` | `ibus` | Committed-text input method (reset to this on every connection) |
+| `client-language` | `auto`・`en`・`ja` | `auto` | UI language of the browser client (`auto` follows the browser language: Japanese if it is Japanese, otherwise English) |
 
 All device defaults apply live. Clients receive them from `/api/session` (only after login) and use them for anything not changed on the device.
 
@@ -114,7 +115,7 @@ Example:
 
 ### How the gateway restarts
 
-- The gateway closes the connected sessions (clients see 「ゲートウェイを停止します」, "the gateway is stopping"), finishes writing the audit log, and then
+- The gateway closes the connected sessions (clients see "the gateway is shutting down"), finishes writing the audit log, and then
   **re-executes itself in the same process** (execve). Because the PID does not change, the systemd user unit stays active and
   there is no `RestartSec` delay. Neither sudo nor `systemctl` is needed
 - If re-executing fails (for example because the executable was removed), the gateway exits with status 75 and `Restart=always` of the user unit starts it again
@@ -159,6 +160,8 @@ y2-remotectl recover                 # restore the configuration file from befor
 - For changes that need a restart, it shows that connected devices will be disconnected and that the change is reverted unless confirmed, and asks for confirmation (`--yes` skips it; required when not on a terminal)
 - After the restart, it waits and shows whether the gateway started with the new settings (or could not start and was reverted)
 - `--admin-socket` selects the admin socket (for testing)
+- Human-readable output follows the environment's language (decided as in the GUI): English or Japanese. `--json` output is the same in every language.
+  Translations are in `gateway/cmd/y2-remotectl/messages_ja.go`
 
 Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to the gateway, 4 cancelled at the confirmation prompt.
 
@@ -170,10 +173,15 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - Changes that need a restart show a confirmation dialog; after the restart, the remaining time and "Keep these settings" / "Revert" are shown
 - When the gateway is not running, it says so and shows how to start it (`systemctl --user start y2-remote-gateway.service`)
 - `io.github.jyz002xyz.Y2RemoteSettings.desktop` is installed so that it can be started from the application list
+- The language follows the environment (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, as in gettext): Japanese for a Japanese locale, otherwise English.
+  Translations use gettext (`settings-gui/po/ja.po`, installed as `/usr/share/locale/ja/LC_MESSAGES/y2-remote-settings.mo`); untranslated text is shown in English
 
 ## 8. Client
 
 - After login, `/api/session` carries `client_defaults`, which are used for anything not stored on the device
+- UI language: the choice made on the device ("Language" in the HUD details, stored per device), then the server default `client-language`,
+  then the browser language (Japanese if it is Japanese, otherwise English). The login page, which has no session yet, uses the device choice or the
+  browser language. Translations are in `web/i18n/ja.js`; untranslated text, and gateway messages that contain values, are shown in English
 - A client that logs in with the new settings during the trial **with an admin passkey** receives `settings_trial` (deadline and remaining time)
   and shows a bar with "Keep these settings" and "Revert". The buttons send `POST /api/settings/confirm` or `/api/settings/revert`
   (login with an admin passkey, an exact Origin match, and JSON are required). Non-admin devices see no bar, and the API refuses them (403)

@@ -21,7 +21,7 @@
   値の全体を `"…"` で囲んでもかまいません。何度も指定できるキー（`allow-host`）は行を重ねます
 - 次のときは起動を拒否します（終了コード 2。ユーザーユニットはやり直しません）：知らないキー、値の誤り、`キー = 値` の形でない行、
   ファイルが持ち主以外にも書き換えられる（`chmod go-w` で直す）、ファイルの持ち主が root でも自分でもない
-- 読んだファイルは、起動のログの「設定ファイル」の行に出ます
+- 読んだファイルは、起動のログの「configuration files」の行に出ます
 
 ### ゲートウェイのキー
 
@@ -36,7 +36,7 @@
 | `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外の待ち受けでは常に使う（ループバックでは明示したときだけ）。更新は自動で読み直す |
 | `host-layout` | `us` | ホストのキー配列（`us`・`jp`）。鍵入力の欄で文字をキーに直すときに使う |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間（`0` で切らない。最小 `4s`）と、何分前に予告するか（`idle-timeout` の半分まで） |
-| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method` | `true`・`true`・`false`・`ibus` | 端末ごとの設定の既定値（低遅延の再生、ホストのカーソルを手元で描く、HUD の詳細を開いておく、確定文字列の入れ方）。端末で変えた値は、その端末で優先する（[SETTINGS.ja.md](SETTINGS.ja.md)） |
+| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | 端末ごとの設定の既定値（低遅延の再生、ホストのカーソルを手元で描く、HUD の詳細を開いておく、確定文字列の入れ方、表示の言語：`auto`・`en`・`ja`）。端末で変えた値は、その端末で優先する（[SETTINGS.ja.md](SETTINGS.ja.md)） |
 | `settings-trial` | `2m` | 起動中に再起動が要る設定を変えたとき、確定を待ってから元に戻すまでの時間（3 秒〜30 分） |
 | `cred-dir` | `~/.config/y2-remote/credentials` | 資格情報の置き場所 |
 | `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ |
@@ -159,7 +159,7 @@ allow-host = host1.rd.example.net
   printf 'idle-timeout = 2m\nidle-warn = 1m\n' >> ~/.config/y2-remote/gateway.conf
   chmod 0600 ~/.config/y2-remote/gateway.conf
   systemctl --user restart y2-remote-gateway.service
-  journalctl --user -u y2-remote-gateway --since -1min | grep '無操作の切断'   # 「2m0s で切る（1m0s 前に予告）」
+  journalctl --user -u y2-remote-gateway --since -1min | grep 'idle disconnect'   # setting="disconnect after 2m0s (warn 1m0s before)"（2m0s で切り、1m0s 前に予告）
   ```
 
   確かめたら、追加した 2 行を消して、もう一度 `systemctl --user restart y2-remote-gateway.service` を実行します

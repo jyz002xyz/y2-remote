@@ -6,27 +6,29 @@ import (
 	"math"
 )
 
-// ホストのカーソルを手元で描くためのメッセージ（helper → gateway。cursor_metadata capability。2026-12-15 追加）。
-// docs/IPC.md の 4.9・4.10、docs/ARCHITECTURE.md。
+// Messages for drawing the host cursor locally (helper -> gateway, cursor_metadata capability, added 2026-12-15).
+// See docs/IPC.md sections 4.9 and 4.10, and docs/ARCHITECTURE.md.
 
-// カーソルの形の上限
+// Cursor shape limits
 const (
-	// MaxCursorSize は形の画像の幅・高さの上限（画素）。大きい形はヘルパーが縮小する
+	// MaxCursorSize is the maximum width and height of the shape image (pixels). The helper scales down larger shapes
 	MaxCursorSize = 256
-	// MaxCursorPNG は形の画像（PNG）のバイト数の上限。ゲートウェイは base64 にして JSON で DataChannel の
-	// 1 メッセージ（pion の上限 64 KiB）で送るので、それに収まる大きさにする。超えるときはヘルパーが縮小する
+	// MaxCursorPNG is the maximum size in bytes of the shape image (PNG). The gateway sends it base64-encoded in JSON
+	// as one DataChannel message (pion's limit is 64 KiB), so it must fit in that. The helper scales it down if it
+	// is larger
 	MaxCursorPNG = 32 << 10
 )
 
 var pngSignature = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 
-// CursorShape はカーソルの形（画像）。ID は内容から作る識別子（0 以外）。同じ ID は同じ内容を表すので、
-// ゲートウェイは ID ごとに 1 回だけクライアントへ送ればよい。
+// CursorShape is the cursor shape (an image). ID is a non-zero identifier derived from the content. The same ID
+// always means the same content, so the gateway only needs to send each ID to a client once.
 //
-// PNG は RGBA（アルファは乗算していない）で、幅・高さは Width・Height と一致する。
-// HotX・HotY はホットスポット（画像の画素の位置、0 ≤ HotX ≤ Width）。
-// DispW・DispH は、カーソルを映像に重ねたときの大きさを、映像の幅・高さに対する割合で表す（0 より大きく 1 以下）。
-// 映像を縮小して送っていても、画像を縮小していても、クライアントはこの割合で描けば元の大きさになる。
+// PNG is RGBA (non-premultiplied alpha), and its width and height match Width and Height.
+// HotX and HotY are the hotspot (a pixel position in the image, 0 <= HotX <= Width).
+// DispW and DispH give the size of the cursor when overlaid on the video, as a fraction of the video width and
+// height (greater than 0 and at most 1). Even when the video or the image is sent scaled down, the client gets the
+// original size by drawing with these fractions.
 type CursorShape struct {
 	ID            uint32
 	Width, Height uint16
@@ -41,26 +43,26 @@ func (*CursorShape) Type() MsgType { return TypeCursorShape }
 
 func (s *CursorShape) Validate() error {
 	if s.ID == 0 {
-		return invalid("CURSOR_SHAPE の id 0 は使えません")
+		return invalid("CURSOR_SHAPE id 0 is not allowed")
 	}
 	if s.Width < 1 || s.Height < 1 || s.Width > MaxCursorSize || s.Height > MaxCursorSize {
-		return invalid("CURSOR_SHAPE の大きさが不正です (%dx%d)", s.Width, s.Height)
+		return invalid("invalid CURSOR_SHAPE size (%dx%d)", s.Width, s.Height)
 	}
 	if s.HotX > s.Width || s.HotY > s.Height {
-		return invalid("CURSOR_SHAPE のホットスポットが画像の外です (%d,%d)", s.HotX, s.HotY)
+		return invalid("CURSOR_SHAPE hotspot is outside the image (%d,%d)", s.HotX, s.HotY)
 	}
 	if !dispFloat(s.DispW) || !dispFloat(s.DispH) {
-		return invalid("CURSOR_SHAPE の表示の大きさが不正です (%v, %v)", s.DispW, s.DispH)
+		return invalid("invalid CURSOR_SHAPE display size (%v, %v)", s.DispW, s.DispH)
 	}
 	if len(s.PNG) > MaxCursorPNG {
-		return invalid("CURSOR_SHAPE の画像が大きすぎます (%d bytes)", len(s.PNG))
+		return invalid("CURSOR_SHAPE image is too large (%d bytes)", len(s.PNG))
 	}
 	w, h, ok := pngSize(s.PNG)
 	if !ok {
-		return invalid("CURSOR_SHAPE の画像が PNG ではありません")
+		return invalid("CURSOR_SHAPE image is not a PNG")
 	}
 	if w != uint32(s.Width) || h != uint32(s.Height) {
-		return invalid("CURSOR_SHAPE の画像の大きさが一致しません (%dx%d と %dx%d)", w, h, s.Width, s.Height)
+		return invalid("CURSOR_SHAPE image size does not match (%dx%d vs %dx%d)", w, h, s.Width, s.Height)
 	}
 	return nil
 }
@@ -69,9 +71,10 @@ func dispFloat(f float32) bool {
 	return !math.IsNaN(float64(f)) && f > 0 && f <= 1
 }
 
-// pngSize は PNG の署名と最初のチャンク（IHDR）だけを読み、幅と高さを返す（画素は展開しない）。
+// pngSize reads only the PNG signature and the first chunk (IHDR) and returns the width and height (it does not
+// decode pixels).
 func pngSize(b []byte) (w, h uint32, ok bool) {
-	// 署名 8 + 長さ 4 + "IHDR" 4 + 幅 4 + 高さ 4
+	// signature 8 + length 4 + "IHDR" 4 + width 4 + height 4
 	if len(b) < 24 || !bytes.Equal(b[:8], pngSignature) || binary.BigEndian.Uint32(b[8:12]) != 13 || string(b[12:16]) != "IHDR" {
 		return 0, 0, false
 	}
@@ -90,10 +93,10 @@ func (s *CursorShape) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeCursorShape(p []byte) (*CursorShape, error) {
 	if len(p) < cursorShapeHeader {
-		return nil, invalid("CURSOR_SHAPE が短すぎます (%d bytes)", len(p))
+		return nil, invalid("CURSOR_SHAPE is too short (%d bytes)", len(p))
 	}
 	if len(p)-cursorShapeHeader > MaxCursorPNG {
-		return nil, invalid("CURSOR_SHAPE の画像が大きすぎます (%d bytes)", len(p)-cursorShapeHeader)
+		return nil, invalid("CURSOR_SHAPE image is too large (%d bytes)", len(p)-cursorShapeHeader)
 	}
 	s := &CursorShape{
 		ID:     binary.BigEndian.Uint32(p[0:4]),
@@ -107,12 +110,13 @@ func decodeCursorShape(p []byte) (*CursorShape, error) {
 	return s, s.Validate()
 }
 
-// CursorState はカーソルの状態。Visible が false のとき（映像の外・隠れている・形が空）は ID 0 で、
-// クライアントはカーソルを描かない。X, Y はホットスポットの位置（映像に対する正規化座標 0..1）。
-// 隠れているときは最後の位置を入れる。
+// CursorState is the cursor state. When Visible is false (outside the video, hidden, or an empty shape) the ID is 0
+// and the client does not draw the cursor. X, Y is the hotspot position (coordinates normalized to the video, 0..1).
+// When hidden, the last position is sent.
 //
-// HostMoved は、ヘルパーが最近注入した位置と合わない、つまりホスト側（ホストのマウスやアプリ）で動いたこと。
-// クライアントは、手元で操作している間は手元のポインタの位置に描き、HostMoved のときだけこの位置に描く。
+// HostMoved means the position does not match what the helper recently injected, i.e. it was moved on the host side
+// (by the host mouse or an application). While the user is operating locally, the client draws at the local pointer
+// position, and draws at this position only when HostMoved is set.
 type CursorState struct {
 	Visible   bool
 	HostMoved bool
@@ -130,10 +134,10 @@ func (*CursorState) Type() MsgType { return TypeCursorState }
 
 func (s *CursorState) Validate() error {
 	if s.Visible != (s.ID != 0) {
-		return invalid("CURSOR_STATE は、表示するときだけ id を持ちます (visible=%v, id=%d)", s.Visible, s.ID)
+		return invalid("CURSOR_STATE has an id only when visible (visible=%v, id=%d)", s.Visible, s.ID)
 	}
 	if !unitFloat(s.X) || !unitFloat(s.Y) {
-		return invalid("CURSOR_STATE の座標が 0..1 の範囲外です (%v, %v)", s.X, s.Y)
+		return invalid("CURSOR_STATE coordinates are outside 0..1 (%v, %v)", s.X, s.Y)
 	}
 	return nil
 }
@@ -153,11 +157,11 @@ func (s *CursorState) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeCursorState(p []byte) (*CursorState, error) {
 	if len(p) != cursorStatePayloadLen {
-		return nil, invalid("CURSOR_STATE の長さが不正です (%d bytes)", len(p))
+		return nil, invalid("invalid CURSOR_STATE length (%d bytes)", len(p))
 	}
 	f := p[0]
 	if f&^(flagCursorVisible|flagCursorHostMoved) != 0 {
-		return nil, invalid("CURSOR_STATE の未定義フラグ (0x%02x)", f)
+		return nil, invalid("undefined CURSOR_STATE flags (0x%02x)", f)
 	}
 	s := &CursorState{
 		Visible:   f&flagCursorVisible != 0,

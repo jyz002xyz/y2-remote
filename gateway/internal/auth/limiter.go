@@ -6,19 +6,19 @@ import (
 	"time"
 )
 
-// 失敗回数の制限
+// Failure limits
 const (
-	MaxFailures   = 5                // この回数失敗したら
-	LockoutPeriod = 5 * time.Minute  // この時間、ログイン・登録を受け付けない
-	FailureWindow = 15 * time.Minute // 最後の失敗からこの時間が経てば数え直す
+	MaxFailures   = 5                // after this many failures,
+	LockoutPeriod = 5 * time.Minute  // login and enrollment are refused for this long
+	FailureWindow = 15 * time.Minute // the count restarts once this much time has passed since the last failure
 )
 
-// GlobalKey は送信元を区別できないときの共通カウンタのキー。
+// GlobalKey is the key of the shared counter used when sources cannot be told apart.
 const GlobalKey = "global"
 
-// SourceKey は失敗回数を数える単位を返す。
-// ループバックからの接続（tailscale serve の中継やローカルのブラウザ）は送信元を区別できないので、
-// serve が付けるヘッダー（Tailscale-User-Login など）は信頼せず、全体共通のカウンタにまとめる。
+// SourceKey returns the unit by which failures are counted.
+// Loopback connections (relayed by tailscale serve, or a local browser) cannot be told apart by source, so
+// headers added by serve (such as Tailscale-User-Login) are not trusted and all such attempts share one counter.
 func SourceKey(remoteAddr string) string {
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
@@ -37,17 +37,17 @@ type failState struct {
 	until time.Time
 }
 
-// Limiter は送信元ごとの失敗回数制限。
+// Limiter limits failures per source.
 type Limiter struct {
 	mu  sync.Mutex
 	m   map[string]*failState
 	now func() time.Time
 }
 
-// NewLimiter は空の制限器を作る。
+// NewLimiter creates an empty limiter.
 func NewLimiter() *Limiter { return &Limiter{m: map[string]*failState{}, now: time.Now} }
 
-// Allowed は key がロック中でなければ true を返す。ロック中なら残り時間を返す。
+// Allowed returns true if key is not locked out. While locked out, it returns the remaining time.
 func (l *Limiter) Allowed(key string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -61,7 +61,7 @@ func (l *Limiter) Allowed(key string) (bool, time.Duration) {
 	return true, 0
 }
 
-// Fail は失敗を 1 回記録する。この失敗でロックされたら true を返す。
+// Fail records one failure. It returns true if this failure caused a lockout.
 func (l *Limiter) Fail(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -84,7 +84,7 @@ func (l *Limiter) Fail(key string) bool {
 	return false
 }
 
-// Success は成功時に失敗回数を消す（ロック中の期限は残す）。
+// Success clears the failure count on success (an active lockout deadline is kept).
 func (l *Limiter) Success(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

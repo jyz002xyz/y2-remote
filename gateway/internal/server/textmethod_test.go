@@ -12,8 +12,9 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// 確定文字列の入れ方の切り替え（IBus ⇄ クリップボード）は、時刻つきで監査ログに残す。同じ方法の通知はくり返し書かない。
-// 入力の件数を数えるピアには、ロックを取らずに読める写し（textMethodNow）で今の方法を渡す
+// Switches of the committed-text input method (IBus <-> clipboard) are written to the audit log with a timestamp.
+// Repeated notices of the same method are not written again. The peer that counts inputs gets the current method via
+// a copy it can read without taking a lock (textMethodNow)
 func TestTextMethodAudit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
 	al, err := audit.Open(path)
@@ -42,11 +43,11 @@ func TestTextMethodAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 		if r["event"] != "text_method" || r["time"] == nil || r["session"] != audit.Ref(ss.sid) || r["conn"] != ss.conn {
-			t.Fatalf("行が不正: %s", l)
+			t.Fatalf("invalid line: %s", l)
 		}
-		got = append(got, r["previous"].(string)+"→"+r["method"].(string))
+		got = append(got, r["previous"].(string)+"->"+r["method"].(string))
 	}
-	want := []string{"→ibus", "ibus→clipboard", "clipboard→ibus"}
+	want := []string{"->ibus", "ibus->clipboard", "clipboard->ibus"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("got %v want %v", got, want)
 	}

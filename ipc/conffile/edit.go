@@ -11,12 +11,12 @@ import (
 	"strings"
 )
 
-// Entry は設定ファイルの 1 行（キーと値）。
+// Entry is one line (key and value) of a configuration file.
 type Entry struct {
 	Key, Value string
 }
 
-// parseLine は 1 行を解釈する。コメントと空行は ok=false、形の誤りは err を返す。
+// parseLine parses one line. Comments and empty lines give ok=false; a malformed line returns err.
 func parseLine(raw string) (key, val string, ok bool, err error) {
 	line := strings.TrimSpace(raw)
 	if line == "" || strings.HasPrefix(line, "#") {
@@ -25,7 +25,7 @@ func parseLine(raw string) (key, val string, ok bool, err error) {
 	key, val, found := strings.Cut(line, "=")
 	key, val = strings.TrimSpace(key), strings.TrimSpace(val)
 	if !found || key == "" {
-		return "", "", false, errors.New("「キー = 値」の形ではありません")
+		return "", "", false, errors.New(`not in the form "key = value"`)
 	}
 	if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
 		val = val[1 : len(val)-1]
@@ -33,8 +33,9 @@ func parseLine(raw string) (key, val string, ok bool, err error) {
 	return key, val, true, nil
 }
 
-// ParseFile は設定ファイルを読み、行の順にキーと値を返す（キーが正しいかは見ない。持ち主と権限は Load と同じく確かめる）。
-// ファイルがなければ (nil, nil) を返す。
+// ParseFile reads a configuration file and returns the keys and values in line order (it does not check whether
+// the keys are valid; the owner and permissions are checked as in Load).
+// If the file does not exist it returns (nil, nil).
 func ParseFile(path string) ([]Entry, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -62,8 +63,9 @@ func ParseFile(path string) ([]Entry, error) {
 	return out, sc.Err()
 }
 
-// CommandLineValues は、コマンドラインの引数で指定されたフラグの名前と値を返す（-name 値、--name=値。真偽のフラグは値なしで true）。
-// boolFlags は値を取らないフラグの名前。フラグでない引数か -- で止まる。
+// CommandLineValues returns the names and values of the flags given in the command-line arguments (-name value,
+// --name=value; boolean flags without a value are true).
+// boolFlags holds the names of flags that take no value. It stops at a non-flag argument or at --.
 func CommandLineValues(args []string, boolFlags map[string]bool) map[string][]string {
 	out := map[string][]string{}
 	for i := 0; i < len(args); i++ {
@@ -91,7 +93,7 @@ func CommandLineValues(args []string, boolFlags map[string]bool) map[string][]st
 	return out
 }
 
-// UserPath は、name の利用者ごとの設定ファイルのパスを返す。
+// UserPath returns the path of the per-user configuration file for name.
 func UserPath(name string) (string, error) {
 	dir, err := userConfigDir()
 	if err != nil {
@@ -100,10 +102,12 @@ func UserPath(name string) (string, error) {
 	return filepath.Join(dir, "y2-remote", name+".conf"), nil
 }
 
-// Edit は設定ファイルの内容 src の、set のキーの行を書き換えた内容を返す。
-// set の値が nil のキーは行を消す（既定に戻す）。値が複数なら行を重ねる。
-// 書き換えるキーの行は、最初に現れた位置に新しい行を置き、2 つ目以降の行は消す。なかったキーは末尾に足す。
-// コメント・空行・ほかのキーの行は、そのまま残す。
+// Edit returns the configuration file content src with the lines for the keys in set rewritten.
+// Keys whose value in set is nil have their lines removed (back to the default). Multiple values produce multiple
+// lines.
+// For a key being rewritten, the new lines go where the key first appeared and later lines for it are removed.
+// Keys that were not present are appended at the end.
+// Comments, empty lines and lines for other keys are kept as they are.
 func Edit(src []byte, set map[string][]string, order []string) []byte {
 	var out bytes.Buffer
 	done := map[string]bool{}
@@ -140,7 +144,8 @@ func Edit(src []byte, set map[string][]string, order []string) []byte {
 	return out.Bytes()
 }
 
-// quote は、前後の空白や囲みの " が読み込みで落ちないよう、必要なときだけ値を "…" で囲む。
+// quote wraps the value in "..." only when needed, so that surrounding whitespace or enclosing " are not lost
+// when the file is read back.
 func quote(v string) string {
 	if v == "" || v != strings.TrimSpace(v) || (len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"') {
 		return `"` + v + `"`
@@ -148,8 +153,8 @@ func quote(v string) string {
 	return v
 }
 
-// WriteAtomic は、同じディレクトリの一時ファイルに書いてから rename で path を置き換える（0600）。
-// ディレクトリがなければ 0700 で作る。
+// WriteAtomic writes to a temporary file in the same directory and then replaces path with rename (mode 0600).
+// The directory is created with mode 0700 if it does not exist.
 func WriteAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

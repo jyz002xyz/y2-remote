@@ -1,5 +1,5 @@
-// Package server は静的ファイル配信、WebSocket シグナリング、セッション管理を担う。
-// フェーズ1a から WebAuthn（パスキー）による認証を必須にした（docs/ARCHITECTURE.md）。
+// Package server handles static file serving, WebSocket signaling and session management.
+// Since phase 1a, WebAuthn (passkey) authentication is mandatory (docs/ARCHITECTURE.md).
 package server
 
 import (
@@ -36,42 +36,47 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// Config はゲートウェイの設定。
+// Config is the gateway configuration.
 type Config struct {
-	Listen      string // HTTP/WebSocket の待ち受け（ip:port。ループバックか Tailscale のアドレス帯）
-	ICEPort     int    // ICE の UDP/TCP のポート
-	ICEIP       string // ICE で使う IP（空なら Listen の IP）。ループバックか Tailscale のアドレス帯
-	WebDir      string // 静的クライアントのディレクトリ
-	Socket      string // ヘルパーの IPC ソケット
-	AdminSocket string // 管理用ソケット（登録トークンの発行）
+	Listen      string // HTTP/WebSocket listen address (ip:port; loopback or the Tailscale address range)
+	ICEPort     int    // ICE UDP/TCP port
+	ICEIP       string // IP used for ICE (empty means the Listen IP); loopback or the Tailscale address range
+	WebDir      string // directory of the static client
+	Socket      string // helper IPC socket
+	AdminSocket string // admin socket (issuing enrollment tokens)
 
-	// AllowHosts は待ち受けアドレス（と localhost）に加えて受け付ける Host 名（ポートなし）。
-	// serve 構成では tailscale serve の MagicDNS 名を指定する。
+	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
+	// In the serve setup, specify the MagicDNS name used by tailscale serve.
 	AllowHosts []string
 
-	RPID   string // WebAuthn の RP ID（既定 localhost）
-	RPName string // WebAuthn の RP 表示名
+	RPID   string // WebAuthn RP ID (default localhost)
+	RPName string // WebAuthn RP display name
 
-	// TLSCert, TLSKey はゲートウェイ自身が TLS で待ち受ける場合の証明書と鍵（ループバック以外では必須）。
-	// ファイルの更新を検知して読み直す（gateway/internal/tlscert）
+	// TLSCert, TLSKey are the certificate and key when the gateway itself listens with TLS (required except on
+	// loopback). File updates are detected and reloaded (gateway/internal/tlscert)
 	TLSCert, TLSKey string
 
-	CredDir   string // 資格情報の置き場所（空なら既定）
-	AuditPath string // 監査ログ（空なら既定）
+	CredDir   string // where credentials are stored (empty means the default)
+	AuditPath string // audit log (empty means the default)
 
-	// IdleTimeout は、クライアントからの入力（ポインタの移動を含む）がこの時間ないときに接続を切る時間（0 なら切らない）。
-	// IdleWarn は、切る何秒前にクライアントへ予告するか（IdleTimeout より短いこと）。gateway の既定は 30 分と 1 分
+	// IdleTimeout is how long without client input (including pointer movement) before the connection is closed
+	// (0 means never). IdleWarn is how long before closing the client is warned (must be shorter than IdleTimeout).
+	// The gateway defaults are 30 minutes and 1 minute
 	IdleTimeout, IdleWarn time.Duration
-	// HostLayout はホストのキー配列（us・jp。空なら DefaultHostLayout）。クライアントの鍵入力の欄が、文字をキーに直すときに使う
+	// HostLayout is the host keyboard layout (us or jp; empty means DefaultHostLayout). The client's key input field
+	// uses it to turn characters into keys
 	HostLayout string
 
-	// Audit は監査ログ（nil なら AuditPath を開く。渡したものは閉じない）。設定の変更の記録と共有する
+	// Audit is the audit log (nil means open AuditPath; a log passed in is not closed). Shared with the settings
+	// change records
 	Audit *audit.Log
-	// OnListening は待ち受けを始めたときに呼ぶ（設定の変更の確定待ちを始める。docs/SETTINGS.md）
+	// OnListening is called when listening starts (starts the confirmation wait for a settings change;
+	// docs/SETTINGS.md)
 	OnListening func()
-	// Settings は確定待ちの状態と、クライアントからの確定・取り消し（nil なら確定待ちはない）
+	// Settings provides the pending-confirmation state and confirm/revert from clients (nil means no pending
+	// confirmation)
 	Settings SettingsHooks
-	// AdminHandler は管理用ソケットの enroll 以外の要求（設定の読み書き）
+	// AdminHandler handles admin socket requests other than enroll (reading and writing settings)
 	AdminHandler admin.HandlerFunc
 }
 
@@ -98,49 +103,48 @@ func parseIP(s string) net.IP {
 	return ip
 }
 
-// ValidateListen は -listen を確認する。許すのはループバック（127.0.0.1, ::1）と
-// Tailscale のアドレス帯（100.64.0.0/10, fd7a:115c:a1e0::/48）の IP リテラルだけ。
-// 0.0.0.0・::・ホスト名・他の IP はすべて拒否する。
+// ValidateListen checks -listen. Only IP literals in loopback (127.0.0.1, ::1) and the Tailscale address range
+// (100.64.0.0/10, fd7a:115c:a1e0::/48) are allowed. 0.0.0.0, ::, host names and any other IP are all rejected.
 func ValidateListen(addr string) (net.IP, int, error) {
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, 0, fmt.Errorf("待ち受けアドレスを解釈できません %q: %w", addr, err)
+		return nil, 0, fmt.Errorf("cannot parse listen address %q: %w", addr, err)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
-		return nil, 0, fmt.Errorf("ポート番号が不正です %q", portStr)
+		return nil, 0, fmt.Errorf("invalid port number %q", portStr)
 	}
 	ip := parseIP(host)
 	if ip == nil {
-		return nil, 0, fmt.Errorf("待ち受けには IP アドレスを指定してください（指定: %q）", host)
+		return nil, 0, fmt.Errorf("listen address must be an IP address (given: %q)", host)
 	}
 	if ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback) || isTailnet(ip) {
 		return ip, port, nil
 	}
-	return nil, 0, fmt.Errorf("待ち受けはループバック（127.0.0.1, ::1）か Tailscale のアドレス帯（100.64.0.0/10, fd7a:115c:a1e0::/48）に限ります（指定: %s）", host)
+	return nil, 0, fmt.Errorf("listen address is limited to loopback (127.0.0.1, ::1) or the Tailscale address range (100.64.0.0/10, fd7a:115c:a1e0::/48) (given: %s)", host)
 }
 
-// ValidateICEIP は ICE で使う IP がループバックか Tailscale のアドレス帯であることを確認する。
+// ValidateICEIP checks that the IP used for ICE is loopback or in the Tailscale address range.
 func ValidateICEIP(s string) (net.IP, error) {
 	ip := parseIP(s)
 	if ip == nil {
-		return nil, fmt.Errorf("IP アドレスとして解釈できません %q", s)
+		return nil, fmt.Errorf("cannot parse as an IP address %q", s)
 	}
 	if ip.IsLoopback() || isTailnet(ip) {
 		return ip, nil
 	}
-	return nil, fmt.Errorf("ICE の IP はループバックか Tailscale のアドレス帯（100.64.0.0/10, fd7a:115c:a1e0::/48）に限ります（指定: %s）", s)
+	return nil, fmt.Errorf("ICE IP is limited to loopback or the Tailscale address range (100.64.0.0/10, fd7a:115c:a1e0::/48) (given: %s)", s)
 }
 
-// ValidateAllowHost は追加で許可する Host 名の書式を確認する（小文字の FQDN、ポート・IP・ワイルドカード不可）。
+// ValidateAllowHost checks the format of an additionally allowed Host name (lowercase FQDN; no port, IP or wildcard).
 func ValidateAllowHost(h string) error {
 	if err := auth.ValidateDNSName(h, 2); err != nil {
-		return fmt.Errorf("許可 Host が不正です: %w", err)
+		return fmt.Errorf("invalid allowed Host: %w", err)
 	}
 	return nil
 }
 
-// Plan は設定を検証した結果（待ち受け・ICE・許可 Host・許可 Origin）。
+// Plan is the result of validating the configuration (listen, ICE, allowed Hosts, allowed Origins).
 type Plan struct {
 	ListenIP   net.IP
 	ListenPort int
@@ -148,20 +152,21 @@ type Plan struct {
 	TLS        bool
 	ICEIP      net.IP
 	Origins    []string
-	Hosts      map[string]bool // Host ヘッダとして受け付ける値
+	Hosts      map[string]bool // values accepted as the Host header
 }
 
-// PerSourceLimit は、ログイン・登録の失敗回数を送信元 IP ごとに数えるかを返す。
-// ゲートウェイが Tailscale のアドレスで直接 TLS 待ち受けするときは、送信元の Tailscale IP が見えるので IP ごとにする。
-// ループバック待ち受け（serve 構成とローカル）では送信元がすべて 127.0.0.1 に見えるので、全体共通のカウンタにする。
+// PerSourceLimit reports whether login/enrollment failures are counted per source IP.
+// When the gateway listens with TLS directly on a Tailscale address, the source Tailscale IP is visible, so counting
+// is per IP. When listening on loopback (serve setup and local), every source appears as 127.0.0.1, so a single
+// global counter is used.
 func (p *Plan) PerSourceLimit() bool { return p.TLS && !p.Loopback }
 
-// MakePlan は設定を検証する（ファイルやソケットには触れない）。
-// 起動の規則（docs/ARCHITECTURE.md）：
-//   - -listen はループバックか Tailscale のアドレス帯のみ
-//   - ループバック以外で待ち受けるなら -tls-cert / -tls-key が必須
-//   - ICE は -ice-ip（なければ -listen の IP）のホスト候補だけ
-//   - RP ID は許可 Origin のホストと一致するかその親ドメイン
+// MakePlan validates the configuration (without touching files or sockets).
+// Startup rules (docs/ARCHITECTURE.md):
+//   - -listen only on loopback or the Tailscale address range
+//   - -tls-cert / -tls-key are required when listening anywhere other than loopback
+//   - ICE uses only the host candidate of -ice-ip (or the -listen IP if not given)
+//   - the RP ID equals the host of an allowed Origin or is its parent domain
 func MakePlan(cfg Config) (*Plan, error) {
 	ip, port, err := ValidateListen(cfg.Listen)
 	if err != nil {
@@ -169,17 +174,17 @@ func MakePlan(cfg Config) (*Plan, error) {
 	}
 	p := &Plan{ListenIP: ip, ListenPort: port, Loopback: ip.IsLoopback()}
 	if (cfg.TLSCert == "") != (cfg.TLSKey == "") {
-		return nil, errors.New("-tls-cert と -tls-key は両方指定してください")
+		return nil, errors.New("specify both -tls-cert and -tls-key")
 	}
 	p.TLS = cfg.TLSCert != ""
 	if !p.Loopback && !p.TLS {
-		return nil, fmt.Errorf("ループバック以外（%s）で待ち受けるには -tls-cert と -tls-key が必要です", ip)
+		return nil, fmt.Errorf("listening on a non-loopback address (%s) requires -tls-cert and -tls-key", ip)
 	}
 	if cfg.ICEPort < 1 || cfg.ICEPort > 65535 {
-		return nil, fmt.Errorf("ICE のポート番号が不正です (%d)", cfg.ICEPort)
+		return nil, fmt.Errorf("invalid ICE port number (%d)", cfg.ICEPort)
 	}
 	if cfg.ICEPort == port {
-		return nil, errors.New("ICE のポートは待ち受けポートと別にしてください")
+		return nil, errors.New("ICE port must differ from the listen port")
 	}
 	p.ICEIP = ip
 	if cfg.ICEIP != "" {
@@ -209,7 +214,7 @@ func MakePlan(cfg Config) (*Plan, error) {
 		p.Hosts["localhost:"+ps] = true
 	}
 	for _, h := range cfg.AllowHosts {
-		// tailscale serve 等がポート付きで渡す場合に備え :443 付きも受け付ける。TLS 待ち受けならそのポートも
+		// Also accept the :443 form in case tailscale serve etc. passes the port. With TLS listening, also that port
 		p.Hosts[h] = true
 		p.Hosts[h+":443"] = true
 		if p.TLS {
@@ -219,47 +224,48 @@ func MakePlan(cfg Config) (*Plan, error) {
 	return p, nil
 }
 
-// Server はゲートウェイ本体。
+// Server is the gateway itself.
 type Server struct {
 	cfg   Config
 	plan  *Plan
 	log   *slog.Logger
-	certs *tlscert.Reloader // TLS 待ち受けのときだけ
+	certs *tlscert.Reloader // only when listening with TLS
 	auth  *auth.Service
 	audit *audit.Log
 	admin *admin.Server
 
 	engine *rtc.Engine
 	link   *gwipc.Link
-	cursor *cursorRelay // ホストのカーソルの中継（cursor.go）
+	cursor *cursorRelay // relay of the host cursor (cursor.go)
 
 	mu         sync.Mutex
 	cur        *session
-	closing    bool           // 終了処理中は新しい画面共有の接続を受け付けない
-	sessions   sync.WaitGroup // 実行中の handleWS（終了時に、ピアを閉じ終えるまで待つ）
+	closing    bool           // while shutting down, new screen-sharing connections are refused
+	sessions   sync.WaitGroup // running handleWS calls (on shutdown, wait until their peers are closed)
 	videoInfo  *ipc.Control
-	textMethod *ipc.Control // ヘルパーが最後に知らせた確定文字列の入れ方（text_method）
-	// textMethodNow は textMethod の Method の写し（入力の件数を数えるピアが、mu を取らずに読む。ピアの mu を持ったまま
-	// 読まれるので、ロックの順序を作らないため）
+	textMethod *ipc.Control // committed-text input method last reported by the helper (text_method)
+	// textMethodNow is a copy of textMethod's Method (the peer that counts inputs reads it without taking mu; it is
+	// read while holding the peer's mu, so this avoids creating a lock ordering)
 	textMethodNow atomic.Value
-	scrollPref    *ipc.Control // ヘルパーが最後に知らせたスクロールの向き（scroll_pref）
-	clients       int          // 認証済みの画面共有の接続（handleWS）の数。0 になったらヘルパーに画面の取得の停止を求める
+	scrollPref    *ipc.Control // scroll direction last reported by the helper (scroll_pref)
+	clients       int          // number of authenticated screen-sharing connections (handleWS); at 0 the helper is asked to stop capturing
 
-	// 実際のストリームの SPS から求めた H.264 の profile-level-id。画面の取得を始めるたびとヘルパーの切断で空に戻す。
-	// plidCh は profile-level-id が分かった時点で閉じる（startPeer が待つ）
+	// H.264 profile-level-id derived from the SPS of the actual stream. Reset to empty each time capturing starts
+	// and when the helper disconnects. plidCh is closed once the profile-level-id is known (startPeer waits on it)
 	plid   string
 	plidCh chan struct{}
-	// captureMu は link.SetCapture の呼び出しを直列にする（clients の最新の値を順序どおりに伝えるため）
+	// captureMu serializes calls to link.SetCapture (to deliver the latest clients value in order)
 	captureMu sync.Mutex
-	// profileWait は offer の処理で SPS を待つ上限
+	// profileWait is the upper limit for waiting for the SPS while handling an offer
 	profileWait time.Duration
-	// live は即時に反映する設定（ApplyLive）
+	// live holds the settings applied immediately (ApplyLive)
 	live atomic.Pointer[Live]
-	// ownAudit は、監査ログを自分で開いた（閉じる）か
+	// ownAudit reports whether the audit log was opened (and is to be closed) by the server itself
 	ownAudit bool
 }
 
-// New は設定を検証して Server を作る。資格情報ストア・監査ログ・管理用ソケット・ICE ソケットを開く。
+// New validates the configuration and creates a Server. It opens the credential store, the audit log, the admin
+// socket and the ICE socket.
 func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if cfg.RPID == "" {
 		cfg.RPID = "localhost"
@@ -275,7 +281,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		cfg.HostLayout = DefaultHostLayout
 	}
 	if !validHostLayouts[cfg.HostLayout] {
-		return nil, fmt.Errorf("ホストのキー配列は us か jp にしてください（指定: %q）", cfg.HostLayout)
+		return nil, fmt.Errorf("host keyboard layout must be us or jp (given: %q)", cfg.HostLayout)
 	}
 	if err := ValidateIdle(cfg.IdleTimeout, cfg.IdleWarn); err != nil {
 		return nil, err
@@ -291,14 +297,15 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	}()
 
 	if plan.TLS {
-		// 読めなければ原因（グループ・ファイルなし・組の食い違い・期限切れ）が分かるエラーで起動を拒否する
+		// If it cannot be read, refuse to start with an error that shows the cause (group, missing file, mismatched
+		// pair, expired)
 		if s.certs, err = tlscert.New(cfg.TLSCert, cfg.TLSKey, log.With("component", "tls")); err != nil {
 			return nil, err
 		}
 		cur := s.certs.Current()
-		log.Info("TLS の証明書を読みました", append([]any{"cert", cfg.TLSCert}, tlscert.Describe(cur)...)...)
+		log.Info("TLS certificate loaded", append([]any{"cert", cfg.TLSCert}, tlscert.Describe(cur)...)...)
 		if bad := tlscert.Uncovered(cur, cfg.AllowHosts); len(bad) > 0 {
-			log.Warn("証明書が対象にしない許可 Host があります（ブラウザで証明書のエラーになります）", "hosts", bad)
+			log.Warn("some allowed Hosts are not covered by the certificate (the browser will show a certificate error)", "hosts", bad)
 		}
 	}
 
@@ -356,7 +363,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	return s, nil
 }
 
-// onHelperVideo は、キーフレームの SPS から profile-level-id を求めてから、映像を各ピアへ渡す。
+// onHelperVideo derives the profile-level-id from the SPS of a keyframe, then passes the video to each peer.
 func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 	if f.Keyframe {
 		if plid, ok := rtc.ProfileLevelID(f.Data); ok {
@@ -370,14 +377,14 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 			s.mu.Unlock()
 			if prev != plid {
-				s.log.Info("映像の H.264 の profile-level-id（SPS から）", "profile_level_id", plid, "level", rtc.LevelName(plid), "previous", prev)
+				s.log.Info("video H.264 profile-level-id (from SPS)", "profile_level_id", plid, "level", rtc.LevelName(plid), "previous", prev)
 			}
 		}
 	}
 	s.engine.WriteFrame(f)
 }
 
-// resetProfileLocked は profile-level-id と映像パラメータ を未確定に戻す（s.mu を持って呼ぶ）。
+// resetProfileLocked resets the profile-level-id and the video parameters to unknown (call with s.mu held).
 func (s *Server) resetProfileLocked() {
 	if s.plid != "" {
 		s.plid = ""
@@ -386,8 +393,8 @@ func (s *Server) resetProfileLocked() {
 	s.videoInfo = nil
 }
 
-// profileLevelID は SPS から求めた profile-level-id を返す。未確定なら profileWait まで待ち、
-// それでも分からなければ既定値（level 3.1）を返す。
+// profileLevelID returns the profile-level-id derived from the SPS. If it is not known yet, it waits up to
+// profileWait, and if it is still unknown, returns the default (level 3.1).
 func (s *Server) profileLevelID(ss *session) string {
 	s.mu.Lock()
 	plid, ch := s.plid, s.plidCh
@@ -405,13 +412,13 @@ func (s *Server) profileLevelID(ss *session) string {
 		s.mu.Unlock()
 	}
 	if plid == "" {
-		ss.log.Warn("映像の SPS が届かないため、既定の profile-level-id で取り決めます", "profile_level_id", rtc.DefaultProfileLevelID)
+		ss.log.Warn("no video SPS received; negotiating with the default profile-level-id", "profile_level_id", rtc.DefaultProfileLevelID)
 		return rtc.DefaultProfileLevelID
 	}
 	return plid
 }
 
-// updateCapture は接続中のクライアントの数に合わせて、ヘルパーに画面の取得の開始・停止を求める。
+// updateCapture asks the helper to start or stop capturing the screen according to the number of connected clients.
 func (s *Server) updateCapture() {
 	s.captureMu.Lock()
 	defer s.captureMu.Unlock()
@@ -429,7 +436,7 @@ func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
 	return admin.Response{Token: tok, Expires: e.Expires, URLs: s.auth.EnrollURLs(tok), RPID: s.cfg.RPID, Admin: isAdmin, Label: label}, nil
 }
 
-// Run は ctx が終わるまで HTTP サーバー・ヘルパー接続・管理用ソケットを動かす。
+// Run runs the HTTP server, the helper connection and the admin socket until ctx is done.
 func (s *Server) Run(ctx context.Context) error {
 	defer s.engine.Close()
 	if s.ownAudit {
@@ -451,11 +458,11 @@ func (s *Server) Run(ctx context.Context) error {
 	scheme := "http"
 	if s.certs != nil {
 		scheme = "https"
-		// ハンドシェイクのたびに（1 秒に 1 回まで）ファイルの更新を確かめ、更新されていれば読み直す
+		// On every handshake (at most once per second) check the files for updates and reload them if updated
 		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.certs.GetCertificate}
 	}
-	// ヘルパー接続と管理用ソケットは、画面共有のセッションを閉じ終えてから止める
-	// （切断時の release_all をヘルパーへ届け、統計と監査ログを残すため）
+	// The helper connection and the admin socket are stopped only after the screen-sharing session is closed
+	// (to deliver release_all on disconnect to the helper, and to write the statistics and the audit log)
 	backCtx, stopBack := context.WithCancel(context.Background())
 	defer stopBack()
 	linkDone := make(chan struct{})
@@ -477,18 +484,18 @@ func (s *Server) Run(ctx context.Context) error {
 	}()
 	recs := s.auth.Store.Records()
 	admins := s.auth.Store.AdminCount()
-	s.log.Info("待ち受け開始",
+	s.log.Info("listening",
 		"listen", scheme+"://"+ln.Addr().String()+"/",
 		"origins", s.plan.Origins,
 		"ice", s.engine.Addr(),
 		"rp_id", s.cfg.RPID,
-		"credentials", fmt.Sprintf("%s（%d 件、うち管理者 %d 件）", s.auth.Store.Path(), len(recs), admins),
+		"credentials", fmt.Sprintf("%s (%d, of which %d admin)", s.auth.Store.Path(), len(recs), admins),
 		"audit_log", s.audit.Path(),
 		"admin_socket", s.cfg.AdminSocket,
 		"allow_hosts", s.cfg.AllowHosts,
 		"socket", s.cfg.Socket)
 	if admins == 0 {
-		s.log.Warn("管理者のパスキーが未登録です。`gateway enroll --admin` で登録用 URL を発行してください")
+		s.log.Warn("no admin passkey is registered; issue an enrollment URL with `gateway enroll --admin`")
 	}
 	if s.cfg.OnListening != nil {
 		s.cfg.OnListening()
@@ -501,17 +508,18 @@ func (s *Server) Run(ctx context.Context) error {
 	if !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	<-shutdownDone // Serve は Shutdown の開始と同時に戻るので、終了処理の完了を待つ
+	<-shutdownDone // Serve returns as soon as Shutdown starts, so wait for the shutdown to finish
 	return nil
 }
 
-// shutdownWait は終了時に画面共有のセッションを閉じ終えるまで待つ上限。
+// shutdownWait is the upper limit for waiting for the screen-sharing session to close on shutdown.
 const shutdownWait = 3 * time.Second
 
-// shutdown は新しい接続の受け付けを止め、接続中の画面共有を閉じ（統計・ピアの終了・切断時の release_all）、
-// それが終わるまで待つ。WebSocket は Hijack されているので http.Server.Shutdown では閉じない。
+// shutdown stops accepting new connections, closes the connected screen sharing (statistics, peer shutdown,
+// release_all on disconnect) and waits until that is done. WebSockets are hijacked, so http.Server.Shutdown does not
+// close them.
 func (s *Server) shutdown(srv *http.Server) {
-	s.log.Info("終了します。接続中のセッションを閉じます")
+	s.log.Info("shutting down; closing connected sessions")
 	s.link.BeginShutdown()
 	s.mu.Lock()
 	s.closing = true
@@ -519,7 +527,7 @@ func (s *Server) shutdown(srv *http.Server) {
 	s.mu.Unlock()
 	if cur != nil {
 		cur.end("gateway_shutdown")
-		cur.send(signalMsg{Type: "error", Message: "ゲートウェイを停止します", Code: "shutdown"})
+		cur.send(signalMsg{Type: "error", Message: "the gateway is shutting down", Code: "shutdown"})
 	}
 	s.closeSession(nil)
 	shCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -532,19 +540,19 @@ func (s *Server) shutdown(srv *http.Server) {
 	}()
 	select {
 	case <-done:
-		s.log.Info("セッションを閉じました")
+		s.log.Info("sessions closed")
 	case <-time.After(shutdownWait):
-		s.log.Warn("セッションの終了を待ちきれませんでした")
+		s.log.Warn("timed out waiting for sessions to close")
 	}
 }
 
-// 静的ファイル。public は未認証でも配信する（ログイン画面に必要なものだけ）
+// Static files. public ones are served even without authentication (only what the login page needs)
 var (
-	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css"}
+	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js"}
 )
 
-// Handler は HTTP ハンドラを返す（テストからも使う）。
+// Handler returns the HTTP handler (also used by tests).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.auth.Register(mux)
@@ -556,7 +564,7 @@ func (s *Server) Handler() http.Handler {
 			s.serveFile(w, r, "index.html")
 			return
 		}
-		s.serveFile(w, r, "login.html") // 未認証時はログイン画面だけ
+		s.serveFile(w, r, "login.html") // only the login page when not authenticated
 	})
 	mux.HandleFunc("GET /enroll", func(w http.ResponseWriter, r *http.Request) { s.serveFile(w, r, "login.html") })
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
@@ -580,7 +588,7 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// DNS リバインディング対策: Host が待ち受けアドレス・localhost・明示的に許可した名前でなければ拒否
+		// DNS rebinding protection: reject unless Host is the listen address, localhost or an explicitly allowed name
 		if !s.plan.Hosts[r.Host] {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
@@ -613,7 +621,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string) 
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 
-// ---- ヘルパー → クライアント ----
+// ---- helper -> client ----
 
 func (s *Server) onHelperControl(c *ipc.Control) {
 	switch c.Kind {
@@ -624,7 +632,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.videoInfo = &cp
 		s.mu.Unlock()
 		if prev == nil || prev.Width != cp.Width || prev.Height != cp.Height || prev.FPS != cp.FPS || prev.Encoder != cp.Encoder {
-			s.log.Info("ヘルパーの映像パラメータ", "size", fmt.Sprintf("%dx%d", c.Width, c.Height), "fps", c.FPS, "encoder", c.Encoder)
+			s.log.Info("helper video parameters", "size", fmt.Sprintf("%dx%d", c.Width, c.Height), "fps", c.FPS, "encoder", c.Encoder)
 		}
 		s.sendToClient(videoInfoMsg(c))
 	case ipc.CtrlInputEcho:
@@ -637,9 +645,9 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.textMethodNow.Store(cp.Method)
 		cur := s.cur
 		s.mu.Unlock()
-		s.log.Info("確定文字列の入れ方", "method", c.Method, "methods", c.Methods)
+		s.log.Info("committed-text input method", "method", c.Method, "methods", c.Methods)
 		if prev == nil || prev.Method != c.Method {
-			// 切り替え（IBus ⇄ クリップボード）を時刻つきで残す。セッションの始まりの最初の通知では previous は空
+			// Record a switch (IBus <-> clipboard) with a timestamp. previous is empty for the first notice of a session
 			rec := map[string]any{"method": c.Method, "previous": ""}
 			if prev != nil {
 				rec["previous"] = prev.Method
@@ -655,20 +663,20 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		cp := *c
 		s.scrollPref = &cp
 		s.mu.Unlock()
-		s.log.Info("ホストのスクロールの向き", "natural", *c.Natural)
+		s.log.Info("host scroll direction", "natural", *c.Natural)
 		s.sendToClient(scrollPrefMsg(c))
 	case ipc.CtrlCursorMode:
-		s.log.Info("カーソルの描き方", "mode", c.Mode, "modes", c.Modes)
+		s.log.Info("cursor drawing mode", "mode", c.Mode, "modes", c.Modes)
 		s.cursor.onMode(c)
 	case ipc.CtrlIMEReverted:
-		// ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていて、ヘルパーが y2-remote-commit に戻した。
-		// クライアントは、接続ごとに一度だけ、手元の IME を使うよう知らせる
-		s.log.Info("ヘルパーがホストの入力ソースを戻したことをクライアントへ知らせます")
+		// The host input source (the IBus global engine) was changed from outside and the helper switched it back to
+		// y2-remote-commit. The client tells the user, once per connection, to use the local IME
+		s.log.Info("notifying the client that the helper restored the host input source")
 		s.sendToClient(map[string]any{"type": "ime_reverted"})
 	}
 }
 
-// cursorTarget は今のクライアントのピアを返す（いなければ nil）。
+// cursorTarget returns the current client's peer (nil if none).
 func (s *Server) cursorTarget() cursorTarget {
 	s.mu.Lock()
 	cur := s.cur
@@ -725,11 +733,11 @@ func (s *Server) sendToClient(v any) {
 	}
 }
 
-// ---- セッション ----
+// ---- sessions ----
 
-// session は 1 クライアント（WebSocket + PeerConnection）。同時に有効なのは 1 つだけ。
+// session is one client (WebSocket + PeerConnection). Only one is active at a time.
 type session struct {
-	sid    string // ログインセッション ID（監査ログには audit.Ref で書く）
+	sid    string // login session ID (written to the audit log via audit.Ref)
 	ws     *websocket.Conn
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -738,21 +746,21 @@ type session struct {
 	mu sync.Mutex
 	p  *rtc.Peer
 
-	// 切断の理由の記録（監査ログの client_connected / client_disconnected）
-	conn        string    // 接続の識別子（開始と終了の記録の対応づけ用。ログインセッションとは別）
-	remote      string    // クライアントのアドレス
-	started     time.Time // WebSocket を受け付けた時刻
-	endReason   string    // ゲートウェイが検出した理由（最初のものを残す）
-	clientClose string    // クライアントが知らせた、自分から切断する理由（close_*）
-	connectWhy  string    // クライアントが知らせた、接続を始めた理由（connect_*）
-	lastEvent   string    // クライアントの最後の出来事（page_hidden など）
+	// Records of the disconnect reason (client_connected / client_disconnected in the audit log)
+	conn        string    // connection identifier (to match the start and end records; distinct from the login session)
+	remote      string    // client address
+	started     time.Time // time the WebSocket was accepted
+	endReason   string    // reason detected by the gateway (the first one is kept)
+	clientClose string    // reason reported by the client for disconnecting on its own (close_*)
+	connectWhy  string    // reason reported by the client for starting the connection (connect_*)
+	lastEvent   string    // the client's last event (page_hidden etc.)
 	lastEventAt time.Time
-	peerState   string // WebRTC の接続状態（最後のもの）
-	iceState    string // ICE の接続状態（最後のもの）
-	wsClose     int    // WebSocket の終了コード（クライアントからの close。なければ -1）
+	peerState   string // WebRTC connection state (the last one)
+	iceState    string // ICE connection state (the last one)
+	wsClose     int    // WebSocket close code (close from the client; -1 if none)
 }
 
-// end は、ゲートウェイが検出した切断の理由を記録する（最初に記録した理由を残す）。
+// end records the disconnect reason detected by the gateway (the first recorded reason is kept).
 func (ss *session) end(reason string) {
 	ss.mu.Lock()
 	if ss.endReason == "" {
@@ -761,7 +769,7 @@ func (ss *session) end(reason string) {
 	ss.mu.Unlock()
 }
 
-// clientEvent は、クライアントが知らせた出来事を記録する。
+// clientEvent records an event reported by the client.
 func (ss *session) clientEvent(ev string) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -776,8 +784,8 @@ func (ss *session) clientEvent(ev string) {
 	ss.lastEvent, ss.lastEventAt = ev, time.Now()
 }
 
-// disconnectRecord は、切断の記録（監査ログの client_disconnected）の内容を作る。
-// reason は、クライアントが知らせた理由があれば "client:" とその理由、なければゲートウェイが検出した理由。
+// disconnectRecord builds the disconnect record (client_disconnected in the audit log).
+// reason is "client:" plus the reason if the client reported one, otherwise the reason detected by the gateway.
 func (ss *session) disconnectRecord(now time.Time) map[string]any {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -809,11 +817,12 @@ func (ss *session) disconnectRecord(now time.Time) map[string]any {
 	return rec
 }
 
-// wsEndReason は、WebSocket の読み取りの終わり方から切断の理由を決める。
-// クライアントが閉じたとき（close フレーム）は終了コードを記録し、理由の文字列が ClientEvents の close_* ならそれも記録する。
+// wsEndReason determines the disconnect reason from how reading the WebSocket ended.
+// When the client closed it (close frame), the close code is recorded, and if the reason string is a close_* from
+// ClientEvents, that is recorded too.
 func (ss *session) wsEndReason(err error) {
 	if ss.ctx.Err() != nil {
-		ss.end("canceled") // 先に理由を記録してから止めている（置き換え・失効・停止・WebRTC の終了など）
+		ss.end("canceled") // a reason was recorded before stopping (replaced, revoked, shutdown, WebRTC ended, etc.)
 		return
 	}
 	if code := websocket.CloseStatus(err); code != -1 {
@@ -828,7 +837,7 @@ func (ss *session) wsEndReason(err error) {
 		return
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		ss.end("ws_eof") // close フレームなしに TCP が切れた
+		ss.end("ws_eof") // TCP dropped without a close frame
 		return
 	}
 	var ne net.Error
@@ -854,7 +863,7 @@ func (ss *session) send(v any) {
 	}
 }
 
-// closeSession は現在のセッションを閉じる。only が非 nil ならそのセッションが現在のものである場合だけ閉じる。
+// closeSession closes the current session. If only is non-nil, it closes only when that session is the current one.
 func (s *Server) closeSession(only *session) {
 	s.mu.Lock()
 	cur := s.cur
@@ -867,16 +876,17 @@ func (s *Server) closeSession(only *session) {
 	cur.cancel()
 }
 
-// onSessionRevoked はログインセッションの失効（ログアウト・資格情報削除・期限切れ）で接続中の画面共有を切る。
+// onSessionRevoked closes the connected screen sharing when the login session is revoked (logout, credential
+// removal, expiry).
 func (s *Server) onSessionRevoked(id string) {
 	s.mu.Lock()
 	cur := s.cur
 	s.mu.Unlock()
 	if cur != nil && cur.sid == id {
-		cur.log.Info("ログインセッションが失効したため切断します")
+		cur.log.Info("disconnecting because the login session was revoked")
 		cur.end("session_revoked")
 		go func() {
-			cur.send(signalMsg{Type: "error", Message: "ログインセッションが失効しました", Code: "unauthenticated"})
+			cur.send(signalMsg{Type: "error", Message: "the login session was revoked", Code: "unauthenticated"})
 			cur.cancel()
 		}()
 	}
@@ -891,7 +901,7 @@ type signalMsg struct {
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	// Origin は許可 Origin と完全一致すること、かつ有効なログインセッションがあること
+	// The Origin must exactly match an allowed Origin, and there must be a valid login session
 	origin := r.Header.Get("Origin")
 	if !s.auth.OriginAllowed(origin) {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
@@ -907,7 +917,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return
 	}
-	// Origin は上で完全一致を確認済み。Host が :443 付きのときライブラリ既定の比較が一致しないため明示する
+	// The Origin was already checked for an exact match above. Specified explicitly because the library's default
+	// comparison does not match when Host has :443
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{u.Host}})
 	if err != nil {
 		return
@@ -919,12 +930,13 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		started: time.Now(), wsClose: -1,
 		log: s.log.With("client", r.RemoteAddr, "session", audit.Ref(sess.ID), "conn", conn)}
 
-	// 新しい接続の認証が済んでから既存セッションを置き換える（リロード時に古い接続が残っても操作できるように）
+	// Replace the existing session only after the new connection is authenticated (so that control works even if the
+	// old connection lingers after a reload)
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
 		cancel()
-		ws.Close(websocket.StatusGoingAway, "ゲートウェイを停止します")
+		ws.Close(websocket.StatusGoingAway, "the gateway is shutting down")
 		return
 	}
 	s.sessions.Add(1)
@@ -932,31 +944,32 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.cur = ss
 	s.clients++
 	if s.clients == 1 {
-		// 画面の取得を新たに始める。前回の取得の SPS と映像パラメータは使わない
+		// Capturing starts anew. The SPS and video parameters of the previous capture are not used
 		s.resetProfileLocked()
 	}
 	s.mu.Unlock()
 	s.updateCapture()
-	// 確定文字列の入れ方の切り替えはセッションの間だけ有効。新しいセッションでは既定（端末の既定値 client-text-method）に戻す
+	// A switch of the committed-text input method is valid only for the session. A new session goes back to the
+	// default (the device default client-text-method)
 	if s.link != nil && s.link.Status().Hello.Has(ipc.CapTextMethodSelect) {
-		// 前のセッションで知らされた方法は使わない（ヘルパーの応答の text_method で改めて知る）
+		// Do not use the method reported in the previous session (learn it again from text_method in the helper's reply)
 		s.mu.Lock()
 		s.textMethod = nil
 		s.textMethodNow.Store("")
 		s.mu.Unlock()
 		if err := s.link.Send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: s.liveNow().Client.TextMethod}); err != nil {
-			ss.log.Warn("確定文字列の入れ方を既定に戻せません", "err", err)
+			ss.log.Warn("cannot reset the committed-text input method to the default", "err", err)
 		}
 	}
 	if old != nil {
-		old.log.Info("新しいクライアントが接続したため、既存セッションを閉じます")
+		old.log.Info("closing the existing session because a new client connected")
 		s.audit.Write("session_replaced", map[string]any{"old_session": audit.Ref(old.sid), "new_session": audit.Ref(ss.sid), "remote": r.RemoteAddr,
 			"old_conn": old.conn, "new_conn": ss.conn})
 		old.end("replaced")
-		old.send(signalMsg{Type: "error", Message: "別のクライアントが接続したため切断しました", Code: "replaced"})
+		old.send(signalMsg{Type: "error", Message: "disconnected because another client connected", Code: "replaced"})
 		old.cancel()
 	}
-	ss.log.Info("クライアント接続")
+	ss.log.Info("client connected")
 	s.audit.Write("client_connected", map[string]any{"session": audit.Ref(ss.sid), "conn": conn, "remote": r.RemoteAddr,
 		"started": ss.started.UTC().Format(time.RFC3339Nano)})
 
@@ -964,21 +977,21 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		s.closeSession(ss)
 		if p := ss.peer(); p != nil {
-			ss.log.Info("セッションの統計", "stats", p.Stats())
-			p.Close() // input の押下状態が残っていれば release_all をヘルパーへ送る
+			ss.log.Info("session statistics", "stats", p.Stats())
+			p.Close() // if any input is still pressed, send release_all to the helper
 		}
 		rec := ss.disconnectRecord(time.Now())
 		if p := ss.peer(); p != nil {
-			rec["input"] = p.InputCounts() // 経路別の件数と文字数だけ（中身・時刻・キーの種類は残さない）
+			rec["input"] = p.InputCounts() // only counts and character counts per path (no content, times or key kinds)
 		}
 		s.audit.Write("client_disconnected", rec)
-		ss.log.Info("クライアント切断", "reason", rec["reason"], "gateway_reason", rec["gateway_reason"],
+		ss.log.Info("client disconnected", "reason", rec["reason"], "gateway_reason", rec["gateway_reason"],
 			"duration_s", rec["duration_s"], "last_client_event", rec["last_client_event"])
 		s.mu.Lock()
 		s.clients--
 		s.mu.Unlock()
 		s.updateCapture()
-		s.sessions.Done() // 終了処理はここまで待つ（WebSocket の終了ハンドシェイクは待たない）
+		s.sessions.Done() // shutdown waits until here (it does not wait for the WebSocket closing handshake)
 		ws.Close(websocket.StatusNormalClosure, "")
 	}()
 	go s.watchSession(ss)
@@ -993,14 +1006,14 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		case "offer":
 			if ss.peer() != nil {
 				ss.end("duplicate_offer")
-				ss.send(signalMsg{Type: "error", Message: "offer は 1 セッションにつき 1 回です"})
+				ss.send(signalMsg{Type: "error", Message: "only one offer is allowed per session"})
 				return
 			}
-			// SDP は認証済みの /ws からだけ受け付ける（DTLS の束縛。docs/ARCHITECTURE.md）
+			// SDP is accepted only from the authenticated /ws (DTLS binding; docs/ARCHITECTURE.md)
 			if err := s.startPeer(ss, m.SDP); err != nil {
-				ss.log.Warn("offer の処理に失敗", "err", err)
+				ss.log.Warn("failed to handle offer", "err", err)
 				ss.end("offer_failed")
-				ss.send(signalMsg{Type: "error", Message: "offer を処理できません"})
+				ss.send(signalMsg{Type: "error", Message: "cannot handle the offer"})
 				return
 			}
 		case "candidate":
@@ -1009,26 +1022,27 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				ss.end("bad_candidate")
 				return
 			}
-			ss.log.Debug("クライアントの ICE 候補", "candidate", m.Candidate.Candidate)
+			ss.log.Debug("client ICE candidate", "candidate", m.Candidate.Candidate)
 			if err := p.AddCandidate(*m.Candidate); err != nil {
-				ss.log.Debug("ICE 候補を追加できません", "err", err)
+				ss.log.Debug("cannot add ICE candidate", "err", err)
 			}
 		default:
-			ss.log.Warn("未知のシグナリングメッセージ。切断します", "type", m.Type)
+			ss.log.Warn("unknown signaling message; disconnecting", "type", m.Type)
 			ss.end("bad_signal")
 			return
 		}
 	}
 }
 
-// watchSession は接続中もログインセッションの有効性を確かめ（無効なら切断）、統計をクライアントへ送る。
-// 接続中は利用中とみなし、確認のたびにアイドル期限を延ばす（12 時間の絶対期限は延びない）。
+// watchSession keeps checking that the login session is valid while connected (disconnecting if not) and sends
+// statistics to the client. While connected, the session counts as in use, and each check extends its idle expiry
+// (the 12-hour absolute expiry is not extended).
 func (s *Server) watchSession(ss *session) {
 	stats := time.NewTicker(2 * time.Second)
 	check := time.NewTicker(30 * time.Second)
 	defer stats.Stop()
 	defer check.Stop()
-	// 無操作の切断（IdleTimeout が 0 なら見張らない）
+	// Idle disconnect (not watched if IdleTimeout is 0)
 	live := s.liveNow()
 	idle := &idleWatch{timeout: live.IdleTimeout, warn: live.IdleWarn}
 	var idleTick <-chan time.Time
@@ -1047,9 +1061,9 @@ func (s *Server) watchSession(ss *session) {
 			}
 		case <-check.C:
 			if _, ok := s.auth.Sessions.Get(ss.sid); !ok {
-				ss.log.Info("ログインセッションの期限が切れたため切断します")
+				ss.log.Info("disconnecting because the login session expired")
 				ss.end("session_expired")
-				ss.send(signalMsg{Type: "error", Message: "ログインセッションの期限が切れました", Code: "unauthenticated"})
+				ss.send(signalMsg{Type: "error", Message: "the login session expired", Code: "unauthenticated"})
 				ss.cancel()
 				return
 			}
@@ -1063,8 +1077,9 @@ func (s *Server) watchSession(ss *session) {
 	}
 }
 
-// checkIdle は、無操作の時間を確かめ、予告・取り消し・切断をする。切断したら true。
-// 最後の入力は、ピアがあればその最後の入力、なければ（WebRTC の確立前）接続を受け付けた時刻から数える
+// checkIdle checks the idle time and warns, withdraws the warning or disconnects. Returns true if it disconnected.
+// The last input is the peer's last input if there is a peer, otherwise (before WebRTC is established) the time the
+// connection was accepted
 func (s *Server) checkIdle(ss *session, w *idleWatch, now time.Time) bool {
 	p := ss.peer()
 	last := ss.started
@@ -1074,26 +1089,26 @@ func (s *Server) checkIdle(ss *session, w *idleWatch, now time.Time) bool {
 	act, remaining := w.step(now, last)
 	switch act {
 	case idleWarn:
-		ss.log.Info("無操作のため、まもなく切断することをクライアントへ予告します", "remaining_s", math.Ceil(remaining.Seconds()))
+		ss.log.Info("warning the client of an upcoming idle disconnect", "remaining_s", math.Ceil(remaining.Seconds()))
 		if p != nil {
 			p.SendControl(idleWarningMsg(remaining, w.timeout))
 		}
 	case idleClear:
-		ss.log.Info("予告の後に入力があったため、無操作の切断を取り消しました")
+		ss.log.Info("idle disconnect canceled because input arrived after the warning")
 		if p != nil {
 			p.SendControl(map[string]any{"type": "idle_cleared"})
 		}
 	case idleExpire:
-		ss.log.Info("無操作のため切断します", "idle_timeout", w.timeout.String())
-		ss.end("idle") // 監査ログの client_disconnected の reason・gateway_reason は idle
-		ss.send(signalMsg{Type: "error", Message: "操作がなかったため切断しました（" + idleMinutes(w.timeout) + "）", Code: "idle"})
+		ss.log.Info("disconnecting due to inactivity", "idle_timeout", w.timeout.String())
+		ss.end("idle") // reason and gateway_reason of client_disconnected in the audit log are idle
+		ss.send(signalMsg{Type: "error", Message: "disconnected after " + idleMinutes(w.timeout) + " of inactivity", Code: "idle"})
 		ss.cancel()
 		return true
 	}
 	return false
 }
 
-// newConnID は接続の識別子（16 進 8 桁の乱数）を作る。
+// newConnID creates a connection identifier (8 random hex digits).
 func newConnID() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
@@ -1104,7 +1119,7 @@ func (s *Server) startPeer(ss *session, offer string) error {
 	ref := audit.Ref(ss.sid)
 	var p *rtc.Peer
 	plid := s.profileLevelID(ss)
-	ss.log.Info("H.264 の取り決めに使う profile-level-id", "profile_level_id", plid, "level", rtc.LevelName(plid))
+	ss.log.Info("profile-level-id used for H.264 negotiation", "profile_level_id", plid, "level", rtc.LevelName(plid))
 	p, err := s.engine.NewPeerH264(plid, s.link, ss.log, rtc.Hooks{
 		OnCandidate: func(c webrtc.ICECandidateInit) { ss.send(signalMsg{Type: "candidate", Candidate: &c}) },
 		OnState: func(st webrtc.PeerConnectionState) {
@@ -1113,10 +1128,10 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			ss.mu.Unlock()
 			switch st {
 			case webrtc.PeerConnectionStateFailed:
-				ss.end("webrtc_failed") // ICE の応答が途絶えた（アプリの切り替えで止まった、回線が切れたなど）
+				ss.end("webrtc_failed") // ICE responses stopped (paused by switching apps, network dropped, etc.)
 				ss.cancel()
 			case webrtc.PeerConnectionStateClosed:
-				ss.end("webrtc_closed") // DTLS が閉じられた（クライアントの pc.close など）
+				ss.end("webrtc_closed") // DTLS was closed (the client's pc.close etc.)
 				ss.cancel()
 			}
 		},
@@ -1132,7 +1147,7 @@ func (s *Server) startPeer(ss *session, offer string) error {
 		OnClientEvent: func(ev string) {
 			ss.clientEvent(ev)
 			if !rtc.IsCloseEvent(ev) {
-				// 接続の理由とページの表示の変化（切断の理由は client_disconnected に含める）
+				// Connect reasons and page visibility changes (disconnect reasons go into client_disconnected)
 				s.audit.Write("client_event", map[string]any{"session": ref, "conn": ss.conn, "name": ev})
 			}
 		},
@@ -1163,7 +1178,7 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			s.audit.Write("release_all", map[string]any{"session": ref, "reason": reason})
 		},
 		OnDTLS: func(remote, offered string, match bool) {
-			// 確立した DTLS のリモート証明書のフィンガープリントをログインセッションと紐付けて残す
+			// Record the fingerprint of the established DTLS remote certificate, tied to the login session
 			s.audit.Write("dtls_connected", map[string]any{"session": ref, "remote_fingerprint": remote, "offer_fingerprint": offered, "match": match})
 		},
 	})

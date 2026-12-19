@@ -1,6 +1,7 @@
-"""y2-remote-settings の GTK に依存しない部分（protocol・model）の試験。
+"""Tests for the parts of y2-remote-settings that do not depend on GTK (protocol, model).
 
-本物のソケットで話す試験は、Python で作った模擬の管理用ソケットを使う（ゲートウェイは起動しない）。
+Tests that talk over a real socket use a mock admin socket written in Python (no gateway is started).
+Tests that check displayed text run in English and in Japanese (the expected Japanese comes from po/ja.po).
 """
 
 import json
@@ -12,26 +13,66 @@ import threading
 import time
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+GUI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, GUI_DIR)
 
-from y2remote_settings import protocol  # noqa: E402
+from y2remote_settings import i18n, pofile, protocol  # noqa: E402
 from y2remote_settings.model import (  # noqa: E402
     Item, SettingsModel, describe_last, local_check, parse_duration, restart_outcome)
 
 ITEMS = [
     {"key": "listen", "kind": "server", "type": "addr", "value": "127.0.0.1:8443", "default": "127.0.0.1:8443",
-     "source": "default", "restart": True, "locked": False, "label": "待ち受け"},
+     "source": "default", "restart": True, "locked": False, "label": "Listen"},
     {"key": "ice-port", "kind": "server", "type": "port", "value": "8444", "default": "8444",
-     "source": "user", "restart": True, "locked": False, "label": "ICE のポート"},
+     "source": "user", "restart": True, "locked": False, "label": "ICE port"},
     {"key": "idle-timeout", "kind": "server", "type": "duration", "value": "30m0s", "default": "30m0s",
-     "source": "default", "restart": False, "locked": True, "label": "無操作"},
+     "source": "default", "restart": False, "locked": True, "label": "Idle"},
     {"key": "client-text-method", "kind": "client", "type": "enum", "value": "ibus", "default": "ibus",
-     "source": "default", "restart": False, "locked": False, "label": "入れ方", "choices": ["ibus", "clipboard"]},
+     "source": "default", "restart": False, "locked": False, "label": "Text method", "choices": ["ibus", "clipboard"]},
+    {"key": "future-item", "kind": "server", "type": "string", "value": "x", "default": "x",
+     "source": "default", "restart": False, "locked": False, "label": "Label from the gateway"},
 ]
 
 
+def load_ja():
+    """msgid -> msgstr of po/ja.po (singular entries without context)."""
+    with open(os.path.join(GUI_DIR, "po", "ja.po"), encoding="utf-8") as f:
+        return {e.msgid: e.msgstr[0] for e in pofile.parse(f.read()) if e.msgctxt is None and e.msgid}
+
+
+JA = load_ja()
+
+
+def expected(lang, english):
+    """The text expected for an English source string in a language ("en" or "ja")."""
+    return JA[english] if lang == "ja" else english
+
+
+class BothLanguages(unittest.TestCase):
+    """Base for tests that loop over the languages with "for lang in self.each_language()"."""
+
+    LANGS = ("en", "ja")
+    lang = None
+
+    def tearDown(self):
+        self.lang = None
+        i18n.set_language()  # back to the environment's language
+
+    def each_language(self):
+        for lang in self.LANGS:
+            self.assertEqual(i18n.set_language([lang]), lang)
+            self.lang = lang
+            yield lang
+        self.lang = None
+
+    def _formatMessage(self, msg, standardMsg):
+        # Name the language in assertion failures
+        text = super()._formatMessage(msg, standardMsg)
+        return f"[lang={self.lang}] {text}" if self.lang else text
+
+
 class FakeGateway:
-    """模擬の管理用ソケット。受け取った要求を覚え、handler の応答を返す。"""
+    """Mock admin socket. Remembers the requests it receives and answers with handler's responses."""
 
     def __init__(self, handler):
         self.dir = tempfile.mkdtemp()
@@ -67,12 +108,12 @@ class FakeGateway:
         os.rmdir(self.dir)
 
 
-class ProtocolTest(unittest.TestCase):
+class ProtocolTest(BothLanguages):
     def test_roundtrip_and_by(self):
         gw = FakeGateway(lambda req: {"items": ITEMS} if req["cmd"] == "config_get" else {"error": "x", "code": "invalid"})
         try:
             resp = protocol.call({"cmd": "config_get"}, gw.path)
-            self.assertEqual(len(resp["items"]), 4)
+            self.assertEqual(len(resp["items"]), len(ITEMS))
             self.assertEqual(gw.requests[0]["by"], "y2-remote-settings")
             with self.assertRaises(protocol.GatewayError) as cm:
                 protocol.call({"cmd": "bad"}, gw.path)
@@ -81,8 +122,13 @@ class ProtocolTest(unittest.TestCase):
             gw.close()
 
     def test_unavailable(self):
-        with self.assertRaises(protocol.Unavailable):
-            protocol.call({"cmd": "status"}, "/nonexistent/admin.sock")
+        for lang in self.each_language():
+            with self.assertRaises(protocol.Unavailable) as cm:
+                protocol.call({"cmd": "status"}, "/nonexistent/admin.sock")
+            msg = str(cm.exception)
+            self.assertIn("/nonexistent/admin.sock", msg)
+            prefix = expected(lang, "Cannot connect to the admin socket {path} ({error})").split("{path}")[0]
+            self.assertTrue(msg.startswith(prefix), msg)
 
     def test_peer_uid_is_self(self):
         a, b = socket.socketpair(socket.AF_UNIX)
@@ -104,7 +150,7 @@ class ProtocolTest(unittest.TestCase):
                 os.environ["XDG_RUNTIME_DIR"] = old
 
 
-class ModelTest(unittest.TestCase):
+class ModelTest(BothLanguages):
     def setUp(self):
         self.sent = []
 
@@ -125,7 +171,7 @@ class ModelTest(unittest.TestCase):
 
     def test_edits_and_changes(self):
         self.m.set_edit("ice-port", "18444")
-        self.m.set_edit("client-text-method", "ibus")  # 今と同じ値は変更にしない
+        self.m.set_edit("client-text-method", "ibus")  # the current value is not a change
         self.m.reset_edit("listen")
         self.assertEqual(self.m.changes(), [{"key": "listen", "reset": True}, {"key": "ice-port", "value": "18444"}])
         self.m.set_edit("ice-port", "8444")
@@ -145,18 +191,34 @@ class ModelTest(unittest.TestCase):
     def test_local_errors(self):
         self.m.set_edit("ice-port", "80")
         self.m.set_edit("listen", "127.0.0.1")
-        errs = self.m.local_errors()
-        self.assertIn("1024", errs["ice-port"])
-        self.assertIn("IP:ポート", errs["listen"])
+        for lang in self.each_language():
+            errs = self.m.local_errors()
+            self.assertEqual(errs["ice-port"], expected(lang, "Ports below 1024 cannot be used"))
+            self.assertEqual(errs["listen"], expected(lang, 'Use the form "IP:port"'))
 
     def test_subtitle(self):
-        it = self.m.items["idle-timeout"]
-        self.assertIn("コマンドライン", it.subtitle())
-        self.assertIn("変えると再起動", self.m.items["listen"].subtitle())
-        self.assertIn("利用者の設定", self.m.items["ice-port"].subtitle())
+        for lang in self.each_language():
+            sep = ", " if lang == "en" else i18n.pgettext("list separator", ", ")
+            self.assertEqual(self.m.items["idle-timeout"].subtitle(), sep.join([
+                expected(lang, "Default"), expected(lang, "Cannot be changed because it is set on the command line")]))
+            self.assertEqual(self.m.items["listen"].subtitle(),
+                             sep.join([expected(lang, "Default"), expected(lang, "Restarts when changed")]))
+            self.assertEqual(self.m.items["ice-port"].subtitle(),
+                             sep.join([expected(lang, "User settings"), expected(lang, "Restarts when changed")]))
+        self.assertNotEqual(sep, ", ")  # the Japanese catalog has its own separator
+
+    def test_labels(self):
+        for lang in self.each_language():
+            self.assertEqual(self.m.items["ice-port"].display_label(), expected(lang, "ICE port"))
+            self.assertEqual(self.m.items["listen"].display_label(), expected(lang, "Listen address (IP:port)"))
+            # A key the GUI does not know uses the gateway's label
+            self.assertEqual(self.m.items["future-item"].display_label(), "Label from the gateway")
+            self.assertEqual(self.m.items["client-text-method"].choice_labels(),
+                             [expected(lang, "IBus"), expected(lang, "Clipboard")])
+        self.assertEqual(self.m.items["client-text-method"].choices, ["ibus", "clipboard"])  # values are unchanged
 
 
-class HelpersTest(unittest.TestCase):
+class HelpersTest(BothLanguages):
     def test_parse_duration(self):
         self.assertEqual(parse_duration("0"), 0)
         self.assertEqual(parse_duration("30m"), 1800)
@@ -184,10 +246,24 @@ class HelpersTest(unittest.TestCase):
         self.assertIsNone(restart_outcome({"last": {"result": "reverted", "at": old}}, 0, now))
         self.assertIsNone(restart_outcome(None, 0, now))
 
+    def test_local_check_messages(self):
+        enum = Item.from_dict(ITEMS[3])
+        dur = Item.from_dict(ITEMS[2])
+        for lang in self.each_language():
+            sep = i18n.pgettext("list separator", ", ")
+            self.assertEqual(local_check(enum, "x"),
+                             expected(lang, "Choose one of: {choices}").format(choices=sep.join(["ibus", "clipboard"])))
+            self.assertEqual(local_check(dur, "10"),
+                             expected(lang, "Invalid duration (e.g. 30m, 90s): {value}").format(value="'10'"))
+
     def test_describe_last(self):
-        self.assertEqual(describe_last({"result": "confirmed"}), "確定しました")
-        self.assertIn("起動できなかった", describe_last({"result": "reverted", "reason": "start_failed", "error": "x"}))
-        self.assertEqual(describe_last(None), "")
+        for lang in self.each_language():
+            self.assertEqual(describe_last({"result": "confirmed"}), expected(lang, "Confirmed"))
+            reason = expected(lang, "Could not start with the new settings, so the previous settings were restored")
+            self.assertEqual(describe_last({"result": "reverted", "reason": "start_failed", "error": "x"}),
+                             expected(lang, "{message} ({error})").format(message=reason, error="x"))
+            self.assertEqual(describe_last({"result": "reverted", "reason": "unknown"}), expected(lang, "Reverted"))
+            self.assertEqual(describe_last(None), "")
 
 
 if __name__ == "__main__":

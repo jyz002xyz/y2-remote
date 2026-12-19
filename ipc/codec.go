@@ -6,10 +6,10 @@ import (
 	"io"
 )
 
-// Encode は Message を検証し、フレーム（長さ 4 バイト BE + type 1 バイト + payload）に符号化する。
+// Encode validates a Message and encodes it into a frame (4-byte big-endian length + 1-byte type + payload).
 func Encode(m Message) ([]byte, error) {
 	if err := m.Validate(); err != nil {
-		return nil, fmt.Errorf("%s を送信できません: %w", m.Type(), err)
+		return nil, fmt.Errorf("cannot send %s: %w", m.Type(), err)
 	}
 	buf := make([]byte, HeaderSize, 64)
 	buf[4] = byte(m.Type())
@@ -25,7 +25,7 @@ func Encode(m Message) ([]byte, error) {
 	return buf, nil
 }
 
-// WriteMessage は Message を 1 フレームとして w に書き込む。並行書き込みの排他は呼び出し側の責任。
+// WriteMessage writes a Message to w as one frame. Serializing concurrent writes is the caller's responsibility.
 func WriteMessage(w io.Writer, m Message) error {
 	b, err := Encode(m)
 	if err != nil {
@@ -35,25 +35,26 @@ func WriteMessage(w io.Writer, m Message) error {
 	return err
 }
 
-// Reader はストリームからフレームを読み出して Message に復号する。
+// Reader reads frames from a stream and decodes them into Messages.
 type Reader struct {
 	r   io.Reader
 	hdr [HeaderSize]byte
 }
 
-// NewReader は r を読む Reader を返す。
+// NewReader returns a Reader that reads from r.
 func NewReader(r io.Reader) *Reader { return &Reader{r: r} }
 
-// ReadMessage は次の 1 メッセージを読む。
-// 長さ超過・未知 type・不正な内容・途中切断はすべてエラーとなり、呼び出し側は接続を切断する。
-// 長さ超過と未知 type は payload を読む前に検出する（巨大な確保をしない）。
-// 戻り値の Message が参照するバイト列は呼び出しごとに新しく確保される。
+// ReadMessage reads the next message.
+// An oversized length, an unknown type, invalid content or a truncated frame are all errors, and the caller
+// closes the connection.
+// Oversized lengths and unknown types are detected before reading the payload (no huge allocations).
+// The bytes referenced by the returned Message are freshly allocated on each call.
 func (rd *Reader) ReadMessage() (Message, error) {
 	if _, err := io.ReadFull(rd.r, rd.hdr[:]); err != nil {
 		if err == io.ErrUnexpectedEOF {
-			return nil, fmt.Errorf("ipc: ヘッダの途中で切断されました: %w", err)
+			return nil, fmt.Errorf("ipc: connection closed in the middle of a header: %w", err)
 		}
-		return nil, err // io.EOF はフレーム境界での正常終了
+		return nil, err // io.EOF is a normal end at a frame boundary
 	}
 	n := binary.BigEndian.Uint32(rd.hdr[:4])
 	t := MsgType(rd.hdr[4])
@@ -71,7 +72,7 @@ func (rd *Reader) ReadMessage() (Message, error) {
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF
 		}
-		return nil, fmt.Errorf("ipc: %s の payload の途中で切断されました: %w", t, err)
+		return nil, fmt.Errorf("ipc: connection closed in the middle of the %s payload: %w", t, err)
 	}
 	m, err := DecodePayload(t, payload)
 	if err != nil {

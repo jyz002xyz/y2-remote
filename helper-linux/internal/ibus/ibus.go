@@ -1,11 +1,13 @@
-// Package ibus は helper-linux を最小限の IBus の入力エンジン（y2-remote-commit）として動かし、
-// クライアントで変換した確定文字列を CommitText で渡す（docs/ARCHITECTURE.md、2026-12-14 決定）。
+// Package ibus runs helper-linux as a minimal IBus input engine (y2-remote-commit) and delivers the committed text
+// converted on the client with CommitText (docs/ARCHITECTURE.md, decided 2026-12-14).
 //
-//   - IBus のプライベートバス（~/.config/ibus/bus/ のファイルに書かれたアドレス）に、ユーザーの権限だけで接続する
-//   - RegisterComponent で、このプロセスをコンポーネント（エンジンのファクトリ）として登録する。
-//     システムのファイル（/usr/share/ibus/component など）には書き込まない。登録は接続が切れると消える
-//   - エンジンはキーを処理しない（ProcessKeyEvent は常に false＝素通し）。確定文字列を渡すだけ
-//   - グローバルエンジンの切り替えと復元は Switcher（switch.go）が行う
+//   - It connects to the IBus private bus (the address written in a file under ~/.config/ibus/bus/) with only the
+//     user's privileges
+//   - It registers this process as a component (an engine factory) with RegisterComponent. It does not write system
+//     files (such as /usr/share/ibus/component). The registration disappears when the connection drops
+//   - The engine does not process keys (ProcessKeyEvent always returns false, i.e. passes them through). It only
+//     delivers committed text
+//   - Switching and restoring the global engine is done by Switcher (switch.go)
 package ibus
 
 import (
@@ -23,10 +25,10 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// EngineName は登録するエンジンの名前。
+// EngineName is the name of the engine to register.
 const EngineName = "y2-remote-commit"
 
-// ComponentName は登録するコンポーネントの名前。
+// ComponentName is the name of the component to register.
 const ComponentName = "org.freedesktop.IBus.Y2RemoteCommit"
 
 const (
@@ -41,15 +43,15 @@ const (
 	enginePathFmt = "/org/freedesktop/IBus/Engine/y2/%d"
 )
 
-// ErrNoFocus は、確定文字列を渡す先（フォーカスのある入力欄）がないこと。
-var ErrNoFocus = errors.New("IBus のエンジンにフォーカスのある入力先がありません")
+// ErrNoFocus means there is nowhere to deliver committed text (no focused input field).
+var ErrNoFocus = errors.New("the IBus engine has no focused input target")
 
-// ---- アドレス ----
+// ---- Address ----
 
-// Address は IBus のプライベートバスのアドレスを返す。
-// 環境変数 IBUS_ADDRESS があればそれを使い、なければ ~/.config/ibus/bus/<machine-id>-unix-<display> を読む。
-// display は WAYLAND_DISPLAY（既定 wayland-0）、なければ DISPLAY の番号。ファイルの IBUS_DAEMON_PID が
-// 動いていて、このユーザーのプロセスであることを確かめる。
+// Address returns the address of the IBus private bus.
+// It uses the IBUS_ADDRESS environment variable if set, otherwise reads
+// ~/.config/ibus/bus/<machine-id>-unix-<display>. display is WAYLAND_DISPLAY (default wayland-0), or else the number
+// of DISPLAY. It checks that the IBUS_DAEMON_PID in the file is running and is a process of this user.
 func Address() (string, error) {
 	if a := os.Getenv("IBUS_ADDRESS"); a != "" {
 		return a, nil
@@ -71,11 +73,11 @@ func Address() (string, error) {
 			continue
 		}
 		if pid > 0 && !ownProcess(pid) {
-			return "", fmt.Errorf("%s の ibus-daemon（pid %d）が動いていません", p, pid)
+			return "", fmt.Errorf("ibus-daemon of %s (pid %d) is not running", p, pid)
 		}
 		return addr, nil
 	}
-	return "", fmt.Errorf("IBus のアドレスのファイルが見つかりません（%s）", strings.Join(tried, "、"))
+	return "", fmt.Errorf("IBus address file not found (%s)", strings.Join(tried, ", "))
 }
 
 func displays() []string {
@@ -85,7 +87,7 @@ func displays() []string {
 	}
 	out = append(out, "wayland-0")
 	if d := os.Getenv("DISPLAY"); d != "" {
-		// ":0" や ":0.0" → "0"
+		// ":0" or ":0.0" -> "0"
 		if i := strings.LastIndex(d, ":"); i >= 0 {
 			n := d[i+1:]
 			if j := strings.Index(n, "."); j >= 0 {
@@ -107,10 +109,10 @@ func machineID() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("machine-id を読めません")
+	return "", errors.New("cannot read machine-id")
 }
 
-// ParseAddressFile は IBus のアドレスのファイル（IBUS_ADDRESS= と IBUS_DAEMON_PID= の行）を読む。
+// ParseAddressFile reads an IBus address file (IBUS_ADDRESS= and IBUS_DAEMON_PID= lines).
 func ParseAddressFile(path string) (addr string, pid int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -133,7 +135,7 @@ func ParseAddressFile(path string) (addr string, pid int, err error) {
 		return "", 0, err
 	}
 	if addr == "" {
-		return "", 0, fmt.Errorf("%s に IBUS_ADDRESS がありません", path)
+		return "", 0, fmt.Errorf("no IBUS_ADDRESS in %s", path)
 	}
 	return addr, pid, nil
 }
@@ -147,9 +149,9 @@ func ownProcess(pid int) bool {
 	return ok && int(st.Uid) == os.Getuid()
 }
 
-// ---- シリアライズ（IBusSerializable の D-Bus 表現） ----
+// ---- Serialization (D-Bus representation of IBusSerializable) ----
 
-// ibusText は IBusText（"(sa{sv}sv)"、属性は空の IBusAttrList）。
+// ibusText is an IBusText ("(sa{sv}sv)", with an empty IBusAttrList as attributes).
 type ibusText struct {
 	Type        string
 	Attachments map[string]dbus.Variant
@@ -163,13 +165,13 @@ type ibusAttrList struct {
 	Attrs       []dbus.Variant
 }
 
-// NewText は確定文字列を IBusText の variant にする。
+// NewText turns committed text into an IBusText variant.
 func NewText(s string) dbus.Variant {
 	return dbus.MakeVariant(ibusText{Type: "IBusText", Attachments: map[string]dbus.Variant{}, Text: s,
 		Attrs: dbus.MakeVariant(ibusAttrList{Type: "IBusAttrList", Attachments: map[string]dbus.Variant{}, Attrs: []dbus.Variant{}})})
 }
 
-// engineDesc は IBusEngineDesc（ibus-daemon が GetEnginesByNames で返す 18 項目の形。1.5.34 で確認）。
+// engineDesc is an IBusEngineDesc (the 18-field form ibus-daemon returns from GetEnginesByNames; checked with 1.5.34).
 type engineDesc struct {
 	Type         string
 	Attachments  map[string]dbus.Variant
@@ -192,7 +194,7 @@ type engineDesc struct {
 	IconPropKey  string
 }
 
-// component は IBusComponent。
+// component is an IBusComponent.
 type component struct {
 	Type          string
 	Attachments   map[string]dbus.Variant
@@ -208,12 +210,12 @@ type component struct {
 	Engines       []dbus.Variant
 }
 
-// NewComponent は登録するコンポーネント（エンジン 1 つ）の variant を作る。
+// NewComponent creates the variant of the component to register (one engine).
 func NewComponent() dbus.Variant { return newComponent(ComponentName, EngineName) }
 
 func newComponent(compName, engName string) dbus.Variant {
 	desc := engineDesc{Type: "IBusEngineDesc", Attachments: map[string]dbus.Variant{},
-		Name: engName, LongName: "y2-remote（確定文字列）", Description: "y2-remote のクライアントで変換した確定文字列を入力する",
+		Name: engName, LongName: "y2-remote (committed text)", Description: "Enters committed text converted on the y2-remote client",
 		Language: "ja", License: "private", Author: "y2-remote", Icon: "", Layout: "default", Rank: 0,
 		Symbol: "Y2", Version: "1"}
 	return dbus.MakeVariant(component{Type: "IBusComponent", Attachments: map[string]dbus.Variant{},
@@ -221,26 +223,26 @@ func newComponent(compName, engName string) dbus.Variant {
 		Exec: "", ObservedPaths: []dbus.Variant{}, Engines: []dbus.Variant{dbus.MakeVariant(desc)}})
 }
 
-// EngineNameOf は IBusEngineDesc の variant からエンジン名を取り出す。
+// EngineNameOf extracts the engine name from an IBusEngineDesc variant.
 func EngineNameOf(v dbus.Variant) (string, error) {
 	st, ok := v.Value().([]any)
 	if !ok || len(st) < 3 {
-		return "", fmt.Errorf("IBusEngineDesc の形が想定外です（%s）", v.Signature())
+		return "", fmt.Errorf("unexpected IBusEngineDesc shape (%s)", v.Signature())
 	}
 	if t, _ := st[0].(string); t != "IBusEngineDesc" {
-		return "", fmt.Errorf("IBusEngineDesc ではありません（%v）", st[0])
+		return "", fmt.Errorf("not an IBusEngineDesc (%v)", st[0])
 	}
 	name, ok := st[2].(string)
 	if !ok {
-		return "", errors.New("エンジン名が文字列ではありません")
+		return "", errors.New("engine name is not a string")
 	}
 	return name, nil
 }
 
-// ---- エンジン ----
+// ---- Engine ----
 
-// Engine は y2-remote-commit のエンジンの 1 インスタンス（ibus-daemon が CreateEngine で作る）。
-// キーは処理せず、確定文字列を渡すだけ。
+// Engine is one instance of the y2-remote-commit engine (created by ibus-daemon with CreateEngine).
+// It does not process keys; it only delivers committed text.
 type Engine struct {
 	path   dbus.ObjectPath
 	b      *Bus
@@ -249,7 +251,7 @@ type Engine struct {
 	active bool
 }
 
-// ProcessKeyEvent はキーを処理しない（false＝素通し。アプリにそのまま届く）。
+// ProcessKeyEvent does not process keys (false = pass through; they reach the application unchanged).
 func (e *Engine) ProcessKeyEvent(keyval, keycode, state uint32) (bool, *dbus.Error) {
 	return false, nil
 }
@@ -258,7 +260,8 @@ func (e *Engine) FocusIn() *dbus.Error { e.setFocus(true); return nil }
 
 func (e *Engine) FocusOut() *dbus.Error { e.setFocus(false); return nil }
 
-// FocusInId・FocusOutId は FocusId プロパティが true のエンジン向け（このエンジンは false を返すので呼ばれない想定）。
+// FocusInId and FocusOutId are for engines whose FocusId property is true (this engine returns false, so they are
+// not expected to be called).
 func (e *Engine) FocusInId(objectPath, client string) *dbus.Error { e.setFocus(true); return nil }
 
 func (e *Engine) FocusOutId(objectPath string) *dbus.Error { e.setFocus(false); return nil }
@@ -284,7 +287,7 @@ func (e *Engine) setFocus(f bool) {
 	e.b.engineFocus(e, f)
 }
 
-// 以下は何もしない（呼ばれても失敗させないため）。
+// The following do nothing (so calls do not fail).
 func (e *Engine) SetCursorLocation(x, y, w, h int32) *dbus.Error         { return nil }
 func (e *Engine) ProcessHandWritingEvent(c []float64) *dbus.Error        { return nil }
 func (e *Engine) CancelHandWriting(n uint32) *dbus.Error                 { return nil }
@@ -306,7 +309,7 @@ func (e *Engine) SetSurroundingText(text dbus.Variant, cursor, anchor uint32) *d
 func (e *Engine) PanelExtensionReceived(ev dbus.Variant) *dbus.Error    { return nil }
 func (e *Engine) PanelExtensionRegisterKeys(d dbus.Variant) *dbus.Error { return nil }
 
-// engineService は org.freedesktop.IBus.Service（Destroy）。
+// engineService is org.freedesktop.IBus.Service (Destroy).
 type engineService struct{ e *Engine }
 
 func (s engineService) Destroy() *dbus.Error {
@@ -314,7 +317,7 @@ func (s engineService) Destroy() *dbus.Error {
 	return nil
 }
 
-// engineProps は org.freedesktop.DBus.Properties。FocusId と ActiveSurroundingText は false。
+// engineProps is org.freedesktop.DBus.Properties. FocusId and ActiveSurroundingText are false.
 type engineProps struct{}
 
 func (engineProps) Get(iface, name string) (dbus.Variant, *dbus.Error) {
@@ -331,12 +334,12 @@ func (engineProps) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
 
 func (engineProps) Set(iface, name string, v dbus.Variant) *dbus.Error { return nil }
 
-// factory は org.freedesktop.IBus.Factory。
+// factory is org.freedesktop.IBus.Factory.
 type factory struct{ b *Bus }
 
 func (f factory) CreateEngine(name string) (dbus.ObjectPath, *dbus.Error) {
 	if name != f.b.engine {
-		return "", dbus.NewError("org.freedesktop.IBus.Error.Failed", []any{"未知のエンジン " + name})
+		return "", dbus.NewError("org.freedesktop.IBus.Error.Failed", []any{"unknown engine " + name})
 	}
 	p, err := f.b.createEngine()
 	if err != nil {
@@ -345,34 +348,34 @@ func (f factory) CreateEngine(name string) (dbus.ObjectPath, *dbus.Error) {
 	return p, nil
 }
 
-// ---- バス ----
+// ---- Bus ----
 
-// Bus は IBus のプライベートバスへの接続と、登録したエンジン。
+// Bus is a connection to the IBus private bus and the registered engines.
 type Bus struct {
 	conn   *dbus.Conn
 	addr   string
-	engine string // 登録したエンジンの名前
+	engine string // name of the registered engine
 
 	mu      sync.Mutex
 	n       int
 	engines map[dbus.ObjectPath]*Engine
-	focused *Engine // 最後に FocusIn したエンジン（FocusOut で nil）
-	latest  *Engine // 最後に作られたエンジン
+	focused *Engine // engine that last got FocusIn (nil after FocusOut)
+	latest  *Engine // engine created last
 	focusCh chan struct{}
 	changed func(string) // GlobalEngineChanged
 }
 
-// Connect は IBus のプライベートバスに接続し、コンポーネントとエンジンを登録する。
-// onGlobalEngineChanged は、グローバルエンジンが変わるたびに新しいエンジン名で呼ばれる（nil 可）。
+// Connect connects to the IBus private bus and registers the component and the engine.
+// onGlobalEngineChanged is called with the new engine name every time the global engine changes (may be nil).
 func Connect(addr string, onGlobalEngineChanged func(string)) (*Bus, error) {
 	return ConnectAs(addr, ComponentName, EngineName, onGlobalEngineChanged)
 }
 
-// ConnectAs は Connect と同じだが、コンポーネントとエンジンの名前を指定する（隔離した ibus-daemon での試験用）。
+// ConnectAs is like Connect but takes the component and engine names (for tests with an isolated ibus-daemon).
 func ConnectAs(addr, compName, engName string, onGlobalEngineChanged func(string)) (*Bus, error) {
 	conn, err := dbus.Dial(addr)
 	if err != nil {
-		return nil, fmt.Errorf("IBus に接続できません: %w", err)
+		return nil, fmt.Errorf("cannot connect to IBus: %w", err)
 	}
 	ok := false
 	defer func() {
@@ -381,17 +384,17 @@ func ConnectAs(addr, compName, engName string, onGlobalEngineChanged func(string
 		}
 	}()
 	if err := conn.Auth(nil); err != nil {
-		return nil, fmt.Errorf("IBus の認証に失敗: %w", err)
+		return nil, fmt.Errorf("IBus authentication failed: %w", err)
 	}
 	if err := conn.Hello(); err != nil {
-		return nil, fmt.Errorf("IBus の Hello に失敗: %w", err)
+		return nil, fmt.Errorf("IBus Hello failed: %w", err)
 	}
 	b := &Bus{conn: conn, addr: addr, engine: engName, engines: map[dbus.ObjectPath]*Engine{}, focusCh: make(chan struct{}, 1), changed: onGlobalEngineChanged}
 	if err := conn.Export(factory{b}, factoryPath, factoryIface); err != nil {
 		return nil, err
 	}
 	if err := conn.AddMatchSignal(dbus.WithMatchInterface(ibusIface), dbus.WithMatchMember("GlobalEngineChanged")); err != nil {
-		return nil, fmt.Errorf("GlobalEngineChanged を購読できません: %w", err)
+		return nil, fmt.Errorf("cannot subscribe to GlobalEngineChanged: %w", err)
 	}
 	sig := make(chan *dbus.Signal, 16)
 	conn.Signal(sig)
@@ -405,42 +408,42 @@ func ConnectAs(addr, compName, engName string, onGlobalEngineChanged func(string
 		}
 	}()
 	if c := conn.Object(ibusName, ibusPath).Call(ibusIface+".RegisterComponent", 0, newComponent(compName, engName)); c.Err != nil {
-		return nil, fmt.Errorf("IBus にエンジンを登録できません: %w", c.Err)
+		return nil, fmt.Errorf("cannot register the engine with IBus: %w", c.Err)
 	}
 	ok = true
 	return b, nil
 }
 
-// Dial は IBus のプライベートバスに接続するだけで、コンポーネントを登録しない（グローバルエンジンの読み書き用）。
-// 登録した接続を閉じると、デスクトップの ibus-daemon ではグローバルエンジンが外れることがあった（2026-12-15 の実測）。
-// その確認と設定し直し、起動時の復元には、この接続を使う。
+// Dial only connects to the IBus private bus and does not register a component (for reading and writing the global
+// engine). Closing the registering connection sometimes unset the global engine on the desktop ibus-daemon (measured
+// 2026-12-15). This connection is used to check and set it again, and to restore it at startup.
 func Dial(addr string) (*Bus, error) {
 	conn, err := dbus.Dial(addr)
 	if err != nil {
-		return nil, fmt.Errorf("IBus に接続できません: %w", err)
+		return nil, fmt.Errorf("cannot connect to IBus: %w", err)
 	}
 	if err := conn.Auth(nil); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("IBus の認証に失敗: %w", err)
+		return nil, fmt.Errorf("IBus authentication failed: %w", err)
 	}
 	if err := conn.Hello(); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("IBus の Hello に失敗: %w", err)
+		return nil, fmt.Errorf("IBus Hello failed: %w", err)
 	}
 	return &Bus{conn: conn, addr: addr, engines: map[dbus.ObjectPath]*Engine{}, focusCh: make(chan struct{}, 1)}, nil
 }
 
-// Close は接続を閉じる（登録したコンポーネントとエンジンは ibus-daemon が破棄する）。
+// Close closes the connection (ibus-daemon discards the registered component and engines).
 func (b *Bus) Close() error { return b.conn.Close() }
 
-// Alive は接続が切れていないかを返す（ibus-daemon の再起動などで切れる）。
+// Alive reports whether the connection is still up (it drops when ibus-daemon restarts, for example).
 func (b *Bus) Alive() bool { return b.conn.Connected() }
 
-// GlobalEngine は現在のグローバルエンジンの名前を返す（なければ ""）。
+// GlobalEngine returns the name of the current global engine ("" if none).
 func (b *Bus) GlobalEngine() (string, error) {
 	v, err := b.conn.Object(ibusName, ibusPath).GetProperty(ibusIface + ".GlobalEngine")
 	if err != nil {
-		// エンジンが未設定のときはエラーになる
+		// It is an error when no engine is set
 		if strings.Contains(err.Error(), "No global engine") || strings.Contains(err.Error(), "not set") {
 			return "", nil
 		}
@@ -452,12 +455,12 @@ func (b *Bus) GlobalEngine() (string, error) {
 	return EngineNameOf(v)
 }
 
-// SetGlobalEngine はグローバルエンジンを切り替える。
+// SetGlobalEngine switches the global engine.
 func (b *Bus) SetGlobalEngine(name string) error {
 	return b.conn.Object(ibusName, ibusPath).Call(ibusIface+".SetGlobalEngine", 0, name).Err
 }
 
-// WaitFocus は、y2-remote-commit のエンジンがフォーカスを得るまで最大 d 待つ。
+// WaitFocus waits up to d for the y2-remote-commit engine to get focus.
 func (b *Bus) WaitFocus(d time.Duration) bool {
 	deadline := time.After(d)
 	for {
@@ -475,7 +478,7 @@ func (b *Bus) WaitFocus(d time.Duration) bool {
 	}
 }
 
-// Commit は確定文字列を、フォーカスのあるエンジン（なければ最後に作られたエンジン）から CommitText で渡す。
+// Commit delivers committed text with CommitText from the focused engine (or, if none, the engine created last).
 func (b *Bus) Commit(text string) error {
 	b.mu.Lock()
 	e := b.focused
@@ -489,7 +492,7 @@ func (b *Bus) Commit(text string) error {
 	return b.conn.Emit(e.path, engineIface+".CommitText", NewText(text))
 }
 
-// Focused は、フォーカスのあるエンジンがあるかを返す。
+// Focused reports whether there is a focused engine.
 func (b *Bus) Focused() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-// EnrollTokenTTL は登録トークンの有効期限。
+// EnrollTokenTTL is the lifetime of an enrollment token.
 const EnrollTokenTTL = 10 * time.Minute
 
-// maxTokens は同時に有効な登録トークンの上限（古いものから捨てる）。
+// maxTokens is the maximum number of simultaneously valid enrollment tokens (the oldest are dropped).
 const maxTokens = 16
 
-// EnrollToken は登録トークンの属性。
+// EnrollToken holds the attributes of an enrollment token.
 type EnrollToken struct {
 	Admin   bool
 	Label   string
@@ -23,18 +23,18 @@ type EnrollToken struct {
 	hash    [32]byte
 }
 
-// Tokens は 1 回限りの登録トークン。メモリにだけ持ち（ゲートウェイを再起動すると無効になる）、
-// トークンそのものではなく SHA-256 を保持する。照合は全件を定数時間で比較する。
+// Tokens holds one-time enrollment tokens. They are kept only in memory (restarting the gateway invalidates them),
+// and only their SHA-256 is stored, not the token itself. Lookups compare against every entry in constant time.
 type Tokens struct {
 	mu   sync.Mutex
 	list []*EnrollToken
 	now  func() time.Time
 }
 
-// NewTokens は空のトークン集合を作る。
+// NewTokens creates an empty token set.
 func NewTokens() *Tokens { return &Tokens{now: time.Now} }
 
-// Issue は 32 バイト乱数のトークンを発行する。
+// Issue issues a token of 32 random bytes.
 func (t *Tokens) Issue(admin bool, label string) (string, EnrollToken, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -64,7 +64,7 @@ func (t *Tokens) pruneLocked() {
 	t.list = kept
 }
 
-// find は有効なトークンを探す。全件を定数時間比較し、途中で打ち切らない。
+// findLocked looks for a valid token. It compares every entry in constant time and never stops early.
 func (t *Tokens) findLocked(tok string) int {
 	t.pruneLocked()
 	h := sha256.Sum256([]byte(tok))
@@ -77,7 +77,7 @@ func (t *Tokens) findLocked(tok string) int {
 	return idx
 }
 
-// Lookup は有効なトークンの属性を返す（消費しない）。登録の開始時に使う。
+// Lookup returns the attributes of a valid token without consuming it. Used when enrollment begins.
 func (t *Tokens) Lookup(tok string) (EnrollToken, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -87,7 +87,7 @@ func (t *Tokens) Lookup(tok string) (EnrollToken, bool) {
 	return EnrollToken{}, false
 }
 
-// Consume は有効なトークンを消費（破棄）して属性を返す。登録の完了時に使う。
+// Consume consumes (discards) a valid token and returns its attributes. Used when enrollment completes.
 func (t *Tokens) Consume(tok string) (EnrollToken, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

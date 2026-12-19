@@ -1,11 +1,16 @@
-"""y2-remote-settings の画面を実際に動かす試験（scripts/test-settings.sh から、gtk4-broadwayd の上で動かす）。
+"""Drive the real y2-remote-settings window (run by scripts/test-settings.sh on gtk4-broadwayd).
 
-起動中の（試験用の）ゲートウェイに対して、画面の操作で次を確かめる。
-  1. 全項目の行ができる
-  2. 即時の項目（端末の既定値）をスイッチで変え、「適用」で反映される
-  3. 再起動が要る項目を変え、「適用」→ 確認のダイアログ →（再起動）→ 確定待ちのダイアログ →「この設定を残す」で確定
-  4. ゲートウェイがない（ソケットがない）ときは、動いていない画面と起動の方法を出す
-使い方: python3 gui_smoke.py <管理用ソケット> <新しい ICE のポート>
+Against a running (test) gateway, checks through the window that:
+  1. there is a row for every item, and the window and page titles are in the expected language
+  2. an item that applies immediately (a device default) changed with its switch is applied by "Apply"
+  3. an item that needs a restart: "Apply" -> confirmation dialog -> (restart) -> trial dialog -> "Keep These Settings"
+     confirms it
+  4. without a gateway (no socket), the "not running" page and how to start the gateway are shown
+Text is compared with the translation of the English source strings, so the checks work in any language.
+
+Usage: python3 gui_smoke.py <admin socket> <new ICE port> [en|ja]
+The language follows the environment (e.g. LANGUAGE=ja LANG=ja_JP.UTF-8); the optional third argument checks that
+the expected catalog was loaded.
 """
 
 import os
@@ -20,9 +25,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib  # noqa: E402
 
-from y2remote_settings import app, protocol  # noqa: E402
+from y2remote_settings import app, i18n, protocol  # noqa: E402
+from y2remote_settings.i18n import _  # noqa: E402
 
 sock, new_port = sys.argv[1], int(sys.argv[2])
+want_lang = sys.argv[3] if len(sys.argv) > 3 else None
 dialogs = []
 _orig_present = Adw.AlertDialog.present
 
@@ -38,7 +45,7 @@ result = {"code": 1}
 
 
 def choose(dlg, response):
-    """ダイアログのボタンを押したのと同じにする（response を出して閉じる）。"""
+    """Same as pressing a dialog button (emit the response and close)."""
     dlg.emit("response", response)
     dlg.force_close()
 
@@ -49,50 +56,73 @@ def check(cond, msg):
     print("GUI-SELFTEST ok", msg, flush=True)
 
 
+def page_title(win, name):
+    child = win.stack.get_child_by_name(name)
+    return win.stack.get_page(child).get_title() if child is not None else None
+
+
 def steps(application):
+    lang = i18n.current_language()
+    print("GUI-SELFTEST language", lang, flush=True)
+    if want_lang:
+        check(lang == want_lang, f"the {want_lang} user interface is in use ({lang})")
     win = app.SettingsWindow(application, sock)
     win.present()
     yield 0.2
-    check(len(win.rows) == 15, f"全項目の行ができた（{len(win.rows)} 行）")
-    check(win.toolbar.get_content() is win.content, "設定の画面が出た")
+    keys = [i["key"] for i in protocol.call({"cmd": "config_get"}, sock)["items"]]
+    check(sorted(win.rows) == sorted(keys), f"there is a row for every item ({len(win.rows)} rows)")
+    check(win.toolbar.get_content() is win.content, "the settings page is shown")
+    check(win.get_title() == _("y2-remote Settings"), f"the window title is translated ({win.get_title()})")
+    check(page_title(win, "connection") == _("Connection") and page_title(win, "client") == _("Device Defaults"),
+          f"the page titles are translated ({page_title(win, 'connection')}, {page_title(win, 'client')})")
+    ice = win.model.items["ice-port"]
+    check(win.rows["ice-port"].get_title() == ice.display_label() == _("ICE port"),
+          f"the item labels are translated ({win.rows['ice-port'].get_title()})")
 
-    # 2. 即時の項目
+    # 2. An item that applies immediately
     win.rows["client-hud-details"].set_active(True)
     win.on_apply()
     yield 0.3
     v = {i["key"]: i["value"] for i in protocol.call({"cmd": "config_get"}, sock)["items"]}
-    check(v["client-hud-details"] == "true", "スイッチで変えた端末の既定値が反映された")
+    check(v["client-hud-details"] == "true", "the device default changed with the switch was applied")
 
-    # 3. 再起動が要る項目
+    # 3. An item that needs a restart
     win.rows["ice-port"].set_value(new_port)
     n = len(dialogs)
     win.on_apply()
     yield 0.2
-    check(len(dialogs) == n + 1 and "再起動" in dialogs[-1].get_heading(), "再起動の確認のダイアログが出た")
+    check(len(dialogs) == n + 1 and dialogs[-1].get_heading() == _("Restart the gateway to change the settings?"),
+          "the restart confirmation dialog was shown")
     choose(dialogs[-1], "apply")
     deadline = time.monotonic() + 20
     while win.trial_dialog is None and time.monotonic() < deadline:
         yield 0.2
-    check(win.trial_dialog is not None, "再起動の後、確定待ちのダイアログ（残り時間と「この設定を残す」「元に戻す」）が出た")
+    check(win.trial_dialog is not None,
+          'after the restart, the trial dialog (time left, "Keep These Settings" and "Revert") was shown')
+    check(win.trial_dialog.get_heading() == _("Keep the new settings?"), "the trial dialog heading is translated")
     body = win.trial_dialog.get_body()
-    check("残り" in body and f"ice-port" in body, "確定待ちのダイアログに残り時間と変更が出た")
-    check(win.banner.get_revealed(), "確定待ちの帯が出た")
+    check(any(app.trial_left_text(k) in body for k in range(0, 601)) and "ice-port" in body,
+          "the trial dialog shows the time left and the change")
+    check(win.banner.get_revealed(), "the trial banner was shown")
     choose(win.trial_dialog, "keep")
     yield 0.5
     st = protocol.call({"cmd": "status"}, sock)["status"]
     check(st.get("trial") is None and st["last"]["result"] == "confirmed" and st["last"]["by"] == "y2-remote-settings",
-          "「この設定を残す」で確定した")
+          '"Keep These Settings" confirmed the change')
 
-    # 4. ゲートウェイがない
+    # 4. No gateway
     down = app.SettingsWindow(application, "/nonexistent/admin.sock")
     yield 0.2
-    check(down.toolbar.get_content() is down.down_page, "ゲートウェイがないとき、動いていない画面を出した")
-    check("systemctl --user start" in down.down_page.get_description(), "起動の方法を出した")
+    check(down.toolbar.get_content() is down.down_page, "without a gateway, the not-running page is shown")
+    check(down.down_page.get_title() == _("The gateway is not running"), "the not-running page title is translated")
+    desc = down.down_page.get_description()
+    check("systemctl --user start" in desc and GLib.markup_escape_text(_("To change the settings, start the gateway."))
+          in desc, "how to start the gateway is shown")
     result["code"] = 0
 
 
 def on_activate(application):
-    # ウィンドウは後の手順で作るので、それまでアプリが終わらないように保つ
+    # The windows are created by the steps below, so keep the application from quitting until then
     application.hold()
     gen = steps(application)
 
@@ -112,7 +142,7 @@ def on_activate(application):
     GLib.idle_add(advance)
 
 
-# 試験では D-Bus のセッションバスがないことがあるので、一意にしない（NON_UNIQUE）
+# Tests may have no D-Bus session bus, so do not be unique (NON_UNIQUE)
 application = Adw.Application(application_id="io.github.jyz002xyz.Y2RemoteSettings.Test", flags=Gio.ApplicationFlags.NON_UNIQUE)
 application.connect("activate", on_activate)
 application.run([])

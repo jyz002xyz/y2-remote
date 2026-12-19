@@ -2,6 +2,8 @@ bin/
 *.test
 .probe-tmp/
 dist/
-# Python のキャッシュ（絶対パスが入る）
+# binaries written by `go build` inside a command's directory
+/mockhelper/mockhelper
+# Python caches (they contain absolute paths)
 __pycache__/
 *.pyc

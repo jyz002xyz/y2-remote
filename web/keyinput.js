@@ -1,24 +1,32 @@
-// 「キー入力として送る」欄（ロック画面のパスワードなど。2026-12-15 決定）。
+// The "send as keystrokes" field (for lock-screen passwords and the like; decided 2026-12-15).
 //
-// 入力した文字を 1 文字ずつ、ホストのキー配列に合わせたキー入力（KeyboardEvent.code と、必要なら Shift）に変換して
-// KEY として送る。確定文字列（TEXT：IBus・クリップボード）の経路は一切通さない。
-// - 入力欄は伏せ字（type=password）。送信の直後に（入力できない文字で送らなかったときも）消去する
-// - ホストのキー配列で入力できない文字が 1 つでもあれば、何も送らずにその旨を表示する（どの文字かは表示しない）
-// - 内容はログに出さない（console・画面の表示・ゲートウェイへの src のいずれにも載せない）。src は経路の名前
-//   'keyfield.start'（1 回の送信の最初のキー）と 'keyfield' だけで、ゲートウェイは送信の回数だけを監査ログに残す。
-//   文字数とキーの件数は残さない（パスワードの長さを残さないため。2026-12-18）
+// Each typed character is converted into a keystroke on the host's keyboard layout (KeyboardEvent.code plus Shift when
+// needed) and sent as KEY. The committed-text path (TEXT: IBus or clipboard) is never used.
+// - The field is masked (type=password). It is cleared right after sending (also when nothing was sent because of a
+//   character that cannot be typed)
+// - If even one character cannot be typed on the host's layout, nothing is sent and a message says so (without saying
+//   which character)
+// - The content is never logged (not in the console, not on screen, not in the src sent to the gateway). src is only the
+//   path name: 'keyfield.start' (the first key of one submission) and 'keyfield'; the gateway records only the number of
+//   submissions in the audit log. The number of characters and keys is not recorded (so the password length is not
+//   recorded; 2026-12-18)
 //
-// 注意：ホスト側で CapsLock が有効だと、英字の大文字と小文字が入れ替わる（ロックの状態はクライアントから分からない）。
-// ブラウザから <script> で読み込むと window.Y2KeyInput、Node から require すると module.exports になる（単体テスト用）。
+// Note: if CapsLock is on at the host, upper and lower case letters are swapped (the client cannot see the lock state).
+// Loaded with <script> it defines window.Y2KeyInput; required from Node it sets module.exports (unit tests).
 (function (root) {
   'use strict';
 
-  // ホストのキー配列ごとの、英字・数字以外の文字の対応（[code, Shift が要るか]）。
-  // jp：日本語配列（xkb の jp、jp(common) と jp(106)。/usr/share/X11/xkb/symbols/jp）。
-  //   code は物理的な位置（US 配列の名前）。¥ キー（AE13）＝ IntlYen、ろ キー（AB11）＝ IntlRo、
-  //   ] キー（AC12、evdev の BKSL）＝ Backslash。~ は Shift+0 と Shift+^ の両方にあるが、OADG109A（Shift+0 が空）
-  //   でも入力できる Shift+^ を使う。\ は ろ と ¥ の両方にあるが ろ を使う
-  // us：US 配列（xkb の us）
+  // Messages for the status line: translated when shown (Y2I18n.msg); format gives the English text (unit tests)
+  const msg = (key, vars) => ({ key, vars: vars || null });
+  const format = (m) => m.key.replace(/\{([a-zA-Z0-9_]+)\}/g, (s, k) => (m.vars && k in m.vars ? String(m.vars[k]) : s));
+  const result = (kind, m, extra) => ({ kind, text: m, message: format(m), ...extra });
+
+  // Characters other than letters and digits, per host keyboard layout ([code, whether Shift is needed]).
+  // jp: Japanese layout (xkb jp, jp(common) and jp(106); /usr/share/X11/xkb/symbols/jp).
+  //   code is the physical position (US layout names). The Yen key (AE13) = IntlYen, the Ro key (AB11) = IntlRo,
+  //   the ] key (AC12, evdev BKSL) = Backslash. ~ is on both Shift+0 and Shift+^; we use Shift+^, which also works on
+  //   OADG109A (where Shift+0 is empty). \ is on both Ro and Yen; we use Ro
+  // us: US layout (xkb us)
   const SYMBOLS = {
     jp: {
       ' ': ['Space', false],
@@ -50,23 +58,23 @@
       '/': ['Slash', false], '?': ['Slash', true],
     },
   };
-  // ホストのキー配列。既定は us。ゲートウェイの -host-layout（設定ファイルの host-layout）を、ログインの後に
-  // /api/session の host_layout で受け取り、setHostLayout で変える（web/app.js）
+  // The host's keyboard layout. Default us. After login, the gateway's -host-layout (host-layout in the config file)
+  // arrives as host_layout in /api/session and is set with setHostLayout (web/app.js)
   let HOST_LAYOUT = 'us';
   function setHostLayout(layout) {
-    if (!SYMBOLS[layout]) throw new Error('未知のキー配列: ' + layout);
+    if (!SYMBOLS[layout]) throw new Error('unknown keyboard layout: ' + layout);
     HOST_LAYOUT = layout;
   }
   function hostLayout() { return HOST_LAYOUT; }
   const MAX_CHARS = 128;
-  // KEY の間隔（ミリ秒）。ゲートウェイの入力のレート制限（押下は毎秒 100、超えた分は黙って捨てる）を
-  // 超えないようにする。1 文字は最大 4 イベント（Shift の押下・キーの押下・解放・Shift の解放）
+  // Interval between KEYs (milliseconds), to stay under the gateway's input rate limit (100 key presses per second;
+  // the excess is silently dropped). One character is at most 4 events (Shift down, key down, key up, Shift up)
   const INTERVAL_MS = 15;
 
-  // charToKey は 1 文字を { code, shift } にする。入力できない文字は null
+  // charToKey turns one character into { code, shift }; null when it cannot be typed
   function charToKey(ch, layout) {
     const sym = SYMBOLS[layout];
-    if (!sym) throw new Error('未知のキー配列: ' + layout);
+    if (!sym) throw new Error('unknown keyboard layout: ' + layout);
     if (/^[a-z]$/.test(ch)) return { code: 'Key' + ch.toUpperCase(), shift: false };
     if (/^[A-Z]$/.test(ch)) return { code: 'Key' + ch, shift: true };
     if (/^[0-9]$/.test(ch)) return { code: 'Digit' + ch, shift: false };
@@ -74,8 +82,8 @@
     return k ? { code: k[0], shift: k[1] } : null;
   }
 
-  // toKeys は文字列を { code, shift } の列にする。入力できない文字が 1 つでもあれば
-  // { ok: false, invalid: 個数 } を返す（どの文字かは返さない。表示やログに内容を出さないため）
+  // toKeys turns a string into a list of { code, shift }. If even one character cannot be typed it returns
+  // { ok: false, invalid: count } (not which characters, so that the content never reaches the screen or a log)
   function toKeys(s, layout) {
     layout = layout || HOST_LAYOUT;
     const keys = [];
@@ -89,8 +97,8 @@
     return { ok: true, keys };
   }
 
-  // keyEvents はキーの列を、押下・解放の順の KEY の列（{ code, down, mods }）にする。
-  // Shift が要る文字は、ShiftLeft の押下 → キーの押下・解放 → ShiftLeft の解放で囲む。enter なら最後に Enter
+  // keyEvents turns a list of keys into KEYs in press/release order ({ code, down, mods }).
+  // A character that needs Shift is wrapped in ShiftLeft down -> key down, key up -> ShiftLeft up. enter adds Enter
   function keyEvents(keys, enter) {
     const out = [];
     for (const k of keys) {
@@ -109,31 +117,34 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // submit は欄の内容を変換して送る（非同期。間隔を空けて送る）。欄は、変換の前に、すぐに消去する。
-  // 戻り値は表示用の文言と種類（内容は含まない）。
-  // field は { value } を持つもの（input 要素）。sendKey(ev) は KEY を 1 つ送り、送れたら true を返す。
-  // opts.layout はホストのキー配列（既定 HOST_LAYOUT）、opts.wait は間隔の待ち（テスト用）
+  // submit converts the field's content and sends it (asynchronously, with intervals). The field is cleared at once,
+  // before the conversion. Returns { kind, text, message }: text is the status message to show (Y2I18n.msg; it never
+  // contains the content), message its English text.
+  // field is anything with { value } (an input element). sendKey(ev) sends one KEY and returns true when it was sent.
+  // opts.layout is the host's keyboard layout (default HOST_LAYOUT), opts.wait the wait between keys (for tests)
   async function submit(field, enter, sendKey, opts) {
     opts = opts || {};
     const layout = opts.layout;
     const wait = opts.wait || (() => sleep(INTERVAL_MS));
     const value = field.value;
-    field.value = ''; // 送るかどうかによらず、すぐに消す
-    if (!value) return { kind: 'warn', message: '入力が空です' };
+    field.value = ''; // clear at once, whether or not anything is sent
+    if (!value) return result('warn', msg('Nothing to send (the field is empty)'));
     const r = toKeys(value, layout);
     if (!r.ok) {
-      if (r.tooLong) return { kind: 'bad', message: `長すぎるため送信しませんでした（${MAX_CHARS} 文字まで）` };
-      return { kind: 'bad', message: `ホストのキー配列で入力できない文字が ${r.invalid} 文字あるため、送信しませんでした` };
+      if (r.tooLong) return result('bad', msg('Not sent: too long (up to {max} characters)', { max: MAX_CHARS }));
+      return result('bad', msg('Not sent: {n} characters cannot be typed with the host keyboard layout', { n: r.invalid }));
     }
     const evs = keyEvents(r.keys, enter);
     for (let i = 0; i < evs.length; i++) {
       if (i > 0) await wait();
       if (!sendKey(evs[i])) {
-        // 途中で送れなくなった：押したままのキーが残らないよう、呼び出し側で release_all を送る
-        return { kind: 'bad', message: '送信の途中で接続が切れました（入力は途中までです）', aborted: true };
+        // Sending stopped part way: the caller sends release_all so that no key stays pressed
+        return result('bad', msg('The connection was lost while sending (only part of the input was sent)'), { aborted: true });
       }
     }
-    return { kind: 'ok', message: `${r.keys.length} 文字をキー入力として送信しました` + (enter ? '（Enter 付き）' : '') };
+    return result('ok', enter
+      ? msg('Sent {n} characters as keystrokes (plus Enter)', { n: r.keys.length })
+      : msg('Sent {n} characters as keystrokes', { n: r.keys.length }));
   }
 
   const api = { SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit };

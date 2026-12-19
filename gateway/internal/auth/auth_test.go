@@ -30,7 +30,7 @@ func rec(id string, admin bool) Record {
 	return Record{Credential: webauthn.Credential{ID: []byte(id), PublicKey: []byte("pk-" + id)}, Label: id, Admin: admin}
 }
 
-// ---- 資格情報ストア ----
+// ---- Credential store ----
 
 func TestStoreSeparatedByRPIDAndPermissions(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "y2-remote", "credentials")
@@ -43,31 +43,31 @@ func TestStoreSeparatedByRPIDAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a.Path() == b.Path() || filepath.Base(b.Path()) != "host1.tailnet-example.ts.net.json" {
-		t.Fatalf("RP ID ごとにファイルが分かれていません: %s %s", a.Path(), b.Path())
+		t.Fatalf("files are not separated per RP ID: %s %s", a.Path(), b.Path())
 	}
 	if bytes.Equal(a.UserID(), b.UserID()) {
-		t.Fatal("user handle も RP ID ごとに別のはず")
+		t.Fatal("the user handle should also differ per RP ID")
 	}
 	if err := a.Add(rec("security-key", true)); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.Records()) != 0 {
-		t.Fatal("別の RP ID のストアに資格情報が混ざっています")
+		t.Fatal("credentials leaked into the store of another RP ID")
 	}
 	if p := perm(t, dir); p != 0o700 {
-		t.Fatalf("ディレクトリ %o、0700 のはず", p)
+		t.Fatalf("directory is %o, want 0700", p)
 	}
 	if p := perm(t, a.Path()); p != 0o600 {
-		t.Fatalf("ファイル %o、0600 のはず", p)
+		t.Fatalf("file is %o, want 0600", p)
 	}
 
-	// 開き直しても内容と user handle が保たれる
+	// Contents and user handle survive reopening
 	a2, err := OpenStore(dir, "localhost")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(a2.UserID(), a.UserID()) || len(a2.Records()) != 1 || !a2.Records()[0].Admin {
-		t.Fatalf("再読み込みで内容が変わりました: %+v", a2.Records())
+		t.Fatalf("contents changed after reloading: %+v", a2.Records())
 	}
 }
 
@@ -87,9 +87,9 @@ func TestStoreFixesLoosePermissionsAndRejectsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if perm(t, s.Path()) != 0o600 || perm(t, dir) != 0o700 {
-		t.Fatal("緩いパーミッションが直っていません")
+		t.Fatal("loose permissions were not fixed")
 	}
-	// シンボリックリンクは拒否する
+	// Symbolic links are rejected
 	target := filepath.Join(t.TempDir(), "elsewhere.json")
 	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -98,11 +98,11 @@ func TestStoreFixesLoosePermissionsAndRejectsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := OpenStore(dir, "example.com"); err == nil {
-		t.Fatal("シンボリックリンクの資格情報ファイルは拒否するはず")
+		t.Fatal("a symlinked credential file should be rejected")
 	}
 }
 
-// 書き換えは一時ファイル + rename（一時ファイルが残らず、inode が変わる）
+// Rewrites use a temporary file + rename (no temporary file is left behind and the inode changes)
 func TestStoreAtomicWrite(t *testing.T) {
 	dir := t.TempDir()
 	s, err := OpenStore(dir, "localhost")
@@ -115,21 +115,21 @@ func TestStoreAtomicWrite(t *testing.T) {
 	}
 	after, _ := os.Stat(s.Path())
 	if os.SameFile(before, after) {
-		t.Fatal("rename による置き換えになっていません")
+		t.Fatal("the file was not replaced by rename")
 	}
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 1 {
-		t.Fatalf("一時ファイルが残っています: %v", ents)
+		t.Fatalf("temporary file left behind: %v", ents)
 	}
 	var v storeFile
 	b, _ := os.ReadFile(s.Path())
 	if err := json.Unmarshal(b, &v); err != nil || len(v.Credentials) != 1 {
-		t.Fatalf("内容が不正: %v", err)
+		t.Fatalf("invalid contents: %v", err)
 	}
-	// 書けないとき（ディレクトリを読み取り専用にする）は失敗し、メモリ上の内容も元のまま。
-	// root はディレクトリの権限を無視して書けるので、この確かめは root では飛ばす（CI のコンテナなど）
+	// When writing is impossible (directory made read-only), the call fails and the in-memory contents stay unchanged.
+	// root ignores directory permissions and can still write, so this check is skipped as root (e.g. CI containers)
 	if os.Geteuid() == 0 {
-		t.Log("root なので、書けないディレクトリの確かめを飛ばします")
+		t.Log("running as root; skipping the unwritable-directory check")
 		return
 	}
 	if err := os.Chmod(dir, 0o500); err != nil {
@@ -137,14 +137,14 @@ func TestStoreAtomicWrite(t *testing.T) {
 	}
 	defer os.Chmod(dir, 0o700)
 	if err := s.Add(rec("b", false)); err == nil {
-		t.Fatal("書けないディレクトリで成功しました")
+		t.Fatal("succeeded in an unwritable directory")
 	}
 	if len(s.Records()) != 1 {
-		t.Fatal("失敗した追加がメモリに残っています")
+		t.Fatal("the failed addition remained in memory")
 	}
 	b2, _ := os.ReadFile(s.Path())
 	if !bytes.Equal(b, b2) {
-		t.Fatal("失敗した書き込みで元のファイルが変わりました")
+		t.Fatal("the failed write changed the original file")
 	}
 }
 
@@ -159,19 +159,19 @@ func TestStoreLastAdminCannotBeDeleted(t *testing.T) {
 		}
 	}
 	if err := s.Add(rec("admin1", false)); !errors.Is(err, ErrDuplicate) {
-		t.Fatalf("重複は拒否するはず: %v", err)
+		t.Fatalf("duplicates should be rejected: %v", err)
 	}
 	if _, err := s.Delete([]byte("admin1")); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("最後の管理者は削除できないはず: %v", err)
+		t.Fatalf("the last admin should not be deletable: %v", err)
 	}
 	if err := s.Add(rec("admin2", true)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Delete([]byte("admin1")); err != nil {
-		t.Fatalf("管理者が 2 人いれば削除できるはず: %v", err)
+		t.Fatalf("deletion should succeed with two admins: %v", err)
 	}
 	if _, err := s.Delete([]byte("admin2")); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("残った最後の管理者は削除できないはず: %v", err)
+		t.Fatalf("the remaining last admin should not be deletable: %v", err)
 	}
 	if _, err := s.Delete([]byte("user1")); err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestStoreLastAdminCannotBeDeleted(t *testing.T) {
 	}
 }
 
-// 署名カウンタの後退は警告だけで拒否しない。保存済みのカウンタは下げない
+// A signature counter regression is only a warning and is not rejected. The stored counter is not lowered
 func TestStoreSignCountRegression(t *testing.T) {
 	s, _ := OpenStore(t.TempDir(), "localhost")
 	r := rec("k", true)
@@ -196,18 +196,18 @@ func TestStoreSignCountRegression(t *testing.T) {
 	}
 	got, _ := s.Get([]byte("k"))
 	if got.Credential.Authenticator.SignCount != 10 || got.LastUsedAt.IsZero() {
-		t.Fatalf("保存内容: %+v", got.Credential.Authenticator)
+		t.Fatalf("stored: %+v", got.Credential.Authenticator)
 	}
 	c.Authenticator.SignCount, c.Authenticator.CloneWarning = 11, false
 	if regressed, _ := s.UpdateAfterLogin(&c); regressed {
-		t.Fatal("増加は後退ではない")
+		t.Fatal("an increase is not a regression")
 	}
 	if got, _ := s.Get([]byte("k")); got.Credential.Authenticator.SignCount != 11 {
-		t.Fatal("カウンタが更新されていません")
+		t.Fatal("the counter was not updated")
 	}
 }
 
-// ---- 登録トークン ----
+// ---- Enrollment tokens ----
 
 func TestTokensOneTimeAndExpiry(t *testing.T) {
 	tk := NewTokens()
@@ -218,39 +218,40 @@ func TestTokensOneTimeAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(tok) != 43 || e.Expires.Sub(now) != EnrollTokenTTL {
-		t.Fatalf("トークン %q 期限 %v", tok, e.Expires)
+		t.Fatalf("token %q expires %v", tok, e.Expires)
 	}
 	if got, ok := tk.Lookup(tok); !ok || !got.Admin || got.Label != "iPhone" {
-		t.Fatal("発行直後は有効のはず")
+		t.Fatal("should be valid right after issuance")
 	}
 	if _, ok := tk.Lookup(tok); !ok {
-		t.Fatal("Lookup は消費しない")
+		t.Fatal("Lookup does not consume")
 	}
 	if _, ok := tk.Consume(tok); !ok {
-		t.Fatal("1 回目の消費は成功するはず")
+		t.Fatal("the first Consume should succeed")
 	}
 	if _, ok := tk.Consume(tok); ok {
-		t.Fatal("再利用は拒否するはず")
+		t.Fatal("reuse should be rejected")
 	}
 	if _, ok := tk.Lookup(tok); ok {
-		t.Fatal("消費後は無効のはず")
+		t.Fatal("should be invalid after being consumed")
 	}
 
 	tok2, _, _ := tk.Issue(false, "")
 	now = now.Add(EnrollTokenTTL - time.Second)
 	if _, ok := tk.Lookup(tok2); !ok {
-		t.Fatal("期限内は有効のはず")
+		t.Fatal("should be valid before expiry")
 	}
 	now = now.Add(time.Second)
 	if _, ok := tk.Consume(tok2); ok {
-		t.Fatal("期限切れは拒否するはず")
+		t.Fatal("expired tokens should be rejected")
 	}
 	if len(tk.list) != 0 {
-		t.Fatal("期限切れのトークンが破棄されていません")
+		t.Fatal("expired tokens were not discarded")
 	}
 }
 
-// 照合は定数時間比較（SHA-256 どうしを subtle.ConstantTimeCompare）で、似たトークンや長さ違いを通さない
+// Lookups use constant-time comparison (subtle.ConstantTimeCompare between SHA-256 hashes) and reject similar tokens
+// or tokens of a different length
 func TestTokensRejectSimilar(t *testing.T) {
 	tk := NewTokens()
 	tok, _, _ := tk.Issue(false, "")
@@ -261,18 +262,18 @@ func TestTokensRejectSimilar(t *testing.T) {
 			continue
 		}
 		if _, ok := tk.Lookup(bad); ok {
-			t.Errorf("%q を受理しました", bad)
+			t.Errorf("accepted %q", bad)
 		}
 	}
-	// トークンそのものは保持していない
+	// The token itself is not kept
 	for _, e := range tk.list {
 		if bytes.Contains(e.hash[:], []byte(tok)) {
-			t.Fatal("トークンを平文で保持しています")
+			t.Fatal("the token is kept in plain text")
 		}
 	}
 }
 
-// ---- セッション ----
+// ---- Sessions ----
 
 func TestSessionsExpiry(t *testing.T) {
 	ss := NewSessions()
@@ -283,29 +284,29 @@ func TestSessionsExpiry(t *testing.T) {
 
 	s, _ := ss.New([]byte("c"), true)
 	if len(s.ID) != 43 {
-		t.Fatalf("セッション ID は 32 バイト乱数の base64url のはず: %q", s.ID)
+		t.Fatalf("the session ID should be base64url of 32 random bytes: %q", s.ID)
 	}
-	// アイドル 30 分未満で使い続ければ有効（25 分 × 28 回 ≒ 11.7 時間）
+	// Stays valid while used with idle gaps under 30 minutes (25 minutes x 28 = about 11.7 hours)
 	for range 28 {
 		now = now.Add(25 * time.Minute)
 		if _, ok := ss.Get(s.ID); !ok {
-			t.Fatalf("利用中に失効しました (%v)", now)
+			t.Fatalf("expired while in use (%v)", now)
 		}
 	}
-	// 12 時間の絶対期限
+	// Absolute lifetime of 12 hours
 	now = time.Unix(1_000_000, 0).Add(SessionTTL)
 	if _, ok := ss.Get(s.ID); ok {
-		t.Fatal("12 時間で失効するはず")
+		t.Fatal("should expire after 12 hours")
 	}
-	// アイドル 30 分で失効
+	// Expires after 30 idle minutes
 	now = time.Unix(2_000_000, 0)
 	s2, _ := ss.New([]byte("c"), false)
 	now = now.Add(SessionIdle)
 	if _, ok := ss.Get(s2.ID); ok {
-		t.Fatal("30 分無操作で失効するはず")
+		t.Fatal("should expire after 30 minutes of inactivity")
 	}
 	if len(revoked) != 2 {
-		t.Fatalf("失効の通知: %v", revoked)
+		t.Fatalf("revocation notifications: %v", revoked)
 	}
 }
 
@@ -315,19 +316,19 @@ func TestSessionsRevoke(t *testing.T) {
 	b, _ := ss.New([]byte("c1"), false)
 	c, _ := ss.New([]byte("c2"), false)
 	if !ss.Revoke(a.ID) || ss.Revoke(a.ID) {
-		t.Fatal("ログアウトで即失効し、2 回目は何もしない")
+		t.Fatal("logout revokes immediately and a second call does nothing")
 	}
 	if _, ok := ss.Get(a.ID); ok {
-		t.Fatal("失効後に有効")
+		t.Fatal("valid after revocation")
 	}
 	if n := ss.RevokeCredential([]byte("c1")); n != 1 {
-		t.Fatalf("資格情報削除で失効した数 %d", n)
+		t.Fatalf("sessions revoked by credential deletion: %d", n)
 	}
 	if _, ok := ss.Get(b.ID); ok {
-		t.Fatal("削除した資格情報のセッションが有効")
+		t.Fatal("a session of the deleted credential is still valid")
 	}
 	if _, ok := ss.Get(c.ID); !ok {
-		t.Fatal("他の資格情報のセッションは残るはず")
+		t.Fatal("sessions of other credentials should remain")
 	}
 }
 
@@ -338,16 +339,16 @@ func TestAdminFresh(t *testing.T) {
 	adm, _ := ss.New([]byte("a"), true)
 	usr, _ := ss.New([]byte("u"), false)
 	if !ss.AdminFresh(adm) || ss.AdminFresh(usr) {
-		t.Fatal("管理者で認証直後のみ管理操作可")
+		t.Fatal("admin operations are allowed only right after authenticating as admin")
 	}
 	now = now.Add(AdminReauthLimit + time.Second)
-	adm, _ = ss.Get(adm.ID) // 利用しても認証時刻は更新されない
+	adm, _ = ss.Get(adm.ID) // using the session does not update the authentication time
 	if ss.AdminFresh(adm) {
-		t.Fatal("5 分を過ぎたら再認証が必要")
+		t.Fatal("re-authentication is required after 5 minutes")
 	}
 }
 
-// ---- 失敗回数制限 ----
+// ---- Failure limits ----
 
 func TestLimiter(t *testing.T) {
 	l := NewLimiter()
@@ -355,33 +356,33 @@ func TestLimiter(t *testing.T) {
 	l.now = func() time.Time { return now }
 	for i := 1; i < MaxFailures; i++ {
 		if l.Fail("1.2.3.4") {
-			t.Fatalf("%d 回目でロックしました", i)
+			t.Fatalf("locked out at failure %d", i)
 		}
 	}
 	if !l.Fail("1.2.3.4") {
-		t.Fatal("5 回目でロックするはず")
+		t.Fatal("should lock out at the 5th failure")
 	}
 	if ok, wait := l.Allowed("1.2.3.4"); ok || wait != LockoutPeriod {
-		t.Fatalf("ロック中のはず: %v %v", ok, wait)
+		t.Fatalf("should be locked out: %v %v", ok, wait)
 	}
 	if ok, _ := l.Allowed("5.6.7.8"); !ok {
-		t.Fatal("別の送信元は影響を受けない")
+		t.Fatal("other sources are not affected")
 	}
 	now = now.Add(LockoutPeriod)
 	if ok, _ := l.Allowed("1.2.3.4"); !ok {
-		t.Fatal("5 分後には解除")
+		t.Fatal("released after 5 minutes")
 	}
-	// 成功で数え直し
+	// A success restarts the count
 	for range MaxFailures - 1 {
 		l.Fail("x")
 	}
 	l.Success("x")
 	if l.Fail("x") {
-		t.Fatal("成功後は数え直すはず")
+		t.Fatal("the count should restart after a success")
 	}
 }
 
-// serve 構成ではループバックから届くので、ヘッダーを信頼せず全体共通のカウンタにする
+// In the serve setup requests arrive from loopback, so headers are not trusted and one shared counter is used
 func TestSourceKey(t *testing.T) {
 	for addr, want := range map[string]string{
 		"127.0.0.1:5555":        GlobalKey,
@@ -394,17 +395,17 @@ func TestSourceKey(t *testing.T) {
 			t.Errorf("%s: %s want %s", addr, got, want)
 		}
 	}
-	// Tailscale-User-Login などのヘッダーがあっても送信元の決め方は変わらない
+	// Headers such as Tailscale-User-Login do not change how the source is determined
 	req := httptest.NewRequest("POST", "/api/login/finish", nil)
 	req.RemoteAddr = "127.0.0.1:5555"
 	req.Header.Set("Tailscale-User-Login", "alice@example.com")
 	req.Header.Set("X-Forwarded-For", "100.1.2.3")
 	if SourceKey(req.RemoteAddr) != GlobalKey {
-		t.Fatal("ヘッダーを信頼してはいけない")
+		t.Fatal("headers must not be trusted")
 	}
 }
 
-// ---- RP ID と Origin ----
+// ---- RP ID and Origin ----
 
 func TestAllowedOrigins(t *testing.T) {
 	const ts = "host1.tailnet-example.ts.net"
@@ -427,22 +428,22 @@ func TestAllowedOrigins(t *testing.T) {
 		}
 	}
 	bad := []OriginParams{
-		{RPID: "localhost", ListenPort: 8443, Loopback: false, TLS: true},                   // localhost はループバックのみ
-		{RPID: ts, ListenPort: 8443, Loopback: true},                                        // 許可 Host なし
-		{RPID: ts, ListenPort: 8443, Loopback: true, AllowHosts: []string{"a.example.com"}}, // 一致しない
+		{RPID: "localhost", ListenPort: 8443, Loopback: false, TLS: true},                   // localhost only on loopback
+		{RPID: ts, ListenPort: 8443, Loopback: true},                                        // no allowed host
+		{RPID: ts, ListenPort: 8443, Loopback: true, AllowHosts: []string{"a.example.com"}}, // does not match
 		{RPID: "ts.net.example", ListenPort: 8443, Loopback: true, AllowHosts: []string{ts}},
-		{RPID: "net", ListenPort: 8443, Loopback: true, AllowHosts: []string{ts}},       // 1 ラベル
-		{RPID: "evil" + ts, ListenPort: 8443, Loopback: true, AllowHosts: []string{ts}}, // 接尾辞だがドメイン境界でない
+		{RPID: "net", ListenPort: 8443, Loopback: true, AllowHosts: []string{ts}},       // single label
+		{RPID: "evil" + ts, ListenPort: 8443, Loopback: true, AllowHosts: []string{ts}}, // a suffix, but not on a domain boundary
 		{RPID: "HOST1.tailnet-example.ts.net", ListenPort: 8443, Loopback: true, AllowHosts: []string{ts}},
 	}
 	for _, p := range bad {
 		if got, err := AllowedOrigins(p); err == nil {
-			t.Errorf("%+v は拒否するはず: %v", p, got)
+			t.Errorf("%+v should be rejected: %v", p, got)
 		}
 	}
 }
 
-// ---- HTTP（Secure 属性・管理操作） ----
+// ---- HTTP (Secure attribute, admin operations) ----
 
 func testService(t *testing.T, origins []string) *Service {
 	t.Helper()
@@ -466,11 +467,11 @@ func TestSecureCookieConditions(t *testing.T) {
 		origin string
 		want   bool
 	}{
-		{"TLS 待ち受け", true, "", true},
-		{"serve 構成（https の許可 Origin）", false, ts, true},
-		{"http の localhost", false, "http://localhost:8443", false},
-		{"https だが許可されていない Origin", false, "https://evil.example", false},
-		{"Origin なし", false, "", false},
+		{"TLS listener", true, "", true},
+		{"serve setup (allowed https Origin)", false, ts, true},
+		{"http localhost", false, "http://localhost:8443", false},
+		{"https but Origin not allowed", false, "https://evil.example", false},
+		{"no Origin", false, "", false},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest("POST", "/api/login/finish", nil)
@@ -486,7 +487,7 @@ func TestSecureCookieConditions(t *testing.T) {
 			t.Errorf("%s: %v want %v", c.name, got, c.want)
 		}
 	}
-	// 実際の Set-Cookie にも反映される
+	// Reflected in the actual Set-Cookie as well
 	r := httptest.NewRequest("POST", "/api/login/finish", nil)
 	r.Header.Set("Origin", ts)
 	w := httptest.NewRecorder()
@@ -495,7 +496,7 @@ func TestSecureCookieConditions(t *testing.T) {
 	}
 	sc := w.Result().Cookies()[0]
 	if !sc.Secure || !sc.HttpOnly || sc.SameSite != http.SameSiteStrictMode || sc.Path != "/" || sc.MaxAge != int(SessionTTL.Seconds()) {
-		t.Fatalf("Cookie の属性: %+v", sc)
+		t.Fatalf("cookie attributes: %+v", sc)
 	}
 }
 
@@ -527,7 +528,8 @@ func errCode(w *httptest.ResponseRecorder) string {
 	return v.Error
 }
 
-// 管理操作は「直前 5 分以内に管理者資格情報で認証したセッション」だけ。最後の管理者は削除できない
+// Admin operations require "a session authenticated with an admin credential within the last 5 minutes".
+// The last admin cannot be deleted
 func TestAdminOperations(t *testing.T) {
 	const o = "http://localhost:8443"
 	s := testService(t, []string{o})
@@ -543,60 +545,60 @@ func TestAdminOperations(t *testing.T) {
 	admID, phoneID := EncodeID([]byte("admin1")), EncodeID([]byte("phone"))
 
 	if w := call(t, s, "GET", "/api/credentials", "", "", ""); w.Code != 401 {
-		t.Fatalf("未認証: %d", w.Code)
+		t.Fatalf("unauthenticated: %d", w.Code)
 	}
 	if w := call(t, s, "GET", "/api/credentials", "", usr.ID, ""); w.Code != 403 || errCode(w) != "not_admin" {
-		t.Fatalf("一般資格情報: %d %s", w.Code, errCode(w))
+		t.Fatalf("regular credential: %d %s", w.Code, errCode(w))
 	}
 	w := call(t, s, "GET", "/api/credentials", "", adm.ID, "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"current":true`) {
-		t.Fatalf("管理者（認証直後）: %d %s", w.Code, w.Body.String())
+		t.Fatalf("admin (just authenticated): %d %s", w.Code, w.Body.String())
 	}
-	// 削除・ラベル変更も Origin が必要
+	// Delete and rename also require an Origin
 	if w := call(t, s, "POST", "/api/credentials/rename", "", adm.ID, `{"id":"`+phoneID+`","label":"x"}`); w.Code != 403 {
-		t.Fatalf("Origin なし: %d", w.Code)
+		t.Fatalf("no Origin: %d", w.Code)
 	}
 	if w := call(t, s, "POST", "/api/credentials/rename", o, adm.ID, `{"id":"`+phoneID+`","label":"iPhone 15"}`); w.Code != 200 {
-		t.Fatalf("ラベル変更: %d %s", w.Code, w.Body.String())
+		t.Fatalf("rename: %d %s", w.Code, w.Body.String())
 	}
 	if r, _ := s.Store.Get([]byte("phone")); r.Label != "iPhone 15" {
-		t.Fatal("ラベルが変わっていません")
+		t.Fatal("the label did not change")
 	}
 	if w := call(t, s, "POST", "/api/credentials/delete", o, adm.ID, `{"id":"`+admID+`"}`); w.Code != 409 || errCode(w) != "last_admin" {
-		t.Fatalf("最後の管理者の削除: %d %s", w.Code, errCode(w))
+		t.Fatalf("deleting the last admin: %d %s", w.Code, errCode(w))
 	}
 
-	// 5 分を過ぎたら再認証が必要
+	// Re-authentication is required after 5 minutes
 	now = now.Add(AdminReauthLimit + time.Second)
 	if w := call(t, s, "POST", "/api/credentials/delete", o, adm.ID, `{"id":"`+phoneID+`"}`); w.Code != 403 || errCode(w) != "reauth_required" {
-		t.Fatalf("再認証前の削除: %d %s", w.Code, errCode(w))
+		t.Fatalf("delete before re-authentication: %d %s", w.Code, errCode(w))
 	}
-	// 再認証（新しいセッション）後は削除でき、削除した資格情報のセッションは失効する
+	// After re-authenticating (new session) deletion works, and sessions of the deleted credential are revoked
 	adm2, _ := s.Sessions.New([]byte("admin1"), true)
 	if w := call(t, s, "POST", "/api/credentials/delete", o, adm2.ID, `{"id":"`+phoneID+`"}`); w.Code != 200 {
-		t.Fatalf("削除: %d %s", w.Code, w.Body.String())
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
 	}
 	if _, ok := s.Sessions.Get(usr.ID); ok {
-		t.Fatal("削除した資格情報のセッションが残っています")
+		t.Fatal("a session of the deleted credential remains")
 	}
 }
 
-// 不正なトークンでの登録開始は失敗として数え、5 回でロックする（全体共通カウンタ）
+// Beginning enrollment with an invalid token counts as a failure, and 5 failures lock out (shared counter)
 func TestRegisterBeginLockout(t *testing.T) {
 	const o = "http://localhost:8443"
 	s := testService(t, []string{o})
 	tok, _, _ := s.Tokens.Issue(true, "")
 	for i := 0; i < MaxFailures; i++ {
 		if w := call(t, s, "POST", "/api/register/begin", o, "", `{"token":"wrong"}`); w.Code != 403 {
-			t.Fatalf("%d 回目: %d", i+1, w.Code)
+			t.Fatalf("attempt %d: %d", i+1, w.Code)
 		}
 	}
-	// ロック中は正しいトークンでも受け付けない
+	// While locked out, even a correct token is refused
 	if w := call(t, s, "POST", "/api/register/begin", o, "", `{"token":"`+tok+`"}`); w.Code != 429 {
-		t.Fatalf("ロック中: %d", w.Code)
+		t.Fatalf("locked out: %d", w.Code)
 	}
 	if w := call(t, s, "POST", "/api/login/begin", o, "", `{}`); w.Code != 429 {
-		t.Fatalf("ロック中はログインも受け付けない: %d", w.Code)
+		t.Fatalf("login is also refused while locked out: %d", w.Code)
 	}
 }
 
@@ -626,7 +628,7 @@ func TestRegisterBeginReturnsOptions(t *testing.T) {
 	}
 	pk := v.Options.PublicKey
 	if v.Ceremony == "" || v.Label != "security-key" || pk.RP.ID != "localhost" {
-		t.Fatalf("応答: %s", w.Body.String())
+		t.Fatalf("response: %s", w.Body.String())
 	}
 	if pk.AuthenticatorSelection["residentKey"] != "required" || pk.AuthenticatorSelection["userVerification"] != "required" {
 		t.Fatalf("residentKey/userVerification: %v", pk.AuthenticatorSelection)
@@ -635,21 +637,21 @@ func TestRegisterBeginReturnsOptions(t *testing.T) {
 		t.Fatalf("attestation: %s", pk.Attestation)
 	}
 	if len(pk.ExcludeCredentials) != 1 {
-		t.Fatalf("登録済みの資格情報を除外していません: %v", pk.ExcludeCredentials)
+		t.Fatalf("registered credentials are not excluded: %v", pk.ExcludeCredentials)
 	}
-	// begin ではトークンを消費しない（Face ID を取り消してもやり直せる）が、finish の儀式は 1 回限り
+	// begin does not consume the token (so cancelling Face ID can be retried), but the finish ceremony is one-time
 	if _, ok := s.Tokens.Lookup(tok); !ok {
-		t.Fatal("begin でトークンを消費しています")
+		t.Fatal("begin consumed the token")
 	}
 	if c := s.takeCeremony(v.Ceremony, "register"); c == nil {
-		t.Fatal("儀式が保存されていません")
+		t.Fatal("the ceremony was not stored")
 	}
 	if c := s.takeCeremony(v.Ceremony, "register"); c != nil {
-		t.Fatal("儀式は 1 回限りのはず")
+		t.Fatal("a ceremony should be usable only once")
 	}
 }
 
-// 直接 TLS 待ち受けでは送信元 IP ごと、serve 構成では全体共通で失敗を数える
+// With a direct TLS listener failures are counted per source IP; in the serve setup they share one counter
 func TestPerSourceLimit(t *testing.T) {
 	const o = "https://host1.rd.example.net:8443"
 	newSvc := func(perSource bool) *Service {
@@ -669,7 +671,7 @@ func TestPerSourceLimit(t *testing.T) {
 		r := httptest.NewRequest("POST", "/api/register/begin", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", o)
-		r.Header.Set("Tailscale-User-Login", "someone@example.com") // 信頼しない
+		r.Header.Set("Tailscale-User-Login", "someone@example.com") // not trusted
 		r.RemoteAddr = remote
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
@@ -679,26 +681,26 @@ func TestPerSourceLimit(t *testing.T) {
 		s := newSvc(perSource)
 		for i := 0; i < MaxFailures; i++ {
 			if c := callFrom(s, "100.64.0.1:5000", `{"token":"wrong"}`); c != 403 {
-				t.Fatalf("perSource=%v %d 回目: %d", perSource, i+1, c)
+				t.Fatalf("perSource=%v attempt %d: %d", perSource, i+1, c)
 			}
 		}
 		if c := callFrom(s, "100.64.0.1:5001", `{"token":"wrong"}`); c != 429 {
-			t.Fatalf("perSource=%v: 失敗した送信元はロックされるはず: %d", perSource, c)
+			t.Fatalf("perSource=%v: the failing source should be locked out: %d", perSource, c)
 		}
 		other := callFrom(s, "100.64.0.2:5000", `{"token":"wrong"}`)
 		if perSource && other != 403 {
-			t.Fatalf("送信元ごとなら別の IP はロックされないはず: %d", other)
+			t.Fatalf("with per-source counting another IP should not be locked out: %d", other)
 		}
 		if !perSource && other != 429 {
-			t.Fatalf("全体共通なら別の IP もロックされるはず: %d", other)
+			t.Fatalf("with a shared counter another IP should also be locked out: %d", other)
 		}
-		// ループバック（serve の中継）は、送信元ごとの設定でも全体共通のカウンタ
+		// Loopback (relayed by serve) uses the shared counter even with per-source counting
 		if perSource {
 			for i := 0; i < MaxFailures; i++ {
 				callFrom(s, "127.0.0.1:6000", `{"token":"wrong"}`)
 			}
 			if c := callFrom(s, "[::1]:6000", `{"token":"wrong"}`); c != 429 {
-				t.Fatalf("ループバックは共通のカウンタのはず: %d", c)
+				t.Fatalf("loopback should use the shared counter: %d", c)
 			}
 		}
 	}

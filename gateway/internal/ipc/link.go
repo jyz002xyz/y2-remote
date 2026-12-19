@@ -1,5 +1,5 @@
-// Package ipc はゲートウェイ側のヘルパー接続（再接続・HELLO 保持・キーフレーム要求の間引き）を管理する。
-// コーデック本体は共有モジュール github.com/jyz002xyz/y2-remote/ipc にある。
+// Package ipc manages the gateway side of the helper connection (reconnecting, keeping the HELLO, throttling
+// keyframe requests). The codec itself lives in the shared module github.com/jyz002xyz/y2-remote/ipc.
 package ipc
 
 import (
@@ -14,26 +14,26 @@ import (
 	proto "github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// keyframeInterval はキーフレーム要求の最短間隔。PLI の連打でエンコーダを止めないため。
+// keyframeInterval is the minimum interval between keyframe requests, so a burst of PLIs does not stall the encoder.
 const keyframeInterval = 500 * time.Millisecond
 
-// Status はヘルパーの接続状態。
+// Status is the helper's connection state.
 type Status struct {
 	Connected bool
 	Hello     proto.Hello
 }
 
-// Handlers はヘルパーから届いたものの受け取り先。どれも Link の受信ゴルーチンから順に呼ばれる。
+// Handlers receive what arrives from the helper. All are called in order from the Link's receive goroutine.
 type Handlers struct {
 	OnVideo   func(*proto.VideoFrame)
 	OnControl func(*proto.Control)
 	OnStatus  func(Status)
-	// カーソルの形と状態（cursor_metadata のヘルパーだけが送る。2026-12-15 追加）
+	// Cursor shape and state (sent only by helpers with cursor_metadata; added 2026-12-15)
 	OnCursorShape func(*proto.CursorShape)
 	OnCursorState func(*proto.CursorState)
 }
 
-// Link はヘルパーへの接続を維持する。
+// Link maintains the connection to the helper.
 type Link struct {
 	path string
 	h    Handlers
@@ -45,17 +45,19 @@ type Link struct {
 	pendingKF   bool
 	statusCache Status
 
-	// stopping はゲートウェイの停止処理が始まったことを示す。停止中のヘルパーの切断は異常として扱わない
+	// stopping indicates that the gateway has started shutting down. A helper disconnect during shutdown is not
+	// treated as an error
 	stopping atomic.Bool
 
-	// 画面の取得（capture_on_demand のヘルパーのみ）。wantCapture はゲートウェイの希望（クライアントがいるか）、
-	// sentCapture は現在の接続に最後に送った状態
+	// Screen capture (only for helpers with capture_on_demand). wantCapture is what the gateway wants (whether
+	// there are clients); sentCapture is the state last sent on the current connection
 	wantCapture bool
 	sentCapture bool
 }
 
-// SetCapture は画面の取得の希望（クライアントがいるか）を設定する。ヘルパーが capture_on_demand を宣言していれば、
-// 状態が変わったときに capture_start / capture_stop を送る。ヘルパーの再接続時には、希望が true なら capture_start を送り直す。
+// SetCapture sets whether screen capture is wanted (whether there are clients). If the helper declared
+// capture_on_demand, it sends capture_start / capture_stop when the state changes. When the helper reconnects,
+// capture_start is sent again if the wanted state is true.
 func (l *Link) SetCapture(want bool) {
 	if l == nil {
 		return
@@ -66,7 +68,7 @@ func (l *Link) SetCapture(want bool) {
 	l.syncCapture()
 }
 
-// syncCapture は現在の接続に送った状態を希望に合わせる。
+// syncCapture brings the state sent on the current connection in line with the wanted state.
 func (l *Link) syncCapture() {
 	l.mu.Lock()
 	c := l.conn
@@ -80,24 +82,24 @@ func (l *Link) syncCapture() {
 	if want {
 		kind = proto.CtrlCaptureStart
 	}
-	// 送信は mu を持ったまま行い、start と stop の順序が入れ替わらないようにする（Send は書き込みの期限つき）
+	// Send while holding mu so start and stop cannot be reordered (Send has a write deadline)
 	err := c.Send(&proto.Control{Kind: kind})
 	l.mu.Unlock()
 	if err != nil {
-		l.log.Warn("画面の取得の開始・停止を送れません", "type", kind, "err", err)
+		l.log.Warn("cannot send screen capture start/stop", "type", kind, "err", err)
 		return
 	}
-	l.log.Info("ヘルパーに画面の取得の"+map[bool]string{true: "開始", false: "停止"}[want]+"を求めました", "type", kind)
+	l.log.Info("asked the helper to "+map[bool]string{true: "start", false: "stop"}[want]+" screen capture", "type", kind)
 }
 
-// NewLink は path のヘルパーへ接続する Link を作る。Run で接続を開始する。
+// NewLink creates a Link that connects to the helper at path. Run starts connecting.
 func NewLink(path string, h Handlers, log *slog.Logger) *Link {
 	return &Link{path: path, h: h, log: log}
 }
 
-// BeginShutdown はゲートウェイの停止処理が始まったことを Link に知らせる。
-// これ以降のヘルパーの切断（ヘルパーが先に終わった場合の接続のリセットなど）は、ERROR ではなく INFO で記録する。
-// 受け手が nil（ヘルパー接続を持たないテスト用のサーバー）でも何もしない。
+// BeginShutdown tells the Link that the gateway has started shutting down.
+// After this, helper disconnects (such as a connection reset when the helper exits first) are logged at INFO
+// rather than ERROR. Does nothing if the receiver is nil (test servers without a helper connection).
 func (l *Link) BeginShutdown() {
 	if l == nil {
 		return
@@ -105,14 +107,14 @@ func (l *Link) BeginShutdown() {
 	l.stopping.Store(true)
 }
 
-// Status は現在のヘルパー状態を返す。
+// Status returns the current helper state.
 func (l *Link) Status() Status {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.statusCache
 }
 
-// Run は ctx が終わるまで接続と再接続を繰り返す。
+// Run connects and reconnects repeatedly until ctx is done.
 func (l *Link) Run(ctx context.Context) {
 	backoff := 200 * time.Millisecond
 	warned := false
@@ -120,7 +122,7 @@ func (l *Link) Run(ctx context.Context) {
 		nc, err := proto.Dial(l.path)
 		if err != nil {
 			if !warned {
-				l.log.Info("ヘルパーに接続できません。再試行します", "socket", l.path, "err", err)
+				l.log.Info("cannot connect to the helper; retrying", "socket", l.path, "err", err)
 				warned = true
 			}
 			select {
@@ -137,7 +139,7 @@ func (l *Link) Run(ctx context.Context) {
 
 		c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{}}, 3*time.Second)
 		if err != nil {
-			l.log.Error("ヘルパーとのハンドシェイクに失敗。切断します", "err", err)
+			l.log.Error("handshake with the helper failed; disconnecting", "err", err)
 			nc.Close()
 			time.Sleep(time.Second)
 			continue
@@ -148,7 +150,7 @@ func (l *Link) Run(ctx context.Context) {
 
 func (l *Link) serve(ctx context.Context, c *proto.Conn) {
 	remote := c.Remote()
-	l.log.Info("ヘルパーに接続しました", "platform", remote.Platform, "capabilities", remote.Capabilities)
+	l.log.Info("connected to the helper", "platform", remote.Platform, "capabilities", remote.Capabilities)
 	l.mu.Lock()
 	l.conn = c
 	l.sentCapture = false
@@ -166,11 +168,11 @@ recv:
 		if err != nil {
 			switch {
 			case ctx.Err() != nil || l.stopping.Load():
-				l.log.Info("ゲートウェイの停止中にヘルパーとの接続が終了しました", "err", err)
+				l.log.Info("helper connection closed while the gateway was stopping", "err", err)
 			case errors.Is(err, io.EOF) || proto.IsClosed(err):
-				l.log.Info("ヘルパーとの接続が終了しました")
+				l.log.Info("helper connection closed")
 			default:
-				l.log.Error("ヘルパーから不正なメッセージ。切断します", "err", err)
+				l.log.Error("invalid message from the helper; disconnecting", "err", err)
 			}
 			break recv
 		}
@@ -208,17 +210,17 @@ func (l *Link) notify() {
 	}
 }
 
-// ErrNotConnected はヘルパー未接続時の送信エラー。
-var ErrNotConnected = errors.New("ヘルパーに接続していません")
+// ErrNotConnected is the send error when the helper is not connected.
+var ErrNotConnected = errors.New("not connected to the helper")
 
-// ErrNoTextInput は text_input capability を持たないヘルパーへ TEXT を送ろうとしたときのエラー。
-var ErrNoTextInput = errors.New("ヘルパーが text_input に対応していません")
+// ErrNoTextInput is the error when trying to send TEXT to a helper without the text_input capability.
+var ErrNoTextInput = errors.New("the helper does not support text_input")
 
-var ErrNoTextMethodSelect = errors.New("ヘルパーが text_method_select に対応していません")
+var ErrNoTextMethodSelect = errors.New("the helper does not support text_method_select")
 
-var ErrNoCursorMetadata = errors.New("ヘルパーが cursor_metadata に対応していません")
+var ErrNoCursorMetadata = errors.New("the helper does not support cursor_metadata")
 
-// Send はヘルパーへメッセージを送る。
+// Send sends a message to the helper.
 func (l *Link) Send(m proto.Message) error {
 	l.mu.Lock()
 	c := l.conn
@@ -238,7 +240,7 @@ func (l *Link) Send(m proto.Message) error {
 	return c.Send(m)
 }
 
-// RequestKeyframe はキーフレーム要求を送る。短時間の連続要求は 1 回にまとめる。
+// RequestKeyframe sends a keyframe request. Repeated requests within a short time are merged into one.
 func (l *Link) RequestKeyframe() {
 	l.mu.Lock()
 	wait := keyframeInterval - time.Since(l.lastKFReq)
@@ -260,7 +262,7 @@ func (l *Link) RequestKeyframe() {
 	l.mu.Unlock()
 	if c != nil {
 		if err := c.Send(&proto.Control{Kind: proto.CtrlKeyframeRequest}); err != nil {
-			l.log.Warn("キーフレーム要求の送信に失敗", "err", err)
+			l.log.Warn("failed to send keyframe request", "err", err)
 		}
 	}
 }

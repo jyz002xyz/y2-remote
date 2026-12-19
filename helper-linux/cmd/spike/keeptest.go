@@ -14,15 +14,18 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// runKeepTest は、IBus の接続を保つ方式を確かめる（2026-12-15）。ゲートウェイの代わりに helper-linux へ 1 本の
-// IPC 接続で、画面共有の開始と終了を 2 回くり返す。
+// runKeepTest checks the approach of keeping the IBus connection (2026-12-15). In place of the gateway, it starts and
+// stops screen sharing twice over a single IPC connection to helper-linux.
 //
-//	1 回目：端末の試験用のウィンドウ（termDir）。IBus 方式の確定文字列（絵文字を含む）とキー
-//	2 回目：Chrome の試験用のウィンドウ（winDir）。IBus 方式 → クリップボード方式に切り替え → IBus 方式に戻す
+//	Cycle 1: the terminal test window (termDir). Committed text via IBus (including an emoji) and keys
+//	Cycle 2: the Chrome test window (winDir). IBus -> switch to the clipboard method -> back to IBus
 //
-// 各回の終了の 1.5 秒後に、登録しない接続でグローバルエンジンを読んで表示する（読み取りのみ）。
-// 1 回目の後は flagDir に cycle1.done を作り、スクリプトが Chrome の試験用のウィンドウを開いて next を作るまで待つ。
-// 送る前と各グループの前に、試験用のウィンドウにフォーカスがあることを確かめ、なければ中止する。
+// 1.5 seconds after each cycle ends, it reads and shows the global engine over a non-registering connection
+// (read-only). After cycle 1 it creates cycle1.done in flagDir and waits until the script opens the Chrome test window
+// and creates next. Before sending and before each group it checks that the test window has focus, and aborts if not.
+//
+// The committed text is Japanese (and an emoji) on purpose: committing non-ASCII text through IBus is what is being
+// tested.
 func runKeepTest(sock, termDir, winDir, flagDir, clipText string) error {
 	nc, err := ipc.Dial(sock)
 	if err != nil {
@@ -30,13 +33,13 @@ func runKeepTest(sock, termDir, winDir, flagDir, clipText string) error {
 	}
 	c, err := ipc.Handshake(nc, ipc.Hello{Role: ipc.RoleGateway, Capabilities: []string{}}, 15*time.Second)
 	if err != nil {
-		return fmt.Errorf("ハンドシェイク: %w", err)
+		return fmt.Errorf("handshake: %w", err)
 	}
 	defer c.Close()
 	if !c.Remote().Has(ipc.CapCaptureOnDemand) || !c.Remote().Has(ipc.CapTextMethodSelect) {
-		return errors.New("helper-linux が capture_on_demand / text_method_select を宣言していません")
+		return errors.New("helper-linux does not declare capture_on_demand / text_method_select")
 	}
-	// 映像は読み捨て、text_method の通知だけを記録する
+	// Discard the video and record only text_method notifications
 	var mu sync.Mutex
 	var methods []string
 	go func() {
@@ -47,7 +50,7 @@ func runKeepTest(sock, termDir, winDir, flagDir, clipText string) error {
 			}
 			if ctl, ok := m.(*ipc.Control); ok && ctl.Kind == ipc.CtrlTextMethod {
 				s := fmt.Sprintf("%s %v", ctl.Method, ctl.Methods)
-				fmt.Println("  helper-linux からの通知 text_method:", s)
+				fmt.Println("  text_method notification from helper-linux:", s)
 				mu.Lock()
 				methods = append(methods, s)
 				mu.Unlock()
@@ -75,7 +78,7 @@ func runKeepTest(sock, termDir, winDir, flagDir, clipText string) error {
 		send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: m})
 		time.Sleep(300 * time.Millisecond)
 		if got := lastMethod(); !strings.HasPrefix(got, m+" ") {
-			return fmt.Errorf("確定文字列の入れ方が %s になりません（通知: %q）", m, got)
+			return fmt.Errorf("text method did not become %s (notification: %q)", m, got)
 		}
 		return nil
 	}
@@ -86,36 +89,36 @@ func runKeepTest(sock, termDir, winDir, flagDir, clipText string) error {
 	}
 	cycle := func(n int, focusOK func(string) (bool, error), dir string, groups []group) error {
 		if ok, err := focusOK(dir); err != nil || !ok {
-			return fmt.Errorf("試験用のウィンドウにフォーカスがないため中止します（%d 回目の画面共有の開始の前、err=%v）", n, err)
+			return fmt.Errorf("aborting because the test window does not have focus (before starting screen sharing in cycle %d, err=%v)", n, err)
 		}
 		send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
-		fmt.Printf("%d 回目：capture_start を送りました。画面共有と IBus のエンジンの切り替えを待ちます（1.5 秒）\n", n)
+		fmt.Printf("cycle %d: sent capture_start; waiting for screen sharing and the IBus engine switch (1.5 s)\n", n)
 		time.Sleep(1500 * time.Millisecond)
-		fmt.Printf("  グローバルエンジン（%d 回目の画面共有中）: %s\n", n, readEngine())
+		fmt.Printf("  global engine (during screen sharing in cycle %d): %s\n", n, readEngine())
 		if !strings.HasPrefix(lastMethod(), ipc.TextMethodIBus+" ") {
-			return fmt.Errorf("画面共有の開始時の確定文字列の入れ方が ibus ではありません（%q）", lastMethod())
+			return fmt.Errorf("text method at the start of screen sharing is not ibus (%q)", lastMethod())
 		}
 		for _, g := range groups {
 			if ok, err := focusOK(dir); err != nil || !ok {
-				return fmt.Errorf("試験用のウィンドウにフォーカスがないため中止します（%s の前、err=%v）", g.name, err)
+				return fmt.Errorf("aborting because the test window does not have focus (before %s, err=%v)", g.name, err)
 			}
-			fmt.Println("送信:", g.name)
+			fmt.Println("sending:", g.name)
 			if err := g.f(); err != nil {
 				return err
 			}
 			time.Sleep(300 * time.Millisecond)
 		}
 		send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
-		fmt.Printf("%d 回目：capture_stop を送りました（helper-linux はエンジンを戻し、IBus への接続は保つ）\n", n)
+		fmt.Printf("cycle %d: sent capture_stop (helper-linux restores the engine and keeps the IBus connection)\n", n)
 		time.Sleep(1500 * time.Millisecond)
-		fmt.Printf("  グローバルエンジン（%d 回目の終了の 1.5 秒後）: %s\n", n, readEngine())
-		fmt.Printf("  エンジンの一覧の y2-remote-commit（%d 回目の終了後、helper-linux は動作中）: %s\n", n, listed())
+		fmt.Printf("  global engine (1.5 s after cycle %d ended): %s\n", n, readEngine())
+		fmt.Printf("  y2-remote-commit in the engine list (after cycle %d ended, helper-linux running): %s\n", n, listed())
 		return nil
 	}
 
 	err = cycle(1, termFocused, termDir, []group{
-		{"キー：h i Enter", func() error { tap("KeyH"); tap("KeyI"); tap("Enter"); return nil }},
-		{"確定文字列（IBus）：「日本語」→ Enter →「漢字かなカナ😀」→ Enter", func() error {
+		{"keys: h i Enter", func() error { tap("KeyH"); tap("KeyI"); tap("Enter"); return nil }},
+		{"committed text (IBus): Japanese word -> Enter -> kanji, kana and an emoji -> Enter", func() error {
 			send(&ipc.Text{Text: "日本語"})
 			tap("Enter")
 			send(&ipc.Text{Text: "漢字かなカナ😀"})
@@ -129,30 +132,30 @@ func runKeepTest(sock, termDir, winDir, flagDir, clipText string) error {
 	if err := os.WriteFile(filepath.Join(flagDir, "cycle1.done"), nil, 0o600); err != nil {
 		return err
 	}
-	fmt.Println("1 回目が終わりました。Chrome の試験用のウィンドウの準備を待ちます（最大 60 秒）")
+	fmt.Println("cycle 1 finished; waiting for the Chrome test window to be ready (up to 60 seconds)")
 	next := filepath.Join(flagDir, "next")
 	for i := 0; ; i++ {
 		if _, err := os.Stat(next); err == nil {
 			break
 		}
 		if i >= 300 {
-			return errors.New("Chrome の試験用のウィンドウの準備を待ちきれません")
+			return errors.New("timed out waiting for the Chrome test window to be ready")
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 
 	return cycle(2, focused, winDir, []group{
-		{"テキスト欄をクリック（0.30, 0.40）", func() error {
+		{"click the text field (0.30, 0.40)", func() error {
 			send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 1})
 			send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 0})
 			return nil
 		}},
-		{"確定文字列（IBus）：「日本語」→ Enter", func() error {
+		{"committed text (IBus): Japanese word -> Enter", func() error {
 			send(&ipc.Text{Text: "日本語"})
 			tap("Enter")
 			return nil
 		}},
-		{"クリップボード方式に切り替え → 確定文字列「" + clipText + "」→ Enter", func() error {
+		{"switch to the clipboard method -> committed text " + fmt.Sprintf("%q", clipText) + " -> Enter", func() error {
 			if err := setMethod(ipc.TextMethodClipboard); err != nil {
 				return err
 			}
@@ -161,50 +164,50 @@ func runKeepTest(sock, termDir, winDir, flagDir, clipText string) error {
 			tap("Enter")
 			return nil
 		}},
-		{"IBus 方式に戻す → 確定文字列「戻した」→ Enter", func() error {
+		{"back to the IBus method -> committed text \"switched back\" -> Enter", func() error {
 			if err := setMethod(ipc.TextMethodIBus); err != nil {
 				return err
 			}
-			send(&ipc.Text{Text: "戻した"})
+			send(&ipc.Text{Text: "switched back"})
 			tap("Enter")
 			return nil
 		}},
 	})
 }
 
-// readEngine は、登録しない接続で IBus のグローバルエンジンを読む（読み取りのみ）。
+// readEngine reads the IBus global engine over a non-registering connection (read-only).
 func readEngine() string {
 	addr, err := ibus.Address()
 	if err != nil {
-		return "（読めません: " + err.Error() + "）"
+		return "(cannot read: " + err.Error() + ")"
 	}
 	b, err := ibus.Dial(addr)
 	if err != nil {
-		return "（読めません: " + err.Error() + "）"
+		return "(cannot read: " + err.Error() + ")"
 	}
 	defer b.Close()
 	e, err := b.GlobalEngine()
 	if err != nil {
-		return "（読めません: " + err.Error() + "）"
+		return "(cannot read: " + err.Error() + ")"
 	}
 	if e == "" {
-		return "（未設定）"
+		return "(none)"
 	}
 	return e
 }
 
-// listed は、ibus list-engine の出力に y2-remote-commit があるかを返す（読み取りのみ）。
+// listed reports whether y2-remote-commit is in the output of ibus list-engine (read-only).
 func listed() string {
 	cmd := exec.Command("ibus", "list-engine")
 	cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY=wayland-0")
 	out, err := cmd.Output()
 	if err != nil {
-		return "（ibus list-engine に失敗: " + err.Error() + "）"
+		return "(ibus list-engine failed: " + err.Error() + ")"
 	}
 	for _, l := range strings.Split(string(out), "\n") {
 		if strings.Contains(l, ibus.EngineName) {
-			return "あり（" + strings.TrimSpace(l) + "）"
+			return "yes (" + strings.TrimSpace(l) + ")"
 		}
 	}
-	return "なし"
+	return "no"
 }

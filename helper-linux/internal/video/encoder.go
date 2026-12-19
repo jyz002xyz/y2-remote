@@ -1,35 +1,42 @@
-// Package video は、PipeWire のストリームを GStreamer の子プロセス（gst-launch-1.0）で H.264 にし、
-// アクセスユニットごとに渡す。
+// Package video encodes a PipeWire stream to H.264 with a GStreamer child process (gst-launch-1.0) and delivers it
+// one access unit at a time.
 //
-// エンコーダは自動選択：VA-API（vah264enc、なければ vah264lpenc）が使えれば使い、使えなければ x264enc。
-// VA-API のパイプラインが最初のフレームを出す前に失敗したら、以後は x264enc に切り替える（ヘッドレスのセッションなど、
-// GPU を使えない環境のため）。
+// The encoder is chosen automatically: VA-API (vah264enc, or vah264lpenc if that is missing) if usable, otherwise
+// x264enc. If the VA-API pipeline fails before producing its first frame, x264enc is used from then on (for
+// environments where the GPU cannot be used, such as headless sessions).
 //
-// キーフレーム要求への対応：GOP を fps と同じ（1 秒）にして、どの時点から見ても 1 秒以内に IDR が来るようにする。
-// パイプラインの再起動は、PipeWire への接続のやり直しを伴い遅く（数百 ms〜）、映像が途切れるので使わない。
-// IDR には h264parse（config-interval=-1）が SPS/PPS を付ける。
+// Keyframe requests: the GOP equals the fps (1 second), so an IDR arrives within 1 second from any point in time.
+// Restarting the pipeline is not used: it requires reconnecting to PipeWire, which is slow (hundreds of ms or more)
+// and interrupts the video. h264parse (config-interval=-1) attaches SPS/PPS to IDRs.
 //
-// VA-API の色の変換の経路（2026-12-15 の調査。docs/ARCHITECTURE.md）：この環境（GStreamer 1.28.2 の va、iHD 26.1.2、Ice Lake）では、
-// システムメモリの画像を VA の面に写してエンコーダに渡すと、大きさによって色や行がずれる。
-//   - videoconvert で NV12 にして渡す経路：高さを 16 の倍数に切り上げた値と 32 の倍数に切り上げた値が違う
-//     （720、712、900、1200 など）と、色の面（UV）が 32 行など下にずれる（色だけが下にずれた二重の映像になる）
-//   - BGRx のまま VA の面に写し、vapostproc（GPU）で NV12 にする経路：幅について同じ条件（1360、1680、1200 など）で行がずれる
+// VA-API color conversion paths (investigated 2026-12-15; docs/ARCHITECTURE.md): in this environment (GStreamer
+// 1.28.2 va, iHD 26.1.2, Ice Lake), uploading a system memory image to a VA surface and passing it to the encoder
+// shifts colors or rows depending on the size.
+//   - Converting to NV12 with videoconvert: when the height rounded up to a multiple of 16 differs from the height
+//     rounded up to a multiple of 32 (720, 712, 900, 1200, ...), the chroma plane (UV) shifts down by e.g. 32 rows
+//     (a double image where only the color is shifted down)
+//   - Uploading BGRx to a VA surface and converting to NV12 with vapostproc (GPU): rows shift under the same
+//     condition on the width (1360, 1680, 1200, ...)
 //
-// そこで、幅が条件に当たらなければ後者（vapostproc。CPU の負荷が小さく、色も正確）、幅が当たり高さが当たらなければ前者を使い、
-// どちらも当たるなら VA-API を使わない（x264enc）。1280×768 での計測：CPU は vapostproc が 1 コアの約 16%、videoconvert が約 24%
-// （30 fps で毎フレーム変換したとき）。色が大きく違う画素は vapostproc 0.0%、videoconvert 2.3%
+// So if the width does not hit the condition, the latter is used (vapostproc; lower CPU load and accurate colors); if
+// the width hits it but the height does not, the former; if both hit it, VA-API is not used (x264enc). Measured at
+// 1280x768: CPU is about 16% of one core with vapostproc and about 24% with videoconvert (converting every frame at
+// 30 fps). Pixels with clearly wrong colors: 0.0% with vapostproc, 2.3% with videoconvert
 //
-// エンコーダの出力の待ち（2026-12-15 の調査。docs/ARCHITECTURE.md）：VA-API のエンコーダは、入力の形式が決まったときに一度だけ
-// 上流に latency を問い合わせ、ライブでなければ出力を 4 フレームまで待たせる（新しいフレームは次の入力が来るまで出ない。
-// 静止中は送り直しの 100ms ごと）。pipewiresrc はストリームが始まるまで「ライブでない」と答え、問い合わせはその前に来る。
-// そこで pipewiresrc の直後に identity sync=true を置く（sync=true の identity は、問い合わせに常にライブと答える）。
-// x264enc（tune=zerolatency）はこの判断をしないが、同じパイプラインにしておく
+// Encoder output latency (investigated 2026-12-15; docs/ARCHITECTURE.md): the VA-API encoder queries the upstream
+// latency only once, when the input format is fixed, and if the source is not live it holds output back by up to 4
+// frames (a new frame does not come out until the next input arrives; while the screen is static, that is every
+// 100ms resend). pipewiresrc answers "not live" until the stream starts, and the query arrives before that. So an
+// identity sync=true is placed right after pipewiresrc (identity with sync=true always answers the query as live).
+// x264enc (tune=zerolatency) does not make this decision, but uses the same pipeline
 //
-// y2-capture（2026-12-15。docs/ARCHITECTURE.md）：ストリームがカーソルをメタデータで渡すとき（Stream.CursorMetadata）は、
-// gst-launch-1.0 と pipewiresrc の代わりに y2-capture（capture/。C のプログラム）を起動する。y2-capture は PipeWire を
-// 読み、画素を appsrc（ライブ、取得の時刻、100ms ごとの送り直し）で、ここで組み立てたパイプラインの残り（変換・エンコード）に
-// 渡し、カーソルの形と位置を fd 3 に書く（internal/cursor）。y2-capture が使えないとき（最初のフレームを出す前に終わる、
-// 短い間に何度も落ちる）は ErrCaptureBroken を返し、呼び出し側は映像に描き込む方式（cursor-mode=embedded と gst-launch-1.0）に戻す
+// y2-capture (2026-12-15; docs/ARCHITECTURE.md): when the stream delivers the cursor as metadata
+// (Stream.CursorMetadata), y2-capture (capture/, a C program) is started instead of gst-launch-1.0 and pipewiresrc.
+// y2-capture reads PipeWire, passes the pixels through appsrc (live, capture timestamps, resent every 100ms) to the
+// rest of the pipeline built here (conversion and encoding), and writes the cursor shape and position to fd 3
+// (internal/cursor). When y2-capture is not usable (it ends before producing the first frame, or crashes several times
+// in a short time), ErrCaptureBroken is returned and the caller falls back to drawing the cursor into the video
+// (cursor-mode=embedded with gst-launch-1.0)
 package video
 
 import (
@@ -51,21 +58,21 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/h264"
 )
 
-// エンコーダの種類（-encoder の値）
+// Encoder kinds (values of -encoder)
 const (
 	Auto = "auto"
 	VA   = "va"
 	X264 = "x264"
 )
 
-// Params は映像のパラメータ。
+// Params are the video parameters.
 type Params struct {
-	FPS         int // 出力の fps（pipewiresrc の経路は videorate で固定する。y2-capture の経路は y2-capture が 1 フレームごとに送り直してそろえる）
-	BitrateKbps int // x264enc の目標ビットレート（vah264lpenc は CQP のみのため使わない）
-	MaxWidth    int // 0 より大きければ、これを超える幅は縮小する（縦横比は保つ）
+	FPS         int // output fps (fixed with videorate on the pipewiresrc path; on the y2-capture path y2-capture evens it out by resending frames)
+	BitrateKbps int // target bitrate of x264enc (not used by vah264lpenc, which supports only CQP)
+	MaxWidth    int // if greater than 0, widths above this are scaled down (keeping the aspect ratio)
 }
 
-// OutputSize はストリームの大きさから、エンコードする大きさ（偶数）を求める。
+// OutputSize computes the encoded size (even numbers) from the stream size.
 func OutputSize(w, h int, p Params) (int, int) {
 	if p.MaxWidth > 0 && w > p.MaxWidth {
 		h = h * p.MaxWidth / w
@@ -74,17 +81,17 @@ func OutputSize(w, h int, p Params) (int, int) {
 	return w &^ 1, h &^ 1
 }
 
-// VA-API のときの色の変換の経路
+// Color conversion paths with VA-API
 const (
-	ConvCPU = "videoconvert" // videoconvert（CPU）で NV12 にして渡す
-	ConvGPU = "vapostproc"   // BGRx のまま VA の面に写し、vapostproc（GPU）で NV12 にする
+	ConvCPU = "videoconvert" // convert to NV12 with videoconvert (CPU) before passing it on
+	ConvGPU = "vapostproc"   // upload BGRx to a VA surface and convert to NV12 with vapostproc (GPU)
 )
 
-// aligned16Is32 は、n を 16 の倍数に切り上げた値と、32 の倍数に切り上げた値が同じかを返す。
+// aligned16Is32 reports whether n rounded up to a multiple of 16 equals n rounded up to a multiple of 32.
 func aligned16Is32(n int) bool { return (n+15)&^15 == (n+31)&^31 }
 
-// VAConvert は、出力の大きさから、VA-API のエンコーダへの色の変換の経路を決める（パッケージの説明を参照）。
-// 安全な経路がなければ空を返す（このときは VA-API を使わない）。
+// VAConvert decides the color conversion path to the VA-API encoder from the output size (see the package
+// documentation). Returns an empty string if there is no safe path (VA-API is not used then).
 func VAConvert(w, h int, hasPostproc bool) string {
 	switch {
 	case hasPostproc && aligned16Is32(w):
@@ -95,24 +102,25 @@ func VAConvert(w, h int, hasPostproc bool) string {
 	return ""
 }
 
-// Pipeline は gst-launch-1.0 の引数を組み立てる。elem はエンコーダの要素名（x264enc、vah264lpenc など）、
-// conv は VA-API のときの色の変換の経路（ConvCPU / ConvGPU。x264enc では使わない）。
+// Pipeline builds the gst-launch-1.0 arguments. elem is the encoder element name (x264enc, vah264lpenc, ...), and
+// conv is the color conversion path with VA-API (ConvCPU / ConvGPU; not used with x264enc).
 func Pipeline(elem, conv string, st backend.Stream, p Params) []string {
 	w, h := OutputSize(st.Width, st.Height, p)
 	src := []string{"pipewiresrc"}
 	if st.Remote != nil {
-		src = append(src, "fd=3") // ExtraFiles の 1 個目
+		src = append(src, "fd=3") // first entry of ExtraFiles
 	}
-	// keepalive-time：画面に変化がないとフレームが来ないので、最後のフレームを 100ms ごとに送り直させる
+	// keepalive-time: no frames arrive while the screen does not change, so have the last frame resent every 100ms
 	src = append(src, fmt.Sprintf("path=%d", st.Node), "do-timestamp=true", "keepalive-time=100")
-	// identity sync=true：下流（エンコーダ）の latency の問い合わせに、常にライブと答えさせる（パッケージの説明を参照）。
-	// フレームの時刻は取得の時刻（do-timestamp）で、すでに過ぎているので、時刻合わせの待ちは起きない
+	// identity sync=true: always answer downstream (encoder) latency queries as live (see the package documentation).
+	// Frame timestamps are capture times (do-timestamp) that have already passed, so no waiting for synchronization
+	// happens
 	src = append(src, "!", "identity", "sync=true")
 	return PipelineFrom(src, elem, conv, w, h, p)
 }
 
-// PipelineFrom は、映像の元（src。gst-launch-1.0 の要素と引数）から先の引数を組み立てる
-// （色のずれの試験では、pipewiresrc の代わりに videotestsrc を使う）。
+// PipelineFrom builds the arguments after the video source (src: gst-launch-1.0 elements and arguments)
+// (the color shift tests use videotestsrc instead of pipewiresrc).
 func PipelineFrom(src []string, elem, conv string, w, h int, p Params) []string {
 	args := []string{"-q", "-e"}
 	args = append(args, src...)
@@ -120,16 +128,18 @@ func PipelineFrom(src []string, elem, conv string, w, h int, p Params) []string 
 	return append(args, Downstream(elem, conv, w, h, p)...)
 }
 
-// CaptureArgs は y2-capture の引数を組み立てる。カーソルのメッセージは fd 3（ExtraFiles の 1 個目）、
-// PipeWire への接続（ポータルの fd）があれば fd 4。
+// CaptureArgs builds the y2-capture arguments. Cursor messages go to fd 3 (first entry of ExtraFiles), and the
+// PipeWire connection (the portal fd), if any, is fd 4.
 //
-// 2026-12-16 案 R：パイプラインの残り（CaptureDownstream）に videorate を置かない。videorate は、次の入力が来るまで
-// 最新のフレームを出さないので、画面が止まると最後の変化が次の送り直しまで遅れる。代わりに、変換とエンコードの間を
-// appsink name=y2mid と appsrc name=y2enc で分け、y2-capture がその間で fps をそろえる（変換の済んだフレームはすぐに渡し、
-// 1 フレームの間に次が来なければ、変換の済んだ最後のフレームを参照のまま渡し直す。変換はやり直さない）。
-// 受け手（ブラウザ）は、フレームの間隔がそろっていないと表示を遅らせる（静止中を 10 fps にしたら、受信から表示まで
-// 約 70 ms 延びた）ので、静止中も 30 fps にする。出力は --framed（長さと PTS の頭つき。readFramed）で受け、次の
-// アクセスユニットを待たずに確定する。--idr-ms はキーフレームの間隔の上限（そろえていれば key-int-max と同じ 1 秒）。
+// Plan R of 2026-12-16: the rest of the pipeline (CaptureDownstream) has no videorate. videorate does not output the
+// latest frame until the next input arrives, so when the screen stops changing, the last change is delayed until the
+// next resend. Instead, conversion and encoding are split with appsink name=y2mid and appsrc name=y2enc, and
+// y2-capture evens out the fps between them (a converted frame is passed on immediately, and if no new one arrives
+// within one frame interval, the last converted frame is passed again by reference, without converting it again).
+// The receiver (the browser) delays display when frame intervals are uneven (dropping to 10 fps while static added
+// about 70 ms from reception to display), so it stays at 30 fps even while static. The output is received with
+// --framed (each unit prefixed with its length and PTS; readFramed), so an access unit is complete without waiting for
+// the next one. --idr-ms is the maximum keyframe interval (1 second, the same as key-int-max when the rate is even).
 func CaptureArgs(elem, conv string, st backend.Stream, p Params) []string {
 	w, h := OutputSize(st.Width, st.Height, p)
 	args := []string{"--node", strconv.FormatUint(uint64(st.Node), 10), "--cursor-fd", "3",
@@ -141,14 +151,14 @@ func CaptureArgs(elem, conv string, st backend.Stream, p Params) []string {
 	return append(args, CaptureDownstream(elem, conv, w, h, p)...)
 }
 
-// CaptureDownstream は、y2-capture の経路のパイプラインの残り（変換・エンコード・appsink name=y2out）。
-// videorate と framerate の指定を置かない（CaptureArgs の説明を参照）。
+// CaptureDownstream is the rest of the pipeline on the y2-capture path (conversion, encoding, appsink name=y2out).
+// It has no videorate and no framerate (see CaptureArgs).
 func CaptureDownstream(elem, conv string, w, h int, p Params) []string {
 	return downstream(elem, conv, w, h, p, false)
 }
 
-// Downstream は、生の映像（画面の形式）を受けて H.264 を fd 1 に書くまでの要素の並び（変換・videorate・エンコード・fdsink）。
-// pipewiresrc の経路（y2-capture が使えないとき）で使う。
+// Downstream is the chain of elements that takes raw video (in the screen's format) and writes H.264 to fd 1
+// (conversion, videorate, encoding, fdsink). Used on the pipewiresrc path (when y2-capture is not usable).
 func Downstream(elem, conv string, w, h int, p Params) []string {
 	return downstream(elem, conv, w, h, p, true)
 }
@@ -161,12 +171,13 @@ func downstream(elem, conv string, w, h int, p Params, rate bool) []string {
 		raw = []string{"videoconvert", "!", "videoscale", "!", fmt.Sprintf("video/x-raw,format=I420,width=%d,height=%d", w, h), "!"}
 	}
 	if strings.HasPrefix(elem, "va") {
-		// Ice Lake の vah264lpenc はレート制御が CQP だけ。B フレームなし・参照 1 枚で低遅延にする
+		// vah264lpenc on Ice Lake supports only CQP rate control. No B-frames and one reference frame for low latency
 		enc = []string{elem, fmt.Sprintf("key-int-max=%d", p.FPS), "b-frames=0", "ref-frames=1"}
 		if conv == ConvGPU {
-			// BGRx（画面の形式。PipeWire が BGRx なら videoconvert は素通し）のまま VA の面に写し、縮小と NV12 への変換は
-			// vapostproc で行う。fps をそろえる videorate はその後に置く（静止中の送り直しのフレームを 30 fps に増やしてから
-			// 写すと、写しと変換が 3 倍になる。videorate は VA の面への参照を複製するだけ）
+			// Upload BGRx (the screen's format; videoconvert passes it through if PipeWire delivers BGRx) to a VA surface
+			// and scale and convert to NV12 with vapostproc. The videorate that evens out the fps goes after it (if the
+			// resent frames while static were raised to 30 fps before uploading, upload and conversion would triple;
+			// videorate only duplicates references to VA surfaces)
 			raw = []string{"videoconvert", "!", "video/x-raw,format=BGRx", "!", "vapostproc", "!",
 				fmt.Sprintf("video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d", w, h), "!", "videorate", "!",
 				fmt.Sprintf("video/x-raw(memory:VAMemory),framerate=%d/1", p.FPS), "!"}
@@ -185,7 +196,7 @@ func downstream(elem, conv string, w, h int, p Params, rate bool) []string {
 	var args []string
 	args = append(args, raw...)
 	if !rate {
-		// 変換とエンコードの間（y2-capture がつなぎ、fps をそろえる）
+		// Between conversion and encoding (y2-capture connects them and evens out the fps)
 		args = append(args, "appsink", "name=y2mid", "appsrc", "name=y2enc", "!")
 	}
 	args = append(args, enc...)
@@ -197,42 +208,43 @@ func downstream(elem, conv string, w, h int, p Params, rate bool) []string {
 	return append(args, "appsink", "name=y2out")
 }
 
-// Frame は 1 アクセスユニット。
+// Frame is one access unit.
 type Frame struct {
 	Data     []byte
 	Keyframe bool
 	PTSMicro uint64
 }
 
-// Info は使っているエンコーダと映像の大きさ（video_info で知らせる）。
+// Info is the encoder in use and the video size (reported with video_info).
 type Info struct {
 	Encoder       string
 	Width, Height int
 	FPS           int
 }
 
-// Encoder は gst-launch-1.0（カーソルをメタデータで渡すストリームなら y2-capture）を動かし続ける。
+// Encoder keeps gst-launch-1.0 running (y2-capture for streams that deliver the cursor as metadata).
 type Encoder struct {
-	Gst     string // gst-launch-1.0 のパス
-	Capture string // y2-capture のパス（Stream.CursorMetadata のときに使う）
+	Gst     string // path of gst-launch-1.0
+	Capture string // path of y2-capture (used when Stream.CursorMetadata is set)
 	Choice  string // Auto / VA / X264
 	Params  Params
 	Log     *slog.Logger
-	// Has は GStreamer の要素があるかを調べる（テストで差し替える）
+	// Has checks whether a GStreamer element exists (replaced in tests)
 	Has func(elem string) bool
-	// OnCursor は y2-capture から届いたカーソルのメッセージ（internal/cursor）を受け取る。nil なら捨てる
+	// OnCursor receives the cursor messages from y2-capture (internal/cursor). If nil, they are dropped
 	OnCursor func(cursor.Event)
 
 	mu      sync.Mutex
-	vaBroke bool   // VA-API が使えなかった
-	lastPTS uint64 // 最後に送った PTS（マイクロ秒。再起動・経路の切り替えをまたいで増え続ける）
+	vaBroke bool   // VA-API was not usable
+	lastPTS uint64 // last PTS sent (microseconds; keeps increasing across restarts and path switches)
 	havePTS bool
-	ctl     io.Writer // 動いている y2-capture の標準入力（指示を送る）。なければ nil
-	embed   bool      // y2-capture にカーソルを映像に重ねさせる（SetEmbed。起動し直しても引き継ぐ）
+	ctl     io.Writer // standard input of the running y2-capture (to send commands), or nil
+	embed   bool      // have y2-capture overlay the cursor on the video (SetEmbed; carried over across restarts)
 }
 
-// SetEmbed は、y2-capture にカーソルを映像に重ねさせるか（helper の「映像に描き込む」方式）を切り替える。
-// 動いていればすぐに指示を送り、起動し直すときは --embed で引き継ぐ（接続は切らない。段階 4）。
+// SetEmbed switches whether y2-capture overlays the cursor on the video (the helper's "draw into the video" mode).
+// If it is running, the command is sent at once; on restart it is carried over with --embed (the connection is not
+// dropped; stage 4).
 func (e *Encoder) SetEmbed(on bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -245,7 +257,7 @@ func (e *Encoder) SetEmbed(on bool) {
 	}
 }
 
-// Embed は SetEmbed で決めた値を返す。
+// Embed returns the value set with SetEmbed.
 func (e *Encoder) Embed() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -259,28 +271,30 @@ func embedCommand(on bool) string {
 	return "embed 0"
 }
 
-// ErrCaptureBroken は、y2-capture が使えない（最初のフレームを出す前に終わる、短い間に何度も落ちる）こと。
-// 呼び出し側は、映像に描き込む方式に戻す。
-var ErrCaptureBroken = errors.New("y2-capture が使えません")
+// ErrCaptureBroken means y2-capture is not usable (it ends before producing the first frame, or crashes several times
+// in a short time). The caller falls back to drawing the cursor into the video.
+var ErrCaptureBroken = errors.New("y2-capture is not usable")
 
-// captureCrashLimit・captureCrashWindow：この間にこの回数落ちたら、y2-capture は使えないとみなす
+// captureCrashLimit, captureCrashWindow: if it crashes this many times within this period, y2-capture is considered
+// not usable
 const (
 	captureCrashLimit  = 3
 	captureCrashWindow = time.Minute
 )
 
-// RequestKeyframe は、動いている y2-capture に、次のフレームをキーフレームにさせる（クライアントのキーフレームの要求）。
-// pipewiresrc の経路では何もしない（GOP＝1 秒で IDR が届く）。
+// RequestKeyframe makes the running y2-capture turn the next frame into a keyframe (the client's keyframe request).
+// Does nothing on the pipewiresrc path (an IDR arrives every GOP = 1 second).
 func (e *Encoder) RequestKeyframe() {
 	e.Command("keyframe")
 }
 
-// ResendCursor は、動いている y2-capture に、今の形式・形・状態をもう一度送らせる（新しいクライアントの接続のとき）。
+// ResendCursor makes the running y2-capture send the current format, shape and state again (when a new client
+// connects).
 func (e *Encoder) ResendCursor() {
 	e.Command("resend")
 }
 
-// Command は、動いている y2-capture に指示を 1 行送る（動いていなければ何もしない）。
+// Command sends one command line to the running y2-capture (does nothing if it is not running).
 func (e *Encoder) Command(line string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -289,13 +303,13 @@ func (e *Encoder) Command(line string) {
 	}
 }
 
-// HasElement は gst-inspect-1.0 で要素の有無を調べる。
+// HasElement checks with gst-inspect-1.0 whether an element exists.
 func HasElement(elem string) bool {
 	return exec.Command("gst-inspect-1.0", "--exists", elem).Run() == nil
 }
 
-// Pick は、出力の大きさ（w×h）で使うエンコーダの要素名と、VA-API のときの色の変換の経路を決める。
-// 使えるものがなければエラー。
+// Pick decides the encoder element name and, with VA-API, the color conversion path for an output size of w x h.
+// Returns an error if nothing is usable.
 func (e *Encoder) Pick(w, h int) (elem, conv string, err error) {
 	e.mu.Lock()
 	vaBroke := e.vaBroke
@@ -313,16 +327,16 @@ func (e *Encoder) Pick(w, h int) (elem, conv string, err error) {
 	switch e.Choice {
 	case VA:
 		if va == "" {
-			return "", "", errors.New("VA-API の H.264 エンコーダ（vah264enc / vah264lpenc）がありません")
+			return "", "", errors.New("no VA-API H.264 encoder (vah264enc / vah264lpenc)")
 		}
 		if conv == "" {
-			return "", "", fmt.Errorf("%dx%d では VA-API の映像の色や行がずれます（幅・高さを 16 と 32 の倍数に切り上げた値が違い、"+
-				"vapostproc もないか幅も当たる）。-encoder auto か x264 を使ってください", w, h)
+			return "", "", fmt.Errorf("at %dx%d VA-API video has shifted colors or rows (the width and height rounded up to multiples of 16 and 32 differ, "+
+				"and vapostproc is missing or the width hits the condition too); use -encoder auto or x264", w, h)
 		}
 		return va, conv, nil
 	case X264:
 		if !e.Has("x264enc") {
-			return "", "", errors.New("x264enc がありません（gstreamer1.0-plugins-ugly）")
+			return "", "", errors.New("x264enc not found (gstreamer1.0-plugins-ugly)")
 		}
 		return "x264enc", "", nil
 	default:
@@ -330,24 +344,24 @@ func (e *Encoder) Pick(w, h int) (elem, conv string, err error) {
 			return va, conv, nil
 		}
 		if va != "" && !vaBroke {
-			e.Log.Warn("この大きさでは VA-API の映像の色や行がずれるため、x264enc を使います", "size", fmt.Sprintf("%dx%d", w, h))
+			e.Log.Warn("VA-API video would have shifted colors or rows at this size; using x264enc", "size", fmt.Sprintf("%dx%d", w, h))
 		}
 		if e.Has("x264enc") {
 			return "x264enc", "", nil
 		}
-		return "", "", errors.New("H.264 のエンコーダがありません（scripts/setup-helper-linux.sh を参照）")
+		return "", "", errors.New("no H.264 encoder (see scripts/setup-helper-linux.sh)")
 	}
 }
 
-// Run は ctx が終わるか out がエラーを返すまで、エンコーダを動かし続ける（落ちたら 1 秒後に再起動する）。
-// onInfo はエンコーダを起動するたびに呼ぶ。
+// Run keeps the encoder running until ctx ends or out returns an error (if it crashes, it is restarted after 1
+// second). onInfo is called every time the encoder starts.
 func (e *Encoder) Run(ctx context.Context, st backend.Stream, onInfo func(Info), out func(Frame) error) error {
 	if e.Has == nil {
 		e.Has = HasElement
 	}
 	useCapture := st.CursorMetadata
 	if useCapture && e.Capture == "" {
-		return fmt.Errorf("%w（パスが指定されていません）", ErrCaptureBroken)
+		return fmt.Errorf("%w (no path given)", ErrCaptureBroken)
 	}
 	var crashes []time.Time
 	for {
@@ -365,19 +379,19 @@ func (e *Encoder) Run(ctx context.Context, st backend.Stream, onInfo func(Info),
 		if errors.As(err, &oe) {
 			return oe.error
 		}
-		// y2-capture の経路では、GStreamer の要素のエラー（y2-capture のログの「GStreamer のエラー」）のときだけ VA-API を疑う
-		// （PipeWire や y2-capture 自身の失敗で、VA-API を使わなくしない）
-		vaSuspect := !useCapture || strings.Contains(err.Error(), "GStreamer のエラー")
+		// On the y2-capture path, VA-API is suspected only on GStreamer element errors ("GStreamer error" in the
+		// y2-capture log), so failures of PipeWire or of y2-capture itself do not disable VA-API
+		vaSuspect := !useCapture || strings.Contains(err.Error(), "GStreamer error")
 		if n == 0 && strings.HasPrefix(elem, "va") && e.Choice == Auto && vaSuspect {
 			e.mu.Lock()
 			e.vaBroke = true
 			e.mu.Unlock()
-			e.Log.Warn("VA-API のエンコーダが最初のフレームを出す前に終了しました。以後は x264enc を使います", "encoder", elem, "err", err)
+			e.Log.Warn("VA-API encoder exited before producing the first frame; using x264enc from now on", "encoder", elem, "err", err)
 			continue
 		}
 		if useCapture {
 			if n == 0 {
-				return fmt.Errorf("%w（最初のフレームを出す前に終了しました: %v）", ErrCaptureBroken, err)
+				return fmt.Errorf("%w (exited before producing the first frame: %v)", ErrCaptureBroken, err)
 			}
 			now := time.Now()
 			crashes = append(crashes, now)
@@ -385,10 +399,10 @@ func (e *Encoder) Run(ctx context.Context, st backend.Stream, onInfo func(Info),
 				crashes = crashes[1:]
 			}
 			if len(crashes) >= captureCrashLimit {
-				return fmt.Errorf("%w（%v の間に %d 回終了しました。最後: %v）", ErrCaptureBroken, captureCrashWindow, len(crashes), err)
+				return fmt.Errorf("%w (exited %d times within %v; last: %v)", ErrCaptureBroken, len(crashes), captureCrashWindow, err)
 			}
 		}
-		e.Log.Warn("GStreamer が終了しました。1 秒後に再起動します", "encoder", elem, "frames", n, "capture", useCapture, "err", err)
+		e.Log.Warn("GStreamer exited; restarting in 1 second", "encoder", elem, "frames", n, "capture", useCapture, "err", err)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -439,7 +453,7 @@ func (e *Encoder) runOnce(ctx context.Context, elem, conv string, st backend.Str
 	}
 	var stdin io.WriteCloser
 	if st.CursorMetadata {
-		// 標準入力は y2-capture への指示の経路。閉じると y2-capture は終わる
+		// Standard input is the command channel to y2-capture. Closing it ends y2-capture
 		if stdin, err = cmd.StdinPipe(); err != nil {
 			return 0, err
 		}
@@ -448,11 +462,11 @@ func (e *Encoder) runOnce(ctx context.Context, elem, conv string, st backend.Str
 		return 0, err
 	}
 	if st.CursorMetadata {
-		cmd.ExtraFiles[0].Close() // 書く側は子だけが持つ（子が終われば読む側が EOF になる）
+		cmd.ExtraFiles[0].Close() // only the child holds the write end (the read end gets EOF when the child exits)
 		e.mu.Lock()
 		e.ctl = stdin
 		if e.embed != embedArg {
-			// 起動の準備の間に切り替えられた
+			// switched while starting up
 			_, _ = io.WriteString(stdin, embedCommand(e.embed)+"\n")
 		}
 		e.mu.Unlock()
@@ -465,9 +479,9 @@ func (e *Encoder) runOnce(ctx context.Context, elem, conv string, st backend.Str
 		go e.readCursor(curR)
 	}
 	w, h := OutputSize(st.Width, st.Height, e.Params)
-	e.Log.Info("エンコーダを起動しました", "encoder", elem, "convert", conv, "size", fmt.Sprintf("%dx%d", w, h), "fps", e.Params.FPS,
+	e.Log.Info("encoder started", "encoder", elem, "convert", conv, "size", fmt.Sprintf("%dx%d", w, h), "fps", e.Params.FPS,
 		"node", st.Node, "gop", e.Params.FPS, "capture", st.CursorMetadata)
-	e.Log.Debug("パイプライン", "args", strings.Join(args, " "))
+	e.Log.Debug("pipeline", "args", strings.Join(args, " "))
 
 	n := 0
 	var outErr error
@@ -486,13 +500,13 @@ func (e *Encoder) runOnce(ctx context.Context, elem, conv string, st backend.Str
 		n++
 	}
 	if st.CursorMetadata {
-		// --framed：頭の長さで 1 アクセスユニットが確定する
+		// --framed: the length in the header completes one access unit
 		hdr := make([]byte, framedHeader)
 		for outErr == nil {
 			au, pts, rerr := readFramed(stdout, hdr)
 			if rerr != nil {
 				if errors.Is(rerr, ErrFramed) {
-					e.Log.Warn("y2-capture の出力が壊れています", "err", rerr)
+					e.Log.Warn("y2-capture output is corrupt", "err", rerr)
 				}
 				break
 			}
@@ -507,7 +521,7 @@ func (e *Encoder) runOnce(ctx context.Context, elem, conv string, st backend.Str
 				sp.Push(buf[:k], func(au []byte) { emit(au, framedPTSNone) })
 			}
 			if rerr != nil {
-				break // 最後のアクセスユニットは不完全な可能性があるので捨てる
+				break // the last access unit may be incomplete, so it is dropped
 			}
 		}
 	}
@@ -525,14 +539,15 @@ func (e *Encoder) runOnce(ctx context.Context, elem, conv string, st backend.Str
 	return n, werr
 }
 
-// readCursor は y2-capture のカーソルのメッセージを読み、OnCursor に渡す。不正なメッセージがあれば、以後は読み捨てる
-// （区切りが分からなくなるため。y2-capture が書けずに止まらないよう、最後まで読む）。
+// readCursor reads y2-capture's cursor messages and passes them to OnCursor. After an invalid message, the rest is
+// read and discarded (the message boundaries are lost; it keeps reading to the end so y2-capture never blocks on
+// writing).
 func (e *Encoder) readCursor(r io.Reader) {
 	for {
 		ev, err := cursor.Read(r)
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
-				e.Log.Warn("y2-capture のカーソルの情報を読めません。以後は捨てます", "err", err)
+				e.Log.Warn("cannot read cursor information from y2-capture; discarding it from now on", "err", err)
 				_, _ = io.Copy(io.Discard, r)
 			}
 			return
@@ -557,11 +572,13 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// ptsMapper は、送るフレームの PTS（マイクロ秒）を決める（1 回の起動ごとに作る。e.mu を持って呼ぶ）。
-//   - y2-capture の経路：取得の時刻（appsrc の do-timestamp。起動ごとに 0 から）に、前の起動の続きになるずれを足す
-//   - pipewiresrc の経路（時刻なし）：1 フレームの間隔ずつ増やす（videorate で fps が一定）
+// ptsMapper decides the PTS (microseconds) of the frames sent (one per start; called with e.mu held).
+//   - y2-capture path: the capture time (appsrc do-timestamp; starts at 0 on every start) plus an offset that
+//     continues from the previous start
+//   - pipewiresrc path (no timestamps): increase by one frame interval each time (videorate keeps the fps constant)
 //
-// どちらでも、前に送った PTS より必ず大きくする（ゲートウェイは差を RTP の時刻の進みにする）。
+// In both cases it is always greater than the previously sent PTS (the gateway turns the difference into the RTP
+// timestamp increment).
 type ptsMapper struct {
 	have bool
 	off  int64

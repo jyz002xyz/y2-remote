@@ -4,6 +4,6 @@ package main
 
 import "syscall"
 
-// setDeathSignal は、selftest-cdp が強制終了（SIGKILL など）されたときに、Chrome の本体も止まるようにする。
-// 残った子プロセスとプロファイルは、呼び出し側のスクリプトの trap が片付ける
+// setDeathSignal makes the Chrome main process stop too when selftest-cdp is killed (SIGKILL and the like).
+// Remaining child processes and the profile are cleaned up by the trap of the calling script
 func setDeathSignal(a *syscall.SysProcAttr) { a.Pdeathsig = syscall.SIGKILL }

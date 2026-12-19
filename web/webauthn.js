@@ -1,7 +1,8 @@
-// WebAuthn（パスキー）の共通処理。login.js と admin.js から使う。外部依存なし。
+// Shared WebAuthn (passkey) code used by login.js and admin.js. No external dependencies.
 'use strict';
 
 const Y2Auth = (() => {
+  const msg = window.Y2I18n.msg;
   const b64urlToBuf = (s) => {
     const pad = '='.repeat((4 - (s.length % 4)) % 4);
     const bin = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
@@ -16,7 +17,7 @@ const Y2Auth = (() => {
     return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   };
 
-  // サーバー（go-webauthn）の JSON をブラウザ API の形にする
+  // Convert the server's (go-webauthn) JSON into the shape the browser API expects
   function creationOptions(o) {
     const pk = { ...o.publicKey };
     pk.challenge = b64urlToBuf(pk.challenge);
@@ -57,11 +58,20 @@ const Y2Auth = (() => {
     return out;
   }
 
+  // An error response of the API. message is the gateway's human-readable message (English; shown translated)
   class APIError extends Error {
     constructor(status, body) {
       super((body && body.message) || `HTTP ${status}`);
       this.status = status;
       this.code = body && body.error;
+    }
+  }
+
+  // An error raised by this client. msg is a translatable message (Y2I18n.msg); message is its English text
+  class ClientError extends Error {
+    constructor(m) {
+      super(window.Y2I18n.text(m, true));
+      this.msg = m;
     }
   }
 
@@ -73,24 +83,24 @@ const Y2Auth = (() => {
     }
     const res = await fetch(path, opt);
     let data = null;
-    try { data = await res.json(); } catch (_) { /* 本文なし */ }
+    try { data = await res.json(); } catch (_) { /* no body */ }
     if (!res.ok) throw new APIError(res.status, data);
     return data;
   }
 
-  // パスキーでログインする（discoverable credential）。成功するとセッション Cookie が設定される
+  // Log in with a passkey (discoverable credential). On success the session cookie is set
   async function login() {
     const begin = await api('POST', '/api/login/begin', {});
     const cred = await navigator.credentials.get(requestOptions(begin.options));
-    if (!cred) throw new Error('パスキーが選ばれませんでした');
+    if (!cred) throw new ClientError(msg('No passkey was selected'));
     return api('POST', '/api/login/finish', { ceremony: begin.ceremony, credential: credentialJSON(cred) });
   }
 
-  // 登録トークンでパスキーを登録する。成功するとそのままログイン状態になる
+  // Register a passkey with an enrollment token. On success the browser is logged in right away
   async function register(token) {
     const begin = await api('POST', '/api/register/begin', { token });
     const cred = await navigator.credentials.create(creationOptions(begin.options));
-    if (!cred) throw new Error('パスキーが作成されませんでした');
+    if (!cred) throw new ClientError(msg('No passkey was created'));
     return api('POST', '/api/register/finish', { ceremony: begin.ceremony, credential: credentialJSON(cred) });
   }
 
@@ -102,11 +112,16 @@ const Y2Auth = (() => {
     return !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
   }
 
+  // describeError returns a message (Y2I18n.msg, or a plain string) describing e. Show it with Y2I18n.text or
+  // Y2I18n.setText; Y2I18n.text(m, true) gives the English text for logs. A message from the gateway (APIError,
+  // including the 'locked' rate-limit error) is used as the key, so a Japanese translation can be added to
+  // web/i18n/ja.js; without one it is shown in English.
   function describeError(e) {
-    if (e && e.name === 'NotAllowedError') return 'キャンセルされたか、時間切れになりました';
-    if (e && e.name === 'InvalidStateError') return 'この認証器は既に登録されています';
-    if (e && e.name === 'SecurityError') return 'この URL ではパスキーを使えません（RP ID と開いている URL が一致していません）';
-    if (e && e.code === 'locked') return e.message;
+    if (e && e.name === 'NotAllowedError') return msg('Cancelled or timed out');
+    if (e && e.name === 'InvalidStateError') return msg('This authenticator is already registered');
+    if (e && e.name === 'SecurityError') return msg('Passkeys cannot be used at this URL (the RP ID does not match the URL you opened)');
+    if (e instanceof ClientError) return e.msg;
+    if (e instanceof APIError) return msg(e.message);
     return (e && e.message) || String(e);
   }
 

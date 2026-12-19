@@ -18,7 +18,7 @@ func TestOutputSize(t *testing.T) {
 		{1537, 961, 0, 1536, 960},
 		{3072, 1920, 1536, 1536, 960},
 		{1920, 1080, 1280, 1280, 720},
-		{1366, 768, 1280, 1280, 718}, // 719.6 → 719 → 偶数に切り下げ
+		{1366, 768, 1280, 1280, 718}, // 719.6 -> 719 -> rounded down to even
 		{800, 600, 1280, 800, 600},
 	}
 	for _, c := range cases {
@@ -41,11 +41,11 @@ func TestPipelineX264(t *testing.T) {
 		"video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
 	} {
 		if !strings.Contains(a, want) {
-			t.Errorf("%q が含まれない:\n%s", want, a)
+			t.Errorf("%q is missing:\n%s", want, a)
 		}
 	}
 	if strings.Contains(a, "fd=3") {
-		t.Error("Remote がないのに fd=3 がある")
+		t.Error("fd=3 is present without Remote")
 	}
 }
 
@@ -63,15 +63,15 @@ func TestPipelineVAAndRemote(t *testing.T) {
 		"vah264lpenc key-int-max=20 b-frames=0 ref-frames=1",
 	} {
 		if !strings.Contains(a, want) {
-			t.Errorf("%q が含まれない:\n%s", want, a)
+			t.Errorf("%q is missing:\n%s", want, a)
 		}
 	}
 	if strings.Contains(a, "bitrate=") {
-		t.Error("VA-API（CQP）に bitrate を渡している")
+		t.Error("bitrate is passed to VA-API (CQP)")
 	}
 }
 
-// vapostproc の経路：BGRx のまま vapostproc で縮小と NV12 への変換を行い、その後で fps をそろえる
+// vapostproc path: scale and convert to NV12 with vapostproc from BGRx, then even out the fps
 func TestPipelineVAPostproc(t *testing.T) {
 	st := backend.Stream{Node: 5, Width: 1280, Height: 720}
 	a := strings.Join(Pipeline("vah264lpenc", ConvGPU, st, Params{FPS: 30}), " ")
@@ -79,34 +79,35 @@ func TestPipelineVAPostproc(t *testing.T) {
 		"video/x-raw(memory:VAMemory),format=NV12,width=1280,height=720 ! videorate ! video/x-raw(memory:VAMemory),framerate=30/1 ! " +
 		"vah264lpenc key-int-max=30 b-frames=0 ref-frames=1 ! video/x-h264,profile=constrained-baseline"
 	if !strings.Contains(a, want) {
-		t.Errorf("想定と違う:\n%s\n期待:\n%s", a, want)
+		t.Errorf("unexpected:\n%s\nwant:\n%s", a, want)
 	}
 }
 
-// 色の変換の経路の選び方（2026-12-15 の実機の計測。高さ・幅を 16 と 32 の倍数に切り上げた値が同じか）
+// Choice of color conversion path (measured on real hardware 2026-12-15: whether the height/width rounded up to
+// multiples of 16 and 32 are equal)
 func TestVAConvert(t *testing.T) {
 	cases := []struct {
 		w, h     int
 		postproc bool
 		want     string
 	}{
-		{1280, 720, true, ConvGPU}, // 720 → 720 / 736：videoconvert の経路では色が 32 行下にずれる
+		{1280, 720, true, ConvGPU}, // 720 -> 720 / 736: on the videoconvert path the color shifts down by 32 rows
 		{1280, 720, false, ""},
 		{1280, 712, true, ConvGPU},
-		{1536, 960, true, ConvGPU}, // どちらも安全なら vapostproc（CPU が小さく、色も正確）
+		{1536, 960, true, ConvGPU}, // if both are safe, vapostproc (lower CPU and accurate colors)
 		{1536, 960, false, ConvCPU},
 		{1920, 1080, true, ConvGPU},
-		{1440, 900, true, ConvGPU}, // 912 / 928、幅 1440 は 32 の倍数
-		{1360, 768, true, ConvCPU}, // 幅 1360 → 1360 / 1376：vapostproc の経路では行がずれる。高さ 768 は安全
+		{1440, 900, true, ConvGPU}, // 912 / 928; width 1440 is a multiple of 32
+		{1360, 768, true, ConvCPU}, // width 1360 -> 1360 / 1376: rows shift on the vapostproc path. Height 768 is safe
 		{1680, 1050, true, ConvCPU},
-		{1360, 720, true, ""}, // 幅も高さも当たる
+		{1360, 720, true, ""}, // both width and height hit the condition
 		{1200, 720, true, ""},
 		{1366, 768, true, ConvGPU},  // 1376 / 1376
 		{1024, 600, false, ConvCPU}, // 608 / 608
 	}
 	for _, c := range cases {
 		if got := VAConvert(c.w, c.h, c.postproc); got != c.want {
-			t.Errorf("%dx%d postproc=%v: %q（期待 %q）", c.w, c.h, c.postproc, got, c.want)
+			t.Errorf("%dx%d postproc=%v: %q (want %q)", c.w, c.h, c.postproc, got, c.want)
 		}
 	}
 }
@@ -127,17 +128,17 @@ func TestPick(t *testing.T) {
 		choice string
 		have   []string
 		broke  bool
-		want   string // 空ならエラー
+		want   string // empty means an error
 	}{
 		{Auto, []string{"vah264lpenc", "vapostproc", "x264enc"}, false, "vah264lpenc"},
-		{Auto, []string{"vah264lpenc", "x264enc"}, false, "x264enc"}, // 1280x720 で vapostproc がない：VA-API では色がずれる
-		{VA, []string{"vah264lpenc", "x264enc"}, false, ""},          // 明示しても、色がずれる大きさならエラー
+		{Auto, []string{"vah264lpenc", "x264enc"}, false, "x264enc"}, // 1280x720 without vapostproc: VA-API shifts colors
+		{VA, []string{"vah264lpenc", "x264enc"}, false, ""},          // even when explicit, an error at a size that shifts colors
 		{Auto, []string{"vah264enc", "vah264lpenc", "vapostproc", "x264enc"}, false, "vah264enc"},
-		{Auto, []string{"vah264lpenc", "x264enc"}, true, "x264enc"}, // VA-API が失敗した後
+		{Auto, []string{"vah264lpenc", "x264enc"}, true, "x264enc"}, // after VA-API failed
 		{Auto, []string{"x264enc"}, false, "x264enc"},
 		{Auto, nil, false, ""},
 		{VA, []string{"x264enc"}, false, ""},
-		{VA, []string{"vah264lpenc", "vapostproc"}, true, "vah264lpenc"}, // 明示したら失敗の後も使う
+		{VA, []string{"vah264lpenc", "vapostproc"}, true, "vah264lpenc"}, // when explicit, used even after a failure
 		{X264, []string{"vah264lpenc", "x264enc"}, false, "x264enc"},
 		{X264, []string{"vah264lpenc"}, false, ""},
 	}
@@ -146,7 +147,7 @@ func TestPick(t *testing.T) {
 		got, conv, err := e.Pick(1280, 720)
 		if c.want == "" {
 			if err == nil {
-				t.Errorf("%d: エラーになるはず（%q）", i, got)
+				t.Errorf("%d: should fail (%q)", i, got)
 			}
 			continue
 		}
@@ -154,13 +155,14 @@ func TestPick(t *testing.T) {
 			t.Errorf("%d: got %q, %v want %q", i, got, err, c.want)
 		}
 		if strings.HasPrefix(got, "va") != (conv != "") {
-			t.Errorf("%d: %q の変換の経路が %q", i, got, conv)
+			t.Errorf("%d: conversion path of %q is %q", i, got, conv)
 		}
 	}
 }
 
-// pipewiresrc の直後の identity sync=true（エンコーダにライブと判断させる）が、画面の取得の方式（仮想モニタ＝fd なし、
-// 物理モニタ＝ポータルの fd）と、変換の経路（vapostproc、CPU での変換、x264enc）のすべてに入ること
+// identity sync=true right after pipewiresrc (makes the encoder treat the source as live) is present for every capture
+// method (virtual monitor = no fd, physical monitor = portal fd) and every conversion path (vapostproc, CPU
+// conversion, x264enc)
 func TestPipelineIdentitySyncAllPaths(t *testing.T) {
 	f, err := os.Open(os.DevNull)
 	if err != nil {
@@ -172,10 +174,10 @@ func TestPipelineIdentitySyncAllPaths(t *testing.T) {
 			st := backend.Stream{Node: 9, Width: 1280, Height: 720, Remote: remote}
 			a := strings.Join(Pipeline(c.elem, c.conv, st, Params{FPS: 30, BitrateKbps: 4000}), " ")
 			if !strings.Contains(a, "keepalive-time=100 ! identity sync=true ! videoconvert") {
-				t.Errorf("%s %s remote=%v: pipewiresrc の直後に identity sync=true がない:\n%s", c.elem, c.conv, remote != nil, a)
+				t.Errorf("%s %s remote=%v: no identity sync=true right after pipewiresrc:\n%s", c.elem, c.conv, remote != nil, a)
 			}
 			if strings.Count(a, "identity") != 1 {
-				t.Errorf("%s %s: identity が 1 つでない:\n%s", c.elem, c.conv, a)
+				t.Errorf("%s %s: not exactly one identity:\n%s", c.elem, c.conv, a)
 			}
 		}
 	}

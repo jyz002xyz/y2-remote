@@ -16,7 +16,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// fakeSession は画面共有のセッションの偽物（クリップボードへの書き込みだけを記録する）。
+// fakeSession is a fake screen sharing session (it records only clipboard writes).
 type fakeSession struct {
 	mu   sync.Mutex
 	clip []string
@@ -50,7 +50,7 @@ func (f *fakeSession) SetClipboardText(t string) (<-chan struct{}, error) {
 	return ch, nil
 }
 
-// fakeReg は IBus のエンジンを登録した接続の偽物（確定文字列を記録する）。
+// fakeReg is a fake connection that registered the IBus engine (it records committed text).
 type fakeReg struct {
 	global  string
 	commits []string
@@ -76,7 +76,7 @@ func newTestHelper(t *testing.T, textMethod string, reg *fakeReg, connErr error)
 				}
 				return reg, nil
 			},
-			Dial:  func() (ibus.Plain, error) { return nil, errors.New("使わない") },
+			Dial:  func() (ibus.Plain, error) { return nil, errors.New("not used") },
 			State: filepath.Join(t.TempDir(), "ibus-engine-before"),
 			Log:   discard, EnsureTries: 1, EnsureInterval: time.Millisecond,
 		}
@@ -90,17 +90,17 @@ func newTestCapture(h *helper, s *fakeSession) *capture {
 	return cp
 }
 
-// 既定は IBus 方式。切り替えるとクリップボード方式になり、戻すと IBus 方式に戻る
+// The default is the IBus method. Switching selects the clipboard method, and switching back returns to IBus
 func TestTextMethodSwitch(t *testing.T) {
 	reg := &fakeReg{global: "xkb:jp::jpn"}
 	h := newTestHelper(t, "auto", reg, nil)
 	s := &fakeSession{}
 	cp := newTestCapture(h, s)
 	if cp.method != ipc.TextMethodIBus || !slices.Equal(cp.methods, []string{ipc.TextMethodIBus, ipc.TextMethodClipboard}) {
-		t.Fatalf("既定 %s %v", cp.method, cp.methods)
+		t.Fatalf("default %s %v", cp.method, cp.methods)
 	}
 	if reg.global != ibus.EngineName {
-		t.Fatalf("エンジンが切り替わっていない: %s", reg.global)
+		t.Fatalf("engine was not switched: %s", reg.global)
 	}
 	must := func(err error) {
 		t.Helper()
@@ -108,54 +108,54 @@ func TestTextMethodSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(cp.in.Text("一"))
+	must(cp.in.Text("one"))
 	h.setTextMethod(cp, ipc.TextMethodClipboard)
-	must(cp.in.Text("二"))
+	must(cp.in.Text("two"))
 	h.setTextMethod(cp, ipc.TextMethodIBus)
-	must(cp.in.Text("三"))
-	// IBus 方式に戻したとき、確定文字列のために書いたクリップボードを空にする
-	if !slices.Equal(reg.commits, []string{"一", "三"}) || !slices.Equal(s.clip, []string{"二", ""}) {
-		t.Fatalf("IBus %v クリップボード %v", reg.commits, s.clip)
+	must(cp.in.Text("three"))
+	// Switching back to IBus clears the clipboard written for committed text
+	if !slices.Equal(reg.commits, []string{"one", "three"}) || !slices.Equal(s.clip, []string{"two", ""}) {
+		t.Fatalf("IBus %v clipboard %v", reg.commits, s.clip)
 	}
-	// 未知・使えない方法は無視する
+	// Unknown or unusable methods are ignored
 	h.setTextMethod(cp, "xim")
 	if cp.method != ipc.TextMethodIBus {
 		t.Fatal(cp.method)
 	}
-	// 終了で元に戻る（接続は閉じない）
+	// Stopping restores the engine (the connection is not closed)
 	if err := h.keeper.Stop(); err != nil || reg.global != "xkb:jp::jpn" {
 		t.Fatalf("%v %s", err, reg.global)
 	}
 }
 
-// 画面共有を止めるとき、確定文字列のために書いたクリップボードを空にする（書いていなければ何もしない）
+// Stopping screen sharing clears the clipboard written for committed text (nothing happens if nothing was written)
 func TestStopCaptureClearsClipboard(t *testing.T) {
 	for _, wrote := range []bool{false, true} {
 		h := newTestHelper(t, "clipboard", nil, nil)
 		s := &fakeSession{}
 		cp := newTestCapture(h, s)
 		if wrote {
-			if err := cp.in.Text("秘密"); err != nil {
+			if err := cp.in.Text("secret"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		done := make(chan struct{})
 		close(done)
 		cp.cancel, cp.encDone, cp.sess = func() {}, done, s
-		h.stopCapture(cp, "試験の")
+		h.stopCapture(cp, "test")
 		want := []string{}
 		if wrote {
-			want = []string{"秘密", ""}
+			want = []string{"secret", ""}
 		}
 		if !slices.Equal(s.clip, want) && !(len(want) == 0 && len(s.clip) == 0) {
-			t.Fatalf("書いた %v: クリップボード %q", wrote, s.clip)
+			t.Fatalf("wrote %v: clipboard %q", wrote, s.clip)
 		}
 	}
 }
 
-// IBus が使えない環境では、クリップボード方式だけ（IBus 方式は求められても選ばない）
+// Where IBus is not usable, only the clipboard method is available (IBus is not selected even when requested)
 func TestTextMethodIBusUnavailable(t *testing.T) {
-	h := newTestHelper(t, "auto", nil, errors.New("IBus がない"))
+	h := newTestHelper(t, "auto", nil, errors.New("no IBus"))
 	s := &fakeSession{}
 	cp := newTestCapture(h, s)
 	if cp.method != ipc.TextMethodClipboard || !slices.Equal(cp.methods, []string{ipc.TextMethodClipboard}) {
@@ -165,7 +165,7 @@ func TestTextMethodIBusUnavailable(t *testing.T) {
 	if cp.method != ipc.TextMethodClipboard {
 		t.Fatal(cp.method)
 	}
-	if err := cp.in.Text("あ"); err != nil || !slices.Equal(s.clip, []string{"あ"}) {
+	if err := cp.in.Text("a"); err != nil || !slices.Equal(s.clip, []string{"a"}) {
 		t.Fatalf("%v %v", err, s.clip)
 	}
 	if err := (&ipc.Control{Kind: ipc.CtrlTextMethod, Method: cp.method, Methods: cp.methods}).Validate(); err != nil {
@@ -173,7 +173,7 @@ func TestTextMethodIBusUnavailable(t *testing.T) {
 	}
 }
 
-// -text-method clipboard / ibus の固定
+// Fixed -text-method clipboard / ibus
 func TestTextMethodFixed(t *testing.T) {
 	cp := newTestCapture(newTestHelper(t, "clipboard", nil, nil), &fakeSession{})
 	if cp.method != ipc.TextMethodClipboard || len(cp.methods) != 1 {
@@ -183,8 +183,8 @@ func TestTextMethodFixed(t *testing.T) {
 	h := newTestHelper(t, "ibus", reg, nil)
 	s := &fakeSession{}
 	cp = newTestCapture(h, s)
-	h.setTextMethod(cp, ipc.TextMethodClipboard) // ibus 固定ではクリップボードに切り替えない
-	if err := cp.in.Text("い"); err != nil || len(s.clip) != 0 || !slices.Equal(reg.commits, []string{"い"}) {
+	h.setTextMethod(cp, ipc.TextMethodClipboard) // fixed ibus never switches to the clipboard
+	if err := cp.in.Text("i"); err != nil || len(s.clip) != 0 || !slices.Equal(reg.commits, []string{"i"}) {
 		t.Fatalf("%v %v %v", err, s.clip, reg.commits)
 	}
 }
@@ -194,11 +194,11 @@ func TestParseSize(t *testing.T) {
 		t.Fatalf("%d %d %v", w, h, err)
 	}
 	if w, h, err := parseSize(defaultVirtualSize); err != nil || w == 0 || h == 0 {
-		t.Fatalf("既定値 %d %d %v", w, h, err)
+		t.Fatalf("default %d %d %v", w, h, err)
 	}
 	for _, v := range []string{"", "1280", "1280x", "x720", "1280x720x1", "1281x720", "100x100", "7680x4320", "-1280x720", "1280X720", " 1280x720"} {
 		if _, _, err := parseSize(v); err == nil {
-			t.Errorf("%q は拒否するはず", v)
+			t.Errorf("%q should be rejected", v)
 		}
 	}
 }

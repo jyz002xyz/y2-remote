@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Registered は、エンジンを登録した接続（*Bus が実装する。単体テストでは偽物を使う）。
+// Registered is a connection that registered the engine (implemented by *Bus; unit tests use a fake).
 type Registered interface {
 	API
 	FocusBus
@@ -16,28 +16,29 @@ type Registered interface {
 	Close() error
 }
 
-// Plain は、エンジンを登録しない接続（グローバルエンジンの確認と設定し直し、起動時の復元に使う）。
+// Plain is a connection that does not register the engine (used to check and reset the global engine, and to restore
+// it at startup).
 type Plain interface {
 	API
 	Close() error
 }
 
-// Keeper は、helper-linux が動いている間、エンジンを登録した接続を保ち続ける（2026-12-15 決定）。
+// Keeper keeps the connection that registered the engine for as long as helper-linux runs (decided 2026-12-15).
 //
-// グローバルエンジンの切り替え（y2-remote-commit への切り替えと元への復元）は、画面共有の開始（Start）と
-// 終了（Stop）のときだけ行い、接続は閉じない。登録した接続を閉じると、ibus-daemon が登録の一覧にない
-// エンジン（xkb:* など）を見つけられずにグローバルエンジンを外す（docs/ARCHITECTURE.md）ため、
-// 通常の切断ではその処理を通らないようにする。接続を閉じる helper-linux の終了時（Close）と、異常終了後の
-// 次の起動時（Recover）だけ、登録しない接続で確かめて設定し直す。
+// The global engine is switched (to y2-remote-commit and back) only when screen sharing starts (Start) and ends
+// (Stop); the connection is not closed. Closing the registering connection makes ibus-daemon unset the global engine
+// because it cannot find engines missing from the registration list (xkb:* etc.) (docs/ARCHITECTURE.md), so a normal
+// disconnect never goes through that path. Only when helper-linux exits and closes the connection (Close), and at the
+// next start after an abnormal exit (Recover), is the engine checked and reset with a non-registering connection.
 type Keeper struct {
-	Connect func(onChanged func(string)) (Registered, error) // 登録した接続を作る
-	Dial    func() (Plain, error)                            // 登録しない接続を作る
-	State   string                                           // 切り替える前のエンジン名の記録ファイル
+	Connect func(onChanged func(string)) (Registered, error) // creates a registering connection
+	Dial    func() (Plain, error)                            // creates a non-registering connection
+	State   string                                           // record file of the engine name before switching
 	Log     *slog.Logger
-	// Ensure* は、登録しない接続での確認の回数と間隔。
+	// Ensure* are the number and interval of checks with the non-registering connection.
 	EnsureTries    int
 	EnsureInterval time.Duration
-	// FocusWait は、確定文字列を渡す前にフォーカスを待つ上限。
+	// FocusWait is the maximum time to wait for focus before delivering committed text.
 	FocusWait time.Duration
 
 	mu     sync.Mutex
@@ -46,7 +47,8 @@ type Keeper struct {
 	active bool
 }
 
-// Recover は、前回の異常終了で戻し損ねたエンジンを、登録しない接続で戻す（起動時に呼ぶ）。
+// Recover restores, with a non-registering connection, the engine that a previous abnormal exit failed to restore
+// (called at startup).
 func (k *Keeper) Recover() error {
 	p, err := k.Dial()
 	if err != nil {
@@ -56,7 +58,8 @@ func (k *Keeper) Recover() error {
 	return (&Switcher{API: p, State: k.State, Log: k.Log}).Recover()
 }
 
-// Open は、エンジンを登録した接続がなければ（切れていれば）作る。起動時と、画面共有の開始時に呼ぶ。
+// Open creates the registering connection if there is none (or it dropped). Called at startup and when screen
+// sharing starts.
 func (k *Keeper) Open() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -68,7 +71,7 @@ func (k *Keeper) openLocked() error {
 		return nil
 	}
 	if k.conn != nil {
-		k.Log.Warn("IBus への接続が切れていたため、接続し直します（ibus-daemon の再起動など）")
+		k.Log.Warn("IBus connection had dropped; reconnecting (ibus-daemon restart, etc.)")
 		k.conn.Close()
 		k.conn, k.sw = nil, nil
 	}
@@ -78,7 +81,7 @@ func (k *Keeper) openLocked() error {
 	}
 	k.conn = c
 	k.sw = &Switcher{API: c, State: k.State, Log: k.Log}
-	k.Log.Info("IBus にエンジン y2-remote-commit を登録しました（helper-linux の終了まで登録したままにします）")
+	k.Log.Info("registered engine y2-remote-commit with IBus (kept registered until helper-linux exits)")
 	return nil
 }
 
@@ -87,11 +90,12 @@ func (k *Keeper) onChanged(name string) {
 	active := k.active
 	k.mu.Unlock()
 	if active && name != EngineName {
-		k.Log.Info("IBus のグローバルエンジンが変わりました（次の確定文字列の前に y2-remote-commit に戻します）", "engine", name)
+		k.Log.Info("IBus global engine changed (will switch back to y2-remote-commit before the next committed text)", "engine", name)
 	}
 }
 
-// Start は、画面共有の開始時にグローバルエンジンを y2-remote-commit に切り替え、確定文字列の渡し先を返す。
+// Start switches the global engine to y2-remote-commit when screen sharing starts and returns where committed text is
+// delivered.
 func (k *Keeper) Start() (*Committer, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -105,7 +109,7 @@ func (k *Keeper) Start() (*Committer, error) {
 	return &Committer{Bus: k.conn, Switcher: k.sw, FocusWait: k.FocusWait}, nil
 }
 
-// Stop は、画面共有の終了時にグローバルエンジンを元に戻す。登録した接続は閉じない。
+// Stop restores the global engine when screen sharing ends. The registering connection is not closed.
 func (k *Keeper) Stop() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -122,14 +126,14 @@ func (k *Keeper) stopLocked() error {
 		return err
 	}
 	if restored != "" {
-		// 接続を閉じないので外れないはずだが、念のため確かめる（外れていれば設定し直す）
+		// The connection is not closed, so it should not be unset, but check just in case (set it again if unset)
 		return EnsureEngine(k.conn, restored, k.EnsureTries, k.EnsureInterval, k.Log)
 	}
 	return nil
 }
 
-// Close は、helper-linux の終了時に呼ぶ：切り替え中なら戻し、登録した接続を閉じ、
-// 登録しない接続でグローバルエンジンが外れていないかを確かめる（外れていれば設定し直す）。
+// Close is called when helper-linux exits: it restores the engine if switched, closes the registering connection,
+// and checks with a non-registering connection that the global engine is still set (setting it again if not).
 func (k *Keeper) Close() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -147,12 +151,12 @@ func (k *Keeper) Close() error {
 	k.conn.Close()
 	k.conn, k.sw = nil, nil
 	if cur == "" || cur == EngineName {
-		// 戻し先が分からない（戻せなかった記録は次の起動時の Recover が使う）
+		// The restore target is unknown (a record that could not be restored is used by Recover at the next start)
 		return errors.Join(errs...)
 	}
 	p, err := k.Dial()
 	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("IBus のエンジンを確かめられません: %w", err))...)
+		return errors.Join(append(errs, fmt.Errorf("cannot check the IBus engine: %w", err))...)
 	}
 	defer p.Close()
 	if err := EnsureEngine(p, cur, k.EnsureTries, k.EnsureInterval, k.Log); err != nil {

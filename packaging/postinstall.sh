@@ -1,9 +1,10 @@
 #!/bin/sh
-# y2-remote のパッケージを入れた後の処理。システムの設定は変えない（ヘッドレスセッションの有効化などは
-# /usr/share/y2-remote/contrib/system/ のスクリプトを利用者が選んで実行する）。ここで行うのは次の 2 つだけ：
-#   1. TLS の秘密鍵を読めるシステムグループ y2-remote-tls を作る（ない場合だけ）
-#   2. 証明書の置き場所 /etc/y2-remote/tls を作る（root:y2-remote-tls、0750。ない場合だけ）
-# ユーザーユニットは有効にしない（利用者が systemctl --user enable で有効にする）。
+# Post-install step of the y2-remote package. It does not change system settings (enabling the headless session and
+# so on is done by the user choosing and running the scripts in /usr/share/y2-remote/contrib/system/). It only does
+# these two things:
+#   1. create the system group y2-remote-tls, which may read the TLS private key (only if it does not exist)
+#   2. create the certificate directory /etc/y2-remote/tls (root:y2-remote-tls, 0750; only if it does not exist)
+# User units are not enabled (the user enables them with systemctl --user enable).
 set -e
 if ! getent group y2-remote-tls >/dev/null 2>&1; then
   if command -v groupadd >/dev/null 2>&1; then

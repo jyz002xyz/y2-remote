@@ -1,16 +1,19 @@
-// y2-remotectl は、起動中のゲートウェイの設定を読み書きする（docs/SETTINGS.md）。
-// ゲートウェイの管理用ソケットを通して話す（設定ファイルを直接は書かない。recover を除く）。
+// y2-remotectl reads and changes the settings of a running gateway (docs/SETTINGS.md).
+// It talks to the gateway over the admin socket (it never writes the configuration file itself, except for recover).
 //
-// 使い方:
+// Usage:
 //
 //	y2-remotectl status [--json]
 //	y2-remotectl config list [--json]
-//	y2-remotectl config get <項目> [--json]
-//	y2-remotectl config set <項目>=<値> … [--yes] [--json]
-//	y2-remotectl config unset <項目> … [--yes] [--json]
+//	y2-remotectl config get <key> [--json]
+//	y2-remotectl config set <key>=<value> ... [--yes] [--json]
+//	y2-remotectl config unset <key> ... [--yes] [--json]
 //	y2-remotectl config confirm
 //	y2-remotectl config revert [--yes]
 //	y2-remotectl recover
+//
+// Human-readable output follows the environment's language (English or Japanese, see i18n.go);
+// --json output is the same in every language.
 package main
 
 import (
@@ -31,7 +34,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// 終了コード
+// Exit codes
 const (
 	exitOK       = 0
 	exitFail     = 1
@@ -42,49 +45,53 @@ const (
 
 const by = "y2-remotectl"
 
+// timeFormat is the layout of times in human-readable output.
+const timeFormat = "2006-01-02 15:04:05"
+
 type cli struct {
 	sock    string
 	json    bool
 	yes     bool
+	lang    string // message language: "en" or "ja"
 	out     io.Writer
 	errOut  io.Writer
 	in      io.Reader
 	isTTY   bool
-	wait    time.Duration // 再起動を待つ上限
+	wait    time.Duration // how long to wait for a restart
 	poll    time.Duration
 	stateFn func() (string, error)
 }
 
 func main() {
 	defSock, _ := ipc.DefaultAdminSocketPath()
-	c := &cli{sock: defSock, out: os.Stdout, errOut: os.Stderr, in: os.Stdin, isTTY: isTerminal(os.Stdin),
+	c := &cli{sock: defSock, lang: envLang(), out: os.Stdout, errOut: os.Stderr, in: os.Stdin, isTTY: isTerminal(os.Stdin),
 		wait: 30 * time.Second, poll: 250 * time.Millisecond, stateFn: settings.StateDir}
 	os.Exit(c.run(os.Args[1:]))
 }
 
-func usage(w io.Writer) {
-	fmt.Fprint(w, `使い方:
-  y2-remotectl status [--json]                       ゲートウェイの状態
-  y2-remotectl config list [--json]                  設定の一覧
-  y2-remotectl config get <項目> [--json]             1 つの項目
-  y2-remotectl config set <項目>=<値> … [--yes]       設定を変える（再起動が要る変更は確認する）
-  y2-remotectl config unset <項目> … [--yes]          既定に戻す
-  y2-remotectl config confirm                        確定待ちの変更を確定する
-  y2-remotectl config revert [--yes]                 確定待ちの変更を取り消す
-  y2-remotectl recover                               ゲートウェイが止まっているときに、確定待ちの前の設定ファイルに戻す
-共通のフラグ:
-  --json            JSON で出す
-  --yes             確認を省く（端末でないときは、再起動が要る変更に必須）
-  --admin-socket P  管理用ソケット（既定 $XDG_RUNTIME_DIR/y2-remote/admin.sock）
-終了コード: 0 成功、1 失敗、2 使い方・値の誤り、3 ゲートウェイに接続できない、4 確認で取りやめた
-`)
+func (c *cli) usage(w io.Writer) {
+	fmt.Fprint(w, c.tr(`Usage:
+  y2-remotectl status [--json]                        show the gateway status
+  y2-remotectl config list [--json]                   list the settings
+  y2-remotectl config get <key> [--json]              show one setting
+  y2-remotectl config set <key>=<value> ... [--yes]   change settings (asks first when a restart is needed)
+  y2-remotectl config unset <key> ... [--yes]         reset settings to their defaults
+  y2-remotectl config confirm                         keep the pending change
+  y2-remotectl config revert [--yes]                  undo the pending change
+  y2-remotectl recover                                while the gateway is stopped, restore the configuration file from before the pending change
+Common flags:
+  --json            print JSON
+  --yes             do not ask (required for changes that need a restart when not run from a terminal)
+  --admin-socket P  admin socket (default $XDG_RUNTIME_DIR/y2-remote/admin.sock)
+Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to the gateway, 4 declined at the prompt
+`))
 }
 
-// run はフラグと位置引数を分けて処理する（フラグは位置引数の後ろにも書ける）。
+// run separates flags from positional arguments (flags may also follow positional arguments).
 func (c *cli) run(args []string) int {
 	fs := flag.NewFlagSet("y2-remotectl", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	// 既定は main が決めた c.sock（試験では一時のソケット。ここで既定のパスに戻さない）
+	// The default is the c.sock that main chose (a temporary socket in tests); do not reset it to the default path here
 	fs.StringVar(&c.sock, "admin-socket", c.sock, "")
 	fs.BoolVar(&c.json, "json", c.json, "")
 	fs.BoolVar(&c.yes, "yes", c.yes, "")
@@ -94,7 +101,7 @@ func (c *cli) run(args []string) int {
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
 			fmt.Fprintln(c.errOut, "y2-remotectl:", err)
-			usage(c.errOut)
+			c.usage(c.errOut)
 			return exitUsage
 		}
 		args = fs.Args()
@@ -104,11 +111,11 @@ func (c *cli) run(args []string) int {
 		}
 	}
 	if *help {
-		usage(c.out)
+		c.usage(c.out)
 		return exitOK
 	}
 	if len(pos) == 0 {
-		usage(c.errOut)
+		c.usage(c.errOut)
 		return exitUsage
 	}
 	switch pos[0] {
@@ -142,7 +149,7 @@ func (c *cli) run(args []string) int {
 				for _, kv := range rest {
 					k, v, ok := strings.Cut(kv, "=")
 					if !ok || k == "" {
-						fmt.Fprintf(c.errOut, "「項目=値」の形で書いてください: %q\n", kv)
+						fmt.Fprintln(c.errOut, c.trf("Write changes as key=value: %q", kv))
 						return exitUsage
 					}
 					ch = append(ch, admin.Change{Key: k, Value: v})
@@ -167,18 +174,18 @@ func (c *cli) run(args []string) int {
 			}
 		}
 	}
-	fmt.Fprintf(c.errOut, "y2-remotectl: 引数が不正です: %s\n", strings.Join(pos, " "))
-	usage(c.errOut)
+	fmt.Fprintln(c.errOut, c.trf("y2-remotectl: invalid arguments: %s", strings.Join(pos, " ")))
+	c.usage(c.errOut)
 	return exitUsage
 }
 
-// call は要求を送る。接続できなければ知らせて exitNoGW を返す。
+// call sends a request. When the gateway cannot be reached it says so and returns exitNoGW.
 func (c *cli) call(req admin.Request) (admin.Response, int) {
 	req.By = by
 	resp, err := admin.Call(c.sock, req)
 	if errors.Is(err, admin.ErrUnavailable) {
-		fmt.Fprintln(c.errOut, "ゲートウェイが起動していません（管理用ソケットに接続できません）。")
-		fmt.Fprintln(c.errOut, "起動するには: systemctl --user start y2-remote-gateway.service")
+		fmt.Fprintln(c.errOut, c.tr("The gateway is not running (cannot connect to the admin socket)."))
+		fmt.Fprintln(c.errOut, c.tr("To start it: systemctl --user start y2-remote-gateway.service"))
 		return resp, exitNoGW
 	}
 	if err != nil && resp.Error == "" {
@@ -209,63 +216,81 @@ func (c *cli) status() int {
 	}
 	st := resp.Status
 	w := c.out
-	fmt.Fprintf(w, "ゲートウェイ: 動作中（PID %d、版 %s、起動 %s）\n", st.PID, st.Version, st.Started.Local().Format("2006-01-02 15:04:05"))
+	fmt.Fprintln(w, c.trf("Gateway: running (PID %d, version %s, started %s)", st.PID, st.Version, st.Started.Local().Format(timeFormat)))
 	for _, u := range st.URLs {
 		fmt.Fprintf(w, "  URL: %s\n", u)
 	}
-	fmt.Fprintf(w, "接続中の端末: %d\n", st.Clients)
-	fmt.Fprintf(w, "ヘルパー: %s\n", map[bool]string{true: "接続中", false: "未接続"}[st.Helper])
-	if st.ConfigFile != "" {
-		fmt.Fprintf(w, "設定ファイル: %s\n", st.ConfigFile)
+	fmt.Fprintln(w, c.trf("Connected clients: %d", st.Clients))
+	if st.Helper {
+		fmt.Fprintln(w, c.tr("Helper: connected"))
 	} else {
-		fmt.Fprintln(w, "設定ファイル: 使わない（-config none。設定は変えられません）")
+		fmt.Fprintln(w, c.tr("Helper: not connected"))
+	}
+	if st.ConfigFile != "" {
+		fmt.Fprintln(w, c.trf("Configuration file: %s", st.ConfigFile))
+	} else {
+		fmt.Fprintln(w, c.tr("Configuration file: none (-config none; settings cannot be changed)"))
 	}
 	if st.Trial != nil {
-		printTrial(w, st.Trial)
+		c.printTrial(w, st.Trial)
 	}
 	if st.Last != nil {
-		fmt.Fprintf(w, "最後の変更の結果: %s（%s）\n", describeLast(st.Last), st.Last.At.Local().Format("2006-01-02 15:04:05"))
+		fmt.Fprintln(w, c.trf("Last change: %s (%s)", c.describeLast(st.Last), st.Last.At.Local().Format(timeFormat)))
 	}
 	return exitOK
 }
 
-func printTrial(w io.Writer, t *admin.Trial) {
+func (c *cli) printTrial(w io.Writer, t *admin.Trial) {
 	if t.Phase == settings.PhaseTrial {
-		fmt.Fprintf(w, "確定待ち: 残り %d 秒（確定: y2-remotectl config confirm、取り消し: y2-remotectl config revert）\n", (t.RemainingMS+999)/1000)
+		fmt.Fprintln(w, c.trf("Pending: %d s left (keep: y2-remotectl config confirm, undo: y2-remotectl config revert)", (t.RemainingMS+999)/1000))
 	} else {
-		fmt.Fprintln(w, "確定待ち: 新しい設定で起動しています")
+		fmt.Fprintln(w, c.tr("Pending: starting with the new settings"))
 	}
-	for _, c := range t.Changes {
-		fmt.Fprintf(w, "  %s: %s → %s\n", c.Key, show(c.Old), show(c.New))
+	for _, ch := range t.Changes {
+		fmt.Fprintf(w, "  %s: %s → %s\n", ch.Key, c.show(ch.Old), c.show(ch.New))
 	}
 }
 
-func describeLast(l *admin.Last) string {
+func (c *cli) describeLast(l *admin.Last) string {
 	if l.Result == "confirmed" {
-		return "確定（" + l.By + "）"
+		return c.trf("kept (%s)", l.By)
 	}
 	reason := map[string]string{
-		settings.ReasonRequest: "取り消し", settings.ReasonTimeout: "期限までに確定されず元に戻した",
-		settings.ReasonStartFailed: "新しい設定で起動できず元に戻した", settings.ReasonRecover: "recover で元に戻した",
+		settings.ReasonRequest:     c.tr("undone"),
+		settings.ReasonTimeout:     c.tr("reverted because it was not confirmed in time"),
+		settings.ReasonStartFailed: c.tr("reverted because the gateway could not start with the new settings"),
+		settings.ReasonRecover:     c.tr("reverted by recover"),
 	}[l.Reason]
+	if reason == "" {
+		reason = l.Reason
+	}
 	if l.Error != "" {
-		reason += "：" + l.Error
+		reason += ": " + l.Error
 	}
 	return reason
 }
 
-func show(v string) string {
+func (c *cli) show(v string) string {
 	if v == "" {
-		return "（空）"
+		return c.tr("(empty)")
 	}
 	return v
 }
 
-func sourceLabel(s string) string {
-	return map[string]string{
-		settings.SourceDefault: "既定", settings.SourceSystem: "システムの設定", settings.SourceUser: "利用者の設定",
-		settings.SourceFile: "設定ファイル", settings.SourceCommandLine: "コマンドライン",
-	}[s]
+func (c *cli) sourceLabel(s string) string {
+	switch s {
+	case settings.SourceDefault:
+		return c.tr("default")
+	case settings.SourceSystem:
+		return c.tr("system settings")
+	case settings.SourceUser:
+		return c.tr("user settings")
+	case settings.SourceFile:
+		return c.tr("configuration file")
+	case settings.SourceCommandLine:
+		return c.tr("command line")
+	}
+	return s
 }
 
 func (c *cli) list(key string) int {
@@ -286,7 +311,7 @@ func (c *cli) list(key string) int {
 			}
 		}
 		if items == nil {
-			fmt.Fprintf(c.errOut, "知らない項目です: %s\n", key)
+			fmt.Fprintln(c.errOut, c.trf("Unknown setting: %s", key))
 			return exitUsage
 		}
 		if !c.json {
@@ -305,17 +330,22 @@ func (c *cli) list(key string) int {
 	for _, it := range items {
 		if it.Kind != kind {
 			kind = it.Kind
-			fmt.Fprintln(c.out, map[string]string{settings.KindServer: "# サーバーの設定", settings.KindClient: "# 端末の既定値"}[kind])
+			switch kind {
+			case settings.KindServer:
+				fmt.Fprintln(c.out, c.tr("# Server settings"))
+			case settings.KindClient:
+				fmt.Fprintln(c.out, c.tr("# Client defaults"))
+			}
 		}
 		var notes []string
-		notes = append(notes, sourceLabel(it.Source))
+		notes = append(notes, c.sourceLabel(it.Source))
 		if it.Restart {
-			notes = append(notes, "再起動")
+			notes = append(notes, c.tr("restart"))
 		}
 		if it.Locked {
-			notes = append(notes, "変更不可")
+			notes = append(notes, c.tr("locked"))
 		}
-		fmt.Fprintf(c.out, "%-20s = %-32s （%s）\n", it.Key, show(it.Value), strings.Join(notes, "・"))
+		fmt.Fprintf(c.out, "%-20s = %-32s (%s)\n", it.Key, c.show(it.Value), strings.Join(notes, ", "))
 	}
 	return exitOK
 }
@@ -330,27 +360,31 @@ func (c *cli) printResult(r *admin.Result) {
 	}
 }
 
-// confirmPrompt は、y を答えたときだけ true を返す。
+// confirmPrompt returns true only when the answer is yes ("y", "yes", or the word for yes in the current language).
 func (c *cli) confirmPrompt(msg string) (bool, int) {
 	if c.yes {
 		return true, exitOK
 	}
 	if !c.isTTY {
-		fmt.Fprintln(c.errOut, "端末から実行していないので確認できません。--yes を付けてください。")
+		fmt.Fprintln(c.errOut, c.tr("Cannot ask because this is not run from a terminal. Add --yes."))
 		return false, exitUsage
 	}
 	fmt.Fprint(c.errOut, msg+" [y/N] ")
 	line, _ := bufio.NewReader(c.in).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes", "はい":
+	switch a := strings.ToLower(strings.TrimSpace(line)); a {
+	case "y", "yes":
 		return true, exitOK
+	default:
+		if a != "" && a == strings.ToLower(c.tr("yes")) {
+			return true, exitOK
+		}
 	}
-	fmt.Fprintln(c.errOut, "取りやめました。")
+	fmt.Fprintln(c.errOut, c.tr("Cancelled."))
 	return false, exitDeclined
 }
 
 func (c *cli) set(changes []admin.Change) int {
-	// まず確かめる（書かない）
+	// Validate first (nothing is written)
 	resp, code := c.call(admin.Request{Cmd: "config_validate", Changes: changes})
 	if code != exitOK {
 		return code
@@ -364,17 +398,17 @@ func (c *cli) set(changes []admin.Change) int {
 		if c.json {
 			c.printJSON(resp)
 		} else {
-			fmt.Fprintln(c.errOut, "変更できません:")
+			fmt.Fprintln(c.errOut, c.tr("Cannot change the settings:"))
 			c.printResult(r)
 		}
 		return exitUsage
 	}
 	if !c.json {
 		for _, ch := range r.Changes {
-			fmt.Fprintf(c.out, "%s: %s → %s\n", ch.Key, show(ch.Old), show(ch.New))
+			fmt.Fprintf(c.out, "%s: %s → %s\n", ch.Key, c.show(ch.Old), c.show(ch.New))
 		}
 		for _, w := range r.Warnings {
-			fmt.Fprintln(c.errOut, "注意:", w)
+			fmt.Fprintln(c.errOut, c.tr("Note:"), w)
 		}
 	}
 	if r.Restart {
@@ -386,8 +420,8 @@ func (c *cli) set(changes []admin.Change) int {
 		if st.Status != nil {
 			n, trial = st.Status.Clients, st.Status.TrialPeriod
 		}
-		msg := fmt.Sprintf("この変更にはゲートウェイの再起動が要ります。接続中の端末（%d 台）は切れます。\n"+
-			"再起動の後 %d 秒以内に確定（y2-remotectl config confirm、GUI、新しい設定で接続した端末）しないと、元の設定に戻します。続けますか？", n, trial)
+		msg := c.trf("This change restarts the gateway. Connected clients (%d) will be disconnected.\n"+
+			"Unless you keep it within %d s after the restart (y2-remotectl config confirm, the settings app, or a client connected with the new settings), the previous settings are restored. Continue?", n, trial)
 		if ok, code := c.confirmPrompt(msg); !ok {
 			return code
 		}
@@ -401,7 +435,7 @@ func (c *cli) set(changes []admin.Change) int {
 		if c.json {
 			c.printJSON(resp)
 		} else {
-			fmt.Fprintln(c.errOut, "変更できません:", resp.Error)
+			fmt.Fprintln(c.errOut, c.tr("Cannot change the settings:"), resp.Error)
 		}
 		if resp.Code == "invalid" || resp.Code == "locked" {
 			return exitUsage
@@ -412,7 +446,7 @@ func (c *cli) set(changes []admin.Change) int {
 		if c.json {
 			c.printJSON(resp.Result)
 		} else {
-			fmt.Fprintln(c.out, "変更しました（新しい接続から効きます）。")
+			fmt.Fprintln(c.out, c.tr("Changed (takes effect for new connections)."))
 		}
 		return exitOK
 	}
@@ -427,10 +461,10 @@ func (c *cli) pid() int {
 	return resp.Status.PID
 }
 
-// waitRestart は、ゲートウェイが起動し直すのを待ち、新しい設定で動いているか（元に戻したか）を知らせる。
+// waitRestart waits for the gateway to restart and reports whether it runs with the new settings (or reverted).
 func (c *cli) waitRestart(oldPID int) int {
 	if !c.json {
-		fmt.Fprintln(c.out, "ゲートウェイを起動し直しています…")
+		fmt.Fprintln(c.out, c.tr("Restarting the gateway..."))
 	}
 	deadline := time.Now().Add(c.wait)
 	time.Sleep(c.poll)
@@ -443,25 +477,25 @@ func (c *cli) waitRestart(oldPID int) int {
 				if c.json {
 					c.printJSON(st)
 				} else {
-					fmt.Fprintln(c.out, "新しい設定で起動しました。")
+					fmt.Fprintln(c.out, c.tr("Started with the new settings."))
 					for _, u := range st.URLs {
 						fmt.Fprintf(c.out, "  URL: %s\n", u)
 					}
-					printTrial(c.out, st.Trial)
+					c.printTrial(c.out, st.Trial)
 				}
 				return exitOK
 			case st.Trial == nil && st.Last != nil && st.Last.Result == "reverted" && time.Since(st.Last.At) < c.wait+5*time.Second:
 				if c.json {
 					c.printJSON(st)
 				} else {
-					fmt.Fprintf(c.errOut, "新しい設定では起動できず、元の設定に戻しました（%s）。\n", describeLast(st.Last))
+					fmt.Fprintln(c.errOut, c.trf("The gateway could not start with the new settings; the previous settings were restored (%s).", c.describeLast(st.Last)))
 				}
 				return exitFail
 			}
 		}
 		time.Sleep(c.poll)
 	}
-	fmt.Fprintln(c.errOut, "ゲートウェイの再起動を確かめられませんでした。y2-remotectl status と journalctl --user -u y2-remote-gateway で確かめてください。")
+	fmt.Fprintln(c.errOut, c.tr("Could not confirm that the gateway restarted. Check with y2-remotectl status and journalctl --user -u y2-remote-gateway."))
 	return exitFail
 }
 
@@ -474,7 +508,7 @@ func (c *cli) confirm() int {
 		fmt.Fprintln(c.errOut, resp.Error)
 		return exitFail
 	}
-	fmt.Fprintln(c.out, "設定の変更を確定しました。")
+	fmt.Fprintln(c.out, c.tr("Kept the settings change."))
 	return exitOK
 }
 
@@ -484,10 +518,10 @@ func (c *cli) revert() int {
 		return code
 	}
 	if st.Status == nil || st.Status.Trial == nil {
-		fmt.Fprintln(c.errOut, "確定待ちの変更はありません。")
+		fmt.Fprintln(c.errOut, c.tr("There is no pending change."))
 		return exitFail
 	}
-	if ok, code := c.confirmPrompt(fmt.Sprintf("元の設定に戻してゲートウェイを起動し直します。接続中の端末（%d 台）は切れます。続けますか？", st.Status.Clients)); !ok {
+	if ok, code := c.confirmPrompt(c.trf("This restores the previous settings and restarts the gateway. Connected clients (%d) will be disconnected. Continue?", st.Status.Clients)); !ok {
 		return code
 	}
 	resp, code := c.call(admin.Request{Cmd: "config_revert"})
@@ -498,13 +532,13 @@ func (c *cli) revert() int {
 		fmt.Fprintln(c.errOut, resp.Error)
 		return exitFail
 	}
-	fmt.Fprintln(c.out, "元の設定に戻し、ゲートウェイを起動し直します。")
+	fmt.Fprintln(c.out, c.tr("Restoring the previous settings and restarting the gateway."))
 	return exitOK
 }
 
 func (c *cli) recover() int {
 	if _, err := admin.Call(c.sock, admin.Request{Cmd: "status", By: by}); err == nil {
-		fmt.Fprintln(c.errOut, "ゲートウェイが動いています。y2-remotectl config revert を使ってください。")
+		fmt.Fprintln(c.errOut, c.tr("The gateway is running. Use y2-remotectl config revert instead."))
 		return exitFail
 	}
 	dir, err := c.stateFn()
@@ -514,22 +548,22 @@ func (c *cli) recover() int {
 	}
 	p, err := settings.Recover(dir, time.Now())
 	if err != nil {
-		fmt.Fprintln(c.errOut, "元に戻せません:", err)
+		fmt.Fprintln(c.errOut, c.tr("Cannot restore:"), err)
 		return exitFail
 	}
 	if p == nil {
-		fmt.Fprintln(c.out, "確定待ちの変更はありません。")
+		fmt.Fprintln(c.out, c.tr("There is no pending change."))
 		return exitOK
 	}
-	fmt.Fprintf(c.out, "設定ファイル %s を、変更の前の内容に戻しました。\n", p.File)
+	fmt.Fprintln(c.out, c.trf("Restored the configuration file %s to its content before the change.", p.File))
 	for _, ch := range p.Changes {
-		fmt.Fprintf(c.out, "  %s: %s（取り消した値 %s）\n", ch.Key, show(ch.Old), show(ch.New))
+		fmt.Fprintln(c.out, c.trf("  %s: %s (undone value %s)", ch.Key, c.show(ch.Old), c.show(ch.New)))
 	}
-	fmt.Fprintln(c.out, "起動するには: systemctl --user start y2-remote-gateway.service")
+	fmt.Fprintln(c.out, c.tr("To start it: systemctl --user start y2-remote-gateway.service"))
 	return exitOK
 }
 
-// isTerminal は f が端末かを返す（/dev/null のような文字デバイスは端末としない。TCGETS が通るかで見る）。
+// isTerminal reports whether f is a terminal (character devices such as /dev/null are not; it checks whether TCGETS succeeds).
 func isTerminal(f *os.File) bool {
 	var t syscall.Termios
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&t)))

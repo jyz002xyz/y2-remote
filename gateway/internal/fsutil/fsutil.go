@@ -1,4 +1,4 @@
-// Package fsutil は秘密を含むファイルの置き場所（0700 のディレクトリ、0600 のファイル、原子的な書き換え）を扱う。
+// Package fsutil handles where files containing secrets are stored (0700 directories, 0600 files, atomic rewrites).
 package fsutil
 
 import (
@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// EnsurePrivateDir は dir を 0700 で用意し（途中のディレクトリも 0700 で作る）、
-// 自分の所有でシンボリックリンクでないことを確認する。パーミッションが緩ければ 0700 に直す。
+// EnsurePrivateDir prepares dir with mode 0700 (intermediate directories are also created with 0700)
+// and checks that it is owned by us and is not a symbolic link. If the permissions are looser, it fixes them to 0700.
 func EnsurePrivateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -19,7 +21,7 @@ func EnsurePrivateDir(dir string) error {
 		return err
 	}
 	if !fi.IsDir() {
-		return fmt.Errorf("%s はディレクトリではありません（シンボリックリンクは不可）", dir)
+		return fmt.Errorf("%s is not a directory (symbolic links are not allowed)", dir)
 	}
 	if err := checkOwner(dir, fi); err != nil {
 		return err
@@ -32,15 +34,15 @@ func EnsurePrivateDir(dir string) error {
 	return nil
 }
 
-// CheckPrivateFile は path が自分の所有する通常ファイル（シンボリックリンク不可）であることを確認し、
-// パーミッションが 0600 より緩ければ 0600 に直す。ファイルがなければ os.ErrNotExist を返す。
+// CheckPrivateFile checks that path is a regular file owned by us (symbolic links are not allowed),
+// and fixes its permissions to 0600 if they are looser. If the file does not exist, it returns os.ErrNotExist.
 func CheckPrivateFile(path string) error {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s は通常ファイルではありません（シンボリックリンクは不可）", path)
+		return fmt.Errorf("%s is not a regular file (symbolic links are not allowed)", path)
 	}
 	if err := checkOwner(path, fi); err != nil {
 		return err
@@ -56,16 +58,16 @@ func CheckPrivateFile(path string) error {
 func checkOwner(path string, fi os.FileInfo) error {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("%s の所有者を確認できません", path)
+		return fmt.Errorf("cannot determine the owner of %s", path)
 	}
 	if int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("%s の所有者が自分ではありません (uid %d)", path, st.Uid)
+		return fmt.Errorf("%s is not owned by the current user (uid %d)", path, st.Uid)
 	}
 	return nil
 }
 
-// WriteFileAtomic は data を path に原子的に書く。同じディレクトリの一時ファイル（0600）に書いて fsync し、
-// rename で置き換えてからディレクトリも fsync する。途中で失敗しても元のファイルは壊れない。
+// WriteFileAtomic writes data to path atomically. It writes to a temporary file (0600) in the same directory,
+// fsyncs it, replaces path with rename, and then fsyncs the directory. A failure midway leaves the original file intact.
 func WriteFileAtomic(path string, data []byte) (err error) {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
@@ -102,16 +104,17 @@ func WriteFileAtomic(path string, data []byte) (err error) {
 	return nil
 }
 
-// ConfigDir は $XDG_CONFIG_HOME/y2-remote（未設定なら ~/.config/y2-remote）を返す。
+// ConfigDir returns $XDG_CONFIG_HOME/y2-remote (~/.config/y2-remote if unset).
 func ConfigDir() (string, error) { return xdgDir("XDG_CONFIG_HOME", ".config") }
 
-// StateDir は $XDG_STATE_HOME/y2-remote（未設定なら ~/.local/state/y2-remote）を返す。
+// StateDir returns $XDG_STATE_HOME/y2-remote (~/.local/state/y2-remote if unset).
 func StateDir() (string, error) { return xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")) }
 
 func xdgDir(env, fallback string) (string, error) {
+	ipc.GuardDefaultPath(env + " directory")
 	if d := os.Getenv(env); d != "" {
 		if !filepath.IsAbs(d) {
-			return "", fmt.Errorf("%s は絶対パスで指定してください: %q", env, d)
+			return "", fmt.Errorf("%s must be an absolute path: %q", env, d)
 		}
 		return filepath.Join(d, "y2-remote"), nil
 	}

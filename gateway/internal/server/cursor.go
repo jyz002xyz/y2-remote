@@ -8,47 +8,48 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// ホストのカーソルの中継（docs/ARCHITECTURE.md、docs/IPC.md 4.9・4.10）。
+// Relaying the host cursor (docs/ARCHITECTURE.md, docs/IPC.md 4.9 and 4.10).
 //
-//   - 形（CURSOR_SHAPE）は ID ごとに覚えておき、クライアントへは control チャネルで ID ごとに 1 回だけ送る。
-//     クライアントが替わったら（control チャネルが開いたら）、送った ID を忘れて送り直す
-//   - 状態（CURSOR_STATE）は cursor チャネル（再送なし）で送る。間隔は cursorMinInterval 以上に間引き、
-//     間引いた分は最後の状態だけを、間隔が空いた時点で送る
-//   - 状態が参照する形を、まだそのクライアントへ送っていなければ、状態の前に形を送る
-//     （チャネルが違うので、クライアントは形の届く前の状態を、形が届くまで保留する）
-//   - ヘルパーが切断したら、覚えたものをすべて捨て、クライアントへ「描かない」状態を送る
+//   - Shapes (CURSOR_SHAPE) are remembered per ID and sent to the client on the control channel only once per ID.
+//     When the client changes (the control channel opens), the sent IDs are forgotten and shapes are sent again
+//   - States (CURSOR_STATE) are sent on the cursor channel (no retransmission). They are thinned to at least
+//     cursorMinInterval apart; of the thinned-out states only the last one is sent once the interval has passed
+//   - If the shape a state refers to has not been sent to that client yet, the shape is sent before the state
+//     (since they use different channels, the client holds a state that arrives before its shape until the shape arrives)
+//   - When the helper disconnects, everything remembered is discarded and a "do not draw" state is sent to the client
 
 const (
-	cursorMinInterval = 33 * time.Millisecond // 状態は 30 Hz まで
-	// 覚えておく形の数と、合計（base64）の上限。y2-capture は送った形を 64 個まで覚えて、覚えている形は送り直さない。
-	// そのため、ゲートウェイはそれより多く（最大の大きさの形でも数の上限が先に効くように）覚える。
-	// 少ないと、y2-capture が送り済みとみなす形をゲートウェイが捨てていて、クライアントへ送れないことが起きる
+	cursorMinInterval = 33 * time.Millisecond // states at up to 30 Hz
+	// Limits on the number of remembered shapes and their total size (base64). y2-capture remembers up to 64 shapes it
+	// has sent and does not resend remembered shapes, so the gateway remembers more than that (such that the count
+	// limit applies first even for maximum-size shapes). With fewer, the gateway could have discarded a shape that
+	// y2-capture considers already sent, and then be unable to send it to the client
 	maxCursorShapes = 128
 	maxCursorBytes  = maxCursorShapes * (ipc.MaxCursorPNG*4/3 + 4)
 )
 
-// cursorTarget はカーソルを送る先（*rtc.Peer）。試験では偽物に置き換える。
+// cursorTarget is where the cursor is sent (*rtc.Peer). Tests replace it with a fake.
 type cursorTarget interface {
 	SendControl(v any)
 	SendCursor(v any)
 }
 
 type cursorEntry struct {
-	msg  map[string]any // クライアントへ送る cursor_shape（png は base64）
+	msg  map[string]any // cursor_shape to send to the client (png in base64)
 	size int
 }
 
 type cursorRelay struct {
-	target func() cursorTarget // 今のクライアント（いなければ nil）
+	target func() cursorTarget // current client (nil if none)
 
 	mu       sync.Mutex
 	shapes   map[uint32]*cursorEntry
-	order    []uint32 // 覚えた順（古いものから捨てる）
+	order    []uint32 // order remembered (oldest discarded first)
 	bytes    int
 	state    *ipc.CursorState
 	mode     *ipc.Control
-	sentTo   cursorTarget    // sent の対象のクライアント
-	sent     map[uint32]bool // sentTo へ送った形の ID
+	sentTo   cursorTarget    // the client that sent refers to
+	sent     map[uint32]bool // IDs of shapes sent to sentTo
 	lastSend time.Time
 	timer    *time.Timer
 	now      func() time.Time
@@ -73,7 +74,7 @@ func cursorModeMsg(c *ipc.Control) map[string]any {
 	return map[string]any{"type": "cursor_mode", "mode": c.Mode, "modes": c.Modes}
 }
 
-// onShape はヘルパーからの形を覚える。同じ ID は同じ内容なので、覚えていれば何もしない。
+// onShape remembers a shape from the helper. The same ID always has the same content, so a known ID is ignored.
 func (r *cursorRelay) onShape(s *ipc.CursorShape) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -85,7 +86,7 @@ func (r *cursorRelay) onShape(s *ipc.CursorShape) {
 	r.shapes[s.ID] = e
 	r.order = append(r.order, s.ID)
 	r.bytes += e.size
-	// 古いものから捨てる（今の状態が使っている形は残す）
+	// Discard the oldest first (keep the shape the current state uses)
 	for len(r.order) > 1 && (len(r.order) > maxCursorShapes || r.bytes > maxCursorBytes) {
 		i := 0
 		if r.state != nil && r.order[0] == r.state.ID {
@@ -99,14 +100,14 @@ func (r *cursorRelay) onShape(s *ipc.CursorShape) {
 	}
 }
 
-// onState はヘルパーからの状態を覚え、間隔を守ってクライアントへ送る。
+// onState remembers a state from the helper and sends it to the client, respecting the interval.
 func (r *cursorRelay) onState(s *ipc.CursorState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cp := *s
 	r.state = &cp
 	if r.timer != nil {
-		return // 予定の送信で最新の状態を送る
+		return // the scheduled send will send the latest state
 	}
 	if wait := cursorMinInterval - r.now().Sub(r.lastSend); wait > 0 {
 		r.timer = time.AfterFunc(wait, func() {
@@ -120,7 +121,7 @@ func (r *cursorRelay) onState(s *ipc.CursorState) {
 	r.flushLocked()
 }
 
-// onMode はヘルパーが知らせた描き方を覚え、クライアントへ知らせる。
+// onMode remembers the drawing mode reported by the helper and tells the client.
 func (r *cursorRelay) onMode(c *ipc.Control) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -131,7 +132,7 @@ func (r *cursorRelay) onMode(c *ipc.Control) {
 	}
 }
 
-// reset はヘルパーの切断で、覚えたものを捨て、クライアントへ「描かない」を送る。
+// reset, on helper disconnect, discards everything remembered and sends "do not draw" to the client.
 func (r *cursorRelay) reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -151,7 +152,8 @@ func (r *cursorRelay) reset() {
 	}
 }
 
-// controlOpen は新しいクライアントの control チャネルが開いたとき：送った形を忘れ、描き方と今の形を送る。
+// controlOpen runs when a new client's control channel opens: forget the sent shapes, and send the drawing mode and
+// the current shape.
 func (r *cursorRelay) controlOpen() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -167,14 +169,14 @@ func (r *cursorRelay) controlOpen() {
 	r.ensureShapeLocked(t)
 }
 
-// cursorOpen は cursor チャネルが開いたとき：最後の状態を送る。
+// cursorOpen runs when the cursor channel opens: send the last state.
 func (r *cursorRelay) cursorOpen() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.flushLocked()
 }
 
-// ensureShapeLocked は、今の状態が使う形を、まだ送っていなければ t へ送る。
+// ensureShapeLocked sends the shape the current state uses to t, if it has not been sent yet.
 func (r *cursorRelay) ensureShapeLocked(t cursorTarget) {
 	if r.sentTo != t {
 		r.sentTo = t

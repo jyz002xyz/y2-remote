@@ -1,19 +1,31 @@
 #!/usr/bin/env bash
-# VA-API のエンコードで映像の色や行がずれないことを、実機の GPU で確かめる（2026-12-15 追加。docs/ARCHITECTURE.md）。
+# Checks on the real GPU that VA-API encoding does not shift colors or rows in the video (added 2026-12-15;
+# docs/ARCHITECTURE.md).
 #
-# helper-linux と同じパイプライン（元だけ pipewiresrc の代わりに videotestsrc）で既知の模様をエンコードし、
-# ffmpeg のソフトウェアの復号器で戻して、画素ごとに比べる。画面の共有・入力・ゲートウェイには触れない。
-# 大きさごとに、helper が選ぶエンコーダと色の変換の経路（vapostproc / videoconvert / x264enc）が合格することを確かめ、
-# 選ばなかった VA-API の経路の結果も参考として出す（ずれる経路がずれることの記録）。
+# Encodes a known pattern with the same pipeline as helper-linux (only the source is videotestsrc instead of
+# pipewiresrc), decodes it back with ffmpeg's software decoder, and compares pixel by pixel. Screen sharing, input and
+# the gateway are not touched. For each size it checks that the encoder and color conversion path the helper picks
+# (vapostproc / videoconvert / x264enc) passes, and also prints the results of the VA-API paths it did not pick, for
+# reference (a record that the paths that shift do shift).
+# The Go test runs with a temporary XDG_CONFIG_HOME and XDG_STATE_HOME (XDG_RUNTIME_DIR stays real for PipeWire);
+# they are checked against the resident y2-remote paths (scripts/lib/test-sandbox.sh).
 #
-# 使い方: ./scripts/colortest-helper-linux.sh [--capture] ["幅x高さ ..."]   （既定は 1280x720 1536x960 など 7 通り）
-#   --capture：y2-capture の経路（PipeWire → y2-capture → 同じパイプラインの残り）でも確かめる。既知の模様を
-#              pipewiresink で PipeWire に流して y2-capture に読ませる（画面には触れない）。capture/ を make する
+# Usage: ./scripts/colortest-helper-linux.sh [--capture] ["WIDTHxHEIGHT ..."]   (default: 7 sizes such as 1280x720 1536x960)
+#   --capture: also check the y2-capture path (PipeWire -> y2-capture -> the rest of the same pipeline). The known
+#              pattern is fed into PipeWire with pipewiresink and read by y2-capture (the screen is not touched). Runs make in capture/
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib/test-sandbox.sh
+y2_sandbox_init
 for tool in gst-launch-1.0 ffmpeg; do
-  command -v "$tool" >/dev/null || { echo "$tool がありません" >&2; exit 1; }
+  command -v "$tool" >/dev/null || { echo "$tool not found" >&2; exit 1; }
 done
+tmp=$(mktemp -d /tmp/y2-colortest.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+y2_sandbox_env "$tmp"
+# Keep go's own settings file (it lives under the real XDG_CONFIG_HOME)
+GOENV=$(go env GOENV)
+export GOENV XDG_CONFIG_HOME="$tmp/config" XDG_STATE_HOME="$tmp/state"
 export Y2_VA_COLORTEST=1
 run=TestVAColorHardware
 if [[ ${1:-} == --capture ]]; then

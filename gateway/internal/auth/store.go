@@ -17,27 +17,27 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/fsutil"
 )
 
-// 資格情報ストアのエラー
+// Credential store errors
 var (
-	ErrNotFound  = errors.New("資格情報が見つかりません")
-	ErrLastAdmin = errors.New("最後の管理者資格情報は削除できません")
-	ErrDuplicate = errors.New("同じ資格情報が既に登録されています")
+	ErrNotFound  = errors.New("credential not found")
+	ErrLastAdmin = errors.New("the last admin credential cannot be deleted")
+	ErrDuplicate = errors.New("the same credential is already registered")
 )
 
-// Record は 1 つのパスキー（資格情報）。
+// Record is one passkey (credential).
 type Record struct {
 	Credential webauthn.Credential `json:"credential"`
 	Label      string              `json:"label"`
-	// Admin は --admin で発行した登録トークンで登録したものだけ true（AAGUID には依存しない）。
+	// Admin is true only for credentials enrolled with a token issued with --admin (it does not depend on the AAGUID).
 	Admin      bool      `json:"admin"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastUsedAt time.Time `json:"last_used_at,omitzero"`
 }
 
-// ID は資格情報 ID の base64url（パディングなし）表現を返す。API と監査ログで使う。
+// ID returns the base64url (unpadded) form of the credential ID. Used in the API and the audit log.
 func (r *Record) ID() string { return EncodeID(r.Credential.ID) }
 
-// EncodeID は資格情報 ID を base64url（パディングなし）にする。
+// EncodeID encodes a credential ID as base64url (unpadded).
 func EncodeID(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 const storeVersion = 1
@@ -45,12 +45,12 @@ const storeVersion = 1
 type storeFile struct {
 	Version     int      `json:"version"`
 	RPID        string   `json:"rp_id"`
-	UserID      []byte   `json:"user_id"` // WebAuthn の user handle（固定の所有者 1 人分）
+	UserID      []byte   `json:"user_id"` // WebAuthn user handle (for the single fixed owner)
 	Credentials []Record `json:"credentials"`
 }
 
-// Store は RP ID ごとの資格情報ファイル（<dir>/<RP ID>.json）。
-// RP ID が違えばパスキーも別物なので、ファイルを分けて混ざらないようにする。
+// Store is the credential file for one RP ID (<dir>/<RP ID>.json).
+// Passkeys for different RP IDs are different things, so they are kept in separate files and never mixed.
 type Store struct {
 	path string
 	now  func() time.Time
@@ -59,7 +59,7 @@ type Store struct {
 	data storeFile
 }
 
-// DefaultCredentialDir は $XDG_CONFIG_HOME/y2-remote/credentials（未設定なら ~/.config/y2-remote/credentials）を返す。
+// DefaultCredentialDir returns $XDG_CONFIG_HOME/y2-remote/credentials (~/.config/y2-remote/credentials if unset).
 func DefaultCredentialDir() (string, error) {
 	d, err := fsutil.ConfigDir()
 	if err != nil {
@@ -68,14 +68,14 @@ func DefaultCredentialDir() (string, error) {
 	return filepath.Join(d, "credentials"), nil
 }
 
-// OpenStore は dir/<rpID>.json を開く。なければ所有者の user handle を新たに作って保存する。
-// ディレクトリは 0700、ファイルは 0600（緩ければ直す）。自分の所有でなければエラー。
+// OpenStore opens dir/<rpID>.json. If it does not exist, it creates a new owner user handle and saves it.
+// The directory is 0700 and the file 0600 (fixed if looser). It is an error if they are not owned by the current user.
 func OpenStore(dir, rpID string) (*Store, error) {
 	if err := ValidateRPID(rpID); err != nil {
 		return nil, err
 	}
 	if err := fsutil.EnsurePrivateDir(dir); err != nil {
-		return nil, fmt.Errorf("資格情報のディレクトリ: %w", err)
+		return nil, fmt.Errorf("credential directory: %w", err)
 	}
 	s := &Store{path: filepath.Join(dir, rpID+".json"), now: time.Now}
 	err := fsutil.CheckPrivateFile(s.path)
@@ -88,10 +88,10 @@ func OpenStore(dir, rpID string) (*Store, error) {
 		dec := json.NewDecoder(bytes.NewReader(b))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&s.data); err != nil {
-			return nil, fmt.Errorf("%s を読めません: %w", s.path, err)
+			return nil, fmt.Errorf("cannot read %s: %w", s.path, err)
 		}
 		if s.data.Version != storeVersion || s.data.RPID != rpID || len(s.data.UserID) != 32 {
-			return nil, fmt.Errorf("%s の内容が不正です（version=%d rp_id=%q）", s.path, s.data.Version, s.data.RPID)
+			return nil, fmt.Errorf("invalid contents in %s (version=%d rp_id=%q)", s.path, s.data.Version, s.data.RPID)
 		}
 	case errors.Is(err, os.ErrNotExist):
 		uid := make([]byte, 32)
@@ -108,7 +108,7 @@ func OpenStore(dir, rpID string) (*Store, error) {
 	return s, nil
 }
 
-// Path はファイルのパスを返す。
+// Path returns the file path.
 func (s *Store) Path() string { return s.path }
 
 func (s *Store) saveLocked() error {
@@ -119,21 +119,21 @@ func (s *Store) saveLocked() error {
 	return fsutil.WriteFileAtomic(s.path, append(b, '\n'))
 }
 
-// UserID は所有者の user handle を返す。
+// UserID returns the owner's user handle.
 func (s *Store) UserID() []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return bytes.Clone(s.data.UserID)
 }
 
-// Records は全資格情報の写しを返す。
+// Records returns a copy of all credentials.
 func (s *Store) Records() []Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Record(nil), s.data.Credentials...)
 }
 
-// Credentials は WebAuthn ライブラリ向けに資格情報だけを返す。
+// Credentials returns just the credentials, for the WebAuthn library.
 func (s *Store) Credentials() []webauthn.Credential {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,7 +144,7 @@ func (s *Store) Credentials() []webauthn.Credential {
 	return out
 }
 
-// Get は資格情報 ID で 1 件を返す。
+// Get returns one record by credential ID.
 func (s *Store) Get(id []byte) (Record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -163,7 +163,7 @@ func (s *Store) indexLocked(id []byte) int {
 	return -1
 }
 
-// AdminCount は管理者資格情報の数を返す。
+// AdminCount returns the number of admin credentials.
 func (s *Store) AdminCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,7 +176,7 @@ func (s *Store) AdminCount() int {
 	return n
 }
 
-// Add は資格情報を追加して保存する。
+// Add adds a credential and saves the file.
 func (s *Store) Add(r Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,9 +195,9 @@ func (s *Store) Add(r Record) error {
 	return nil
 }
 
-// UpdateAfterLogin はログイン成功後の資格情報（署名カウンタ・フラグ）を保存する。
-// 署名カウンタが後退していた場合（CloneWarning）は拒否せず、保存済みのカウンタを下げずに regressed=true を返す
-// （同期パスキーはカウンタが 0 のままのことがあるため、警告にとどめる）。
+// UpdateAfterLogin saves the credential (signature counter, flags) after a successful login.
+// If the signature counter went backwards (CloneWarning), the login is not rejected; the stored counter is not
+// lowered and regressed=true is returned (synced passkeys may keep the counter at 0, so this is only a warning).
 func (s *Store) UpdateAfterLogin(c *webauthn.Credential) (regressed bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -221,7 +221,7 @@ func (s *Store) UpdateAfterLogin(c *webauthn.Credential) (regressed bool, err er
 	return regressed, nil
 }
 
-// Rename はラベルを変える。
+// Rename changes the label.
 func (s *Store) Rename(id []byte, label string) error {
 	if err := ValidateLabel(label); err != nil {
 		return err
@@ -241,7 +241,7 @@ func (s *Store) Rename(id []byte, label string) error {
 	return nil
 }
 
-// Delete は資格情報を削除する。最後の管理者資格情報は削除できない（ErrLastAdmin）。
+// Delete deletes a credential. The last admin credential cannot be deleted (ErrLastAdmin).
 func (s *Store) Delete(id []byte) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

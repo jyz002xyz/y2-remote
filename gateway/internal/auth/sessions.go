@@ -9,41 +9,41 @@ import (
 	"time"
 )
 
-// セッションの期限
+// Session lifetimes
 const (
-	SessionTTL       = 12 * time.Hour   // 発行からの絶対期限
-	SessionIdle      = 30 * time.Minute // 無操作で失効
-	AdminReauthLimit = 5 * time.Minute  // 管理操作には、この時間内に管理者資格情報で認証していること
+	SessionTTL       = 12 * time.Hour   // absolute lifetime from issuance
+	SessionIdle      = 30 * time.Minute // expires after this much inactivity
+	AdminReauthLimit = 5 * time.Minute  // admin operations require authenticating with an admin credential within this window
 )
 
-// Session はサーバー側で管理するログインセッション。
+// Session is a login session managed on the server side.
 type Session struct {
-	ID       string // Cookie の値（32 バイト乱数の base64url）
-	CredID   []byte // ログインに使った資格情報
-	Admin    bool   // 管理者資格情報でログインしたか
+	ID       string // cookie value (base64url of 32 random bytes)
+	CredID   []byte // credential used to log in
+	Admin    bool   // whether the login used an admin credential
 	Created  time.Time
 	LastSeen time.Time
-	AuthAt   time.Time // 認証（WebAuthn）を行った時刻
+	AuthAt   time.Time // time of the (WebAuthn) authentication
 }
 
-// Sessions はセッションの発行・失効を管理する。マップのキーは ID の SHA-256。
+// Sessions manages issuing and revoking sessions. Map keys are the SHA-256 of the ID.
 type Sessions struct {
 	mu  sync.Mutex
 	m   map[[32]byte]*Session
 	now func() time.Time
 
-	// OnRevoke は失効（ログアウト・資格情報削除・期限切れ）したセッションの ID を受け取る。ロックの外で呼ぶ。
+	// OnRevoke receives the ID of a session that was revoked (logout, credential deletion, expiry). Called outside the lock.
 	OnRevoke func(id string)
 }
 
-// NewSessions は空のセッション集合を作る。
+// NewSessions creates an empty session set.
 func NewSessions() *Sessions {
 	return &Sessions{m: map[[32]byte]*Session{}, now: time.Now}
 }
 
 func key(id string) [32]byte { return sha256.Sum256([]byte(id)) }
 
-// New は認証成功時に新しいセッションを発行する。
+// New issues a new session after a successful authentication.
 func (s *Sessions) New(credID []byte, admin bool) (Session, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -84,7 +84,7 @@ func (s *Sessions) notify(ids []string) {
 	}
 }
 
-// Get は有効なセッションを返し、最終利用時刻を更新する（アイドル期限の延長）。
+// Get returns a valid session and updates its last-used time (extending the idle deadline).
 func (s *Sessions) Get(id string) (Session, bool) {
 	if id == "" {
 		return Session{}, false
@@ -108,7 +108,7 @@ func (s *Sessions) Get(id string) (Session, bool) {
 	return out, true
 }
 
-// Revoke はセッションを失効させる。
+// Revoke revokes a session.
 func (s *Sessions) Revoke(id string) bool {
 	s.mu.Lock()
 	k := key(id)
@@ -121,7 +121,7 @@ func (s *Sessions) Revoke(id string) bool {
 	return ok
 }
 
-// RevokeCredential はその資格情報でログインしたセッションをすべて失効させる（資格情報の削除時）。
+// RevokeCredential revokes every session that logged in with the credential (used when the credential is deleted).
 func (s *Sessions) RevokeCredential(credID []byte) int {
 	s.mu.Lock()
 	var ids []string
@@ -136,7 +136,7 @@ func (s *Sessions) RevokeCredential(credID []byte) int {
 	return len(ids)
 }
 
-// AdminFresh は管理操作を許してよいか（管理者資格情報で AdminReauthLimit 以内に認証したか）を返す。
+// AdminFresh reports whether admin operations may be allowed (an admin credential authenticated within AdminReauthLimit).
 func (s *Sessions) AdminFresh(ss Session) bool {
 	return ss.Admin && s.now().Sub(ss.AuthAt) <= AdminReauthLimit
 }

@@ -1,26 +1,28 @@
-# y2-capture のビルド。2026-12-15 の決定の安全対策を必ず付ける：
-#   強化のオプション（スタックの保護、_FORTIFY_SOURCE=3、PIE、RELRO と即時の束縛、警告はすべてエラー）
-#   AddressSanitizer・UndefinedBehaviorSanitizer のビルド（make san、make test-san）
-#   受け取ったデータを扱う部分の fuzz（make fuzz：clang の libFuzzer。make fuzz-gcc：clang がないときの乱数の入力）
+# Build of y2-capture. The safety measures decided on 2026-12-15 are always applied:
+#   hardening options (stack protection, _FORTIFY_SOURCE=3, PIE, RELRO with immediate binding, all warnings are
+#   errors)
+#   AddressSanitizer / UndefinedBehaviorSanitizer builds (make san, make test-san)
+#   fuzzing of the parts that handle received data (make fuzz: clang's libFuzzer; make fuzz-gcc: random inputs when
+#   clang is not available)
 #
-#   make            通常のビルド（out/y2-capture、out/y2-cursor-probe、試験）
-#   make test       単体テスト（通常のビルド）
-#   make san        サニタイザのビルド（out/san/…）
-#   make test-san   単体テストと fuzz-gcc（サニタイザのビルド）
-#   make check      test と test-san
-#   make fuzz       libFuzzer（clang が要る。FUZZ_SECONDS 秒）
-#   make install PREFIX=…   out/y2-capture を $(PREFIX)/bin に置く（root の要らない場所に）
+#   make            normal build (out/y2-capture, out/y2-cursor-probe, tests)
+#   make test       unit tests (normal build)
+#   make san        sanitizer build (out/san/...)
+#   make test-san   unit tests and fuzz-gcc (sanitizer build)
+#   make check      test and test-san
+#   make fuzz       libFuzzer (needs clang; FUZZ_SECONDS seconds)
+#   make install PREFIX=...   installs out/y2-capture into $(PREFIX)/bin (a location that does not need root)
 #   make clean
 
 CC ?= cc
-# libFuzzer をリンクできる clang を選ぶ（clang 21 は実行時ライブラリ libclang-rt-21-dev がないとリンクできない。
-# この環境では clang-18 の実行時ライブラリが入っている。2026-12-15）
+# pick a clang that can link libFuzzer (clang 21 cannot link without its runtime library libclang-rt-21-dev; on the
+# development machine the clang-18 runtime library was installed, 2026-12-15)
 CLANG ?= $(shell for c in clang clang-21 clang-18; do printf 'int LLVMFuzzerTestOneInput(const char *d, unsigned long n) { (void)d; (void)n; return 0; }\n' | $$c -x c -fsanitize=fuzzer,address -o /dev/null - >/dev/null 2>&1 && { echo $$c; break; }; done)
 PREFIX ?= $(HOME)/.local
 FUZZ_SECONDS ?= 60
 PKGS_PW := libpipewire-0.3 libspa-0.2
 PKGS_GST := gstreamer-1.0 gstreamer-app-1.0 gstreamer-allocators-1.0 gstreamer-video-1.0
-# 外部のヘッダの警告は -Werror の対象にしない（-isystem）
+# warnings from external headers are not subject to -Werror (-isystem)
 PW_CFLAGS := $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(PKGS_PW)))
 PW_LIBS := $(shell pkg-config --libs $(PKGS_PW))
 GST_CFLAGS := $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(PKGS_GST)))
@@ -31,7 +33,7 @@ WARN := -Wall -Wextra -Werror -Wformat=2 -Wformat-security -Wshadow -Wpointer-ar
 COMMON := -std=gnu11 -g $(WARN) -fno-strict-aliasing -fstack-protector-strong -fstack-clash-protection -fcf-protection
 HARDEN_CFLAGS := $(COMMON) -O2 -D_FORTIFY_SOURCE=3 -fPIE
 HARDEN_LDFLAGS := -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -Wl,--as-needed
-# サニタイザのビルドでは _FORTIFY_SOURCE を外す（AddressSanitizer と重ねない）
+# sanitizer builds drop _FORTIFY_SOURCE (do not combine it with AddressSanitizer)
 SAN_CFLAGS := $(COMMON) -O1 -fPIE -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
 SAN_LDFLAGS := -pie -fsanitize=address,undefined -Wl,-z,relro,-z,now -Wl,-z,noexecstack
 FUZZ_CFLAGS := -std=gnu11 -g -O1 -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all
@@ -64,7 +66,7 @@ out/san/test-capture-parts: test_capture_parts.c $(LIB) $(HDR) | out/san
 out/san/fuzz-gcc: fuzz_targets.c fuzz_driver.c $(LIB) $(HDR) | out/san
 	$(CC) $(SAN_CFLAGS) $(PW_CFLAGS) -o $@ fuzz_targets.c fuzz_driver.c $(LIB) $(SAN_LDFLAGS)
 out/fuzz: fuzz_targets.c $(LIB) $(HDR) | out
-	@test -n "$(CLANG)" || { echo "libFuzzer をリンクできる clang がありません（sudo ./scripts/setup-capture-build.sh --fuzz）" >&2; exit 1; }
+	@test -n "$(CLANG)" || { echo "no clang that can link libFuzzer was found (sudo ./scripts/setup-capture-build.sh --fuzz)" >&2; exit 1; }
 	$(CLANG) $(FUZZ_CFLAGS) $(PW_CFLAGS) -o $@ fuzz_targets.c $(LIB)
 
 out out/san out/corpus:

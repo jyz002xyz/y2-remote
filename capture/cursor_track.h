@@ -1,13 +1,16 @@
-/* カーソルの状態の追跡と、親（helper）へ送るメッセージの組み立て（y2-capture 段階 1。2026-12-15）。
+/* Tracks the cursor state and builds the messages sent to the parent (helper) (y2-capture stage 1, 2026-12-15).
  *
- * PipeWire のバッファごとに y2_cursor_parse の結果を渡すと、前回から変わったときだけメッセージを作る（同じ内容は間引く）：
- *   - 形（SHAPE）：まだ送っていない形になったときだけ、画像ごと送る。以後は番号（内容から作る 32 ビットの識別子）だけ
- *   - 状態（STATE）：表示の有無・形の番号・位置のどれかが変わったとき
- * メッセージの形（すべてリトルエンディアン。cursor_proto.md と helper-linux/internal/capture を参照）：
- *   ヘッダ 8 バイト：u32 種類、u32 本体の長さ
- *   FORMAT（1）：u32 幅、u32 高さ（ストリームの画素）
- *   SHAPE（2）：u32 番号、u16 幅、u16 高さ、u16 ホットスポット x、u16 ホットスポット y、幅×高さ×4 バイトの RGBA（乗算済み、詰めた行）
- *   STATE（3）：u32 表示（0＝描かない、1＝描く）、u32 形の番号（0＝まだ形がない）、i32 x、i32 y
+ * Given the y2_cursor_parse result for each PipeWire buffer, it builds messages only when something changed since
+ * last time (identical content is thinned out):
+ *   - shape (SHAPE): the image is sent only when the shape has not been sent before. After that only its number
+ *     (a 32-bit identifier derived from the content) is sent
+ *   - state (STATE): when visibility, shape number or position changes
+ * Message layout (all little-endian; see helper-linux/internal/cursor):
+ *   header, 8 bytes: u32 type, u32 body length
+ *   FORMAT (1): u32 width, u32 height (stream pixels)
+ *   SHAPE (2): u32 number, u16 width, u16 height, u16 hotspot x, u16 hotspot y, width*height*4 bytes of RGBA
+ *     (premultiplied, packed rows)
+ *   STATE (3): u32 visible (0 = do not draw, 1 = draw), u32 shape number (0 = no shape yet), i32 x, i32 y
  */
 #ifndef Y2_CURSOR_TRACK_H
 #define Y2_CURSOR_TRACK_H
@@ -22,45 +25,47 @@
 #define Y2_MSG_STATE 3u
 #define Y2_MSG_HEADER 8u
 #define Y2_SHAPE_HEADER 12u
-/* 1 メッセージの最大の長さ（SHAPE の 384×384） */
+/* maximum length of one message (SHAPE of 384x384) */
 #define Y2_MSG_MAX (Y2_MSG_HEADER + Y2_SHAPE_HEADER + Y2_CURSOR_MAX_W * Y2_CURSOR_MAX_H * 4u)
-/* 送った形を覚えておく数（超えたら古いものから忘れ、次に出たらもう一度送る） */
+/* number of sent shapes remembered (beyond that the oldest are forgotten and sent again when they reappear) */
 #define Y2_SENT_SHAPES 64
 
 struct y2_track {
-	int visible;          /* 最後に送った表示の有無 */
-	uint32_t shape_id;    /* 現在の形の番号（0＝まだない） */
-	int32_t x, y;         /* 最後に送った位置 */
-	int state_sent;       /* STATE を 1 回以上送った */
-	uint32_t last_state_shape; /* 最後に送った STATE の形の番号 */
+	int visible;          /* visibility last sent */
+	uint32_t shape_id;    /* current shape number (0 = none yet) */
+	int32_t x, y;         /* position last sent */
+	int state_sent;       /* STATE has been sent at least once */
+	uint32_t last_state_shape; /* shape number in the last STATE sent */
 	uint32_t sent[Y2_SENT_SHAPES];
-	unsigned nsent, next; /* sent の数と、次に上書きする位置 */
-	/* 現在の形の画像（合成用。詰めた行の RGBA 乗算済み） */
+	unsigned nsent, next; /* number of entries in sent, and the next position to overwrite */
+	/* current shape image (for compositing; packed rows, premultiplied RGBA) */
 	uint8_t img[Y2_CURSOR_MAX_W * Y2_CURSOR_MAX_H * 4];
 	uint32_t img_w, img_h;
 	int32_t hot_x, hot_y;
 };
 
-/* 送り先。msg は len バイトのメッセージ全体（ヘッダを含む）。0 以外を返すと失敗 */
+/* destination. msg is the whole message of len bytes (including the header). A non-zero return means failure */
 typedef int (*y2_emit_fn)(void *ctx, const uint8_t *msg, size_t len);
 
 void y2_track_init(struct y2_track *t);
 
-/* 形の番号（画像・大きさ・ホットスポットから作る。0 にはならない） */
+/* shape number (derived from the image, size and hotspot; never 0) */
 uint32_t y2_shape_id(const struct y2_cursor *c);
 
-/* kind と c（y2_cursor_parse の結果）で状態を進め、要るメッセージを emit で送る。
- * buf は Y2_MSG_MAX バイト以上の作業領域。戻り値は送ったメッセージの数（失敗は -1）。INVALID は何もしない */
+/* advances the state with kind and c (the y2_cursor_parse result) and sends the needed messages through emit.
+ * buf is a work area of at least Y2_MSG_MAX bytes. Returns the number of messages sent (-1 on failure). INVALID
+ * does nothing */
 int y2_track_update(struct y2_track *t, enum y2_cursor_kind kind, const struct y2_cursor *c, uint8_t *buf,
 		    y2_emit_fn emit, void *ctx);
 
-/* 次の update で、今の形と状態をもう一度送らせる（送った形の記録も消す） */
+/* makes the next update send the current shape and state again (also clears the record of sent shapes) */
 void y2_track_reset_sent(struct y2_track *t);
 
-/* 今の形（あれば）と状態を、間引かずにもう一度送る（新しいクライアントの接続のとき）。戻り値は送った数（失敗は -1） */
+/* sends the current shape (if any) and state again without thinning (when a new client connects). Returns the
+ * number sent (-1 on failure) */
 int y2_track_resend(struct y2_track *t, uint8_t *buf, y2_emit_fn emit, void *ctx);
 
-/* FORMAT のメッセージを buf に作る。戻り値は長さ */
+/* builds a FORMAT message in buf. Returns its length */
 size_t y2_msg_format(uint8_t *buf, uint32_t w, uint32_t h);
 
 #endif

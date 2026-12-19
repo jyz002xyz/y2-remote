@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-// makeSelfSigned は name（ワイルドカード可）の自己署名証明書と鍵を PEM で作り、公開鍵の SHA-256（base64）も返す。
+// makeSelfSigned creates a self-signed certificate and key for name (wildcards allowed) in PEM, and also returns the
+// SHA-256 of the public key (base64).
 func makeSelfSigned(name string, serial int64) (certPEM, keyPEM []byte, spki string, err error) {
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

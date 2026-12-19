@@ -10,7 +10,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/h264"
 )
 
-// framedRecord は --framed の 1 件を作る（試験用）。
+// framedRecord builds one --framed record (for tests).
 func framedRecord(au []byte, pts uint64) []byte {
 	b := make([]byte, framedHeader, framedHeader+len(au))
 	copy(b, framedMagic[:])
@@ -26,14 +26,14 @@ func TestReadFramed(t *testing.T) {
 	hdr := make([]byte, framedHeader)
 	au, pts, err := readFramed(&in, hdr)
 	if err != nil || !bytes.Equal(au, []byte{1, 2, 3}) || pts != 33333 {
-		t.Fatalf("1 件目: %v %v %v", au, pts, err)
+		t.Fatalf("record 1: %v %v %v", au, pts, err)
 	}
 	au, pts, err = readFramed(&in, hdr)
 	if err != nil || !bytes.Equal(au, []byte{4}) || pts != framedPTSNone {
-		t.Fatalf("2 件目: %v %v %v", au, pts, err)
+		t.Fatalf("record 2: %v %v %v", au, pts, err)
 	}
 	if _, _, err := readFramed(&in, hdr); !errors.Is(err, io.EOF) {
-		t.Fatalf("終わり: %v", err)
+		t.Fatalf("end: %v", err)
 	}
 }
 
@@ -51,11 +51,11 @@ func TestReadFramedBad(t *testing.T) {
 		in   []byte
 		want error
 	}{
-		{"頭の印", badMagic, ErrFramed},
-		{"長さ 0", zero, ErrFramed},
-		{"上限超え", big, ErrFramed},
-		{"頭の途中で切れる", good[:5], io.ErrUnexpectedEOF},
-		{"中身の途中で切れる", good[:framedHeader+1], io.ErrUnexpectedEOF},
+		{"magic", badMagic, ErrFramed},
+		{"length 0", zero, ErrFramed},
+		{"over the limit", big, ErrFramed},
+		{"cut off in the header", good[:5], io.ErrUnexpectedEOF},
+		{"cut off in the payload", good[:framedHeader+1], io.ErrUnexpectedEOF},
 	}
 	for _, c := range cases {
 		if _, _, err := readFramed(bytes.NewReader(c.in), hdr); !errors.Is(err, c.want) {
@@ -76,32 +76,32 @@ func FuzzReadFramed(f *testing.F) {
 				return
 			}
 			if len(au) == 0 || len(au) > h264.MaxAU {
-				t.Fatalf("長さ %d", len(au))
+				t.Fatalf("length %d", len(au))
 			}
 		}
 	})
 }
 
-// PTS：y2-capture の時刻の差を保ち、起動し直しや経路の切り替えをまたいでも増え続ける
+// PTS: keeps the differences of y2-capture's timestamps and keeps increasing across restarts and path switches
 func TestPTSMapper(t *testing.T) {
 	e := &Encoder{Params: Params{FPS: 30}}
 	var m1 ptsMapper
 	got := []uint64{m1.next(e, 5_000_000), m1.next(e, 5_010_000), m1.next(e, 5_110_000)}
 	if got[0] != 0 || got[1] != 10_000 || got[2] != 110_000 {
-		t.Fatalf("1 回目の起動: %v", got)
+		t.Fatalf("first start: %v", got)
 	}
-	// 起動し直し（時刻は 0 から）：前の続き（1 フレーム後）から
+	// Restart (timestamps start from 0): continues from the previous run (one frame later)
 	var m2 ptsMapper
 	if p := m2.next(e, 0); p != 110_000+33_333 {
-		t.Fatalf("2 回目の起動: %d", p)
+		t.Fatalf("second start: %d", p)
 	}
-	// 時刻が逆行しても、前より大きくする
+	// Even if the timestamp goes backwards, the PTS is made larger than the previous one
 	if p := m2.next(e, 0); p != 110_000+33_333+1 {
-		t.Fatalf("逆行: %d", p)
+		t.Fatalf("backwards: %d", p)
 	}
-	// pipewiresrc の経路（時刻なし）：1 フレームずつ
+	// pipewiresrc path (no timestamps): one frame at a time
 	var m3 ptsMapper
 	if p := m3.next(e, framedPTSNone); p != 110_000+33_333+1+33_333 {
-		t.Fatalf("時刻なし: %d", p)
+		t.Fatalf("no timestamps: %d", p)
 	}
 }

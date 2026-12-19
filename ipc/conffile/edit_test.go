@@ -8,7 +8,7 @@ import (
 )
 
 func TestEdit(t *testing.T) {
-	src := "# 先頭のコメント\nlisten = 127.0.0.1:8443\n\n# ICE\nice-port = 8444\nallow-host = a.example.net\nallow-host = b.example.net\nrp-name = \"y2\"\nno-newline = x"
+	src := "# leading comment\nlisten = 127.0.0.1:8443\n\n# ICE\nice-port = 8444\nallow-host = a.example.net\nallow-host = b.example.net\nrp-name = \"y2\"\nno-newline = x"
 	got := string(Edit([]byte(src), map[string][]string{
 		"ice-port":    {"18444"},
 		"allow-host":  {"c.example.net"},
@@ -16,7 +16,7 @@ func TestEdit(t *testing.T) {
 		"host-layout": {"jp"},
 		"rp-id":       {" spaced "},
 	}, []string{"ice-port", "allow-host", "rp-name", "host-layout", "rp-id"}))
-	want := "# 先頭のコメント\nlisten = 127.0.0.1:8443\n\n# ICE\nice-port = 18444\nallow-host = c.example.net\nno-newline = x\nhost-layout = jp\nrp-id = \" spaced \"\n"
+	want := "# leading comment\nlisten = 127.0.0.1:8443\n\n# ICE\nice-port = 18444\nallow-host = c.example.net\nno-newline = x\nhost-layout = jp\nrp-id = \" spaced \"\n"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -38,7 +38,7 @@ func TestWriteAtomicAndParse(t *testing.T) {
 	}
 	st, err := os.Stat(p)
 	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("権限 %v %v", st.Mode(), err)
+		t.Fatalf("mode %v %v", st.Mode(), err)
 	}
 	es, err := ParseFile(p)
 	if err != nil {
@@ -48,10 +48,10 @@ func TestWriteAtomicAndParse(t *testing.T) {
 		t.Fatalf("%v", es)
 	}
 	if es, err := ParseFile(p + ".none"); es != nil || err != nil {
-		t.Fatalf("ないファイル %v %v", es, err)
+		t.Fatalf("missing file: %v %v", es, err)
 	}
 	_ = os.Chmod(p, 0o666)
 	if _, err := ParseFile(p); err == nil {
-		t.Fatal("ほかの人も書けるファイルを読みました")
+		t.Fatal("read a file that other users can write")
 	}
 }

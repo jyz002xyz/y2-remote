@@ -1,7 +1,8 @@
 package main
 
-// 入力の注入の試験用：専用のウィンドウ（Chrome のキオスクモード＝全画面）で、受け取ったイベントを記録・表示する。
-// 全画面なので、ポインタの座標がどこでも、このウィンドウに当たる。DevTools Protocol でフォーカスと記録を読む。
+// For input injection tests: a dedicated window (Chrome kiosk mode = fullscreen) that records and shows the events it
+// receives. Since it is fullscreen, the pointer hits this window wherever it is. Focus and the record are read through
+// the DevTools Protocol.
 
 import (
 	"context"
@@ -22,7 +23,7 @@ import (
 )
 
 const testPage = `<!DOCTYPE html>
-<html lang="ja"><head><meta charset="utf-8"><title>y2-remote 入力の試験用ウィンドウ</title>
+<html lang="en"><head><meta charset="utf-8"><title>y2-remote input test window</title>
 <style>
 html,body{margin:0;height:100%;background:#102030;color:#eee;font:14px sans-serif;overflow:hidden}
 #ta{position:absolute;left:0;top:0;width:60%;height:100%;box-sizing:border-box;font-size:22px;background:#fff;color:#000}
@@ -31,8 +32,8 @@ html,body{margin:0;height:100%;background:#102030;color:#eee;font:14px sans-seri
 #pad{height:3000px}
 h1{font-size:16px;color:#fc6}
 </style></head><body>
-<textarea id="ta" placeholder="y2-remote の入力の試験用（このウィンドウ以外には入力しません）"></textarea>
-<div id="side"><h1>y2-remote 入力の試験用ウィンドウ（試験の後に自動で閉じます）</h1><div id="log"></div><div id="pad"></div></div>
+<textarea id="ta" placeholder="for y2-remote input tests (input goes nowhere but this window)"></textarea>
+<div id="side"><h1>y2-remote input test window (closes automatically after the test)</h1><div id="log"></div><div id="pad"></div></div>
 <script>
 'use strict';
 window.__log = [];
@@ -53,7 +54,7 @@ addEventListener('pointermove', (e) => { const n=performance.now(); if (n-lastMo
 rec('ready size='+innerWidth+'x'+innerHeight+' screen='+screen.width+'x'+screen.height+' focus='+document.hasFocus());
 </script></body></html>`
 
-// testwinOpen は試験用のウィンドウを開き、SIGTERM まで保つ。dir に profile/・test.html を作る。
+// testwinOpen opens the test window and keeps it until SIGTERM. It creates profile/ and test.html in dir.
 func testwinOpen(dir, chrome string, waylandIME bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -71,13 +72,13 @@ func testwinOpen(dir, chrome string, waylandIME bool) error {
 		args = append(args[:len(args)-1], "--enable-wayland-ime", "--wayland-text-input-version=3", args[len(args)-1])
 	}
 	cmd := exec.Command(chrome, args...)
-	// SSH から起動するので、デスクトップの Wayland に表示させる
+	// It is started from SSH, so show it on the desktop's Wayland display
 	cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY=wayland-0", "XDG_SESSION_TYPE=wayland")
 	cmd.Stdout, cmd.Stderr = nil, nil
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	fmt.Println("試験用のウィンドウを開きました pid", cmd.Process.Pid)
+	fmt.Println("opened the test window pid", cmd.Process.Pid)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	done := make(chan error, 1)
@@ -92,14 +93,14 @@ func testwinOpen(dir, chrome string, waylandIME bool) error {
 			<-done
 		}
 	case err := <-done:
-		fmt.Println("試験用のウィンドウが閉じられました", err)
+		fmt.Println("the test window was closed", err)
 	}
 	_ = os.RemoveAll(profile)
-	fmt.Println("試験用のウィンドウを閉じました")
+	fmt.Println("closed the test window")
 	return nil
 }
 
-// cdpEval は試験用のウィンドウのページで式を評価し、結果（JSON）を返す。
+// cdpEval evaluates an expression in the test window's page and returns the result (JSON).
 func cdpEval(ctx context.Context, dir, expr string) (json.RawMessage, error) {
 	var port int
 	for {
@@ -113,7 +114,7 @@ func cdpEval(ctx context.Context, dir, expr string) (json.RawMessage, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return nil, errors.New("試験用のウィンドウの DevTools ポートが分かりません")
+			return nil, errors.New("cannot find the test window's DevTools port")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -137,7 +138,7 @@ func cdpEval(ctx context.Context, dir, expr string) (json.RawMessage, error) {
 		}
 	}
 	if ws == "" {
-		return nil, errors.New("試験用のページが見つかりません")
+		return nil, errors.New("test page not found")
 	}
 	c, _, err := websocket.Dial(ctx, ws, nil)
 	if err != nil {
@@ -169,7 +170,7 @@ func cdpEval(ctx context.Context, dir, expr string) (json.RawMessage, error) {
 	}
 }
 
-// focused は試験用のウィンドウにキーボードのフォーカスがあるかを返す。
+// focused reports whether the test window has keyboard focus.
 func focused(dir string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -180,7 +181,7 @@ func focused(dir string) (bool, error) {
 	return string(v) == "true", nil
 }
 
-// testwinLog は試験用のウィンドウの記録と、テキスト欄の内容を表示する。
+// testwinLog shows the test window's record and the content of the text field.
 func testwinLog(dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -200,10 +201,10 @@ func testwinLog(dir string) error {
 	if err := json.Unmarshal([]byte(s), &r); err != nil {
 		return err
 	}
-	fmt.Printf("フォーカス: %v\n記録（%d 件）:\n", r.Focus, len(r.Log))
+	fmt.Printf("focus: %v\nrecord (%d entries):\n", r.Focus, len(r.Log))
 	for _, l := range r.Log {
 		fmt.Println("  " + l)
 	}
-	fmt.Printf("テキスト欄の内容: %q\n", r.Text)
+	fmt.Printf("text field content: %q\n", r.Text)
 	return nil
 }

@@ -1,28 +1,28 @@
-// Package conffile は、y2-remote のゲートウェイと helper の設定ファイルを読み、flag.FlagSet に反映する。
+// Package conffile reads the y2-remote gateway and helper configuration files and applies them to a flag.FlagSet.
 //
-// 書き方（1 行に 1 つ。# で始まる行と空行は読み飛ばす）：
+// Format (one setting per line; lines starting with # and empty lines are skipped):
 //
-//	# コメント
+//	# comment
 //	listen = tailscale:8443
 //	allow-host = host1.example.ts.net
-//	allow-host = host1.example.net   # 複数指定できるフラグは、行を重ねる
+//	allow-host = host1.example.net   # flags that accept multiple values are repeated on separate lines
 //
-// キーはコマンドラインのフラグの名前（先頭の - は付けない）。値の前後の空白と、全体を囲む "…" は取り除く。
-// 行の途中の # はコメントにしない（値に含められる）。
+// A key is the name of a command-line flag (without the leading -). Whitespace around the value and surrounding
+// "..." quotes are removed. A # in the middle of a line does not start a comment (it can be part of the value).
 //
-// 読む順（後のものが前のものを上書きする。複数指定できるフラグは足していく）：
+// Read order (later ones override earlier ones; flags that accept multiple values accumulate):
 //
-//  1. システムの設定 /etc/y2-remote/<name>.conf
-//  2. 利用者ごとの設定 $XDG_CONFIG_HOME/y2-remote/<name>.conf（既定 ~/.config/y2-remote/<name>.conf）
-//  3. コマンドラインのフラグ
+//  1. System configuration /etc/y2-remote/<name>.conf
+//  2. Per-user configuration $XDG_CONFIG_HOME/y2-remote/<name>.conf (default ~/.config/y2-remote/<name>.conf)
+//  3. Command-line flags
 //
-// コマンドラインに -config <パス> があれば、1 と 2 の代わりにそのファイルだけを読む。-config none なら設定ファイルを読まない
-// （試験・開発用）。
+// If the command line has -config <path>, only that file is read instead of 1 and 2. With -config none no
+// configuration file is read (for tests and development).
 //
-// 安全のため、次のときは読み込みを失敗にする（呼び出し側は起動を拒否する）：
-//   - 知らないキー、-config 自体の指定、値のない行
-//   - ファイルが、持ち主以外に書き換えられる（グループかその他の書き込み権がある）
-//   - ファイルの持ち主が、root でも、この処理を動かしている利用者でもない
+// For safety, loading fails in the following cases (the caller refuses to start):
+//   - an unknown key, -config itself, or a line without a value
+//   - the file is writable by someone other than its owner (group or other write permission)
+//   - the file's owner is neither root nor the user running this process
 package conffile
 
 import (
@@ -35,18 +35,20 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// SystemDir は、システムの設定の置き場所。
+// SystemDir is the location of the system configuration.
 const SystemDir = "/etc/y2-remote"
 
-// FlagName は、設定ファイルを指定するフラグの名前。
+// FlagName is the name of the flag that specifies the configuration file.
 const FlagName = "config"
 
-// None は、-config に指定すると設定ファイルを読まない値。
+// None is the -config value that disables reading configuration files.
 const None = "none"
 
-// Paths は、name（gateway・helper）の既定の設定ファイルを、読む順に返す。
+// Paths returns the default configuration files for name (gateway, helper) in read order.
 func Paths(name string) []string {
 	ps := []string{filepath.Join(SystemDir, name+".conf")}
 	if dir, err := userConfigDir(); err == nil {
@@ -56,6 +58,7 @@ func Paths(name string) []string {
 }
 
 func userConfigDir() (string, error) {
+	ipc.GuardDefaultPath("user configuration directory")
 	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" && filepath.IsAbs(d) {
 		return d, nil
 	}
@@ -66,7 +69,7 @@ func userConfigDir() (string, error) {
 	return filepath.Join(h, ".config"), nil
 }
 
-// ExplicitPath は、引数に -config（--config、-config=…）があれば、その値を返す。
+// ExplicitPath returns the value of -config (--config, -config=...) if args contain it.
 func ExplicitPath(args []string) (string, bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -87,9 +90,11 @@ func ExplicitPath(args []string) (string, bool) {
 	return "", false
 }
 
-// Load は、args（コマンドラインの引数。-config を探すためだけに使う）に従って設定ファイルを読み、fs に反映する。
-// 読んだファイルのパスを返す（存在しない既定のファイルは読み飛ばす。-config で指定したファイルがなければ失敗）。
-// fs には、あらかじめ -config のフラグを定義しておくこと（コマンドラインの解析で受け付けるため）。
+// Load reads the configuration files according to args (the command-line arguments, used only to look for
+// -config) and applies them to fs.
+// It returns the paths of the files read (missing default files are skipped; a file given with -config that does
+// not exist is an error).
+// The -config flag must already be defined in fs (so that command-line parsing accepts it).
 func Load(fset *flag.FlagSet, name string, args []string) ([]string, error) {
 	paths, explicit := Paths(name), false
 	if p, ok := ExplicitPath(args); ok {
@@ -106,7 +111,7 @@ func Load(fset *flag.FlagSet, name string, args []string) ([]string, error) {
 			if !explicit && errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return loaded, fmt.Errorf("設定ファイル %s を開けません: %w", p, err)
+			return loaded, fmt.Errorf("cannot open config file %s: %w", p, err)
 		}
 		err = apply(fset, f, p)
 		f.Close()
@@ -118,21 +123,21 @@ func Load(fset *flag.FlagSet, name string, args []string) ([]string, error) {
 	return loaded, nil
 }
 
-// checkOwner は、ファイルの持ち主と権限を確かめる。
+// checkOwner checks the file's owner and permissions.
 func checkOwner(f *os.File, path string) error {
 	st, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	if !st.Mode().IsRegular() {
-		return fmt.Errorf("設定ファイル %s は通常のファイルではありません", path)
+		return fmt.Errorf("config file %s is not a regular file", path)
 	}
 	if st.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("設定ファイル %s は持ち主以外も書き換えられます（権限 %v）。chmod go-w で直してください", path, st.Mode().Perm())
+		return fmt.Errorf("config file %s is writable by users other than its owner (mode %v); fix it with chmod go-w", path, st.Mode().Perm())
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		if uid := int(sys.Uid); uid != 0 && uid != os.Getuid() {
-			return fmt.Errorf("設定ファイル %s の持ち主（uid %d）が、root でもこの利用者（uid %d）でもありません", path, uid, os.Getuid())
+			return fmt.Errorf("config file %s is owned by uid %d, which is neither root nor this user (uid %d)", path, uid, os.Getuid())
 		}
 	}
 	return nil
@@ -153,13 +158,13 @@ func apply(fset *flag.FlagSet, f *os.File, path string) error {
 			continue
 		}
 		if key == FlagName {
-			return fmt.Errorf("%s:%d: 設定ファイルの中で %s は指定できません", path, n, FlagName)
+			return fmt.Errorf("%s:%d: %s cannot be set in a config file", path, n, FlagName)
 		}
 		if fset.Lookup(key) == nil {
-			return fmt.Errorf("%s:%d: 知らないキー %q です", path, n, key)
+			return fmt.Errorf("%s:%d: unknown key %q", path, n, key)
 		}
 		if err := fset.Set(key, val); err != nil {
-			return fmt.Errorf("%s:%d: %s の値が不正です: %w", path, n, key, err)
+			return fmt.Errorf("%s:%d: invalid value for %s: %w", path, n, key, err)
 		}
 	}
 	if err := sc.Err(); err != nil {

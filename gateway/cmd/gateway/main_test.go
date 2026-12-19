@@ -15,11 +15,11 @@ func TestTLSFiles(t *testing.T) {
 		explicit bool
 		want     string
 	}{
-		{"直接 TLS（Tailscale のアドレス）は既定の証明書", "100.100.10.20:8443", c, false, c},
-		{"直接 TLS で証明書を指定", "100.100.10.20:8443", "/tmp/x.pem", true, "/tmp/x.pem"},
-		{"ローカル・serve 構成は平文", "127.0.0.1:8443", c, false, ""},
-		{"ループバックでも明示すれば TLS", "127.0.0.1:18453", "/tmp/x.pem", true, "/tmp/x.pem"},
-		{"不正な待ち受けは平文のまま（起動時の検査で拒否される）", "0.0.0.0:8443", c, false, ""},
+		{"direct TLS (Tailscale address) uses the default certificate", "100.100.10.20:8443", c, false, c},
+		{"direct TLS with an explicit certificate", "100.100.10.20:8443", "/tmp/x.pem", true, "/tmp/x.pem"},
+		{"local and serve setups are plain text", "127.0.0.1:8443", c, false, ""},
+		{"loopback uses TLS when set explicitly", "127.0.0.1:18453", "/tmp/x.pem", true, "/tmp/x.pem"},
+		{"an invalid listen address stays plain text (rejected by the startup check)", "0.0.0.0:8443", c, false, ""},
 	}
 	for _, tc := range cases {
 		key := k
@@ -56,10 +56,10 @@ func TestResolveTailscale(t *testing.T) {
 	}
 	tailscaleCmd = []string{"false"}
 	if _, err := resolveTailscale("tailscale:8443", true); err == nil {
-		t.Error("tailscale が失敗しても成功した")
+		t.Error("succeeded even though tailscale failed")
 	}
 	tailscaleCmd = []string{"true"}
 	if _, err := resolveTailscale("tailscale", false); err == nil {
-		t.Error("アドレスがなくても成功した")
+		t.Error("succeeded even without an address")
 	}
 }

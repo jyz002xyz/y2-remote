@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# このユーザーのグラフィカルなセッションが「席のないセッション（GDM のヘッドレスセッション）」だけなら 0、
-# そうでなければ 1 を返す（読み取りのみ）。deploy/systemd-user/y2-remote-helper.service の ExecCondition で使う
-# （1 なら helper-linux を起動しない。seat0 のローカルのセッションでは起動しないため。2026-12-15 決定）。
-# 数えるのは、種類が wayland・x11・mir で、状態が active か online のセッション（closing は数えない）。
-# -v で判定の理由を表示する。試験用の上書き：LOGINCTL（scripts/test-headless-resume.sh）
+# Exits 0 if this user's graphical sessions are only seatless sessions (GDM headless sessions), and 1 otherwise
+# (read only). Used by the ExecCondition of deploy/systemd-user/y2-remote-helper.service
+# (on 1, helper-linux is not started, so that it does not start in the local seat0 session; decided 2026-12-15).
+# Counted are sessions of type wayland, x11 or mir in state active or online (closing is not counted).
+# -v prints the reasons. Override for tests: LOGINCTL (contrib/system/test-headless-resume.sh)
 set -uo pipefail
 LOGINCTL=${LOGINCTL:-loginctl}
 verbose=0
@@ -18,15 +18,15 @@ for sid in $($LOGINCTL show-user "$user" -p Sessions --value 2>/dev/null); do
   seat=$($LOGINCTL show-session "$sid" -p Seat --value 2>/dev/null)
   if [[ -z $seat ]]; then
     headless=1
-    ((verbose)) && echo "セッション $sid：席なし（$type）"
+    ((verbose)) && echo "session $sid: no seat ($type)"
   else
     seated=1
-    ((verbose)) && echo "セッション $sid：$seat（$type）"
+    ((verbose)) && echo "session $sid: $seat ($type)"
   fi
 done
 if ((headless && !seated)); then
-  ((verbose)) && echo "→ ヘッドレスセッション（helper-linux を起動する）"
+  ((verbose)) && echo "-> headless session (helper-linux is started)"
   exit 0
 fi
-((verbose)) && echo "→ ヘッドレスセッションではない（helper-linux を起動しない）"
+((verbose)) && echo "-> not a headless session (helper-linux is not started)"
 exit 1

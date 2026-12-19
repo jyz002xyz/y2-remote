@@ -10,17 +10,17 @@ import (
 	"unicode/utf8"
 )
 
-// Message は IPC で送受信する 1 メッセージ。
+// Message is one message sent or received over IPC.
 type Message interface {
 	Type() MsgType
-	// Validate は内容が仕様の範囲内かを検証する。送信前と受信後の両方で使う。
+	// Validate checks that the content is within the specification. Used both before sending and after receiving.
 	Validate() error
 	appendPayload(dst []byte) ([]byte, error)
 }
 
 // ---- HELLO ----
 
-// Hello は接続直後に双方が 1 回だけ送るメッセージ（JSON）。
+// Hello is the message (JSON) each side sends exactly once, right after connecting.
 type Hello struct {
 	Version      int      `json:"version"`
 	Role         string   `json:"role"`
@@ -34,29 +34,29 @@ func (h *Hello) Validate() error {
 	switch h.Role {
 	case RoleGateway:
 		if h.Platform != "" {
-			return invalid("gateway の HELLO に platform は指定しません")
+			return invalid("gateway HELLO must not specify platform")
 		}
 	case RoleHelper:
 		switch h.Platform {
 		case PlatformMacOS, PlatformLinuxWayland, PlatformLinuxX11, PlatformMock:
 		default:
-			return invalid("未知の platform %q", h.Platform)
+			return invalid("unknown platform %q", h.Platform)
 		}
 	default:
-		return invalid("未知の role %q", h.Role)
+		return invalid("unknown role %q", h.Role)
 	}
 	if len(h.Capabilities) > MaxCapabilities {
-		return invalid("capabilities が多すぎます (%d)", len(h.Capabilities))
+		return invalid("too many capabilities (%d)", len(h.Capabilities))
 	}
 	for _, c := range h.Capabilities {
 		if !isIdent(c, MaxCapabilityLen) {
-			return invalid("capability の書式が不正です %q", c)
+			return invalid("invalid capability format %q", c)
 		}
 	}
 	return nil
 }
 
-// Has は capability を持つかを返す。
+// Has reports whether the HELLO has the capability.
 func (h Hello) Has(capability string) bool {
 	for _, c := range h.Capabilities {
 		if c == capability {
@@ -72,7 +72,7 @@ func (h *Hello) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeHello(p []byte) (*Hello, error) {
 	if len(p) > MaxHelloPayload {
-		return nil, invalid("HELLO が大きすぎます (%d bytes)", len(p))
+		return nil, invalid("HELLO is too large (%d bytes)", len(p))
 	}
 	var raw struct {
 		Version      *int     `json:"version"`
@@ -84,7 +84,7 @@ func decodeHello(p []byte) (*Hello, error) {
 		return nil, err
 	}
 	if raw.Version == nil {
-		return nil, invalid("HELLO に version がありません")
+		return nil, invalid("HELLO has no version")
 	}
 	h := &Hello{Version: *raw.Version, Role: raw.Role, Platform: raw.Platform, Capabilities: raw.Capabilities}
 	return h, h.Validate()
@@ -92,11 +92,11 @@ func decodeHello(p []byte) (*Hello, error) {
 
 // ---- VIDEO_FRAME ----
 
-// VideoFrame は 1 アクセスユニット分の H.264 Annex-B バイト列。
+// VideoFrame is the H.264 Annex-B bytes of one access unit.
 type VideoFrame struct {
 	PTSMicros uint64
 	Keyframe  bool
-	Data      []byte // Annex-B（スタートコード区切り）
+	Data      []byte // Annex-B (delimited by start codes)
 }
 
 const flagKeyframe = 1 << 0
@@ -105,10 +105,10 @@ func (*VideoFrame) Type() MsgType { return TypeVideoFrame }
 
 func (v *VideoFrame) Validate() error {
 	if !hasStartCode(v.Data) {
-		return invalid("VIDEO_FRAME の data が Annex-B スタートコードで始まっていません")
+		return invalid("VIDEO_FRAME data does not start with an Annex-B start code")
 	}
 	if 9+len(v.Data)+1 > MaxFrameLength {
-		return invalid("VIDEO_FRAME が大きすぎます")
+		return invalid("VIDEO_FRAME is too large")
 	}
 	return nil
 }
@@ -125,11 +125,11 @@ func (v *VideoFrame) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeVideoFrame(p []byte) (*VideoFrame, error) {
 	if len(p) < 9 {
-		return nil, invalid("VIDEO_FRAME が短すぎます (%d bytes)", len(p))
+		return nil, invalid("VIDEO_FRAME is too short (%d bytes)", len(p))
 	}
 	f := p[8]
 	if f&^flagKeyframe != 0 {
-		return nil, invalid("VIDEO_FRAME の未定義フラグが立っています (0x%02x)", f)
+		return nil, invalid("VIDEO_FRAME has undefined flags set (0x%02x)", f)
 	}
 	v := &VideoFrame{
 		PTSMicros: binary.BigEndian.Uint64(p[:8]),
@@ -143,17 +143,17 @@ func hasStartCode(b []byte) bool {
 	return bytes.HasPrefix(b, []byte{0, 0, 1}) || bytes.HasPrefix(b, []byte{0, 0, 0, 1})
 }
 
-// ---- 入力の通し番号 ----
+// ---- Input sequence numbers ----
 
-// Sequenced は通し番号を持つ入力系メッセージ（BUTTON / WHEEL / KEY / TEXT）。
-// 番号は Conn.Send が接続ごとに 1 から振り、Conn.Recv が欠番・逆行を検出する。
+// Sequenced is an input message that carries a sequence number (BUTTON / WHEEL / KEY / TEXT).
+// Conn.Send numbers them per connection starting at 1, and Conn.Recv detects gaps and regressions.
 type Sequenced interface {
 	Message
 	SeqNo() uint64
 	setSeq(uint64)
 }
 
-// Seq は入力系メッセージに埋め込む通し番号。
+// Seq is the sequence number embedded in input messages.
 type Seq struct {
 	N uint64
 }
@@ -163,15 +163,15 @@ func (s *Seq) setSeq(n uint64) { s.N = n }
 
 func (s *Seq) validateSeq() error {
 	if s.N == 0 {
-		return invalid("通し番号 0 は使えません")
+		return invalid("sequence number 0 is not allowed")
 	}
 	return nil
 }
 
 // ---- MOTION ----
 
-// Motion はポインタの移動（絶対座標）。X, Y は映像に対する正規化座標（0..1）。
-// 失われても次の Motion で上書きされるため通し番号を持たない。
+// Motion is a pointer movement (absolute coordinates). X, Y are coordinates normalized to the video (0..1).
+// It has no sequence number because a lost Motion is overwritten by the next one.
 type Motion struct {
 	X, Y float32
 }
@@ -182,7 +182,7 @@ func (*Motion) Type() MsgType { return TypeMotion }
 
 func (m *Motion) Validate() error {
 	if !unitFloat(m.X) || !unitFloat(m.Y) {
-		return invalid("MOTION の座標が 0..1 の範囲外です (%v, %v)", m.X, m.Y)
+		return invalid("MOTION coordinates are outside 0..1 (%v, %v)", m.X, m.Y)
 	}
 	return nil
 }
@@ -206,7 +206,7 @@ func (m *Motion) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeMotion(b []byte) (*Motion, error) {
 	if len(b) != motionPayloadLen {
-		return nil, invalid("MOTION の長さが不正です (%d bytes)", len(b))
+		return nil, invalid("invalid MOTION length (%d bytes)", len(b))
 	}
 	m := &Motion{}
 	m.X, m.Y = readXY(b)
@@ -215,8 +215,8 @@ func decodeMotion(b []byte) (*Motion, error) {
 
 // ---- BUTTON ----
 
-// Button はポインタのボタン状態の変化。Buttons は変化後に押下中のボタン全体（ButtonLeft など）。
-// 押下・解放はその座標で起きたものとして扱う。
+// Button is a change in pointer button state. Buttons is the full set of buttons held after the change (ButtonLeft
+// etc.). The press or release is treated as happening at the given coordinates.
 type Button struct {
 	Seq
 	X, Y    float32
@@ -232,10 +232,10 @@ func (b *Button) Validate() error {
 		return err
 	}
 	if !unitFloat(b.X) || !unitFloat(b.Y) {
-		return invalid("BUTTON の座標が 0..1 の範囲外です (%v, %v)", b.X, b.Y)
+		return invalid("BUTTON coordinates are outside 0..1 (%v, %v)", b.X, b.Y)
 	}
 	if b.Buttons&^buttonMask != 0 {
-		return invalid("BUTTON の未定義ボタンビット (0x%02x)", b.Buttons)
+		return invalid("undefined BUTTON bits (0x%02x)", b.Buttons)
 	}
 	return nil
 }
@@ -248,7 +248,7 @@ func (b *Button) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeButton(p []byte) (*Button, error) {
 	if len(p) != buttonPayloadLen {
-		return nil, invalid("BUTTON の長さが不正です (%d bytes)", len(p))
+		return nil, invalid("invalid BUTTON length (%d bytes)", len(p))
 	}
 	b := &Button{Seq: Seq{binary.BigEndian.Uint64(p[0:8])}, Buttons: p[16]}
 	b.X, b.Y = readXY(p[8:16])
@@ -257,7 +257,7 @@ func decodeButton(p []byte) (*Button, error) {
 
 // ---- WHEEL ----
 
-// Wheel はホイール量（1 ノッチ = 120、正は右・下方向）。0, 0 は不正。
+// Wheel is a wheel amount (1 notch = 120; positive is right / down). 0, 0 is invalid.
 type Wheel struct {
 	Seq
 	X, Y   float32
@@ -273,10 +273,10 @@ func (w *Wheel) Validate() error {
 		return err
 	}
 	if !unitFloat(w.X) || !unitFloat(w.Y) {
-		return invalid("WHEEL の座標が 0..1 の範囲外です (%v, %v)", w.X, w.Y)
+		return invalid("WHEEL coordinates are outside 0..1 (%v, %v)", w.X, w.Y)
 	}
 	if w.DX == 0 && w.DY == 0 {
-		return invalid("WHEEL の移動量が 0 です")
+		return invalid("WHEEL amount is 0")
 	}
 	return nil
 }
@@ -290,7 +290,7 @@ func (w *Wheel) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeWheel(p []byte) (*Wheel, error) {
 	if len(p) != wheelPayloadLen {
-		return nil, invalid("WHEEL の長さが不正です (%d bytes)", len(p))
+		return nil, invalid("invalid WHEEL length (%d bytes)", len(p))
 	}
 	w := &Wheel{
 		Seq: Seq{binary.BigEndian.Uint64(p[0:8])},
@@ -303,12 +303,12 @@ func decodeWheel(p []byte) (*Wheel, error) {
 
 // ---- KEY ----
 
-// Key は物理キーの押下/解放。Code は W3C KeyboardEvent.code（例: "KeyA", "ArrowLeft"）。
+// Key is a physical key press or release. Code is a W3C KeyboardEvent.code (e.g. "KeyA", "ArrowLeft").
 type Key struct {
 	Seq
 	Code string
 	Down bool
-	Mods uint8 // ModShift など
+	Mods uint8 // ModShift etc.
 }
 
 const flagKeyDown = 1 << 0
@@ -320,15 +320,16 @@ func (k *Key) Validate() error {
 		return err
 	}
 	if !isKeyCode(k.Code) {
-		return invalid("KEY の code が不正です %q", k.Code)
+		return invalid("invalid KEY code %q", k.Code)
 	}
 	if k.Mods&^modMask != 0 {
-		return invalid("KEY の未定義修飾ビット (0x%02x)", k.Mods)
+		return invalid("undefined KEY modifier bits (0x%02x)", k.Mods)
 	}
 	return nil
 }
 
-// isKeyCode は W3C KeyboardEvent.code の書式（英大文字始まりの英数字）かを返す。
+// isKeyCode reports whether s has the format of a W3C KeyboardEvent.code (alphanumeric, starting with an uppercase
+// letter).
 func isKeyCode(s string) bool {
 	if len(s) == 0 || len(s) > MaxKeyCodeLen || s[0] < 'A' || s[0] > 'Z' {
 		return false
@@ -354,14 +355,14 @@ func (k *Key) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeKey(p []byte) (*Key, error) {
 	if len(p) < 11 {
-		return nil, invalid("KEY の長さが不正です (%d bytes)", len(p))
+		return nil, invalid("invalid KEY length (%d bytes)", len(p))
 	}
 	seq, b := binary.BigEndian.Uint64(p[:8]), p[8:]
 	if len(b) != 3+int(b[2]) {
-		return nil, invalid("KEY の長さが不正です (%d bytes)", len(p))
+		return nil, invalid("invalid KEY length (%d bytes)", len(p))
 	}
 	if b[0]&^flagKeyDown != 0 {
-		return nil, invalid("KEY の未定義フラグ (0x%02x)", b[0])
+		return nil, invalid("undefined KEY flags (0x%02x)", b[0])
 	}
 	k := &Key{Seq: Seq{seq}, Down: b[0]&flagKeyDown != 0, Mods: b[1], Code: string(b[3:])}
 	return k, k.Validate()
@@ -369,7 +370,7 @@ func decodeKey(p []byte) (*Key, error) {
 
 // ---- TEXT ----
 
-// Text は IME などで確定済みの文字列（UTF-8）。
+// Text is a string (UTF-8) already committed, e.g. by an IME.
 type Text struct {
 	Seq
 	Text string
@@ -382,15 +383,15 @@ func (t *Text) Validate() error {
 		return err
 	}
 	if len(t.Text) == 0 || len(t.Text) > MaxTextBytes {
-		return invalid("TEXT の長さが不正です (%d bytes)", len(t.Text))
+		return invalid("invalid TEXT length (%d bytes)", len(t.Text))
 	}
 	if !utf8.ValidString(t.Text) {
-		return invalid("TEXT が UTF-8 として不正です")
+		return invalid("TEXT is not valid UTF-8")
 	}
 	for _, r := range t.Text {
-		// 改行とタブ以外の制御文字は受理しない（制御キーは KEY で送る）
+		// Control characters other than newline and tab are rejected (control keys are sent as KEY)
 		if (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f || (r >= 0x80 && r < 0xa0) {
-			return invalid("TEXT に制御文字が含まれています (U+%04X)", r)
+			return invalid("TEXT contains a control character (U+%04X)", r)
 		}
 	}
 	return nil
@@ -403,7 +404,7 @@ func (t *Text) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeText(b []byte) (*Text, error) {
 	if len(b) < 8 {
-		return nil, invalid("TEXT の長さが不正です (%d bytes)", len(b))
+		return nil, invalid("invalid TEXT length (%d bytes)", len(b))
 	}
 	t := &Text{Seq: Seq{binary.BigEndian.Uint64(b[:8])}, Text: string(b[8:])}
 	return t, t.Validate()
@@ -411,44 +412,47 @@ func decodeText(b []byte) (*Text, error) {
 
 // ---- CONTROL ----
 
-// CONTROL の種別
+// CONTROL kinds
 const (
-	CtrlKeyframeRequest = "keyframe_request" // gateway → helper
-	CtrlSetVideo        = "set_video"        // gateway → helper
-	CtrlVideoInfo       = "video_info"       // helper → gateway
-	CtrlInputEcho       = "input_echo"       // helper → gateway
-	CtrlReleaseAll      = "release_all"      // gateway → helper（v1）
-	CtrlCaptureStart    = "capture_start"    // gateway → helper（capture_on_demand、2026-12-14 追加）
-	CtrlCaptureStop     = "capture_stop"     // gateway → helper（capture_on_demand、2026-12-14 追加）
-	CtrlSetTextMethod   = "set_text_method"  // gateway → helper（text_method_select、2026-12-15 追加）
-	CtrlTextMethod      = "text_method"      // helper → gateway（text_method_select、2026-12-15 追加）
-	CtrlScrollPref      = "scroll_pref"      // helper → gateway（2026-12-15 追加。ホストのスクロールの向きの設定）
-	CtrlSetCursorMode   = "set_cursor_mode"  // gateway → helper（cursor_metadata、2026-12-15 追加）
-	CtrlCursorMode      = "cursor_mode"      // helper → gateway（cursor_metadata、2026-12-15 追加）
-	// CtrlIMEReverted は、ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていたため、ヘルパーが
-	// y2-remote-commit に戻したことの通知（helper → gateway。フィールドなし。2026-12-19 追加）
+	CtrlKeyframeRequest = "keyframe_request" // gateway -> helper
+	CtrlSetVideo        = "set_video"        // gateway -> helper
+	CtrlVideoInfo       = "video_info"       // helper -> gateway
+	CtrlInputEcho       = "input_echo"       // helper -> gateway
+	CtrlReleaseAll      = "release_all"      // gateway -> helper (v1)
+	CtrlCaptureStart    = "capture_start"    // gateway -> helper (capture_on_demand, added 2026-12-14)
+	CtrlCaptureStop     = "capture_stop"     // gateway -> helper (capture_on_demand, added 2026-12-14)
+	CtrlSetTextMethod   = "set_text_method"  // gateway -> helper (text_method_select, added 2026-12-15)
+	CtrlTextMethod      = "text_method"      // helper -> gateway (text_method_select, added 2026-12-15)
+	CtrlScrollPref      = "scroll_pref"      // helper -> gateway (added 2026-12-15; the host's scroll direction setting)
+	CtrlSetCursorMode   = "set_cursor_mode"  // gateway -> helper (cursor_metadata, added 2026-12-15)
+	CtrlCursorMode      = "cursor_mode"      // helper -> gateway (cursor_metadata, added 2026-12-15)
+	// CtrlIMEReverted notifies that the host's input source (the IBus global engine) had been changed from outside,
+	// so the helper switched it back to y2-remote-commit (helper -> gateway, no fields, added 2026-12-19)
 	CtrlIMEReverted = "ime_reverted"
 )
 
-// Control は JSON で表現する制御メッセージ。Kind ごとに使うフィールドが異なる。
+// Control is a control message expressed in JSON. The fields used depend on Kind.
 type Control struct {
 	Kind   string `json:"type"`
 	Width  int    `json:"width,omitempty"`
 	Height int    `json:"height,omitempty"`
 	FPS    int    `json:"fps,omitempty"`
 	Text   string `json:"text,omitempty"`
-	// Encoder は video_info だけで使う任意のフィールド。ヘルパーが使っているエンコーダの名前（例 x264enc、vah264lpenc）
+	// Encoder is an optional field used only by video_info: the name of the encoder the helper uses (e.g. x264enc,
+	// vah264lpenc)
 	Encoder string `json:"encoder,omitempty"`
-	// Method は set_text_method（求める方法）と text_method（現在の方法）で使う。TextMethodIBus / TextMethodClipboard
+	// Method is used by set_text_method (the requested method) and text_method (the current method).
+	// TextMethodIBus / TextMethodClipboard
 	Method string `json:"method,omitempty"`
-	// Methods は text_method で使う。ヘルパーが使える方法の一覧（重複なし、Method を含む）
+	// Methods is used by text_method: the methods the helper can use (no duplicates, includes Method)
 	Methods []string `json:"methods,omitempty"`
-	// Natural は scroll_pref だけで使う（必須）。ホストのタッチパッドの「自然なスクロール」の設定。
-	// クライアントは、2 本指のスクロールの向きをこれに合わせる
+	// Natural is used only by scroll_pref (required): the host touchpad's "natural scrolling" setting.
+	// The client matches the two-finger scroll direction to it
 	Natural *bool `json:"natural,omitempty"`
-	// Mode は set_cursor_mode（求める方式）と cursor_mode（現在の方式）で使う。CursorModeClient / CursorModeEmbedded
+	// Mode is used by set_cursor_mode (the requested mode) and cursor_mode (the current mode).
+	// CursorModeClient / CursorModeEmbedded
 	Mode string `json:"mode,omitempty"`
-	// Modes は cursor_mode で使う。ヘルパーが使える方式の一覧（重複なし、Mode を含む）
+	// Modes is used by cursor_mode: the modes the helper can use (no duplicates, includes Mode)
 	Modes []string `json:"modes,omitempty"`
 }
 
@@ -456,103 +460,104 @@ func (*Control) Type() MsgType { return TypeControl }
 
 func (c *Control) Validate() error {
 	if (c.Kind == CtrlScrollPref) != (c.Natural != nil) {
-		return invalid("natural は scroll_pref だけに、必ず指定します（%s）", c.Kind)
+		return invalid("natural is required for scroll_pref and allowed only there (%s)", c.Kind)
 	}
 	if c.Kind != CtrlSetTextMethod && c.Kind != CtrlTextMethod && (c.Method != "" || c.Methods != nil) {
-		return invalid("%s に method / methods は指定しません", c.Kind)
+		return invalid("%s must not specify method / methods", c.Kind)
 	}
 	if c.Kind != CtrlSetCursorMode && c.Kind != CtrlCursorMode && (c.Mode != "" || c.Modes != nil) {
-		return invalid("%s に mode / modes は指定しません", c.Kind)
+		return invalid("%s must not specify mode / modes", c.Kind)
 	}
 	switch c.Kind {
 	case CtrlSetCursorMode, CtrlCursorMode:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" {
-			return invalid("%s に余分なフィールドがあります", c.Kind)
+			return invalid("%s has extra fields", c.Kind)
 		}
 		if err := validateChoice(c.Kind, c.Mode, c.Modes, c.Kind == CtrlCursorMode, IsCursorMode); err != nil {
 			return err
 		}
 	case CtrlSetTextMethod, CtrlTextMethod:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" {
-			return invalid("%s に余分なフィールドがあります", c.Kind)
+			return invalid("%s has extra fields", c.Kind)
 		}
 		if !IsTextMethod(c.Method) {
-			return invalid("%s の method が不正です (%q)", c.Kind, c.Method)
+			return invalid("invalid %s method (%q)", c.Kind, c.Method)
 		}
 		if c.Kind == CtrlSetTextMethod {
 			if c.Methods != nil {
-				return invalid("set_text_method に methods は指定しません")
+				return invalid("set_text_method must not specify methods")
 			}
 			break
 		}
 		if len(c.Methods) == 0 || len(c.Methods) > 2 {
-			return invalid("text_method の methods が不正です")
+			return invalid("invalid text_method methods")
 		}
 		seen := map[string]bool{}
 		for _, m := range c.Methods {
 			if !IsTextMethod(m) || seen[m] {
-				return invalid("text_method の methods が不正です (%q)", m)
+				return invalid("invalid text_method methods (%q)", m)
 			}
 			seen[m] = true
 		}
 		if !seen[c.Method] {
-			return invalid("text_method の method が methods に含まれていません")
+			return invalid("text_method method is not in methods")
 		}
 	case CtrlKeyframeRequest, CtrlReleaseAll, CtrlCaptureStart, CtrlCaptureStop, CtrlScrollPref, CtrlIMEReverted:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" {
-			return invalid("%s に余分なフィールドがあります", c.Kind)
+			return invalid("%s has extra fields", c.Kind)
 		}
 	case CtrlSetVideo, CtrlVideoInfo:
 		if c.Text != "" {
-			return invalid("%s に text は指定しません", c.Kind)
+			return invalid("%s must not specify text", c.Kind)
 		}
 		if c.Encoder != "" && (c.Kind != CtrlVideoInfo || !isIdent(c.Encoder, 32)) {
-			return invalid("%s の encoder が不正です (%q)", c.Kind, c.Encoder)
+			return invalid("invalid %s encoder (%q)", c.Kind, c.Encoder)
 		}
 		if c.Width < 160 || c.Width > 7680 || c.Width%2 != 0 ||
 			c.Height < 120 || c.Height > 4320 || c.Height%2 != 0 {
-			return invalid("%s の解像度が不正です (%dx%d)", c.Kind, c.Width, c.Height)
+			return invalid("invalid %s resolution (%dx%d)", c.Kind, c.Width, c.Height)
 		}
 		if c.FPS < 1 || c.FPS > 120 {
-			return invalid("%s の fps が不正です (%d)", c.Kind, c.FPS)
+			return invalid("invalid %s fps (%d)", c.Kind, c.FPS)
 		}
 	case CtrlInputEcho:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Encoder != "" {
-			return invalid("input_echo に余分なフィールドがあります")
+			return invalid("input_echo has extra fields")
 		}
 		if c.Text == "" || len(c.Text) > MaxEchoLen || !utf8.ValidString(c.Text) {
-			return invalid("input_echo の text が不正です")
+			return invalid("invalid input_echo text")
 		}
 	default:
-		return invalid("未知の CONTROL 種別 %q", c.Kind)
+		return invalid("unknown CONTROL kind %q", c.Kind)
 	}
 	return nil
 }
 
-// validateChoice は「求める・現在の値（v）」と「使える値の一覧（list）」の組を検証する。
-// withList が false（求める側）なら list は指定しない。true なら 1〜2 個で重複がなく、v を含む。
+// validateChoice validates a pair of "requested / current value (v)" and "list of available values (list)".
+// If withList is false (the requesting side), list must not be given. If true, list has 1 or 2 entries without
+// duplicates and contains v.
 func validateChoice(kind, v string, list []string, withList bool, known func(string) bool) error {
 	if !known(v) {
-		return invalid("%s の値が不正です (%q)", kind, v)
+		return invalid("invalid %s value (%q)", kind, v)
 	}
 	if !withList {
 		if list != nil {
-			return invalid("%s に一覧は指定しません", kind)
+			return invalid("%s must not specify a list", kind)
 		}
 		return nil
 	}
 	if len(list) == 0 || len(list) > 2 {
-		return invalid("%s の一覧が不正です", kind)
+		return invalid("invalid %s list", kind)
 	}
 	seen := map[string]bool{}
 	for _, m := range list {
 		if !known(m) || seen[m] {
-			return invalid("%s の一覧が不正です (%q)", kind, m)
+			return invalid("invalid %s list (%q)", kind, m)
 		}
 		seen[m] = true
 	}
 	if !seen[v] {
-		return invalid("%s の値が一覧に含まれていません", kind)
+		return invalid("%s value is not in the list", kind)
 	}
 	return nil
 }
@@ -563,7 +568,7 @@ func (c *Control) appendPayload(dst []byte) ([]byte, error) {
 
 func decodeControl(b []byte) (*Control, error) {
 	if len(b) > MaxControlPayload {
-		return nil, invalid("CONTROL が大きすぎます (%d bytes)", len(b))
+		return nil, invalid("CONTROL is too large (%d bytes)", len(b))
 	}
 	c := &Control{}
 	if err := strictJSON(b, c); err != nil {
@@ -572,9 +577,9 @@ func decodeControl(b []byte) (*Control, error) {
 	return c, c.Validate()
 }
 
-// ---- 共通 ----
+// ---- Common ----
 
-// DecodePayload は type と payload から Message を復元し、内容を検証する。
+// DecodePayload reconstructs a Message from a type and a payload and validates its content.
 func DecodePayload(t MsgType, p []byte) (Message, error) {
 	switch t {
 	case TypeHello:
@@ -607,23 +612,23 @@ func appendJSON(dst []byte, v any, limit int) ([]byte, error) {
 		return nil, err
 	}
 	if len(b) > limit {
-		return nil, invalid("JSON が大きすぎます (%d bytes)", len(b))
+		return nil, invalid("JSON is too large (%d bytes)", len(b))
 	}
 	return append(dst, b...), nil
 }
 
-// strictJSON は未知フィールドと末尾のゴミを拒否して JSON を読む。
+// strictJSON reads JSON, rejecting unknown fields and trailing garbage.
 func strictJSON(b []byte, v any) error {
 	if !utf8.Valid(b) {
-		return invalid("JSON が UTF-8 として不正です")
+		return invalid("JSON is not valid UTF-8")
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return invalid("JSON を解釈できません: %v", err)
+		return invalid("cannot parse JSON: %v", err)
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return invalid("JSON の後ろに余分なデータがあります")
+		return invalid("extra data after JSON")
 	}
 	return nil
 }

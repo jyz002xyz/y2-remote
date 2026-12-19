@@ -17,8 +17,8 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/cursor"
 )
 
-// y2-capture の引数：先頭の指定（--framed、キーフレームの間隔の上限）と、「--」の後ろが、gst-launch-1.0 の経路の
-// パイプラインの残りから videorate と framerate の指定を除き、fdsink を appsink name=y2out にしたものであること（案 R）
+// y2-capture arguments: the leading options (--framed, maximum keyframe interval) and, after "--", the rest of the
+// gst-launch-1.0 pipeline without videorate and framerate, with fdsink replaced by appsink name=y2out (plan R)
 func TestCaptureArgs(t *testing.T) {
 	f, err := os.Open(os.DevNull)
 	if err != nil {
@@ -40,20 +40,20 @@ func TestCaptureArgs(t *testing.T) {
 		}
 		i := slices.Index(a, "--")
 		if i < 0 || strings.Join(a[:i], " ") != head {
-			t.Fatalf("%s: 先頭 %q", c.elem, a)
+			t.Fatalf("%s: head %q", c.elem, a)
 		}
 		gst := Pipeline(c.elem, c.conv, st, p)
-		j := slices.Index(gst, "sync=true") // pipewiresrc … ! identity sync=true ! の後ろ
+		j := slices.Index(gst, "sync=true") // after pipewiresrc ... ! identity sync=true !
 		if j < 0 {
 			t.Fatalf("%q", gst)
 		}
-		// gst-launch の経路から videorate・framerate・fdsink を除いたもの
+		// The gst-launch path without videorate, framerate and fdsink
 		var want []string
 		g := gst[j+2:]
 		for k := 0; k < len(g); k++ {
 			switch {
 			case g[k] == "videorate":
-				k++ // 続く "!"
+				k++ // the following "!"
 			case strings.HasPrefix(g[k], "video/x-raw(memory:VAMemory),framerate="):
 				k++
 			case strings.Contains(g[k], ",framerate="):
@@ -68,7 +68,7 @@ func TestCaptureArgs(t *testing.T) {
 			}
 		}
 		if !slices.Equal(a[i+1:], want) {
-			t.Errorf("%s/%s: パイプラインの残り:\n%q\n%q", c.elem, c.conv, a[i+1:], want)
+			t.Errorf("%s/%s: rest of the pipeline:\n%q\n%q", c.elem, c.conv, a[i+1:], want)
 		}
 		rest := strings.Join(a[i+1:], " ")
 		if strings.Contains(rest, "videorate") || strings.Contains(rest, "framerate") || strings.Contains(rest, "pipewiresrc") ||
@@ -76,12 +76,12 @@ func TestCaptureArgs(t *testing.T) {
 			t.Errorf("%s: %s", c.elem, rest)
 		}
 		if !strings.Contains(strings.Join(gst, " "), "videorate") {
-			t.Errorf("%s: pipewiresrc の経路には videorate を残す", c.elem)
+			t.Errorf("%s: the pipewiresrc path must keep videorate", c.elem)
 		}
 	}
 }
 
-// framedAUs は、--framed の AU（AUD＋IDR のスライス）を n 個書いたファイルを作り、そのパスを返す（偽の y2-capture が cat する）
+// framedAUs writes n --framed AUs (AUD + IDR slice) to a file and returns its path (the fake y2-capture cats it)
 func framedAUs(t *testing.T, n int) string {
 	t.Helper()
 	au := []byte{0, 0, 0, 1, 9, 0xf0, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0}
@@ -96,7 +96,7 @@ func framedAUs(t *testing.T, n int) string {
 	return p
 }
 
-// 偽の y2-capture を作る（シェルスクリプト）
+// fakeCapture creates a fake y2-capture (a shell script)
 func fakeCapture(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "y2-capture")
@@ -115,9 +115,9 @@ func testEncoderChoice(capture, choice string) *Encoder {
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Has: func(string) bool { return true }}
 }
 
-// 最初のフレームを出す前に終わったら、使えない（ErrCaptureBroken）
+// If it ends before producing the first frame, it is not usable (ErrCaptureBroken)
 func TestRunCaptureBrokenAtStart(t *testing.T) {
-	e := testEncoder(fakeCapture(t, "echo 起動できません >&2; exit 1\n"))
+	e := testEncoder(fakeCapture(t, "echo cannot start >&2; exit 1\n"))
 	st := backend.Stream{Node: 1, Width: 640, Height: 480, CursorMetadata: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -125,15 +125,16 @@ func TestRunCaptureBrokenAtStart(t *testing.T) {
 	if !errors.Is(err, ErrCaptureBroken) {
 		t.Fatalf("%v", err)
 	}
-	// パスがないときも同じ
+	// The same when there is no path
 	if err := testEncoder("").Run(ctx, st, func(Info) {}, func(Frame) error { return nil }); !errors.Is(err, ErrCaptureBroken) {
-		t.Fatalf("パスなし: %v", err)
+		t.Fatalf("no path: %v", err)
 	}
 }
 
-// フレームを出してから落ちるのを繰り返したら、3 回目で使えない。カーソルのメッセージと resend の指示も通る
+// If it keeps crashing after producing frames, it is not usable on the third time. Cursor messages and the resend
+// command also get through
 func TestRunCaptureCrashes(t *testing.T) {
-	// AU（AUD＋IDR のスライス）を 3 個出し、resend の指示を受けたら FORMAT（1280x720）を fd 3 に書いて、異常終了する
+	// Output 3 AUs (AUD + IDR slice); on a resend command write FORMAT (1280x720) to fd 3; then exit abnormally
 	script := `cat ` + framedAUs(t, 3) + `
 printf '\x01\x00\x00\x00\x08\x00\x00\x00\x00\x05\x00\x00\xd0\x02\x00\x00' >&3
 if read -r -t 3 line && [ "$line" = resend ]; then
@@ -160,28 +161,29 @@ exit 1
 		e.ResendCursor()
 		return nil
 	})
-	if !errors.Is(err, ErrCaptureBroken) || !strings.Contains(err.Error(), "3 回") {
+	if !errors.Is(err, ErrCaptureBroken) || !strings.Contains(err.Error(), "3 times") {
 		t.Fatalf("%v", err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	if frames < 3 || formats != 6 {
-		t.Fatalf("frames=%d formats=%d（各回 2：起動時と resend）", frames, formats)
+		t.Fatalf("frames=%d formats=%d (2 per run: at start and on resend)", frames, formats)
 	}
 }
 
-// y2-capture 自身の失敗では VA-API を疑わない（使えないのは y2-capture）。GStreamer の要素のエラーなら VA-API を疑う
+// Failures of y2-capture itself do not blame VA-API (it is y2-capture that is not usable). GStreamer element errors
+// do blame VA-API
 func TestRunCaptureFailureDoesNotBlameVA(t *testing.T) {
 	st := backend.Stream{Node: 1, Width: 1280, Height: 720, CursorMetadata: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	e := testEncoderChoice(fakeCapture(t, "echo 'y2-capture: PipeWire に接続できません' >&2; exit 1\n"), Auto)
+	e := testEncoderChoice(fakeCapture(t, "echo 'y2-capture: cannot connect to PipeWire' >&2; exit 1\n"), Auto)
 	var encs []string
 	err := e.Run(ctx, st, func(i Info) { encs = append(encs, i.Encoder) }, func(Frame) error { return nil })
 	if !errors.Is(err, ErrCaptureBroken) || e.vaBroke || len(encs) != 1 || !strings.HasPrefix(encs[0], "va") {
 		t.Fatalf("err=%v vaBroke=%v encs=%v", err, e.vaBroke, encs)
 	}
-	e = testEncoderChoice(fakeCapture(t, "echo 'y2-capture: GStreamer のエラー（vah264lpenc0）: 失敗' >&2; exit 1\n"), Auto)
+	e = testEncoderChoice(fakeCapture(t, "echo 'y2-capture: GStreamer error (vah264lpenc0): failed' >&2; exit 1\n"), Auto)
 	encs = nil
 	err = e.Run(ctx, st, func(i Info) { encs = append(encs, i.Encoder) }, func(Frame) error { return nil })
 	if !errors.Is(err, ErrCaptureBroken) || !e.vaBroke || len(encs) != 2 || encs[1] != "x264enc" {
@@ -189,11 +191,11 @@ func TestRunCaptureFailureDoesNotBlameVA(t *testing.T) {
 	}
 }
 
-// SetEmbed：動いている y2-capture に embed の指示を送り、起動し直したときは --embed で引き継ぐ
+// SetEmbed: sends the embed command to the running y2-capture, and carries it over with --embed on restart
 func TestRunCaptureEmbed(t *testing.T) {
 	logf := filepath.Join(t.TempDir(), "log")
-	// 起動の引数を記録し、AU を 2 個出し、標準入力の指示を記録する。
-	// embed 1 を受けたら異常終了する（起動し直させる）
+	// Record the arguments, output 2 AUs, and record the commands on standard input.
+	// Exit abnormally on embed 1 (to force a restart)
 	script := `echo "args $*" >> ` + logf + `
 cat ` + framedAUs(t, 2) + `
 while read -r -t 5 line; do
@@ -220,10 +222,10 @@ exit 0
 	select {
 	case <-first:
 	case <-time.After(10 * time.Second):
-		t.Fatal("最初のフレームが届きません")
+		t.Fatal("the first frame did not arrive")
 	}
 	e.SetEmbed(true)
-	e.SetEmbed(true) // 同じ値はくり返さない
+	e.SetEmbed(true) // the same value is not repeated
 	deadline := time.Now().Add(15 * time.Second)
 	var log string
 	for time.Now().Before(deadline) {
@@ -239,12 +241,12 @@ exit 0
 	lines := strings.Split(strings.TrimSpace(log), "\n")
 	if len(lines) < 3 || strings.HasPrefix(lines[0], "args --embed") || lines[1] != "cmd embed 1" ||
 		!strings.HasPrefix(lines[2], "args --embed --node 1 ") {
-		t.Fatalf("記録:\n%s", log)
+		t.Fatalf("log:\n%s", log)
 	}
 	if strings.Count(log, "cmd embed 1") != 1 {
-		t.Fatalf("同じ指示をくり返しました:\n%s", log)
+		t.Fatalf("the same command was repeated:\n%s", log)
 	}
 	if !e.Embed() {
-		t.Fatal("Embed() が false")
+		t.Fatal("Embed() is false")
 	}
 }

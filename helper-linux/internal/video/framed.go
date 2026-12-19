@@ -9,12 +9,13 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/h264"
 )
 
-// y2-capture の --framed の出力（2026-12-16 案 R）。1 アクセスユニットごとに、16 バイトの頭と中身が続く。
+// y2-capture's --framed output (plan R of 2026-12-16). Each access unit is a 16-byte header followed by its payload.
 //
-//	"Y2AU"（4 バイト）、長さ（u32、ビッグエンディアン）、PTS（u64、マイクロ秒、ビッグエンディアン。不明なら全ビット 1）
+//	"Y2AU" (4 bytes), length (u32, big endian), PTS (u64, microseconds, big endian; all bits set if unknown)
 //
-// fdsink のバイト列では、次のアクセスユニットの始まりが届くまで今のアクセスユニットの終わりが分からず、画面が止まると
-// 最後のアクセスユニットが次の送り直しまで出せない。頭の長さを読めば、その場で確定する。
+// With the fdsink byte stream, the end of the current access unit is not known until the start of the next one
+// arrives, so when the screen stops changing the last access unit cannot be delivered until the next resend. Reading
+// the length from the header completes it immediately.
 const (
 	framedHeader  = 16
 	framedPTSNone = ^uint64(0)
@@ -22,21 +23,21 @@ const (
 
 var framedMagic = [4]byte{'Y', '2', 'A', 'U'}
 
-// ErrFramed は、--framed の出力が壊れていること（頭の印が違う、長さが 0 か上限を超える）。
-var ErrFramed = errors.New("y2-capture の出力の形式が不正です")
+// ErrFramed means the --framed output is corrupt (wrong magic, or a length of 0 or above the limit).
+var ErrFramed = errors.New("invalid y2-capture output format")
 
-// readFramed は 1 アクセスユニットを読む。pts は不明なら framedPTSNone。
-// 終わり（io.EOF、途中で切れたら io.ErrUnexpectedEOF）と形式の誤り（ErrFramed）はエラーで返す。
+// readFramed reads one access unit. pts is framedPTSNone if unknown.
+// The end (io.EOF, or io.ErrUnexpectedEOF if cut off midway) and format errors (ErrFramed) are returned as errors.
 func readFramed(r io.Reader, hdr []byte) (au []byte, pts uint64, err error) {
 	if _, err := io.ReadFull(r, hdr[:framedHeader]); err != nil {
 		return nil, 0, err
 	}
 	if [4]byte(hdr[:4]) != framedMagic {
-		return nil, 0, fmt.Errorf("%w（頭の印 %x）", ErrFramed, hdr[:4])
+		return nil, 0, fmt.Errorf("%w (magic %x)", ErrFramed, hdr[:4])
 	}
 	n := binary.BigEndian.Uint32(hdr[4:8])
 	if n == 0 || n > h264.MaxAU {
-		return nil, 0, fmt.Errorf("%w（長さ %d）", ErrFramed, n)
+		return nil, 0, fmt.Errorf("%w (length %d)", ErrFramed, n)
 	}
 	pts = binary.BigEndian.Uint64(hdr[8:16])
 	au = make([]byte, n)

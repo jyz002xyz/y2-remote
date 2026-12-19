@@ -15,33 +15,33 @@ func newTestSession() *session {
 		started: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC), wsClose: -1}
 }
 
-// クライアントが知らせた理由は、ゲートウェイが検出した理由より優先する。どちらも記録に残る
+// A reason reported by the client takes precedence over a reason detected by the gateway. Both are recorded
 func TestDisconnectRecordClientReasonWins(t *testing.T) {
 	ss := newTestSession()
 	ss.end("webrtc_closed")
-	ss.end("replaced") // 最初の理由を残す
+	ss.end("replaced") // the first reason is kept
 	ss.clientEvent("connect_retry")
 	ss.clientEvent("page_hidden")
 	ss.clientEvent("close_reconnect")
-	ss.clientEvent("close_pagehide") // 最初の切断の理由を残す
+	ss.clientEvent("close_pagehide") // the first disconnect reason is kept
 	rec := ss.disconnectRecord(ss.started.Add(95*time.Second + 250*time.Millisecond))
 	want := map[string]any{"reason": "client:reconnect", "gateway_reason": "webrtc_closed", "connect_reason": "connect_retry",
 		"last_client_event": "close_pagehide", "duration_s": 95.3, "conn": "0a1b2c3d", "started": "2026-12-15T12:00:00Z",
 		"ended": "2026-12-15T12:01:35.25Z"}
 	for k, v := range want {
 		if rec[k] != v {
-			t.Errorf("%s = %v（期待 %v）", k, rec[k], v)
+			t.Errorf("%s = %v (want %v)", k, rec[k], v)
 		}
 	}
 	if rec["session"] == "secret-session-id" || rec["session"] == "" {
-		t.Errorf("セッション ID がそのまま、または空です: %v", rec["session"])
+		t.Errorf("session ID is recorded verbatim or empty: %v", rec["session"])
 	}
 	if _, ok := rec["ws_close_code"]; ok {
-		t.Error("close フレームがないのに ws_close_code があります")
+		t.Error("ws_close_code present although there was no close frame")
 	}
 }
 
-// クライアントの理由がなければ、ゲートウェイが検出した理由。どちらもなければ unknown
+// Without a client reason, the reason detected by the gateway is used. With neither, unknown
 func TestDisconnectRecordGatewayReason(t *testing.T) {
 	ss := newTestSession()
 	ss.clientEvent("page_hidden")
@@ -55,7 +55,7 @@ func TestDisconnectRecordGatewayReason(t *testing.T) {
 	}
 }
 
-// WebSocket の終わり方の分類。close フレームの理由は、決まった close_* だけをクライアントの理由として扱う
+// Classifying how the WebSocket ended. Only the known close_* reasons in a close frame are treated as client reasons
 func TestWSEndReason(t *testing.T) {
 	ss := newTestSession()
 	ss.wsEndReason(websocket.CloseError{Code: 4000, Reason: "close_reconnect"})
@@ -77,7 +77,7 @@ func TestWSEndReason(t *testing.T) {
 		t.Errorf("%v", r)
 	}
 
-	// 先に理由を記録してから止めた場合は、その理由が残る
+	// If a reason was recorded before stopping, that reason is kept
 	ss = newTestSession()
 	ss.end("replaced")
 	ss.cancel()

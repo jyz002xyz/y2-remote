@@ -1,26 +1,29 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>y2-remote ログイン</title>
+<title data-i18n-title>y2-remote login</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="page">
 <main class="card">
   <h1>y2-remote</h1>
   <section id="login-section">
-    <p>パスキーでログインしてください。</p>
-    <button id="login-btn" type="button">パスキーでログイン</button>
+    <p data-i18n>Log in with your passkey.</p>
+    <button id="login-btn" type="button" data-i18n>Log in with a passkey</button>
   </section>
   <section id="enroll-section" hidden>
-    <p>パスキーを登録します（<span id="enroll-kind">一般</span>）。</p>
-    <p class="muted">ラベル: <span id="enroll-label">（自動）</span></p>
-    <button id="enroll-btn" type="button">パスキーを登録</button>
+    <!-- login.js translates the whole sentence and puts #enroll-kind where {kind} is -->
+    <p id="enroll-text">Register a passkey (<span id="enroll-kind">standard</span>).</p>
+    <p class="muted"><span data-i18n>Label:</span> <span id="enroll-label" data-i18n>(automatic)</span></p>
+    <button id="enroll-btn" type="button" data-i18n>Register a passkey</button>
   </section>
   <p id="status" class="status" role="status" aria-live="polite"></p>
   <p class="muted small">RP ID: <span id="rp-id">–</span></p>
 </main>
+<script src="/i18n/ja.js"></script>
+<script src="/i18n.js"></script>
 <script src="/webauthn.js"></script>
 <script src="/login.js"></script>
 </body>

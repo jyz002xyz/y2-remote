@@ -61,7 +61,7 @@ func TestExplicitPath(t *testing.T) {
 
 func TestLoadAndOverride(t *testing.T) {
 	dir := t.TempDir()
-	p := write(t, dir, "gateway.conf", `# コメント
+	p := write(t, dir, "gateway.conf", `# comment
 listen = tailscale:8443
 idle-timeout = "2m"
 
@@ -76,14 +76,14 @@ debug = true
 		t.Fatalf("%v %v", loaded, err)
 	}
 	if *l != "tailscale:8443" || *d != 2*time.Minute || !*b || len(*hosts) != 2 {
-		t.Fatalf("設定ファイルの値: %s %v %v %v", *l, *d, *b, *hosts)
+		t.Fatalf("values from the config file: %s %v %v %v", *l, *d, *b, *hosts)
 	}
-	// コマンドラインが上書きする
+	// The command line overrides
 	if err := fs.Parse(args); err != nil {
 		t.Fatal(err)
 	}
 	if *l != "127.0.0.1:9000" {
-		t.Fatalf("コマンドラインで上書きされない: %s", *l)
+		t.Fatalf("not overridden by the command line: %s", *l)
 	}
 }
 
@@ -105,7 +105,7 @@ func TestLoadDefaultPaths(t *testing.T) {
 		t.Fatalf("%v", ps)
 	}
 	if _, err := os.Stat(ps[0]); err == nil {
-		t.Skip("この環境には /etc/y2-remote/helper.conf がある")
+		t.Skip("/etc/y2-remote/helper.conf exists in this environment")
 	}
 	fs, l, _, _, _ := newSet()
 	loaded, err := Load(fs, "helper", nil)
@@ -121,29 +121,29 @@ func TestLoadErrors(t *testing.T) {
 		mode os.FileMode
 		want string
 	}{
-		"知らないキー":       {"listne = x\n", 0o600, "知らないキー"},
-		"値の誤り":         {"idle-timeout = abc\n", 0o600, "値が不正"},
-		"= がない":        {"listen\n", 0o600, "キー = 値"},
-		"config の指定":   {"config = /x\n", 0o600, "指定できません"},
-		"ほかの人が書き換えられる": {"listen = x\n", 0o666, "持ち主以外も"},
-		"グループが書き換えられる": {"listen = x\n", 0o620, "持ち主以外も"},
+		"unknown key":       {"listne = x\n", 0o600, "unknown key"},
+		"bad value":         {"idle-timeout = abc\n", 0o600, "invalid value"},
+		"missing =":         {"listen\n", 0o600, "key = value"},
+		"config set":        {"config = /x\n", 0o600, "cannot be set"},
+		"writable by other": {"listen = x\n", 0o666, "other than its owner"},
+		"writable by group": {"listen = x\n", 0o620, "other than its owner"},
 	}
 	for name, c := range cases {
 		p := write(t, dir, strings.ReplaceAll(name, " ", "_")+".conf", c.body, c.mode)
 		fs, _, _, _, _ := newSet()
 		_, err := Load(fs, "gateway", []string{"-config=" + p})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v（%q を含むはず）", name, err, c.want)
+			t.Errorf("%s: %v (should contain %q)", name, err, c.want)
 		}
 	}
-	// 指定したファイルがなければ失敗
+	// A specified file that does not exist is an error
 	fs, _, _, _, _ := newSet()
 	if _, err := Load(fs, "gateway", []string{"-config", filepath.Join(dir, "nothing.conf")}); err == nil {
-		t.Error("ないファイルを指定しても失敗しない")
+		t.Error("no error for a missing file")
 	}
-	// ディレクトリは拒否
+	// A directory is rejected
 	fs, _, _, _, _ = newSet()
 	if _, err := Load(fs, "gateway", []string{"-config", dir}); err == nil {
-		t.Error("ディレクトリを指定しても失敗しない")
+		t.Error("no error for a directory")
 	}
 }

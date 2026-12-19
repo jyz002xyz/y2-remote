@@ -1,4 +1,4 @@
-// Package ratelimit はセッションごとの入力レート制限（トークンバケット）を提供する。
+// Package ratelimit provides per-session input rate limiting (token bucket).
 package ratelimit
 
 import (
@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Bucket はトークンバケット。rate 個/秒で補充され、最大 burst 個までためられる。
-// 1 メッセージにつき 1 トークンを使い、足りなければ破棄して数える。
+// Bucket is a token bucket. It refills at rate tokens per second and holds at most burst tokens.
+// Each message uses one token; when there are not enough, the message is dropped and counted.
 type Bucket struct {
 	mu      sync.Mutex
 	rate    float64
@@ -18,7 +18,7 @@ type Bucket struct {
 	now     func() time.Time
 }
 
-// New は満杯の状態から始まるバケットを作る。burst が 0 以下なら rate と同じ（1 秒分）にする。
+// New creates a bucket that starts full. If burst is 0 or less, it is set equal to rate (one second's worth).
 func New(rate, burst float64) *Bucket {
 	if burst <= 0 {
 		burst = rate
@@ -26,7 +26,7 @@ func New(rate, burst float64) *Bucket {
 	return &Bucket{rate: rate, burst: burst, tokens: burst, now: time.Now}
 }
 
-// WithClock は時計を差し替える（試験用。補充が実際の時間の経過に左右されないようにする）。b を返す。
+// WithClock replaces the clock (for tests, so refilling does not depend on real elapsed time). It returns b.
 func (b *Bucket) WithClock(now func() time.Time) *Bucket {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -34,7 +34,7 @@ func (b *Bucket) WithClock(now func() time.Time) *Bucket {
 	return b
 }
 
-// Allow はトークンを 1 つ使えれば true を返す。使えなければ破棄数を増やして false を返す。
+// Allow returns true if one token could be used. Otherwise it increments the drop count and returns false.
 func (b *Bucket) Allow() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -54,7 +54,7 @@ func (b *Bucket) Allow() bool {
 	return false
 }
 
-// Dropped はこれまでに破棄した数を返す。
+// Dropped returns the number of messages dropped so far.
 func (b *Bucket) Dropped() uint64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -7,11 +7,14 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// runInjectTest はゲートウェイの代わりに helper-linux へ接続し、決まった入力を送る。
-// mode=chrome は試験用の Chrome のウィンドウ向け（ポインタ・キー・確定文字列・release_all・切断時の解放）、
-// mode=term は端末の試験用のウィンドウ向け（キーと確定文字列だけ。ポインタは送らない）。
-// 送る前と各グループの前に、試験用のウィンドウにフォーカスがあることを確かめ、なければ中止する
-// （中止すると接続を閉じるので、ヘルパーが押下中のキーとボタンを解放し、IBus のエンジンを戻す）。
+// runInjectTest connects to helper-linux in place of the gateway and sends a fixed sequence of input.
+// mode=chrome targets the Chrome test window (pointer, keys, committed text, release_all, release on disconnect);
+// mode=term targets the terminal test window (keys and committed text only; no pointer).
+// Before sending and before each group it checks that the test window has focus, and aborts if not
+// (aborting closes the connection, so the helper releases pressed keys and buttons and restores the IBus engine).
+//
+// The committed text is Japanese (and an emoji) on purpose: committing non-ASCII text through IBus is what is being
+// tested, and scripts/inputtest-helper-linux.sh looks for it in the test window's record.
 func runInjectTest(sock, winDir, mode string) error {
 	focusOK := focused
 	if mode == "term" {
@@ -23,10 +26,10 @@ func runInjectTest(sock, winDir, mode string) error {
 	}
 	c, err := ipc.Handshake(nc, ipc.Hello{Role: ipc.RoleGateway, Capabilities: []string{}}, 15*time.Second)
 	if err != nil {
-		return fmt.Errorf("ハンドシェイク: %w", err)
+		return fmt.Errorf("handshake: %w", err)
 	}
 	defer c.Close()
-	// 映像は読み捨てる（読まないとヘルパーの書き込みが詰まる）
+	// Discard the video (if it is not read, the helper's writes block)
 	go func() {
 		for {
 			if _, err := c.Recv(); err != nil {
@@ -45,11 +48,11 @@ func runInjectTest(sock, winDir, mode string) error {
 	tap := func(code string) { key(code, true); key(code, false) }
 
 	if ok, err := focusOK(winDir); err != nil || !ok {
-		return fmt.Errorf("試験用のウィンドウにフォーカスがないため中止します（画面共有の開始の前、err=%v）", err)
+		return fmt.Errorf("aborting because the test window does not have focus (before starting screen sharing, err=%v)", err)
 	}
 	if c.Remote().Has(ipc.CapCaptureOnDemand) {
 		send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
-		fmt.Println("capture_start を送りました。画面共有と IBus のエンジンの切り替えを待ちます（1.5 秒）")
+		fmt.Println("sent capture_start; waiting for screen sharing and the IBus engine switch (1.5 s)")
 		time.Sleep(1500 * time.Millisecond)
 	}
 
@@ -60,14 +63,14 @@ func runInjectTest(sock, winDir, mode string) error {
 	var groups []group
 	if mode == "term" {
 		groups = []group{
-			{"キー：h i Enter", func() { tap("KeyH"); tap("KeyI"); tap("Enter") }},
-			{"確定文字列：「日本語」→ Enter → 「テキスト」→ Enter", func() {
+			{"keys: h i Enter", func() { tap("KeyH"); tap("KeyI"); tap("Enter") }},
+			{"committed text: Japanese word -> Enter -> katakana word -> Enter", func() {
 				send(&ipc.Text{Text: "日本語"})
 				tap("Enter")
 				send(&ipc.Text{Text: "テキスト"})
 				tap("Enter")
 			}},
-			{"キー：Shift+a、Ctrl+c（端末では 0x03 として届くだけ）、Enter", func() {
+			{"keys: Shift+a, Ctrl+c (only arrives as 0x03 in a terminal), Enter", func() {
 				key("ShiftLeft", true)
 				tap("KeyA")
 				key("ShiftLeft", false)
@@ -76,35 +79,35 @@ func runInjectTest(sock, winDir, mode string) error {
 				key("ControlLeft", false)
 				tap("Enter")
 			}},
-			{"確定文字列：「漢字かなカナ😀」→ Enter", func() {
+			{"committed text: kanji, hiragana, katakana and an emoji -> Enter", func() {
 				send(&ipc.Text{Text: "漢字かなカナ😀"})
 				tap("Enter")
 			}},
 		}
 	} else {
 		groups = []group{
-			{"ポインタの移動", func() {
+			{"pointer motion", func() {
 				send(&ipc.Motion{X: 0.5, Y: 0.5})
 				send(&ipc.Motion{X: 0.2, Y: 0.2})
 			}},
-			{"左クリック（テキスト欄、0.30, 0.40）", func() {
+			{"left click (text field, 0.30, 0.40)", func() {
 				send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 1})
 				send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 0})
 			}},
-			{"右クリック（0.30, 0.50）", func() {
+			{"right click (0.30, 0.50)", func() {
 				send(&ipc.Button{X: 0.3, Y: 0.5, Buttons: 2})
 				send(&ipc.Button{X: 0.3, Y: 0.5, Buttons: 0})
 			}},
-			{"ホイール（記録欄、0.80, 0.50）：下 1 ノッチ・上 1 ノッチ・細かい量 30", func() {
+			{"wheel (log field, 0.80, 0.50): 1 notch down, 1 notch up, fine amount 30", func() {
 				send(&ipc.Wheel{X: 0.8, Y: 0.5, DY: 120})
 				send(&ipc.Wheel{X: 0.8, Y: 0.5, DY: -120})
 				send(&ipc.Wheel{X: 0.8, Y: 0.5, DY: 30})
 			}},
-			{"テキスト欄に戻る（左クリック）", func() {
+			{"back to the text field (left click)", func() {
 				send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 1})
 				send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 0})
 			}},
-			{"キー：h i Shift+a 1 Space ろ(IntlRo) Backspace Enter", func() {
+			{"keys: h i Shift+a 1 Space IntlRo Backspace Enter", func() {
 				tap("KeyH")
 				tap("KeyI")
 				key("ShiftLeft", true)
@@ -116,24 +119,24 @@ func runInjectTest(sock, winDir, mode string) error {
 				tap("Backspace")
 				tap("Enter")
 			}},
-			{"重複した押下（KeyZ の押下を 2 回、解放を 1 回）", func() {
+			{"duplicate press (KeyZ pressed twice, released once)", func() {
 				key("KeyZ", true)
 				key("KeyZ", true)
 				key("KeyZ", false)
 				tap("Enter")
 			}},
-			{"確定文字列：「日本語」→ Enter → 「テキスト」→ Enter（確定文字列と Enter の順序）", func() {
+			{"committed text: Japanese word -> Enter -> katakana word -> Enter (order of committed text and Enter)", func() {
 				send(&ipc.Text{Text: "日本語"})
 				tap("Enter")
 				send(&ipc.Text{Text: "テキスト"})
 				tap("Enter")
 			}},
-			{"release_all：KeyC を押したまま release_all", func() {
+			{"release_all: release_all while KeyC is held", func() {
 				key("KeyC", true)
 				send(&ipc.Control{Kind: ipc.CtrlReleaseAll})
 				tap("Enter")
 			}},
-			{"IPC 切断時の解放：左ボタンと ControlLeft を押したまま切断", func() {
+			{"release on IPC disconnect: disconnect while the left button and ControlLeft are held", func() {
 				send(&ipc.Button{X: 0.3, Y: 0.4, Buttons: 1})
 				key("ControlLeft", true)
 			}},
@@ -142,18 +145,18 @@ func runInjectTest(sock, winDir, mode string) error {
 	for _, g := range groups {
 		ok, err := focusOK(winDir)
 		if err != nil || !ok {
-			return fmt.Errorf("試験用のウィンドウにフォーカスがないため中止します（%s の前、err=%v）", g.name, err)
+			return fmt.Errorf("aborting because the test window does not have focus (before %s, err=%v)", g.name, err)
 		}
-		fmt.Println("送信:", g.name)
+		fmt.Println("sending:", g.name)
 		g.f()
 		time.Sleep(300 * time.Millisecond)
 	}
 	if mode == "term" {
 		send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
-		fmt.Println("capture_stop を送りました（ヘルパーが画面共有を止め、IBus のエンジンを戻すはず）")
+		fmt.Println("sent capture_stop (the helper should stop screen sharing and restore the IBus engine)")
 		time.Sleep(1500 * time.Millisecond)
 		return nil
 	}
-	fmt.Println("接続を閉じます（ヘルパーが押下中の左ボタンと ControlLeft を解放し、IBus のエンジンを戻すはず）")
+	fmt.Println("closing the connection (the helper should release the held left button and ControlLeft and restore the IBus engine)")
 	return nil
 }

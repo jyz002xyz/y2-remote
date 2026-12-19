@@ -1,8 +1,9 @@
 package main
 
-// ibustest は、隔離した ibus-daemon（scripts/ibus-sandbox-test.sh が専用の D-Bus と XDG のディレクトリで起動するもの）に
-// 対して、y2-remote-commit のエンジンの登録・切り替え・確定文字列・復元・切断の後の状態を確かめる。
-// 実際のデスクトップの IBus には触れない（アドレスは引数で受け取る）。
+// ibustest checks, against an isolated ibus-daemon (started by scripts/ibus-sandbox-test.sh with its own D-Bus and
+// XDG directories), the registration and switching of the y2-remote-commit engine, committed text, restoring, and the
+// state after disconnecting.
+// It never touches the real desktop's IBus (the address is passed as an argument).
 
 import (
 	"fmt"
@@ -18,7 +19,7 @@ import (
 )
 
 func ibusTest(addr, stateDir, initEngine string, holdAfterRestore time.Duration) error {
-	// クライアント（アプリの代わり）：入力コンテキストを作ってフォーカスを与え、CommitText を受け取る
+	// Client (in place of an app): create an input context, give it focus and receive CommitText
 	cl, err := dbus.Dial(addr)
 	if err != nil {
 		return err
@@ -51,17 +52,18 @@ func ibusTest(addr, stateDir, initEngine string, holdAfterRestore time.Duration)
 	report := func(label string) string {
 		b, err := plain()
 		if err != nil {
-			fmt.Printf("  %s: 接続できません %v\n", label, err)
+			fmt.Printf("  %s: cannot connect %v\n", label, err)
 			return ""
 		}
 		defer b.Close()
 		n, err := b.GlobalEngine()
-		fmt.Printf("  %s: グローバルエンジン=%q err=%v\n", label, n, err)
+		fmt.Printf("  %s: global engine=%q err=%v\n", label, n, err)
 		return n
 	}
 
-	// 試験前のエンジンを initEngine にする（隔離した daemon なので自由に設定してよい）。
-	// "dummy" なら、別の接続で登録した試験用のエンジン（y2-sandbox-before）を使う（ほかの入力メソッドの代わり）
+	// Set the engine before the test to initEngine (it is an isolated daemon, so it can be set freely).
+	// With "dummy", use a test engine (y2-sandbox-before) registered on another connection (in place of another input
+	// method)
 	if initEngine == "dummy" {
 		d, err := ibus.ConnectAs(addr, "org.freedesktop.IBus.Y2SandboxBefore", "y2-sandbox-before", nil)
 		if err != nil {
@@ -77,7 +79,7 @@ func ibusTest(addr, stateDir, initEngine string, holdAfterRestore time.Duration)
 		}
 		for i := 0; i < 30; i++ {
 			if err := b.SetGlobalEngine(initEngine); err != nil {
-				return fmt.Errorf("初期のエンジン: %w", err)
+				return fmt.Errorf("initial engine: %w", err)
 			}
 			time.Sleep(200 * time.Millisecond)
 			if n, _ := b.GlobalEngine(); n == initEngine {
@@ -86,7 +88,7 @@ func ibusTest(addr, stateDir, initEngine string, holdAfterRestore time.Duration)
 		}
 		b.Close()
 	}
-	before := report("試験前")
+	before := report("before the test")
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if os.Getenv("Y2_IBUSTEST_LOG") != "" {
@@ -101,9 +103,10 @@ func ibusTest(addr, stateDir, initEngine string, holdAfterRestore time.Duration)
 		return err
 	}
 	ok := bus.WaitFocus(2 * time.Second)
-	report("切り替え後")
-	fmt.Println("  エンジンのフォーカス:", ok)
+	report("after switching")
+	fmt.Println("  engine focus:", ok)
 	c := &ibus.Committer{Bus: bus, Switcher: sw, FocusWait: time.Second}
+	// Japanese text and an emoji on purpose: committing non-ASCII (UTF-8) text is what this engine is for
 	for _, t := range []string{"日本語", "漢字かなカナ😀"} {
 		if err := c.CommitText(t); err != nil {
 			fmt.Println("  CommitText:", err)
@@ -126,26 +129,26 @@ recv:
 			break recv
 		}
 	}
-	fmt.Printf("  クライアントが受け取った確定文字列: %q\n", got)
+	fmt.Printf("  committed text received by the client: %q\n", got)
 	restored, err := sw.Restore()
 	if err != nil {
 		return err
 	}
-	report("復元の直後（接続中）")
+	report("right after restoring (connected)")
 	time.Sleep(holdAfterRestore)
-	report(fmt.Sprintf("復元の %v 後（接続中）", holdAfterRestore))
+	report(fmt.Sprintf("%v after restoring (connected)", holdAfterRestore))
 	bus.Close()
 	time.Sleep(500 * time.Millisecond)
-	after := report("切断の 0.5 秒後")
+	after := report("0.5 s after disconnecting")
 	if restored != "" {
 		if d, err := ibus.Dial(addr); err == nil {
 			if err := ibus.EnsureEngine(d, restored, 5, 200*time.Millisecond, log); err != nil {
 				fmt.Println("  EnsureEngine:", err)
 			}
 			d.Close()
-			after = report("EnsureEngine の後")
+			after = report("after EnsureEngine")
 		}
 	}
-	fmt.Printf("結果: 前=%q 後=%q 確定文字列=%d 件\n", before, after, len(got))
+	fmt.Printf("result: before=%q after=%q committed texts=%d\n", before, after, len(got))
 	return nil
 }

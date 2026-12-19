@@ -1,27 +1,46 @@
 #!/usr/bin/python3
-"""y2-remote-settings：ゲートウェイの設定の GUI（docs/SETTINGS.md）。
+"""y2-remote-settings: the GUI for the gateway's settings (docs/SETTINGS.md).
 
-使い方:
-  y2-remote-settings                       画面を開く
-  y2-remote-settings --list                画面を開かずに設定の一覧を出す（GTK を使わない。確認用）
-  y2-remote-settings --admin-socket PATH   管理用ソケットを指定する（試験用）
+Usage:
+  y2-remote-settings                       open the window
+  y2-remote-settings --list                print the settings without opening the window (no GTK; for checks)
+  y2-remote-settings --admin-socket PATH   use this admin socket (for tests)
+
+The language follows the environment (LANGUAGE, LC_ALL, LC_MESSAGES, LANG); English if there is no translation.
 """
 
 import argparse
 import os
 import sys
 
-# パッケージでは /usr/share/y2-remote/settings に置く。ソースから動かすときは、このファイルの隣を使う
+# Packages install the modules in /usr/share/y2-remote/settings. From the source tree, use the directory of this file
 for d in (os.path.dirname(os.path.realpath(__file__)), "/usr/share/y2-remote/settings"):
     if os.path.isdir(os.path.join(d, "y2remote_settings")):
         sys.path.insert(0, d)
         break
 
+from y2remote_settings.i18n import _  # noqa: E402
+
+START_COMMAND = "systemctl --user start y2-remote-gateway.service"
+
+
+class HelpFormatter(argparse.HelpFormatter):
+    """argparse's formatter with the "usage: " prefix translated."""
+
+    def add_usage(self, usage, actions, groups, prefix=None):
+        if prefix is None:
+            prefix = _("usage: ")
+        return super().add_usage(usage, actions, groups, prefix)
+
 
 def main():
-    ap = argparse.ArgumentParser(prog="y2-remote-settings", description="y2-remote のゲートウェイの設定")
-    ap.add_argument("--admin-socket", help="管理用ソケット（既定 $XDG_RUNTIME_DIR/y2-remote/admin.sock）")
-    ap.add_argument("--list", action="store_true", help="画面を開かずに設定の一覧を出す")
+    ap = argparse.ArgumentParser(prog="y2-remote-settings", description=_("Settings of the y2-remote gateway"),
+                                 formatter_class=HelpFormatter, add_help=False)
+    ap._optionals.title = _("options")
+    ap.add_argument("-h", "--help", action="help", help=_("show this help message and exit"))
+    ap.add_argument("--admin-socket", metavar="PATH",
+                    help=_("admin socket (default: $XDG_RUNTIME_DIR/y2-remote/admin.sock)"))
+    ap.add_argument("--list", action="store_true", help=_("print the settings without opening the window"))
     args = ap.parse_args()
     if args.list:
         from y2remote_settings import protocol
@@ -30,18 +49,18 @@ def main():
         try:
             m.load()
         except protocol.Unavailable as e:
-            print("ゲートウェイが動いていません:", e, file=sys.stderr)
-            print("起動するには: systemctl --user start y2-remote-gateway.service", file=sys.stderr)
+            print(_("The gateway is not running: {error}").format(error=e), file=sys.stderr)
+            print(_("To start it: {command}").format(command=START_COMMAND), file=sys.stderr)
             return 3
         for key in m.order:
             it = m.items[key]
-            print(f"{key} = {it.value}　（{it.subtitle()}）")
+            print(_("{key} = {value}  ({details})").format(key=key, value=it.value, details=it.subtitle()))
         return 0
     try:
         from y2remote_settings.app import run
     except (ImportError, ValueError) as e:
-        print("GTK4 と libadwaita の Python バインディングが見つかりません:", e, file=sys.stderr)
-        print("Ubuntu: python3-gi gir1.2-gtk-4.0 gir1.2-adw-1、Fedora: python3-gobject gtk4 libadwaita", file=sys.stderr)
+        print(_("The Python bindings for GTK4 and libadwaita were not found: {error}").format(error=e), file=sys.stderr)
+        print("Ubuntu: python3-gi gir1.2-gtk-4.0 gir1.2-adw-1; Fedora: python3-gobject gtk4 libadwaita", file=sys.stderr)
         return 1
     return run(args.admin_socket)
 

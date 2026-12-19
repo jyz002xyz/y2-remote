@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-// API はグローバルエンジンの読み書き（Bus が実装する。単体テストでは偽物を使う）。
+// API reads and writes the global engine (implemented by Bus; unit tests use a fake).
 type API interface {
 	GlobalEngine() (string, error)
 	SetGlobalEngine(name string) error
 }
 
-// StatePath は、切り替える前のエンジン名を記録するファイル（$XDG_STATE_HOME/y2-remote/ibus-engine-before）。
+// StatePath is the file that records the engine name before switching ($XDG_STATE_HOME/y2-remote/ibus-engine-before).
 func StatePath() (string, error) {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if dir == "" || !filepath.IsAbs(dir) {
@@ -30,21 +30,22 @@ func StatePath() (string, error) {
 	return filepath.Join(dir, "y2-remote", "ibus-engine-before"), nil
 }
 
-// Switcher は、グローバルエンジンを y2-remote-commit に切り替え、元に戻す。
-// 切り替える前のエンジン名をファイルに記録し、異常終了で戻し損ねても、次の起動時（Recover）に戻せるようにする。
+// Switcher switches the global engine to y2-remote-commit and back.
+// It records the engine name before switching in a file, so that even if an abnormal exit fails to restore it, it can
+// be restored at the next start (Recover).
 type Switcher struct {
 	API   API
-	State string // 記録ファイルのパス
+	State string // path of the record file
 	Log   *slog.Logger
 
 	mu     sync.Mutex
-	before string // 切り替える前のエンジン名（切り替え中のみ非空）
+	before string // engine name before switching (non-empty only while switched)
 	on     bool
 }
 
-// Recover は、前回戻し損ねた記録があれば、グローバルエンジンを記録の値に戻す。
-// 現在のグローバルエンジンが y2-remote-commit か未設定のときだけ戻す（利用者がその後に別の入力ソースを選んでいれば、
-// その選択を尊重して上書きしない）。記録は消す。
+// Recover restores the global engine to the recorded value if a previous run failed to restore it.
+// It restores only when the current global engine is y2-remote-commit or unset (if the user has selected another
+// input source since then, that choice is respected and not overwritten). The record is removed.
 func (s *Switcher) Recover() error {
 	b, err := os.ReadFile(s.State)
 	if errors.Is(err, os.ErrNotExist) {
@@ -56,24 +57,25 @@ func (s *Switcher) Recover() error {
 	before := strings.TrimSpace(string(b))
 	cur, err := s.API.GlobalEngine()
 	if err != nil {
-		return fmt.Errorf("現在のグローバルエンジンを読めません: %w", err)
+		return fmt.Errorf("cannot read the current global engine: %w", err)
 	}
 	switch {
 	case before == "" || before == EngineName:
-		s.Log.Warn("前回の IBus のエンジンの記録が不正なため、戻さずに消します", "record", before)
+		s.Log.Warn("IBus engine record from the previous run is invalid; removing it without restoring", "record", before)
 	case cur == EngineName || cur == "":
 		if err := s.API.SetGlobalEngine(before); err != nil {
-			return fmt.Errorf("前回戻し損ねた IBus のエンジンを戻せません: %w", err)
+			return fmt.Errorf("cannot restore the IBus engine the previous run failed to restore: %w", err)
 		}
-		s.Log.Warn("前回の終了で戻し損ねた IBus のエンジンを戻しました", "engine", before, "was", orNone(cur))
+		s.Log.Warn("restored the IBus engine the previous run failed to restore", "engine", before, "was", orNone(cur))
 	default:
-		s.Log.Info("前回の IBus のエンジンの記録がありましたが、現在は別のエンジンが選ばれているため戻しません",
+		s.Log.Info("found an IBus engine record from the previous run, but another engine is selected now; not restoring",
 			"record", before, "current", cur)
 	}
 	return os.Remove(s.State)
 }
 
-// Activate は現在のグローバルエンジンを記録してから y2-remote-commit に切り替える。既に切り替え中なら何もしない。
+// Activate records the current global engine and then switches to y2-remote-commit. Does nothing if already
+// switched.
 func (s *Switcher) Activate() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,32 +84,33 @@ func (s *Switcher) Activate() error {
 	}
 	cur, err := s.API.GlobalEngine()
 	if err != nil {
-		return fmt.Errorf("現在のグローバルエンジンを読めません: %w", err)
+		return fmt.Errorf("cannot read the current global engine: %w", err)
 	}
 	if cur == EngineName {
-		// 自分のエンジンのまま残っている（Recover で戻せなかったなど）。戻し先が分からないので、既定の入力ソースにする
+		// Our own engine is still selected (for example Recover could not restore it). The restore target is unknown,
+		// so the default input source is used
 		cur = ""
 	}
 	if err := writeState(s.State, cur); err != nil {
-		return fmt.Errorf("切り替える前のエンジン名を記録できません: %w", err)
+		return fmt.Errorf("cannot record the engine name before switching: %w", err)
 	}
 	if err := s.API.SetGlobalEngine(EngineName); err != nil {
 		_ = os.Remove(s.State)
-		return fmt.Errorf("グローバルエンジンを切り替えられません: %w", err)
+		return fmt.Errorf("cannot switch the global engine: %w", err)
 	}
 	s.before, s.on = cur, true
-	s.Log.Info("IBus のグローバルエンジンを切り替えました（接続中はローカルのキーボードでの日本語変換は使えません）",
+	s.Log.Info("switched the IBus global engine (Japanese conversion with the local keyboard is unavailable while connected)",
 		"engine", EngineName, "before", orNone(cur))
 	return nil
 }
 
-// Reassert は、切り替え中にグローバルエンジンが外から変えられていたら、y2-remote-commit に戻す
-// （確定文字列を渡す直前に呼ぶ）。戻したら true。
+// Reassert switches back to y2-remote-commit if the global engine was changed from outside while switched (called
+// right before delivering committed text). Returns true if it switched back.
 func (s *Switcher) Reassert() (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.on {
-		return false, errors.New("グローバルエンジンを切り替えていません")
+		return false, errors.New("global engine is not switched")
 	}
 	cur, err := s.API.GlobalEngine()
 	if err != nil {
@@ -119,12 +122,12 @@ func (s *Switcher) Reassert() (bool, error) {
 	if err := s.API.SetGlobalEngine(EngineName); err != nil {
 		return false, err
 	}
-	s.Log.Warn("IBus のグローバルエンジンが外から変えられていたため、y2-remote-commit に戻しました", "was", orNone(cur))
+	s.Log.Warn("IBus global engine was changed from outside; switched back to y2-remote-commit", "was", orNone(cur))
 	return true, nil
 }
 
-// Restore は切り替える前のエンジンに戻し、記録を消す。戻したエンジンの名前を返す（戻さなかったときは ""）。
-// 切り替えていなければ何もしない。何度呼んでもよい。
+// Restore switches back to the engine from before switching and removes the record. Returns the name of the engine
+// restored ("" if nothing was restored). Does nothing if not switched. May be called any number of times.
 func (s *Switcher) Restore() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -136,27 +139,29 @@ func (s *Switcher) Restore() (string, error) {
 	s.before = ""
 	target := before
 	if target == "" {
-		// 切り替える前が未設定だった（戻し先が分からない）。利用者に入力ソースを選び直してもらう
-		s.Log.Warn("切り替える前の IBus のエンジンが未設定だったため、戻し先がありません。入力ソースを選び直してください")
+		// No engine was set before switching (the restore target is unknown). The user has to select the input source
+		// again
+		s.Log.Warn("no IBus engine was set before switching, so there is nothing to restore; please select the input source again")
 		return "", os.Remove(s.State)
 	}
 	cur, err := s.API.GlobalEngine()
 	if err == nil && cur != EngineName && cur != "" {
-		// 切り替え中に利用者が別の入力ソースを選んだ。その選択を尊重する
-		s.Log.Info("IBus のグローバルエンジンは既に別のものに変わっているため、戻しません", "current", cur, "before", before)
+		// The user selected another input source while switched. That choice is respected
+		s.Log.Info("IBus global engine has already changed to another one; not restoring", "current", cur, "before", before)
 		return "", os.Remove(s.State)
 	}
 	if err := s.API.SetGlobalEngine(target); err != nil {
-		// 記録は残し、次の起動時の Recover に任せる
-		return "", fmt.Errorf("IBus のエンジンを戻せません（次の起動時に戻します）: %w", err)
+		// Keep the record and leave it to Recover at the next start
+		return "", fmt.Errorf("cannot restore the IBus engine (it will be restored at the next start): %w", err)
 	}
-	s.Log.Info("IBus のグローバルエンジンを戻しました", "engine", target)
+	s.Log.Info("restored the IBus global engine", "engine", target)
 	return target, os.Remove(s.State)
 }
 
-// EnsureEngine は、グローバルエンジンが target のままであることを確かめる（tries 回、interval ごと）。
-// 未設定か y2-remote-commit になっていれば target に設定し直す。利用者が別のエンジンを選んでいれば何もしない。
-// 登録した接続を閉じた後に、デスクトップの ibus-daemon でグローバルエンジンが外れることがあるため（2026-12-15 の実測）。
+// EnsureEngine checks that the global engine stays target (tries times, every interval).
+// If it is unset or y2-remote-commit, it sets target again. If the user selected another engine, it does nothing.
+// This is needed because the global engine sometimes gets unset on the desktop ibus-daemon after closing the
+// registering connection (measured 2026-12-15).
 func EnsureEngine(api API, target string, tries int, interval time.Duration, log *slog.Logger) error {
 	var last error
 	for i := 0; i < tries; i++ {
@@ -169,23 +174,23 @@ func EnsureEngine(api API, target string, tries int, interval time.Duration, log
 		switch cur {
 		case target:
 			if i > 0 {
-				log.Info("IBus のグローバルエンジンが戻ったことを確かめました", "engine", target)
+				log.Info("confirmed that the IBus global engine is back", "engine", target)
 			}
 			return nil
 		case "", EngineName:
-			log.Warn("IBus のグローバルエンジンが外れたため、設定し直します", "engine", target, "current", orNone(cur))
+			log.Warn("IBus global engine was unset; setting it again", "engine", target, "current", orNone(cur))
 			if err := api.SetGlobalEngine(target); err != nil {
 				last = err
 			}
 		default:
-			log.Info("IBus のグローバルエンジンは利用者が選んだものに変わっているため、そのままにします", "current", cur)
+			log.Info("IBus global engine has changed to one the user selected; leaving it", "current", cur)
 			return nil
 		}
 	}
 	if last == nil {
-		last = errors.New("設定し直しても戻りません")
+		last = errors.New("it does not come back even after setting it again")
 	}
-	return fmt.Errorf("IBus のグローバルエンジンを %s に戻せません: %w", target, last)
+	return fmt.Errorf("cannot restore the IBus global engine to %s: %w", target, last)
 }
 
 func writeState(path, engine string) error {
@@ -201,32 +206,33 @@ func writeState(path, engine string) error {
 
 func orNone(s string) string {
 	if s == "" {
-		return "（未設定）"
+		return "(none)"
 	}
 	return s
 }
 
-// ---- 確定文字列の入力 ----
+// ---- Committed text input ----
 
-// FocusBus は、確定文字列を渡す先（登録したエンジンのフォーカスと CommitText。Bus が実装する）。
+// FocusBus is where committed text is delivered (focus of the registered engine and CommitText; implemented by Bus).
 type FocusBus interface {
 	WaitFocus(d time.Duration) bool
 	Focused() bool
 	Commit(text string) error
 }
 
-// Committer は、IBus のエンジンで確定文字列を入力する（inject.TextCommitter を満たす）。
+// Committer enters committed text through the IBus engine (satisfies inject.TextCommitter).
 type Committer struct {
 	Bus      FocusBus
 	Switcher *Switcher
-	// FocusWait は、エンジンを切り替え直した後にフォーカスを待つ上限。
+	// FocusWait is the maximum time to wait for focus after switching the engine back.
 	FocusWait time.Duration
-	// OnReassert は、グローバルエンジンが外から変えられていて y2-remote-commit に戻したときに呼ばれる（nil でよい）。
-	// helper-linux はゲートウェイへ ime_reverted を送り、クライアントに手元の IME を使うよう知らせる（2026-12-19 追加）
+	// OnReassert is called when the global engine was changed from outside and switched back to y2-remote-commit (may
+	// be nil). helper-linux sends ime_reverted to the gateway to tell the client to use its local IME (added
+	// 2026-12-19)
 	OnReassert func()
 }
 
-// CommitText は確定文字列を渡す。グローバルエンジンが外から変えられていれば戻してから渡す。
+// CommitText delivers committed text. If the global engine was changed from outside, it is switched back first.
 func (c *Committer) CommitText(text string) error {
 	re, err := c.Switcher.Reassert()
 	if err != nil {

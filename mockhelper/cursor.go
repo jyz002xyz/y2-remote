@@ -13,15 +13,15 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// モックのホストのカーソル（cursor_metadata。2026-12-15 追加）。画面は取得しないので、形は自前で描く。
-//   - 映像の左半分では矢印、右半分では I ビームの形にする（形の切り替えの確認用）
-//   - 注入された位置（MOTION・BUTTON・WHEEL）に動かし、ホスト側で動いたことにはしない
-//   - -cursor-host-move の間隔ごとに、ホスト側で動いたことにして、円の上の位置へ動かす
-//   - set_cursor_mode で描き方を切り替える（embedded のときは「描かない」を送り、状態を送らない）
+// The mock host cursor (cursor_metadata, added 2026-12-15). The screen is not captured, so the shapes are drawn here.
+//   - An arrow in the left half of the video and an I-beam in the right half (to check shape switching)
+//   - It moves to injected positions (MOTION, BUTTON, WHEEL) without marking them as host-side moves
+//   - Every -cursor-host-move interval, it pretends to move on the host side, to a position on a circle
+//   - set_cursor_mode switches the drawing mode (in embedded mode it sends "not drawn" and no further state)
 //
-// 映像（ffmpeg の testsrc2）には実際にはカーソルを描かない。
+// No cursor is actually drawn into the video (ffmpeg's testsrc2).
 
-// 映像の画素での形の大きさ（-width・-height の映像に重ねたときの大きさ）
+// Size of the shape in video pixels (the size when overlaid on the -width x -height video)
 const mockCursorPx = 24
 
 type mockShape struct {
@@ -48,7 +48,7 @@ func shapeFrom(img *image.NRGBA, hx, hy int) mockShape {
 	return mockShape{msg: &ipc.CursorShape{ID: id, Width: uint16(w), Height: uint16(ht), HotX: uint16(hx), HotY: uint16(hy), PNG: buf.Bytes()}}
 }
 
-// drawArrow は 24×24 の矢印（黒い縁の白）。ホットスポットは左上の先端。
+// drawArrow draws a 24x24 arrow (white with a black outline). The hotspot is the tip at the top left.
 func drawArrow() mockShape {
 	img := image.NewNRGBA(image.Rect(0, 0, 24, 24))
 	for y := 0; y < 18; y++ {
@@ -63,7 +63,7 @@ func drawArrow() mockShape {
 	return shapeFrom(img, 2, 2)
 }
 
-// drawIBeam は 24×24 の I ビーム（白い縁の黒）。ホットスポットは中央。
+// drawIBeam draws a 24x24 I-beam (black with a white outline). The hotspot is the center.
 func drawIBeam() mockShape {
 	img := image.NewNRGBA(image.Rect(0, 0, 24, 24))
 	set := func(x, y int, c color.NRGBA) { img.SetNRGBA(x, y, c) }
@@ -84,7 +84,7 @@ func drawIBeam() mockShape {
 type mockCursor struct {
 	send   func(ipc.Message) error
 	modes  []string
-	vw, vh int // 映像の大きさ（表示の大きさの計算用）
+	vw, vh int // video size (for computing the display size)
 
 	mu   sync.Mutex
 	mode string
@@ -100,7 +100,7 @@ func (m *mockCursor) modeMsg() *ipc.Control {
 	return &ipc.Control{Kind: ipc.CtrlCursorMode, Mode: m.mode, Modes: m.modes}
 }
 
-// start は描き方を知らせ、最初の状態を送る。
+// start reports the drawing mode and sends the initial state.
 func (m *mockCursor) start() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -110,14 +110,15 @@ func (m *mockCursor) start() error {
 	return m.stateLocked(true)
 }
 
-// setSize は映像の大きさの変更（set_video）。
+// setSize handles a change of the video size (set_video).
 func (m *mockCursor) setSize(w, h int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.vw, m.vh = w, h // 表示の大きさが変わるので、形の ID も変わる（sizedID）
+	m.vw, m.vh = w, h // the display size changes, so the shape ID changes too (sizedID)
 }
 
-// sizedID は、形の ID に映像の大きさ（表示の大きさ）を混ぜる。ID は内容（表示の大きさを含む）ごとに違う必要がある。
+// sizedID mixes the video size (the display size) into the shape ID. IDs must differ for each content, and the
+// content includes the display size.
 func sizedID(id uint32, w, h int) uint32 {
 	f := fnv.New32a()
 	f.Write([]byte{byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id), byte(w >> 8), byte(w), byte(h >> 8), byte(h)})
@@ -127,7 +128,7 @@ func sizedID(id uint32, w, h int) uint32 {
 	return 1
 }
 
-// setMode は set_cursor_mode。知らない描き方は無視して、今の描き方を知らせ直す。
+// setMode handles set_cursor_mode. Unknown modes are ignored and the current mode is reported again.
 func (m *mockCursor) setMode(mode string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -145,7 +146,7 @@ func (m *mockCursor) setMode(mode string) string {
 	return m.mode
 }
 
-// injected は注入された位置へ動かす（ホスト側の動きではない）。
+// injected moves the cursor to an injected position (not a host-side move).
 func (m *mockCursor) injected(x, y float32) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -153,7 +154,7 @@ func (m *mockCursor) injected(x, y float32) {
 	_ = m.stateLocked(false)
 }
 
-// hostMove はホスト側で動いたことにする（t は経過時間。円の上を回る）。
+// hostMove pretends the cursor moved on the host side (t is the elapsed time; it goes around a circle).
 func (m *mockCursor) hostMove(t time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -185,7 +186,7 @@ func (m *mockCursor) stateLocked(host bool) error {
 	return m.send(&ipc.CursorState{Visible: true, HostMoved: host, ID: id, X: m.x, Y: m.y})
 }
 
-// runHostMoves は every ごとにホスト側で動いたことにする（0 なら何もしない）。
+// runHostMoves pretends a host-side move every interval (does nothing if every is 0).
 func (m *mockCursor) runHostMoves(stop <-chan struct{}, every time.Duration) {
 	if every <= 0 {
 		return

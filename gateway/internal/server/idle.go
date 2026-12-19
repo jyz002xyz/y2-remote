@@ -6,34 +6,36 @@ import (
 	"time"
 )
 
-// 無操作の切断（2026-12-19 追加）。クライアントからの入力（ポインタの移動を含む。rtc.Peer.LastInput）が
-// IdleTimeout の間ないとき、ゲートウェイが接続を切る。切る IdleWarn 前に、クライアントに予告（idle_warning）を送る。
-// 予告の後に入力があれば、予告を取り消し（idle_cleared）、時間を数え直す。
+// Idle disconnect (added 2026-12-19). When there is no input from the client (including pointer movement;
+// rtc.Peer.LastInput) for IdleTimeout, the gateway closes the connection. IdleWarn before closing, it sends the client
+// a warning (idle_warning). If input arrives after the warning, the warning is withdrawn (idle_cleared) and the timer
+// starts over.
 
-// 既定の時間（gateway のフラグ -idle-timeout・-idle-warn の既定）
+// Default durations (defaults of the gateway flags -idle-timeout and -idle-warn)
 const (
 	DefaultIdleTimeout = 30 * time.Minute
 	DefaultIdleWarn    = time.Minute
-	// MinIdleTimeout は、無操作の切断を有効にするときの最小の時間（試験で短くするときの下限）
+	// MinIdleTimeout is the minimum duration when idle disconnect is enabled (lower bound when tests shorten it)
 	MinIdleTimeout = 4 * time.Second
 )
 
-// ValidateIdle は、無操作の切断の時間を確かめる。timeout が 0 なら無効（warn は見ない）。
+// ValidateIdle checks the idle disconnect durations. A timeout of 0 means disabled (warn is not checked).
 func ValidateIdle(timeout, warn time.Duration) error {
 	if timeout == 0 {
 		return nil
 	}
 	if timeout < MinIdleTimeout {
-		return fmt.Errorf("無操作で切るまでの時間は %v 以上か、0（無効）にしてください（指定: %v）", MinIdleTimeout, timeout)
+		return fmt.Errorf("idle timeout must be at least %v, or 0 (disabled) (given: %v)", MinIdleTimeout, timeout)
 	}
 	if warn <= 0 || warn >= timeout {
-		return fmt.Errorf("予告の時間は 0 より長く、切るまでの時間（%v）より短くしてください（指定: %v）", timeout, warn)
+		return fmt.Errorf("idle warning must be longer than 0 and shorter than the idle timeout (%v) (given: %v)", timeout, warn)
 	}
 	return nil
 }
 
-// EffectiveIdle は、指定の時間から実際に使う時間を決めて確かめる（gateway の -idle-timeout・-idle-warn と check-idle）。
-// timeout が 0 なら無効（warn は 0 にする）。warn が timeout の半分より長ければ半分にする。
+// EffectiveIdle derives and checks the durations actually used from the given ones (gateway -idle-timeout, -idle-warn
+// and check-idle). A timeout of 0 means disabled (warn becomes 0). If warn is longer than half the timeout, it is
+// reduced to half.
 func EffectiveIdle(timeout, warn time.Duration) (time.Duration, time.Duration, error) {
 	if timeout == 0 {
 		return 0, 0, nil
@@ -45,36 +47,38 @@ func EffectiveIdle(timeout, warn time.Duration) (time.Duration, time.Duration, e
 	return timeout, warn, nil
 }
 
-// DescribeIdle は、無操作の切断の設定の表し方（ログと check-idle の出力）
+// DescribeIdle describes the idle disconnect setting (for the log and the check-idle output)
 func DescribeIdle(timeout, warn time.Duration) string {
 	if timeout == 0 {
-		return "無効（切らない）"
+		return "disabled (never disconnect)"
 	}
-	return fmt.Sprintf("%v で切る（%v 前に予告）", timeout, warn)
+	return fmt.Sprintf("disconnect after %v (warn %v before)", timeout, warn)
 }
 
-// DefaultHostLayout はホストのキー配列の既定（-host-layout）。
+// DefaultHostLayout is the default host keyboard layout (-host-layout).
 const DefaultHostLayout = "us"
 
-// validHostLayouts は web/keyinput.js が知っているキー配列。
+// validHostLayouts are the keyboard layouts web/keyinput.js knows.
 var validHostLayouts = map[string]bool{"us": true, "jp": true}
 
 type idleAction int
 
 const (
 	idleNone   idleAction = iota
-	idleWarn              // 予告を送る（残り時間つき）
-	idleClear             // 予告を取り消す（予告の後に入力があった）
-	idleExpire            // 接続を切る
+	idleWarn              // send a warning (with the remaining time)
+	idleClear             // withdraw the warning (input arrived after the warning)
+	idleExpire            // close the connection
 )
 
-// idleWatch は、1 つの接続の無操作の状態（予告を送ったか）を持つ。ゴルーチン 1 つ（watchSession）から使う。
+// idleWatch holds the idle state of one connection (whether a warning was sent). Used from a single goroutine
+// (watchSession).
 type idleWatch struct {
 	timeout, warn time.Duration
 	warned        bool
 }
 
-// step は、今の時刻と最後の入力の時刻から、することを決める。remaining は切るまでの残り時間（予告のとき）。
+// step decides what to do from the current time and the time of the last input. remaining is the time left before
+// disconnecting (for a warning).
 func (w *idleWatch) step(now, last time.Time) (act idleAction, remaining time.Duration) {
 	if w.timeout <= 0 {
 		return idleNone, 0
@@ -96,15 +100,25 @@ func (w *idleWatch) step(now, last time.Time) (act idleAction, remaining time.Du
 	return idleNone, 0
 }
 
-// idleWarningMsg は、クライアントへの予告（control チャネル）。remaining_s は切るまでの残りの秒数（切り上げ）
+// idleWarningMsg is the warning to the client (control channel). remaining_s is the number of seconds left before
+// disconnecting (rounded up)
 func idleWarningMsg(remaining, timeout time.Duration) map[string]any {
 	return map[string]any{"type": "idle_warning", "remaining_s": int(math.Ceil(remaining.Seconds())), "timeout_s": int(timeout.Seconds())}
 }
 
-// idleMinutes は、切断の知らせの文言に使う時間の表し方（1 分以上なら分、それより短ければ秒）
+// idleMinutes formats a duration for the disconnect notice (minutes if it is a whole number of minutes of at least
+// 1 minute, otherwise seconds)
 func idleMinutes(d time.Duration) string {
 	if d >= time.Minute && d%time.Minute == 0 {
-		return fmt.Sprintf("%d 分", int(d/time.Minute))
+		n := int(d / time.Minute)
+		if n == 1 {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", n)
 	}
-	return fmt.Sprintf("%d 秒", int(d.Round(time.Second)/time.Second))
+	n := int(d.Round(time.Second) / time.Second)
+	if n == 1 {
+		return "1 second"
+	}
+	return fmt.Sprintf("%d seconds", n)
 }

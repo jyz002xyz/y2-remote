@@ -10,18 +10,19 @@ import (
 	"time"
 )
 
-// ヘッドレス Chrome の一時プロファイル（2026-12-19 に後始末を直した）。
+// Temporary profiles of headless Chrome (cleanup fixed on 2026-12-19).
 //
-// プロファイルは、セルフテスト専用の親ディレクトリ（profileRoot）の下に 1 回ごとに作る。親ディレクトリは
-// 環境変数 Y2_SELFTEST_PROFILE_ROOT（scripts/selftest-*.sh は、スクリプトの一時ディレクトリの中を渡す）、
-// 未設定なら $TMPDIR/y2-selftest-chrome。
+// A profile is created for each run under a parent directory dedicated to the selftests (profileRoot). The parent
+// directory is the environment variable Y2_SELFTEST_PROFILE_ROOT (scripts/selftest-*.sh pass a directory inside the
+// script's temporary directory), or $TMPDIR/y2-selftest-chrome when unset.
 //
-// 前は Chrome の本体だけを止めてすぐに消していたため、子プロセス（ネットワークのサービスなど）が止まる前に
-// 書いたファイル（Default/Network Persistent State など）でディレクトリが作り直され、/tmp に残った（61 個）。
-// 今は Chrome をプロセスグループごと止め、グループのプロセスがすべて終わってから消し、消した後に作り直されて
-// いれば消し直す。終わり方（成功・失敗・時間切れ・SIGINT・SIGTERM）にかかわらず、この後始末を通る
+// Before, only the Chrome main process was stopped and the profile removed at once, so files written by child
+// processes (the network service and others) before they stopped (Default/Network Persistent State, etc.) recreated
+// the directory, and profiles were left in /tmp (61 of them). Now Chrome is stopped with its whole process group, the
+// profile is removed after all processes of the group have ended, and removed again if it was recreated. This cleanup
+// runs however the run ends (success, failure, timeout, SIGINT, SIGTERM)
 
-// ProfileRootEnv は、一時プロファイルの親ディレクトリを指定する環境変数。
+// ProfileRootEnv is the environment variable that sets the parent directory of the temporary profiles.
 const ProfileRootEnv = "Y2_SELFTEST_PROFILE_ROOT"
 
 func profileRoot() string {
@@ -31,18 +32,18 @@ func profileRoot() string {
 	return filepath.Join(os.TempDir(), "y2-selftest-chrome")
 }
 
-// chromeProc は、起動した Chrome と、その一時プロファイル。
+// chromeProc is a started Chrome and its temporary profile.
 type chromeProc struct {
 	cmd     *exec.Cmd
 	profile string
 }
 
-// startChrome は、専用の親ディレクトリの下に一時プロファイルを作り、Chrome を新しいプロセスグループで起動する。
-// 失敗したときも、作ったプロファイルは消してから返す。
+// startChrome creates a temporary profile under the dedicated parent directory and starts Chrome in a new process
+// group. On failure too, it removes the profile it created before returning.
 func startChrome(ctx context.Context, chromePath string, args []string) (*chromeProc, error) {
 	root := profileRoot()
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, fmt.Errorf("一時プロファイルの置き場所を作れません: %w", err)
+		return nil, fmt.Errorf("cannot create the directory for temporary profiles: %w", err)
 	}
 	profile, err := os.MkdirTemp(root, "profile-")
 	if err != nil {
@@ -53,26 +54,26 @@ func startChrome(ctx context.Context, chromePath string, args []string) (*chrome
 	setGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = os.RemoveAll(profile)
-		return nil, fmt.Errorf("Chrome を起動できません: %w", err)
+		return nil, fmt.Errorf("cannot start Chrome: %w", err)
 	}
 	return &chromeProc{cmd: cmd, profile: profile}, nil
 }
 
-// stop は、Chrome のプロセスグループをすべて止め、一時プロファイルを消す。何度呼んでもよい。
+// stop stops Chrome's whole process group and removes the temporary profile. It may be called more than once.
 func (c *chromeProc) stop() {
 	if c == nil || c.cmd == nil {
 		return
 	}
 	killGroup(c.cmd)
 	_ = c.cmd.Wait()
-	// 子プロセス（本体とは別に終わる）がすべて終わるまで待つ（最大 5 秒）
+	// Wait until all child processes (which end separately from the main process) have ended (up to 5 seconds)
 	deadline := time.Now().Add(5 * time.Second)
 	for groupAlive(c.cmd) && time.Now().Before(deadline) {
 		killGroup(c.cmd)
 		time.Sleep(50 * time.Millisecond)
 	}
 	if groupAlive(c.cmd) {
-		fmt.Fprintln(os.Stderr, "警告: Chrome のプロセスが 5 秒たっても終わりません。一時プロファイルを消します")
+		fmt.Fprintln(os.Stderr, "warning: Chrome processes have not ended after 5 seconds; removing the temporary profile")
 	}
 	for i := 0; i < 5; i++ {
 		_ = os.RemoveAll(c.profile)
@@ -82,9 +83,9 @@ func (c *chromeProc) stop() {
 		}
 	}
 	if _, err := os.Stat(c.profile); err == nil {
-		fmt.Fprintln(os.Stderr, "警告: 一時プロファイルを消せませんでした:", c.profile)
+		fmt.Fprintln(os.Stderr, "warning: could not remove the temporary profile:", c.profile)
 	}
-	// 親ディレクトリが空になれば消す（ほかの回が使っていれば空ではないので残る）
+	// Remove the parent directory if it became empty (if another run uses it, it is not empty and stays)
 	_ = os.Remove(filepath.Dir(c.profile))
 	c.cmd = nil
 }

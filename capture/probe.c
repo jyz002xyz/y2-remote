@@ -1,16 +1,19 @@
-/* y2-cursor-probe：PipeWire の画面のストリームを読み、映像のフレームとカーソルのメタデータを記録する（段階 0 の試作。2026-12-15）。
+/* y2-cursor-probe: reads the PipeWire screen stream and records video frames and cursor metadata (stage 0
+ * prototype, 2026-12-15).
  *
- * 使い方: y2-cursor-probe --node <PipeWire のノード ID> [--seconds N] [--dump-dir DIR]
- *   ScreenCast のセッションとストリームの作成（D-Bus）は親（helper-linux/cmd/cursorprobe）が行い、ノード ID を渡す。
- *   出力は標準出力（1 行 1 件）と標準エラー（ログ）だけ。--dump-dir を付けると、形の画像を最大 16 個 PAM で書く
- *   （0600、既存のファイルは上書きしない）。ほかの外部との通信はしない（PipeWire の既定の接続だけ）。
+ * Usage: y2-cursor-probe --node <PipeWire node ID> [--seconds N] [--dump-dir DIR]
+ *   The parent (helper-linux/cmd/cursorprobe) creates the ScreenCast session and stream (D-Bus) and passes the node
+ *   ID. Output goes only to standard output (one record per line) and standard error (logs). With --dump-dir, up to
+ *   16 shape images are written as PAM (0600; existing files are not overwritten). No other external communication
+ *   (only the default PipeWire connection).
  *
- * 出力の行:
- *   S <経過 ms> format <形式> <幅>x<高さ> stride <バイト> max-framerate <分子>/<分母>     形式の決定
- *   F <経過 ms> seq <番号> size <バイト> corrupted <0|1> pts_ms <ms>                   映像のバッファ（画素あり／なし）
- *   C <経過 ms> <種類> id <id> pos <x>,<y> [hot <x>,<y> img <幅>x<高さ> stride <s> fmt <形式> hash <16 進> premul <0|1>]
- *   X <経過 ms> <理由>                                                                   検証で捨てたもの
- *   END frames ... 集計
+ * Output lines:
+ *   S <elapsed ms> format <format> <w>x<h> stride <bytes> max-framerate <num>/<den>          format decided
+ *   F <elapsed ms> seq <n> size <bytes> corrupted <0|1> pts_ms <ms>                         video buffer (with or
+ *                                                                                           without pixels)
+ *   C <elapsed ms> <kind> id <id> pos <x>,<y> [hot <x>,<y> img <w>x<h> stride <s> fmt <format> hash <hex> premul <0|1>]
+ *   X <elapsed ms> <reason>                                                                 dropped by validation
+ *   END frames ... totals
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -46,7 +49,7 @@ struct probe {
 	const char *dump_dir;
 	uint64_t dumped[MAX_DUMPS];
 	int ndumped;
-	/* 集計 */
+	/* totals */
 	uint64_t frames, corrupted, invalid_frames, cursor_meta, kinds[5], shapes, distinct;
 	uint64_t hashes[256];
 	int nhashes;
@@ -71,7 +74,7 @@ static const char *fmt_name(uint32_t f)
 	return n ? n : "?";
 }
 
-/* 形の画像を PAM（RGB_ALPHA。RGBA の並びに直す）で書く。同じハッシュは 1 回だけ */
+/* writes a shape image as PAM (RGB_ALPHA; reordered to RGBA). Each hash only once */
 static void dump_shape(struct probe *p, const struct y2_cursor *c, uint64_t hash)
 {
 	if (p->dump_dir == NULL || p->ndumped >= MAX_DUMPS)
@@ -85,7 +88,7 @@ static void dump_shape(struct probe *p, const struct y2_cursor *c, uint64_t hash
 		return;
 	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 	if (fd < 0) {
-		fprintf(stderr, "画像を書けません: %s: %s\n", path, strerror(errno));
+		fprintf(stderr, "cannot write image: %s: %s\n", path, strerror(errno));
 		return;
 	}
 	FILE *f = fdopen(fd, "wb");
@@ -123,7 +126,7 @@ static void handle_cursor(struct probe *p, struct spa_buffer *buf)
 	static const char *names[] = {"invalid", "hidden", "position", "shape", "empty-shape"};
 	p->kinds[k + 1]++;
 	if (k == Y2_CURSOR_INVALID) {
-		printf("X %.1f カーソルのメタデータを捨てた（%s、meta の長さ %u）\n", elapsed_ms(p), why ? why : "?", m->size);
+		printf("X %.1f dropped cursor metadata (%s, meta size %u)\n", elapsed_ms(p), why ? why : "?", m->size);
 		return;
 	}
 	printf("C %.1f %s id %u pos %d,%d", elapsed_ms(p), names[k + 1], c.id, c.x, c.y);
@@ -136,7 +139,7 @@ static void handle_cursor(struct probe *p, struct spa_buffer *buf)
 			p->hashes[p->nhashes++] = h;
 		p->shapes++;
 		printf(" hot %d,%d img %ux%u stride %u fmt %s hash %016" PRIx64 " premul %d%s", c.hot_x, c.hot_y, c.width,
-		       c.height, c.stride, fmt_name(c.format), h, y2_cursor_premultiplied(&c), seen ? " (既出)" : "");
+		       c.height, c.stride, fmt_name(c.format), h, y2_cursor_premultiplied(&c), seen ? " (seen)" : "");
 		dump_shape(p, &c, h);
 	}
 	printf("\n");
@@ -150,7 +153,7 @@ static void on_process(void *data)
 		return;
 	struct spa_buffer *buf = b->buffer;
 	if (buf == NULL || buf->n_datas < 1 || buf->datas == NULL) {
-		printf("X %.1f データのないバッファを捨てた\n", elapsed_ms(p));
+		printf("X %.1f dropped a buffer without data\n", elapsed_ms(p));
 		p->invalid_frames++;
 		goto done;
 	}
@@ -162,16 +165,16 @@ static void on_process(void *data)
 	if (corrupted || size == 0) {
 		p->corrupted++;
 	} else if (!p->have_format) {
-		printf("X %.1f 形式の決まる前のバッファを捨てた\n", elapsed_ms(p));
+		printf("X %.1f dropped a buffer received before the format was decided\n", elapsed_ms(p));
 		p->invalid_frames++;
 	} else {
-		/* 画素の領域の検証：offset と size が maxsize に収まり、data があり、stride × 高さが収まる */
+		/* validate the pixel region: offset and size fit in maxsize, data exists, and stride x height fits */
 		uint64_t off = d->chunk->offset;
 		int32_t stride = d->chunk->stride;
 		uint64_t need = (uint64_t)p->info.size.width * 4u;
 		if (d->data == NULL || d->maxsize == 0 || off > d->maxsize || (uint64_t)size > d->maxsize - off || stride <= 0 ||
 		    (uint64_t)stride < need || (uint64_t)stride * p->info.size.height > size) {
-			printf("X %.1f 画素の領域が不整合なので捨てた（offset %" PRIu64 " size %u maxsize %u stride %d）\n",
+			printf("X %.1f dropped a frame with an inconsistent pixel region (offset %" PRIu64 " size %u maxsize %u stride %d)\n",
 			       elapsed_ms(p), off, size, d->maxsize, stride);
 			p->invalid_frames++;
 		}
@@ -194,7 +197,7 @@ static void on_param_changed(void *data, uint32_t id, const struct spa_pod *para
 	struct spa_video_info_raw info;
 	if (spa_format_video_raw_parse(param, &info) < 0 || info.size.width == 0 || info.size.height == 0 ||
 	    info.size.width > MAX_W || info.size.height > MAX_H) {
-		fprintf(stderr, "形式を読めないか、大きさが範囲外\n");
+		fprintf(stderr, "cannot parse the format, or size out of range\n");
 		p->failed = 1;
 		pw_main_loop_quit(p->loop);
 		return;
@@ -228,7 +231,7 @@ static void on_state_changed(void *data, enum pw_stream_state old, enum pw_strea
 {
 	struct probe *p = data;
 	(void)old;
-	fprintf(stderr, "状態: %s%s%s\n", pw_stream_state_as_string(state), error ? " " : "", error ? error : "");
+	fprintf(stderr, "state: %s%s%s\n", pw_stream_state_as_string(state), error ? " " : "", error ? error : "");
 	if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
 		if (state == PW_STREAM_STATE_ERROR)
 			p->failed = 1;
@@ -305,7 +308,7 @@ int main(int argc, char **argv)
 	p.t0_ns = now_ns();
 	p.loop = pw_main_loop_new(NULL);
 	if (p.loop == NULL) {
-		fprintf(stderr, "PipeWire のループを作れません\n");
+		fprintf(stderr, "cannot create PipeWire loop\n");
 		return 1;
 	}
 	struct pw_loop *l = pw_main_loop_get_loop(p.loop);
@@ -315,14 +318,14 @@ int main(int argc, char **argv)
 	struct timespec ts = {.tv_sec = seconds};
 	pw_loop_update_timer(l, timer, &ts, NULL, false);
 
-	/* ノード ID は pw_stream_connect の target_id で渡す（PW_KEY_TARGET_OBJECT の数字は object.serial と解釈され、
-	 * ノード ID とは異なるので見つからない。pipewiresrc の path= と同じ扱い） */
+	/* pass the node ID as pw_stream_connect's target_id (a number in PW_KEY_TARGET_OBJECT is interpreted as
+	 * object.serial, which differs from the node ID, so the node would not be found; same as pipewiresrc's path=) */
 	p.stream = pw_stream_new_simple(l, "y2-cursor-probe",
 		pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen",
 				  NULL),
 		&stream_events, &p);
 	if (p.stream == NULL) {
-		fprintf(stderr, "PipeWire のストリームを作れません\n");
+		fprintf(stderr, "cannot create PipeWire stream\n");
 		return 1;
 	}
 
@@ -341,13 +344,13 @@ int main(int argc, char **argv)
 			&SPA_FRACTION(60, 1)));
 	if (pw_stream_connect(p.stream, PW_DIRECTION_INPUT, node,
 			      PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS, params, 1) < 0) {
-		fprintf(stderr, "PipeWire のストリームに接続できません\n");
+		fprintf(stderr, "cannot connect PipeWire stream\n");
 		return 1;
 	}
 	pw_main_loop_run(p.loop);
 
 	double secs = elapsed_ms(&p) / 1000.0;
-	printf("END frames %" PRIu64 " corrupted(画素なし) %" PRIu64 " invalid %" PRIu64 " cursor_meta %" PRIu64
+	printf("END frames %" PRIu64 " corrupted(no-pixels) %" PRIu64 " invalid %" PRIu64 " cursor_meta %" PRIu64
 	       " invalid_cursor %" PRIu64 " hidden %" PRIu64 " position %" PRIu64 " shape %" PRIu64 " empty_shape %" PRIu64
 	       " distinct_shapes %d seconds %.1f\n",
 	       p.frames, p.corrupted, p.invalid_frames, p.cursor_meta, p.kinds[0], p.kinds[1], p.kinds[2], p.kinds[3],
@@ -359,6 +362,6 @@ int main(int argc, char **argv)
 	return p.failed ? 1 : 0;
 
 usage:
-	fprintf(stderr, "使い方: %s --node <ID> [--seconds N] [--dump-dir DIR]\n", argv[0]);
+	fprintf(stderr, "usage: %s --node <ID> [--seconds N] [--dump-dir DIR]\n", argv[0]);
 	return 2;
 }

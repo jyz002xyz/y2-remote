@@ -18,9 +18,10 @@ var testDefaults = map[string]string{
 	"tls-cert": "/etc/y2-remote/tls/fullchain.pem", "tls-key": "/etc/y2-remote/tls/privkey.pem",
 	"idle-timeout": "30m0s", "idle-warn": "1m0s", "host-layout": "us",
 	"client-low-latency": "true", "client-cursor-local": "true", "client-hud-details": "false", "client-text-method": "ibus",
+	"client-language": "auto",
 }
 
-// fakeProber は、busy に入れたアドレスを使用中として扱う。
+// fakeProber treats the addresses in busy as in use.
 type fakeProber struct{ busy map[string]bool }
 
 func (p fakeProber) TCP(a string) error {
@@ -119,7 +120,7 @@ func (e *env) events() []string {
 func (e *env) read() string {
 	b, err := os.ReadFile(e.file)
 	if err != nil {
-		return "<なし>"
+		return "<none>"
 	}
 	return string(b)
 }
@@ -162,48 +163,48 @@ func TestValidate(t *testing.T) {
 	cases := []struct {
 		name    string
 		changes []admin.Change
-		wantErr string // 空なら成功
+		wantErr string // empty means success
 		restart bool
 	}{
-		{"即時の項目", ch("idle-timeout=10m"), "", false},
-		{"再起動の項目", ch("ice-port=18444"), "", true},
-		{"1024 未満の待ち受け", ch("listen=127.0.0.1:80"), "1024 未満", false},
-		{"1024 未満の ICE", ch("ice-port=443"), "1024 未満", false},
-		{"待ち受けと ICE が同じ", ch("ice-port=8443"), "ICE", false},
-		{"範囲外のポート", ch("ice-port=70000"), "1〜65535", false},
-		{"ループバックでも Tailscale でもない", ch("listen=192.0.2.1:8443"), "", false},
-		{"知らない項目", ch("foo=1"), "知らない項目", false},
-		{"変えられない項目", ch("cred-dir=/tmp/x"), "管理用ソケットからは変えられません", false},
-		{"同じ項目が 2 回", ch("idle-warn=30s", "idle-warn=20s"), "2 回", false},
-		{"値が同じ", ch("idle-timeout=30m"), "今と同じ", false},
-		{"無操作の時間が短すぎる", ch("idle-timeout=2s"), "0（切らない）", false},
-		{"キー配列", ch("host-layout=de"), "us・jp", false},
-		{"真偽", ch("client-low-latency=maybe"), "true か false", false},
-		{"相対パス", ch("tls-cert=cert.pem"), "絶対パス", false},
-		{"許可する Host が大文字", ch("allow-host=Host.Example.net"), "", false},
-		{"RP ID と許可する Host が合わない", ch("rp-id=example.org", "allow-host=a.example.net"), "", false},
+		{"live setting", ch("idle-timeout=10m"), "", false},
+		{"restart setting", ch("ice-port=18444"), "", true},
+		{"listen below 1024", ch("listen=127.0.0.1:80"), "below 1024", false},
+		{"ICE below 1024", ch("ice-port=443"), "below 1024", false},
+		{"listen and ICE are the same", ch("ice-port=8443"), "ICE", false},
+		{"port out of range", ch("ice-port=70000"), "1 to 65535", false},
+		{"neither loopback nor Tailscale", ch("listen=192.0.2.1:8443"), "", false},
+		{"unknown setting", ch("foo=1"), "unknown setting", false},
+		{"unmanaged setting", ch("cred-dir=/tmp/x"), "cannot be changed through the admin socket", false},
+		{"same setting twice", ch("idle-warn=30s", "idle-warn=20s"), "twice", false},
+		{"same value", ch("idle-timeout=30m"), "same as now", false},
+		{"idle timeout too short", ch("idle-timeout=2s"), "0 (never disconnect)", false},
+		{"keyboard layout", ch("host-layout=de"), "us, jp", false},
+		{"boolean", ch("client-low-latency=maybe"), "true or false", false},
+		{"relative path", ch("tls-cert=cert.pem"), "absolute path", false},
+		{"allowed host in uppercase", ch("allow-host=Host.Example.net"), "", false},
+		{"RP ID does not match allowed host", ch("rp-id=example.org", "allow-host=a.example.net"), "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t, "", nil)
 			r := e.m.Validate(c.changes)
-			if c.name == "ループバックでも Tailscale でもない" || c.name == "許可する Host が大文字" || c.name == "RP ID と許可する Host が合わない" {
+			if c.name == "neither loopback nor Tailscale" || c.name == "allowed host in uppercase" || c.name == "RP ID does not match allowed host" {
 				if r.OK {
-					t.Fatalf("通ってしまいました: %+v", r)
+					t.Fatalf("accepted: %+v", r)
 				}
 				return
 			}
 			if c.wantErr == "" {
 				if !r.OK {
-					t.Fatalf("断られました: %s", errorText(r))
+					t.Fatalf("rejected: %s", errorText(r))
 				}
 				if r.Restart != c.restart {
-					t.Fatalf("restart = %v、期待 %v", r.Restart, c.restart)
+					t.Fatalf("restart = %v, want %v", r.Restart, c.restart)
 				}
 				return
 			}
 			if r.OK || !strings.Contains(errorText(r), c.wantErr) {
-				t.Fatalf("誤り %q を期待しましたが %q（ok=%v）", c.wantErr, errorText(r), r.OK)
+				t.Fatalf("want error %q, got %q (ok=%v)", c.wantErr, errorText(r), r.OK)
 			}
 		})
 	}
@@ -213,44 +214,45 @@ func TestValidatePortInUse(t *testing.T) {
 	e := newEnv(t, "", func(o *Options) {
 		o.Prober = fakeProber{busy: map[string]bool{"tcp 127.0.0.1:18443": true, "udp 127.0.0.1:18444": true}}
 	})
-	if r := e.m.Validate(ch("listen=127.0.0.1:18443")); r.OK || !strings.Contains(errorText(r), "ほかのプログラム") {
-		t.Fatalf("使用中の待ち受けのポートが通りました: %+v", r)
+	if r := e.m.Validate(ch("listen=127.0.0.1:18443")); r.OK || !strings.Contains(errorText(r), "in use by another program") {
+		t.Fatalf("a listen port in use was accepted: %+v", r)
 	}
 	if r := e.m.Validate(ch("ice-port=18444")); r.OK || !strings.Contains(errorText(r), "UDP") {
-		t.Fatalf("使用中の ICE のポートが通りました: %+v", r)
+		t.Fatalf("an ICE port in use was accepted: %+v", r)
 	}
-	// 今使っているアドレス（自分）は使用中とみなさない：待ち受けの IP の書き方を変えるだけ
+	// The address currently in use (by ourselves) is not treated as busy: only the way the listen IP is written changes
 	if r := e.m.Validate(ch("listen=127.0.0.1:8443", "idle-warn=30s")); !r.OK {
-		t.Fatalf("自分のアドレスが使用中と判定されました: %s", errorText(r))
+		t.Fatalf("our own address was judged busy: %s", errorText(r))
 	}
 }
 
 func TestValidateRPIDWarning(t *testing.T) {
 	e := newEnv(t, "", nil)
 	r := e.m.Validate(ch("rp-id=localhost.localdomain"))
-	// localhost 以外の RP ID は許可 Origin の Host と合わないので断られる。合う組み合わせで警告を確かめる
+	// An RP ID other than localhost does not match the allowed Origin's host and is rejected. Check the warning with a
+	// matching combination
 	if r.OK {
-		t.Fatalf("合わない RP ID が通りました")
+		t.Fatalf("a mismatched RP ID was accepted")
 	}
 	e2 := newEnv(t, "listen = 100.100.10.20:8443\ntls-cert = /nonexistent/c.pem\ntls-key = /nonexistent/k.pem\n", func(o *Options) {
 		o.LoadCert = func(string, string) error { return nil }
 	})
 	r = e2.m.Validate(ch("rp-id=example.net", "allow-host=host1.example.net"))
 	if !r.OK {
-		t.Fatalf("断られました: %s", errorText(r))
+		t.Fatalf("rejected: %s", errorText(r))
 	}
-	if len(r.Warnings) == 0 || !strings.Contains(strings.Join(r.Warnings, ""), "パスキー") {
-		t.Fatalf("パスキーの警告がありません: %v", r.Warnings)
+	if len(r.Warnings) == 0 || !strings.Contains(strings.Join(r.Warnings, ""), "passkeys") {
+		t.Fatalf("no passkey warning: %v", r.Warnings)
 	}
 }
 
 func TestValidateCertRequiredOffLoopback(t *testing.T) {
 	e := newEnv(t, "", func(o *Options) {
-		o.LoadCert = func(c, k string) error { return errors.New("証明書を読めません") }
+		o.LoadCert = func(c, k string) error { return errors.New("cannot read certificate") }
 	})
 	r := e.m.Validate(ch("listen=100.100.10.20:8443", "rp-id=example.net", "allow-host=host1.example.net"))
-	if r.OK || !strings.Contains(errorText(r), "証明書を読めません") {
-		t.Fatalf("読めない証明書で通りました: %+v", r)
+	if r.OK || !strings.Contains(errorText(r), "cannot read certificate") {
+		t.Fatalf("accepted with an unreadable certificate: %+v", r)
 	}
 }
 
@@ -260,52 +262,52 @@ func TestLockedAndNotWritable(t *testing.T) {
 	})
 	resp := e.m.Set(ch("ice-port=18444"), true, "test")
 	if resp.Code != "locked" {
-		t.Fatalf("コマンドラインの項目が書き換えられました: %+v", resp)
+		t.Fatalf("a command-line setting was rewritten: %+v", resp)
 	}
 	e2 := newEnv(t, "", func(o *Options) { o.WritePath = ""; o.Layers = nil })
 	resp = e2.m.Set(ch("idle-timeout=10m"), true, "test")
 	if resp.Code != "not_writable" {
-		t.Fatalf("-config none で書き換えられました: %+v", resp)
+		t.Fatalf("rewritten with -config none: %+v", resp)
 	}
 }
 
 func TestSetLive(t *testing.T) {
-	e := newEnv(t, "# コメント\nidle-timeout = 20m\nhost-layout = us\n", nil)
+	e := newEnv(t, "# comment\nidle-timeout = 20m\nhost-layout = us\n", nil)
 	resp := e.m.Set(ch("idle-timeout=10m", "host-layout=jp", "client-low-latency=false"), false, "y2-remotectl")
 	if resp.Error != "" {
-		t.Fatalf("断られました: %+v", resp)
+		t.Fatalf("rejected: %+v", resp)
 	}
 	if resp.After != nil {
-		t.Fatalf("即時の変更で再起動が求められました")
+		t.Fatalf("a live change requested a restart")
 	}
 	got := e.read()
-	want := "# コメント\nidle-timeout = 10m0s\nhost-layout = jp\nclient-low-latency = false\n"
+	want := "# comment\nidle-timeout = 10m0s\nhost-layout = jp\nclient-low-latency = false\n"
 	if got != want {
-		t.Fatalf("設定ファイル:\n%s\n期待:\n%s", got, want)
+		t.Fatalf("settings file:\n%s\nwant:\n%s", got, want)
 	}
 	if st, _ := os.Stat(e.file); st.Mode().Perm() != 0o600 {
-		t.Fatalf("権限 %v", st.Mode().Perm())
+		t.Fatalf("permissions %v", st.Mode().Perm())
 	}
 	l := e.applier.last
 	if l.IdleTimeout != 10*time.Minute || l.HostLayout != "jp" || l.Client.LowLatency {
-		t.Fatalf("反映されていません: %+v", l)
+		t.Fatalf("not applied: %+v", l)
 	}
 	if ev := e.events(); len(ev) != 1 || ev[0] != "settings_change" {
-		t.Fatalf("監査ログ %v", ev)
+		t.Fatalf("audit log %v", ev)
 	}
 	cs := e.audit[0].fields["changes"].([]admin.ValueChange)
 	if len(cs) != 3 || cs[0].Key != "idle-timeout" || cs[0].Old != "20m0s" || cs[0].New != "10m0s" {
-		t.Fatalf("監査ログの変更 %+v", cs)
+		t.Fatalf("audit log changes %+v", cs)
 	}
 	if e.audit[0].fields["by"] != "y2-remotectl" {
 		t.Fatalf("by %v", e.audit[0].fields["by"])
 	}
-	// 既定に戻す：行を消す
+	// Reset to the default: the line is removed
 	if resp := e.m.Set([]admin.Change{{Key: "host-layout", Reset: true}}, false, "t"); resp.Error != "" {
 		t.Fatal(resp.Error)
 	}
 	if strings.Contains(e.read(), "host-layout") {
-		t.Fatalf("行が消えていません:\n%s", e.read())
+		t.Fatalf("the line was not removed:\n%s", e.read())
 	}
 }
 
@@ -316,31 +318,31 @@ func TestSetRestartRequiresConfirm(t *testing.T) {
 		t.Fatalf("code %q", resp.Code)
 	}
 	if e.read() != "ice-port = 8444\n" {
-		t.Fatalf("書いてしまいました")
+		t.Fatalf("the file was written")
 	}
 	if p, _ := LoadPending(e.state); p != nil {
-		t.Fatalf("確定待ちが残りました")
+		t.Fatalf("a pending change remained")
 	}
 }
 
-// restartFlow は、再起動の項目を変え、新しいプロセスを模して Manager を作り直す。
+// restartFlow changes a restart setting and rebuilds the Manager to simulate the new process.
 func restartFlow(t *testing.T, e *env) *Manager {
 	t.Helper()
 	resp := e.m.Set(ch("ice-port=18444"), true, "y2-remotectl")
 	if resp.Error != "" || resp.After == nil {
-		t.Fatalf("再起動が求められません: %+v", resp)
+		t.Fatalf("no restart requested: %+v", resp)
 	}
 	if !strings.Contains(e.read(), "ice-port = 18444") {
-		t.Fatalf("書かれていません: %s", e.read())
+		t.Fatalf("not written: %s", e.read())
 	}
 	p, err := LoadPending(e.state)
 	if err != nil || p == nil || p.Phase != PhaseApplying || p.Backup != "ice-port = 8444\n" {
-		t.Fatalf("確定待ち %+v %v", p, err)
+		t.Fatalf("pending %+v %v", p, err)
 	}
 	if r := e.m.Set(ch("idle-timeout=10m"), false, "t"); r.Code != "busy" {
-		t.Fatalf("確定待ちの間の変更が断られません: %+v", r)
+		t.Fatalf("a change during the pending period was not refused: %+v", r)
 	}
-	// 再起動の後のプロセス
+	// The process after the restart
 	layers, _ := readTestLayer(e.file)
 	m2 := New(Options{Defaults: testDefaults, Layers: layers, WritePath: e.file, StateDir: e.state, Trial: time.Minute, Now: e.clock,
 		Audit: func(ev string, f map[string]any) {
@@ -362,29 +364,29 @@ func TestTrialConfirm(t *testing.T) {
 	m2.Listening()
 	tr := m2.Trial()
 	if tr == nil || tr.Phase != PhaseTrial || tr.RemainingMS != 60000 {
-		t.Fatalf("確定待ち %+v", tr)
+		t.Fatalf("pending %+v", tr)
 	}
 	if _, ok := m2.TrialDeadline(); !ok {
-		t.Fatal("期限がありません")
+		t.Fatal("no deadline")
 	}
 	if err := m2.Confirm("client"); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := LoadPending(e.state); p != nil {
-		t.Fatal("確定待ちが残りました")
+		t.Fatal("a pending change remained")
 	}
 	if !strings.Contains(e.read(), "ice-port = 18444") {
-		t.Fatal("確定した設定が消えました")
+		t.Fatal("the confirmed setting disappeared")
 	}
 	if l := LoadLast(e.state); l == nil || l.Result != "confirmed" || l.By != "client" {
 		t.Fatalf("last %+v", l)
 	}
 	if err := m2.Confirm("client"); !errors.Is(err, ErrNoTrial) {
-		t.Fatalf("2 回目の確定 %v", err)
+		t.Fatalf("second confirm %v", err)
 	}
 	ev := strings.Join(e.events(), ",")
 	if ev != "settings_change,settings_trial,settings_confirm" {
-		t.Fatalf("監査ログ %s", ev)
+		t.Fatalf("audit log %s", ev)
 	}
 }
 
@@ -394,16 +396,16 @@ func TestTrialRevert(t *testing.T) {
 	m2.Listening()
 	resp := m2.Handle(admin.Request{Cmd: "config_revert", By: "y2-remote-settings"})
 	if resp.Error != "" || resp.After == nil {
-		t.Fatalf("取り消し %+v", resp)
+		t.Fatalf("revert %+v", resp)
 	}
 	if e.read() != "ice-port = 8444\n" {
-		t.Fatalf("元に戻っていません: %s", e.read())
+		t.Fatalf("not restored: %s", e.read())
 	}
 	if l := LoadLast(e.state); l == nil || l.Result != "reverted" || l.Reason != ReasonRequest {
 		t.Fatalf("last %+v", l)
 	}
 	if r := m2.Handle(admin.Request{Cmd: "config_confirm"}); r.Code != "no_trial" {
-		t.Fatalf("取り消した後の確定 %+v", r)
+		t.Fatalf("confirm after revert %+v", r)
 	}
 }
 
@@ -411,22 +413,22 @@ func TestTrialTimeout(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
 	m2 := restartFlow(t, e)
 	m2.opt.Trial = 50 * time.Millisecond
-	// 期限は Pending の TrialSeconds（1 分）で決まる。時計を進めてから期限の処理を呼ぶ
+	// The deadline comes from the Pending's TrialSeconds (1 minute). Advance the clock, then run the expiry handler
 	m2.Listening()
 	e.advance(59 * time.Second)
 	m2.expire()
 	if e.read() != "ice-port = 18444\n" {
-		t.Fatal("期限の前に戻りました")
+		t.Fatal("reverted before the deadline")
 	}
 	e.advance(2 * time.Second)
 	m2.expire()
 	select {
 	case <-e.restarts:
 	case <-time.After(2 * time.Second):
-		t.Fatal("再起動が求められません")
+		t.Fatal("no restart requested")
 	}
 	if e.read() != "ice-port = 8444\n" {
-		t.Fatalf("元に戻っていません: %s", e.read())
+		t.Fatalf("not restored: %s", e.read())
 	}
 	if l := LoadLast(e.state); l == nil || l.Reason != ReasonTimeout {
 		t.Fatalf("last %+v", l)
@@ -434,7 +436,7 @@ func TestTrialTimeout(t *testing.T) {
 }
 
 func TestTrialTimerFires(t *testing.T) {
-	// 本物のタイマーで期限が来ることを確かめる（短い期限）
+	// Check that the deadline fires with a real timer (short deadline)
 	e := newEnv(t, "ice-port = 8444\n", func(o *Options) { o.Now = time.Now })
 	resp := e.m.Set(ch("ice-port=18444"), true, "t")
 	if resp.Error != "" {
@@ -451,10 +453,10 @@ func TestTrialTimerFires(t *testing.T) {
 	select {
 	case <-e.restarts:
 	case <-time.After(3 * time.Second):
-		t.Fatal("期限が来ません")
+		t.Fatal("the deadline did not fire")
 	}
 	if e.read() != "ice-port = 8444\n" {
-		t.Fatalf("元に戻っていません: %s", e.read())
+		t.Fatalf("not restored: %s", e.read())
 	}
 }
 
@@ -462,21 +464,21 @@ func TestStartFailedReverts(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
 	m2 := restartFlow(t, e)
 	if !m2.StartFailed(errors.New("listen tcp: address already in use")) {
-		t.Fatal("確定待ちなのに元に戻しません")
+		t.Fatal("not reverted although a change is pending")
 	}
 	if e.read() != "ice-port = 8444\n" {
-		t.Fatalf("元に戻っていません: %s", e.read())
+		t.Fatalf("not restored: %s", e.read())
 	}
 	if l := LoadLast(e.state); l == nil || l.Reason != ReasonStartFailed || !strings.Contains(l.Error, "already in use") {
 		t.Fatalf("last %+v", l)
 	}
 	last := e.audit[len(e.audit)-1]
 	if last.event != "settings_revert" || last.fields["reason"] != ReasonStartFailed {
-		t.Fatalf("監査ログ %+v", last)
+		t.Fatalf("audit log %+v", last)
 	}
-	// 確定待ちがなければ何もしない
+	// Does nothing when nothing is pending
 	if m2.StartFailed(errors.New("x")) {
-		t.Fatal("確定待ちがないのに true")
+		t.Fatal("true although nothing is pending")
 	}
 }
 
@@ -484,7 +486,7 @@ func TestBeginExpiredAndForeign(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
 	m2 := restartFlow(t, e)
 	m2.Listening()
-	// プロセスが落ち、期限を過ぎてから起動した
+	// The process died and was started after the deadline
 	e.advance(2 * time.Minute)
 	layers, _ := readTestLayer(e.file)
 	m3 := New(Options{Defaults: testDefaults, Layers: layers, WritePath: e.file, StateDir: e.state, Now: e.clock, Prober: fakeProber{}})
@@ -492,18 +494,18 @@ func TestBeginExpiredAndForeign(t *testing.T) {
 		t.Fatalf("Begin %v", a)
 	}
 	if e.read() != "ice-port = 8444\n" {
-		t.Fatalf("元に戻っていません: %s", e.read())
+		t.Fatalf("not restored: %s", e.read())
 	}
 
-	// ほかの設定ファイルの確定待ちには触れない
+	// A pending change to another settings file is left untouched
 	e2 := newEnv(t, "ice-port = 8444\n", nil)
 	restartFlow(t, e2)
 	other := New(Options{Defaults: testDefaults, WritePath: filepath.Join(e2.dir, "other.conf"), StateDir: e2.state, Now: e2.clock})
 	if a := other.Begin(); a != StartNormal || other.StartFailed(errors.New("x")) {
-		t.Fatal("ほかの設定ファイルの確定待ちに触れました")
+		t.Fatal("touched a pending change to another settings file")
 	}
 	if p, _ := LoadPending(e2.state); p == nil {
-		t.Fatal("確定待ちが消えました")
+		t.Fatal("the pending change disappeared")
 	}
 }
 
@@ -517,10 +519,10 @@ func TestRecover(t *testing.T) {
 		t.Fatalf("recover %v %v", p, err)
 	}
 	if _, err := os.Stat(e.file); !os.IsNotExist(err) {
-		t.Fatal("もとはなかった設定ファイルが残りました")
+		t.Fatal("a settings file that did not exist before remained")
 	}
 	if p, _ := Recover(e.state, time.Now()); p != nil {
-		t.Fatal("2 回目も戻しました")
+		t.Fatal("reverted a second time")
 	}
 }
 
@@ -533,7 +535,7 @@ func TestItemsAndStatus(t *testing.T) {
 		got[it.Key] = it
 	}
 	if len(got) != len(items) {
-		t.Fatalf("項目の数 %d", len(got))
+		t.Fatalf("number of settings %d", len(got))
 	}
 	if a := got["allow-host"]; a.Value != "a.example.net,b.example.net" || a.Source != SourceFile {
 		t.Fatalf("allow-host %+v", a)
@@ -554,7 +556,7 @@ func TestItemsAndStatus(t *testing.T) {
 }
 
 func TestAuditOmitsSecrets(t *testing.T) {
-	// 秘密の項目は値を残さない（今は該当がないので、一時的に印を付けて確かめる）
+	// Secret settings leave no value behind (there are none at the moment, so one is marked temporarily for the test)
 	it := itemByKey["rp-name"]
 	it.secret = true
 	defer func() { it.secret = false }()
@@ -566,11 +568,11 @@ func TestAuditOmitsSecrets(t *testing.T) {
 	for _, a := range e.audit {
 		for _, c := range a.fields["changes"].([]admin.ValueChange) {
 			if strings.Contains(c.Old+c.New, "SECRETVALUE") {
-				t.Fatalf("秘密の値が監査ログに残りました: %+v", c)
+				t.Fatalf("a secret value was left in the audit log: %+v", c)
 			}
 		}
 	}
 	if strings.Contains(resp.Result.Changes[0].New, "SECRETVALUE") {
-		t.Fatal("秘密の値が応答に入りました")
+		t.Fatal("a secret value got into the response")
 	}
 }

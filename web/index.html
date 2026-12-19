@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,78 +9,97 @@
 <body>
 <main id="stage">
   <video id="video" autoplay muted playsinline disablepictureinpicture></video>
-  <!-- キー入力と IME の受け口。マウスでは映像をクリックすると、タッチでは「キーボード」のボタンでフォーカスされる
-       （映像のタップではフォーカスしない＝ソフトウェアキーボードを出さない。2026-12-15） -->
-  <!-- 自動大文字化・自動修正・補完・スペルチェック・インライン予測（Safari 18 以降の writingsuggestions）を止める -->
-  <textarea id="sink" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" writingsuggestions="false" inputmode="text" enterkeyhint="enter" aria-label="キーボード入力"></textarea>
+  <!-- Receiver of key input and the IME. With a mouse it gets the focus when the video is clicked; with touch, through
+       the "Keyboard" button (tapping the video does not focus it, so the software keyboard does not open; 2026-12-15) -->
+  <!-- Turn off auto-capitalization, autocorrect, completion, spell checking and inline prediction (writingsuggestions,
+       Safari 18 and later) -->
+  <textarea id="sink" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" writingsuggestions="false" inputmode="text" enterkeyhint="enter" aria-label="Keyboard input" data-i18n-attr="aria-label"></textarea>
 </main>
-<!-- ホストのカーソルを重ねて描く要素（web/cursor.js。タッチの端末、ホスト側でカーソルが動いたとき、大きい形）。
-     指やマウスの操作は受けない（pointer-events: none） -->
+<!-- Element that draws the host cursor on top (web/cursor.js; on touch devices, when the cursor moved on the host side,
+     and for large shapes). It takes no finger or mouse input (pointer-events: none) -->
 <img id="host-cursor" alt="" draggable="false" hidden>
-<!-- 変換中の文字（未確定の文字列）を、入力欄（#sink）の位置に見える形で出す枠。確定・取り消しで消す（2026-12-19）。
-     入力欄は、最後にクリック・タップした位置（マウスではホストのカーソルの位置）の近くに置く（app.js の placeIme） -->
+<!-- Box that shows the text being composed (the uncommitted string) at the position of the input field (#sink). Hidden
+     on commit or cancel (2026-12-19). The input field is placed near the last click or tap (with a mouse, the host
+     cursor position; placeIme in app.js) -->
 <div id="preedit" aria-hidden="true" hidden></div>
-<!-- 数秒で消える知らせ（ホストの入力ソースを戻したときなど）と、無操作の切断の予告 -->
+<!-- Notices that disappear after a few seconds (e.g. when the host's input source was switched back) and the warning
+     before disconnecting for inactivity -->
 <div id="toast" role="status" hidden></div>
 <div id="idle-warn" role="alert" hidden></div>
-<!-- 設定の変更の確定待ち（docs/SETTINGS.md）。新しい設定で接続したときに、残り時間と「この設定を残す」「元に戻す」を出す -->
+<!-- Waiting for a settings change to be confirmed (docs/SETTINGS.md). When connected with new settings, shows the time
+     left and "Keep these settings" / "Revert" -->
 <div id="settings-trial" role="alert" hidden>
   <span id="settings-trial-text"></span>
-  <button type="button" id="settings-keep">この設定を残す</button>
-  <button type="button" id="settings-revert">元に戻す</button>
+  <button type="button" id="settings-keep" data-i18n>Keep these settings</button>
+  <button type="button" id="settings-revert" data-i18n>Revert</button>
 </div>
-<!-- HUD：普段は「帯」（接続の状態の 1 行と、よく使うボタン）だけを出し、「詳細」で全項目を開く（開閉の状態は端末に保存）。
-     置き場所は app.js の layoutHud が決める：映像の下の余白（縦向き）、映像の右の余白（横向き）、
-     どちらも足りなければ映像の右上に重ねる。取っ手（#hud-grip）をドラッグすると、指で動かした位置に置く
-     （縦向き・横向きごとに端末に保存。「詳細」の「HUD の位置を自動に戻す」で自動の配置に戻る）。
-     HUD が覆う部分のタップは HUD が受ける（映像には送らない） -->
+<!-- HUD: normally only the "bar" (one line of connection status and the most used buttons); "Details" opens all items
+     (the open/closed state is saved on the device). layoutHud in app.js decides where it goes: in the space below the
+     video (portrait), in the space to the right of the video (landscape), or over the top right of the video when
+     neither is large enough. Dragging the grip (#hud-grip) puts it where the finger moved it (saved on the device per
+     orientation; "Reset HUD position" in Details returns to automatic placement).
+     Taps on the area the HUD covers go to the HUD (they are not sent to the video) -->
 <aside id="hud" data-layout="overlay" aria-live="polite">
   <div id="hud-bar" class="bar">
-    <!-- クリップボード方式のあいだ常に表示する警告（帯の中なので、詳細を閉じていても見える） -->
-    <div id="tm-warning" role="alert" hidden>クリップボードを上書きします。パスワードは入力しないでください</div>
-    <!-- 取っ手：ここをドラッグすると HUD 全体が動く（指の動きはホストに送らない） -->
-    <div class="status"><span id="hud-grip" role="button" aria-label="HUD を動かす（ドラッグ）" title="ドラッグで HUD を動かす">⠿</span><span id="st-conn">未接続</span> <span id="st-alert" class="bad" hidden></span></div>
-    <!-- 操作のボタン：ソフトウェアキーボードを出す・閉じる、WebRTC の接続を張り直す（ページの再読み込みなし）、詳細の開閉 -->
+    <!-- Warning shown all the time while the clipboard method is in use (it is in the bar, so it is visible even with
+         Details closed) -->
+    <div id="tm-warning" role="alert" hidden data-i18n>This overwrites the clipboard. Do not type passwords</div>
+    <!-- Grip: dragging here moves the whole HUD (the finger movement is not sent to the host) -->
+    <div class="status"><span id="hud-grip" role="button" aria-label="Move the HUD (drag)" title="Drag to move the HUD" data-i18n-attr="aria-label,title">⠿</span><span id="st-conn"></span> <span id="st-alert" class="bad" hidden></span></div>
+    <!-- Buttons: show/close the software keyboard, re-establish the WebRTC connection (without reloading the page),
+         open/close Details -->
     <div class="tools">
-      <button id="kbd-toggle" type="button" aria-pressed="false">キーボード</button>
-      <button id="reconnect" type="button">再接続</button>
-      <button id="zoom-reset" type="button" hidden aria-label="等倍に戻す">等倍</button>
-      <button id="hud-more" type="button" aria-expanded="false" aria-controls="hud-details">詳細</button>
+      <button id="kbd-toggle" type="button" aria-pressed="false"></button>
+      <button id="reconnect" type="button" data-i18n>Reconnect</button>
+      <button id="zoom-reset" type="button" hidden aria-label="Reset zoom" data-i18n-attr="aria-label"></button>
+      <button id="hud-more" type="button" aria-expanded="false" aria-controls="hud-details" data-i18n>Details</button>
     </div>
   </div>
   <div id="hud-details" hidden>
-    <div><span class="label">受信</span> <span id="st-fps">– fps</span> <span id="st-size"></span></div>
-    <div><span class="label">ホスト</span> <span id="st-platform">–</span></div>
-    <div><span class="label">入力</span> <span id="st-focus">–</span></div>
-    <div><span class="label">破棄</span> <span id="st-drop">–</span></div>
-    <div><span class="label">送信</span> <span id="st-sent">–</span></div>
-    <!-- 低遅延の再生：受信側の待ち（jitterBufferTarget）を 0 にし、ゲートウェイに playout-delay（最小・最大 0）を付けてもらう。
-         ネットワークの揺らぎでカクつきが増えたら切る（端末に保存。切り替えると接続を張り直す） -->
-    <div class="lowlat"><span class="label">再生</span> <label><input id="lowlat" type="checkbox" checked> 低遅延</label>
+    <div><span class="label" data-i18n>Video</span> <span id="st-fps">– fps</span> <span id="st-size"></span></div>
+    <div><span class="label" data-i18n>Host</span> <span id="st-platform">–</span></div>
+    <div><span class="label" data-i18n>Input</span> <span id="st-focus">–</span></div>
+    <div><span class="label" data-i18n>Dropped</span> <span id="st-drop">–</span></div>
+    <div><span class="label" data-i18n>Sent</span> <span id="st-sent">–</span></div>
+    <!-- Low-latency playback: set the receiver's wait (jitterBufferTarget) to 0 and have the gateway add playout-delay
+         (minimum and maximum 0). Turn it off if network jitter causes more stutter (saved on the device; switching it
+         re-establishes the connection) -->
+    <div class="lowlat"><span class="label" data-i18n>Playback</span> <label><input id="lowlat" type="checkbox" checked> <span data-i18n>Low latency</span></label>
       <span id="st-play">–</span></div>
-    <div><span class="label">キー</span> <span id="st-kbd">–</span></div>
-    <!-- ホストのカーソルの描き方（ヘルパーが cursor_metadata に対応しているときだけ表示する。端末に保存。接続は切らない）。
-         入：ホストの形を手元で描く（手元のポインタの位置に描くので遅れがない）。切：ホストが映像に描き込む -->
-    <div id="cur-row" class="cur" hidden><span class="label">カーソル</span>
-      <label><input id="cur-local" type="checkbox" checked> ホストのカーソルを手元で描く</label> <span id="st-cur">–</span></div>
-    <!-- 確定文字列の入れ方（ヘルパーが text_method_select に対応しているときだけ表示する） -->
-    <div id="tm-row" class="tm" hidden><span class="label">文字</span> <span id="st-tm">–</span>
-      <button id="tm-toggle" type="button" aria-label="確定文字列の入れ方を切り替える">切り替え</button></div>
-    <!-- キー入力として送る欄（ロック画面のパスワードなど）。文字をホストのキー配列のキー入力に変換して送り、
-         確定文字列（IBus・クリップボード）の経路は通さない。伏せ字で、送信の直後に消去する（web/keyinput.js） -->
+    <div><span class="label" data-i18n>Keys</span> <span id="st-kbd">–</span></div>
+    <!-- How the host cursor is drawn (shown only when the helper supports cursor_metadata; saved on the device; does not
+         disconnect). On: the host's shape is drawn locally (at the local pointer position, so there is no lag).
+         Off: the host draws it into the video -->
+    <div id="cur-row" class="cur" hidden><span class="label" data-i18n>Cursor</span>
+      <label><input id="cur-local" type="checkbox" checked> <span data-i18n>Draw the host cursor locally</span></label> <span id="st-cur">–</span></div>
+    <!-- How committed text is entered (shown only when the helper supports text_method_select) -->
+    <div id="tm-row" class="tm" hidden><span class="label" data-i18n>Text</span> <span id="st-tm">–</span>
+      <button id="tm-toggle" type="button" aria-label="Switch how committed text is entered" data-i18n-attr="aria-label"></button></div>
+    <!-- Field whose content is sent as keystrokes (lock-screen passwords and the like). Characters are converted into
+         keystrokes on the host's keyboard layout and sent without the committed-text path (IBus, clipboard). Masked, and
+         cleared right after sending (web/keyinput.js) -->
     <form id="kf" class="kf" autocomplete="off">
-      <span class="label">鍵入力</span>
+      <span class="label" data-i18n>As keys</span>
       <input id="kf-input" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
-        writingsuggestions="false" enterkeyhint="send" aria-label="キー入力として送る（パスワード用）" placeholder="キー入力として送る">
+        writingsuggestions="false" enterkeyhint="send" aria-label="Send as keystrokes (for passwords)" placeholder="Send as keystrokes" data-i18n-attr="aria-label,placeholder">
       <label><input id="kf-enter" type="checkbox" checked> Enter</label>
-      <button id="kf-send" type="submit">送信</button>
+      <button id="kf-send" type="submit" data-i18n>Send</button>
       <div id="kf-status" class="kf-status"></div>
     </form>
     <div id="st-echo" class="echo"></div>
-    <div class="hudpos"><button id="hud-reset" type="button" disabled>HUD の位置を自動に戻す</button></div>
-    <div class="links"><a href="/admin">パスキーの管理</a> <button id="logout" type="button">ログアウト</button></div>
+    <!-- Display language (saved per device; "Auto" follows the server's default for devices, then the browser language) -->
+    <div class="lang"><span class="label" data-i18n>Language</span>
+      <select id="lang-select" aria-label="Language" data-i18n-attr="aria-label">
+        <option value="auto" data-i18n>Auto (browser / server default)</option>
+        <option value="en">English</option>
+        <option value="ja" lang="ja">日本語</option>
+      </select></div>
+    <div class="hudpos"><button id="hud-reset" type="button" disabled data-i18n>Reset HUD position</button></div>
+    <div class="links"><a href="/admin" data-i18n>Manage passkeys</a> <button id="logout" type="button" data-i18n>Log out</button></div>
   </div>
 </aside>
+<script src="/i18n/ja.js"></script>
+<script src="/i18n.js"></script>
 <script src="/keyinput.js"></script>
 <script src="/touch.js"></script>
 <script src="/cursor.js"></script>

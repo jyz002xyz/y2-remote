@@ -1,9 +1,9 @@
-# y2-remote（フェーズ2b）：y2-remote-headless-resume@<ユーザー>.path から起動される確認用のサービス。
-# 判定は /usr/local/libexec/y2-remote/headless-resume（contrib/system/headless-resume.sh の複製。root の所有）。
-# 何もしなかったときはログを残さない（LogLevelMax=notice は、systemd がこのユニットについて出す
-# 「開始」「終了」の info のログにも効く）。開始したとき（notice）とエラー（err）だけが残る。
+# y2-remote (phase 2b): check service started by y2-remote-headless-resume@<user>.path.
+# The decision is made by /usr/local/libexec/y2-remote/headless-resume (a copy of contrib/system/headless-resume.sh,
+# owned by root). Nothing is logged when it does nothing (LogLevelMax=notice also applies to the info-level
+# "starting" and "finished" messages systemd logs for this unit). Only starts (notice) and errors (err) are kept.
 [Unit]
-Description=y2-remote：ヘッドレスセッションの再開の確認（%i）
+Description=y2-remote: check whether to resume the headless session (%i)
 After=gdm.service
 
 [Service]

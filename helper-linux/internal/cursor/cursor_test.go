@@ -51,46 +51,46 @@ func TestReadAll(t *testing.T) {
 		}
 	}
 	if _, err := Read(&in); err != io.EOF {
-		t.Fatalf("終わり: %v", err)
+		t.Fatalf("end: %v", err)
 	}
 }
 
 func TestReadBad(t *testing.T) {
 	px := make([]byte, 2*2*4)
 	cases := map[string][]byte{
-		"不明な種類":          msg(9, uint32(1)),
-		"FORMAT の長さ":     msg(1, uint32(1)),
-		"FORMAT 0":       msg(1, uint32(0), uint32(720)),
-		"FORMAT 大きすぎる":   msg(1, uint32(9000), uint32(720)),
-		"STATE の長さ":      msg(3, uint32(1), uint32(1), int32(0)),
-		"STATE 表示 2":     msg(3, uint32(2), uint32(1), int32(0), int32(0)),
-		"STATE 形なしで表示":   msg(3, uint32(1), uint32(0), int32(0), int32(0)),
-		"STATE 位置が範囲外":   msg(3, uint32(1), uint32(1), int32(70000), int32(0)),
-		"SHAPE 番号 0":     msg(2, uint32(0), uint16(2), uint16(2), uint16(0), uint16(0), px),
-		"SHAPE 大きさ 0":    msg(2, uint32(1), uint16(0), uint16(2), uint16(0), uint16(0)),
-		"SHAPE 大きすぎる":    msg(2, uint32(1), uint16(385), uint16(1), uint16(0), uint16(0), make([]byte, 385*4)),
-		"SHAPE ホットスポット外": msg(2, uint32(1), uint16(2), uint16(2), uint16(3), uint16(0), px),
-		"SHAPE 長さが合わない":  msg(2, uint32(1), uint16(2), uint16(2), uint16(0), uint16(0), px[:12]),
+		"unknown type":              msg(9, uint32(1)),
+		"FORMAT length":             msg(1, uint32(1)),
+		"FORMAT 0":                  msg(1, uint32(0), uint32(720)),
+		"FORMAT too large":          msg(1, uint32(9000), uint32(720)),
+		"STATE length":              msg(3, uint32(1), uint32(1), int32(0)),
+		"STATE visible 2":           msg(3, uint32(2), uint32(1), int32(0), int32(0)),
+		"STATE visible w/o shape":   msg(3, uint32(1), uint32(0), int32(0), int32(0)),
+		"STATE position out of rng": msg(3, uint32(1), uint32(1), int32(70000), int32(0)),
+		"SHAPE ID 0":                msg(2, uint32(0), uint16(2), uint16(2), uint16(0), uint16(0), px),
+		"SHAPE size 0":              msg(2, uint32(1), uint16(0), uint16(2), uint16(0), uint16(0)),
+		"SHAPE too large":           msg(2, uint32(1), uint16(385), uint16(1), uint16(0), uint16(0), make([]byte, 385*4)),
+		"SHAPE hotspot outside":     msg(2, uint32(1), uint16(2), uint16(2), uint16(3), uint16(0), px),
+		"SHAPE length mismatch":     msg(2, uint32(1), uint16(2), uint16(2), uint16(0), uint16(0), px[:12]),
 	}
 	for name, b := range cases {
 		if _, err := Read(bytes.NewReader(b)); !errors.Is(err, ErrBad) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// 途中で終わる
+	// Ends midway
 	full := msg(3, uint32(1), uint32(1), int32(0), int32(0))
 	if _, err := Read(bytes.NewReader(full[:12])); err != io.ErrUnexpectedEOF {
-		t.Errorf("途中: %v", err)
+		t.Errorf("midway: %v", err)
 	}
-	// 巨大な長さの宣言でも、先に確保しない（長さの上限で断る）
+	// Even with a huge declared length, nothing is allocated up front (rejected by the length limit)
 	huge := msg(2, uint32(1))
 	binary.LittleEndian.PutUint32(huge[4:], 0xffffffff)
 	if _, err := Read(bytes.NewReader(huge)); !errors.Is(err, ErrBad) {
-		t.Errorf("巨大な長さ: %v", err)
+		t.Errorf("huge length: %v", err)
 	}
 }
 
-// FuzzRead：どんな入力でも、パニックせず、範囲外の値を返さない
+// FuzzRead: for any input, it does not panic and does not return out-of-range values
 func FuzzRead(f *testing.F) {
 	f.Add(msg(1, uint32(1280), uint32(720)))
 	f.Add(msg(2, uint32(77), uint16(2), uint16(2), uint16(1), uint16(1), make([]byte, 16)))
@@ -109,7 +109,7 @@ func FuzzRead(f *testing.F) {
 				}
 			case State:
 				if v.Visible && v.ShapeID == 0 {
-					t.Fatal("表示なのに形がない")
+					t.Fatal("visible without a shape")
 				}
 			}
 		}

@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-// fakeDaemon は ibus-daemon の偽物。デスクトップで実測した挙動（登録した接続を閉じると、
-// 登録の一覧にないグローバルエンジンが外れる）を再現する。
+// fakeDaemon is a fake ibus-daemon. It reproduces the behavior measured on the desktop (closing the registering
+// connection unsets a global engine that is not in the registration list).
 type fakeDaemon struct {
 	global   string
-	connects int // 登録した接続を作った回数
-	dials    int // 登録しない接続を作った回数
-	closes   int // 登録した接続を閉じた回数
-	unsets   int // 閉じたことでグローバルエンジンが外れた回数
+	connects int // number of registering connections created
+	dials    int // number of non-registering connections created
+	closes   int // number of registering connections closed
+	unsets   int // number of times closing unset the global engine
 	sets     []string
 }
 
@@ -40,10 +40,10 @@ func (r *fakeReg) Focused() bool                  { return true }
 func (r *fakeReg) Commit(string) error            { return nil }
 func (r *fakeReg) Alive() bool                    { return !r.closed && !r.dead }
 func (r *fakeReg) Close() error {
-	if !r.closed && !r.dead { // 既に切れた接続を閉じても ibus-daemon には何も起きない
+	if !r.closed && !r.dead { // closing an already dropped connection does nothing to ibus-daemon
 		r.closed = true
 		r.d.closes++
-		r.d.global = "" // _component_destroy_cb → check_global_engine → set_global_engine(NULL)
+		r.d.global = "" // _component_destroy_cb -> check_global_engine -> set_global_engine(NULL)
 		r.d.unsets++
 	}
 	return nil
@@ -79,8 +79,9 @@ func statePath(t *testing.T) string {
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// 接続を保つ方式：1 回の起動中に画面共有の開始と終了を 2 回くり返しても、登録した接続は 1 本のまま閉じず、
-// どちらの終了後も元のエンジンに戻り、「外れる」処理を通らない
+// Keeping the connection: even if screen sharing starts and stops twice in one run, there is a single registering
+// connection that is never closed, the original engine comes back after each stop, and the "unset" path is never
+// taken
 func TestKeeperStartStopTwice(t *testing.T) {
 	d := &fakeDaemon{global: "xkb:jp::jpn"}
 	st := statePath(t)
@@ -91,37 +92,37 @@ func TestKeeperStartStopTwice(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		c, err := k.Start()
 		if err != nil || c == nil {
-			t.Fatalf("%d 回目の開始: %v", i+1, err)
+			t.Fatalf("start #%d: %v", i+1, err)
 		}
 		if d.global != EngineName || !exists(st) {
-			t.Fatalf("%d 回目：切り替わっていない %q 記録=%v", i+1, d.global, exists(st))
+			t.Fatalf("#%d: not switched %q record=%v", i+1, d.global, exists(st))
 		}
 		if err := k.Stop(); err != nil {
 			t.Fatal(err)
 		}
 		if d.global != "xkb:jp::jpn" || exists(st) {
-			t.Fatalf("%d 回目：戻っていない %q 記録=%v", i+1, d.global, exists(st))
+			t.Fatalf("#%d: not restored %q record=%v", i+1, d.global, exists(st))
 		}
 	}
 	if d.connects != 1 || d.closes != 0 || d.unsets != 0 || d.dials != 0 {
-		t.Fatalf("接続 %d 回、閉じた %d 回、外れた %d 回、登録しない接続 %d 回", d.connects, d.closes, d.unsets, d.dials)
+		t.Fatalf("connects %d, closes %d, unsets %d, non-registering connections %d", d.connects, d.closes, d.unsets, d.dials)
 	}
 	if (*regs)[0].closed {
-		t.Fatal("登録した接続を閉じた")
+		t.Fatal("the registering connection was closed")
 	}
-	// 終了：閉じると外れるが、登録しない接続で設定し直す
+	// Exit: closing unsets the engine, but the non-registering connection sets it again
 	if err := k.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if d.global != "xkb:jp::jpn" || d.closes != 1 || d.unsets != 1 || d.dials != 1 {
-		t.Fatalf("終了後 %q 閉じた %d 外れた %d 登録しない接続 %d", d.global, d.closes, d.unsets, d.dials)
+		t.Fatalf("after exit %q closes %d unsets %d non-registering connections %d", d.global, d.closes, d.unsets, d.dials)
 	}
-	if err := k.Close(); err != nil { // 二度目は何もしない
+	if err := k.Close(); err != nil { // the second call does nothing
 		t.Fatal(err)
 	}
 }
 
-// 画面共有の途中で終了：元に戻してから閉じ、外れたら設定し直す
+// Exit during screen sharing: restore first, then close, and set it again if it was unset
 func TestKeeperCloseWhileActive(t *testing.T) {
 	d := &fakeDaemon{global: "anthy"}
 	st := statePath(t)
@@ -133,11 +134,12 @@ func TestKeeperCloseWhileActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d.global != "anthy" || exists(st) {
-		t.Fatalf("終了後 %q 記録=%v", d.global, exists(st))
+		t.Fatalf("after exit %q record=%v", d.global, exists(st))
 	}
 }
 
-// 異常終了（Stop も Close も呼ばれない）：接続が切れてエンジンが外れる。次の起動の Recover が記録から戻す
+// Abnormal exit (neither Stop nor Close is called): the connection drops and the engine is unset. Recover at the next
+// start restores it from the record
 func TestKeeperRecoverAfterCrash(t *testing.T) {
 	d := &fakeDaemon{global: "xkb:jp::jpn"}
 	st := statePath(t)
@@ -145,20 +147,20 @@ func TestKeeperRecoverAfterCrash(t *testing.T) {
 	if _, err := k.Start(); err != nil {
 		t.Fatal(err)
 	}
-	(*regs)[0].Close() // プロセスが落ちて ibus-daemon が接続を閉じた
+	(*regs)[0].Close() // the process died and ibus-daemon closed the connection
 	if d.global != "" || !exists(st) {
-		t.Fatalf("異常終了後 %q 記録=%v", d.global, exists(st))
+		t.Fatalf("after abnormal exit %q record=%v", d.global, exists(st))
 	}
 	k2, _ := newKeeper(d, st)
 	if err := k2.Recover(); err != nil {
 		t.Fatal(err)
 	}
 	if d.global != "xkb:jp::jpn" || exists(st) {
-		t.Fatalf("復元後 %q 記録=%v", d.global, exists(st))
+		t.Fatalf("after recovery %q record=%v", d.global, exists(st))
 	}
 }
 
-// 接続が切れていたら（ibus-daemon の再起動など）、次の開始で接続し直す
+// If the connection dropped (ibus-daemon restart, etc.), reconnect at the next start
 func TestKeeperReconnects(t *testing.T) {
 	d := &fakeDaemon{global: "xkb:jp::jpn"}
 	k, regs := newKeeper(d, statePath(t))
@@ -170,14 +172,14 @@ func TestKeeperReconnects(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d.connects != 2 {
-		t.Fatalf("接続し直していない: %d", d.connects)
+		t.Fatalf("did not reconnect: %d", d.connects)
 	}
 	if err := k.Stop(); err != nil || d.global != "xkb:jp::jpn" {
 		t.Fatalf("%v %q", err, d.global)
 	}
 }
 
-// 画面共有の間に利用者が別の入力ソースを選んだら、終了時も終了後もその選択を保つ
+// If the user selected another input source during screen sharing, keep that choice at stop and after exit
 func TestKeeperRespectsUserChoice(t *testing.T) {
 	d := &fakeDaemon{global: "xkb:jp::jpn"}
 	k, _ := newKeeper(d, statePath(t))
@@ -193,7 +195,8 @@ func TestKeeperRespectsUserChoice(t *testing.T) {
 	}
 }
 
-// 確定文字列の前に、外から変えられたグローバルエンジンを戻したときだけ OnReassert が呼ばれる（2026-12-19 追加）
+// OnReassert is called only when a global engine changed from outside is switched back before committed text (added
+// 2026-12-19)
 func TestCommitterOnReassert(t *testing.T) {
 	d := &fakeDaemon{global: "xkb:jp::jpn"}
 	k, _ := newKeeper(d, statePath(t))
@@ -203,15 +206,15 @@ func TestCommitterOnReassert(t *testing.T) {
 	}
 	n := 0
 	c.OnReassert = func() { n++ }
-	if err := c.CommitText("あ"); err != nil || n != 0 {
-		t.Fatalf("変わっていなければ呼ばない: err=%v n=%d", err, n)
+	if err := c.CommitText("a"); err != nil || n != 0 {
+		t.Fatalf("not called if unchanged: err=%v n=%d", err, n)
 	}
-	d.global = "anthy" // 入力ソースの切り替え（Super+Space など）
-	if err := c.CommitText("い"); err != nil || n != 1 || d.global != EngineName {
-		t.Fatalf("戻したら 1 回呼ぶ: err=%v n=%d global=%q", err, n, d.global)
+	d.global = "anthy" // input source switched (Super+Space, etc.)
+	if err := c.CommitText("i"); err != nil || n != 1 || d.global != EngineName {
+		t.Fatalf("called once when switched back: err=%v n=%d global=%q", err, n, d.global)
 	}
-	if err := c.CommitText("う"); err != nil || n != 1 {
-		t.Fatalf("戻した後は呼ばない: err=%v n=%d", err, n)
+	if err := c.CommitText("u"); err != nil || n != 1 {
+		t.Fatalf("not called after switching back: err=%v n=%d", err, n)
 	}
 	k.Stop()
 }

@@ -18,10 +18,10 @@ func TestListenDialPermissionsAndPeerUID(t *testing.T) {
 	defer l.Close()
 
 	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
-		t.Fatalf("ディレクトリは 0700 のはず: %v %v", fi.Mode(), err)
+		t.Fatalf("directory should be 0700: %v %v", fi.Mode(), err)
 	}
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("ソケットは 0600 のはず: %v %v", fi.Mode(), err)
+		t.Fatalf("socket should be 0600: %v %v", fi.Mode(), err)
 	}
 
 	accepted := make(chan error, 1)
@@ -41,9 +41,9 @@ func TestListenDialPermissionsAndPeerUID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 待ち受け中のソケットを二重に Listen しない
+	// Do not Listen twice on a socket that is already listening
 	if _, err := Listen(path); err == nil {
-		t.Fatal("二重 Listen は失敗するはず")
+		t.Fatal("a second Listen should fail")
 	}
 }
 
@@ -55,10 +55,10 @@ func TestListenRemovesStaleSocketButNotRegularFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.SetUnlinkOnClose(false)
-	l.Close() // ソケットファイルだけが残る
+	l.Close() // only the socket file is left behind
 	l2, err := Listen(path)
 	if err != nil {
-		t.Fatalf("古いソケットは置き換えられるはず: %v", err)
+		t.Fatalf("a stale socket should be replaced: %v", err)
 	}
 	l2.Close()
 
@@ -67,7 +67,7 @@ func TestListenRemovesStaleSocketButNotRegularFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Listen(reg); err == nil {
-		t.Fatal("通常ファイルは削除せずにエラーにするはず")
+		t.Fatal("a regular file should cause an error without being removed")
 	}
 }
 
@@ -82,6 +82,6 @@ func TestListenTightensDirPermissions(t *testing.T) {
 	}
 	l.Close()
 	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
-		t.Fatalf("0700 に直されるはず: %v", fi.Mode())
+		t.Fatalf("mode should be fixed to 0700: %v", fi.Mode())
 	}
 }

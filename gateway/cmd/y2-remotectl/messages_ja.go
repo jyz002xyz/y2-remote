@@ -1,0 +1,95 @@
+package main
+
+// messagesJA holds the Japanese translations of the CLI messages (see i18n.go).
+// Keys are the English format strings exactly as written in the code; keep the fmt verbs identical and in the same order.
+// TestCatalogComplete checks that every message has a translation and that nothing here is unused.
+var messagesJA = map[string]string{
+	// usage
+	`Usage:
+  y2-remotectl status [--json]                        show the gateway status
+  y2-remotectl config list [--json]                   list the settings
+  y2-remotectl config get <key> [--json]              show one setting
+  y2-remotectl config set <key>=<value> ... [--yes]   change settings (asks first when a restart is needed)
+  y2-remotectl config unset <key> ... [--yes]         reset settings to their defaults
+  y2-remotectl config confirm                         keep the pending change
+  y2-remotectl config revert [--yes]                  undo the pending change
+  y2-remotectl recover                                while the gateway is stopped, restore the configuration file from before the pending change
+Common flags:
+  --json            print JSON
+  --yes             do not ask (required for changes that need a restart when not run from a terminal)
+  --admin-socket P  admin socket (default $XDG_RUNTIME_DIR/y2-remote/admin.sock)
+Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to the gateway, 4 declined at the prompt
+`: `使い方:
+  y2-remotectl status [--json]                       ゲートウェイの状態
+  y2-remotectl config list [--json]                  設定の一覧
+  y2-remotectl config get <項目> [--json]             1 つの項目
+  y2-remotectl config set <項目>=<値> … [--yes]       設定を変える（再起動が要る変更は確認する）
+  y2-remotectl config unset <項目> … [--yes]          既定に戻す
+  y2-remotectl config confirm                        確定待ちの変更を確定する
+  y2-remotectl config revert [--yes]                 確定待ちの変更を取り消す
+  y2-remotectl recover                               ゲートウェイが止まっているときに、確定待ちの前の設定ファイルに戻す
+共通のフラグ:
+  --json            JSON で出す
+  --yes             確認を省く（端末でないときは、再起動が要る変更に必須）
+  --admin-socket P  管理用ソケット（既定 $XDG_RUNTIME_DIR/y2-remote/admin.sock）
+終了コード: 0 成功、1 失敗、2 使い方・値の誤り、3 ゲートウェイに接続できない、4 確認で取りやめた
+`,
+	"Write changes as key=value: %q":      "「項目=値」の形で書いてください: %q",
+	"y2-remotectl: invalid arguments: %s": "y2-remotectl: 引数が不正です: %s",
+
+	// connection
+	"The gateway is not running (cannot connect to the admin socket).": "ゲートウェイが起動していません（管理用ソケットに接続できません）。",
+	"To start it: systemctl --user start y2-remote-gateway.service":    "起動するには: systemctl --user start y2-remote-gateway.service",
+
+	// status
+	"Gateway: running (PID %d, version %s, started %s)": "ゲートウェイ: 動作中（PID %d、版 %s、起動 %s）",
+	"Connected clients: %d":                             "接続中の端末: %d",
+	"Helper: connected":                                 "ヘルパー: 接続中",
+	"Helper: not connected":                             "ヘルパー: 未接続",
+	"Configuration file: %s":                            "設定ファイル: %s",
+	"Configuration file: none (-config none; settings cannot be changed)": "設定ファイル: 使わない（-config none。設定は変えられません）",
+	"Last change: %s (%s)": "最後の変更の結果: %s（%s）",
+	"Pending: %d s left (keep: y2-remotectl config confirm, undo: y2-remotectl config revert)": "確定待ち: 残り %d 秒（確定: y2-remotectl config confirm、取り消し: y2-remotectl config revert）",
+	"Pending: starting with the new settings":                                                  "確定待ち: 新しい設定で起動しています",
+	"kept (%s)": "確定（%s）",
+	"undone":    "取り消し",
+	"reverted because it was not confirmed in time":                      "期限までに確定されず元に戻した",
+	"reverted because the gateway could not start with the new settings": "新しい設定で起動できず元に戻した",
+	"reverted by recover": "recover で元に戻した",
+	"(empty)":             "（空）",
+
+	// list
+	"default":             "既定",
+	"system settings":     "システムの設定",
+	"user settings":       "利用者の設定",
+	"configuration file":  "設定ファイル",
+	"command line":        "コマンドライン",
+	"Unknown setting: %s": "知らない項目です: %s",
+	"# Server settings":   "# サーバーの設定",
+	"# Client defaults":   "# 端末の既定値",
+	"restart":             "再起動",
+	"locked":              "変更不可",
+
+	// set / confirm / revert / recover
+	"Cannot ask because this is not run from a terminal. Add --yes.": "端末から実行していないので確認できません。--yes を付けてください。",
+	"yes":                         "はい",
+	"Cancelled.":                  "取りやめました。",
+	"Cannot change the settings:": "変更できません:",
+	"Note:":                       "注意:",
+	"This change restarts the gateway. Connected clients (%d) will be disconnected.\n" +
+		"Unless you keep it within %d s after the restart (y2-remotectl config confirm, the settings app, or a client connected with the new settings), the previous settings are restored. Continue?": "この変更にはゲートウェイの再起動が要ります。接続中の端末（%d 台）は切れます。\n" +
+		"再起動の後 %d 秒以内に確定（y2-remotectl config confirm、GUI、新しい設定で接続した端末）しないと、元の設定に戻します。続けますか？",
+	"Changed (takes effect for new connections).": "変更しました（新しい接続から効きます）。",
+	"Restarting the gateway...":                   "ゲートウェイを起動し直しています…",
+	"Started with the new settings.":              "新しい設定で起動しました。",
+	"The gateway could not start with the new settings; the previous settings were restored (%s).":                             "新しい設定では起動できず、元の設定に戻しました（%s）。",
+	"Could not confirm that the gateway restarted. Check with y2-remotectl status and journalctl --user -u y2-remote-gateway.": "ゲートウェイの再起動を確かめられませんでした。y2-remotectl status と journalctl --user -u y2-remote-gateway で確かめてください。",
+	"Kept the settings change.":   "設定の変更を確定しました。",
+	"There is no pending change.": "確定待ちの変更はありません。",
+	"This restores the previous settings and restarts the gateway. Connected clients (%d) will be disconnected. Continue?": "元の設定に戻してゲートウェイを起動し直します。接続中の端末（%d 台）は切れます。続けますか？",
+	"Restoring the previous settings and restarting the gateway.":                                                          "元の設定に戻し、ゲートウェイを起動し直します。",
+	"The gateway is running. Use y2-remotectl config revert instead.":                                                      "ゲートウェイが動いています。y2-remotectl config revert を使ってください。",
+	"Cannot restore:": "元に戻せません:",
+	"Restored the configuration file %s to its content before the change.": "設定ファイル %s を、変更の前の内容に戻しました。",
+	"  %s: %s (undone value %s)": "  %s: %s（取り消した値 %s）",
+}

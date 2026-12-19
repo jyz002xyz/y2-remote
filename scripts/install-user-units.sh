@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# ソースから使うときに、常駐用のユーザーユニット（deploy/systemd-user/）を配置・有効化する。**ユーザーの権限で実行する**
-# （sudo は不要）。何度実行してもよい（冪等）。パッケージで入れたときは使わない（ユニットは /usr/lib/systemd/user/ にある）。
+# When running from source, installs and enables the user units for the resident services (deploy/systemd-user/).
+# **Run it as your own user** (no sudo needed). It can be run any number of times (idempotent). Not used with a
+# package installation (the units are in /usr/lib/systemd/user/).
 #
-#   ./scripts/install-user-units.sh              配置して有効化する
-#   ./scripts/install-user-units.sh --uninstall  止めて無効化し、配置したファイルを消す（元に戻す）
+#   ./scripts/install-user-units.sh              install and enable
+#   ./scripts/install-user-units.sh --uninstall  stop and disable, and remove the installed files (undo)
 #
-# 配置・有効化するもの（~/.config/systemd/user/。@…@ はこのリポジトリの bin/ などの絶対パスに置き換える）
-#   - y2-remote-gateway.service：常に動かす（default.target。Linger が有効なら起動時から）。設定は設定ファイル
-#   - y2-remote-helper.service：graphical-session.target とともに起動・停止。ExecCondition で
-#     席のないセッション（ヘッドレス）のときだけ動く。seat0 のローカルのセッションでは起動しない
-# bin/gateway と bin/helper-linux もここでビルドする。
+# What is installed and enabled (in ~/.config/systemd/user/; @...@ is replaced with absolute paths such as this
+# repository's bin/)
+#   - y2-remote-gateway.service: always running (default.target; from boot if lingering is enabled). Configured with the
+#     configuration file
+#   - y2-remote-helper.service: started and stopped with graphical-session.target. Its ExecCondition makes it run only
+#     in a seatless (headless) session; it does not start in the local seat0 session
+# bin/gateway and bin/helper-linux are built here too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$(pwd)
@@ -17,7 +20,7 @@ dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 units=(y2-remote-gateway.service y2-remote-helper.service)
 
 if ((EUID == 0)); then
-  echo "ユーザーの権限で実行してください（sudo は不要）" >&2
+  echo "run this as your own user (no sudo needed)" >&2
   exit 1
 fi
 
@@ -26,33 +29,34 @@ if [[ ${1:-} == --uninstall ]]; then
     if [[ -f $dir/$u ]]; then
       systemctl --user disable --now "$u" 2>/dev/null || true
       rm -f "$dir/$u"
-      echo "止めて無効化し、消しました：$u"
+      echo "stopped, disabled and removed: $u"
     else
-      echo "変更なし：$u はない"
+      echo "unchanged: $u does not exist"
     fi
   done
   systemctl --user daemon-reload
   systemctl --user reset-failed "${units[@]}" 2>/dev/null || true
   exit 0
 elif [[ -n ${1:-} ]]; then
-  echo "使い方: $0 [--uninstall]" >&2
+  echo "usage: $0 [--uninstall]" >&2
   exit 2
 fi
 
 if [[ $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) != yes ]]; then
-  echo "注意：Linger が有効ではないため、ゲートウェイはこのユーザーがログインしている間だけ動きます" >&2
+  echo "note: lingering is not enabled, so the gateway runs only while this user is logged in" >&2
 fi
 mkdir -p bin "$dir"
 CGO_ENABLED=0 go build -o bin/gateway ./gateway/cmd/gateway
 CGO_ENABLED=0 go build -o bin/helper-linux ./helper-linux/cmd/helper-linux
-# y2-capture（カーソルを手元で描く経路。capture/）。作れなければ置かない（helper はカーソルを映像に描き込む方式で動く）
+# y2-capture (the path that draws the cursor locally; capture/). If it cannot be built, it is not installed (the helper
+# draws the cursor into the video)
 if pkg-config --exists libpipewire-0.3 gstreamer-app-1.0 gstreamer-allocators-1.0 gstreamer-video-1.0 2>/dev/null; then
   command make -s -C capture out/y2-capture
   install -m 0755 capture/out/y2-capture bin/y2-capture.new && mv -f bin/y2-capture.new bin/y2-capture
-  echo "作りました：bin/y2-capture"
+  echo "built: bin/y2-capture"
 else
   rm -f bin/y2-capture
-  echo "注意：y2-capture のビルドに要るパッケージがありません（README の「ソースから作る」）。カーソルは映像に描き込みます" >&2
+  echo "note: the packages needed to build y2-capture are missing (README, \"Building from source\"); the cursor is drawn into the video" >&2
 fi
 
 changed=0
@@ -62,24 +66,24 @@ for u in "${units[@]}"; do
     "deploy/systemd-user/$u" >"$dir/.$u.tmp"
   if [[ -f $dir/$u ]] && cmp -s "$dir/.$u.tmp" "$dir/$u"; then
     rm -f "$dir/.$u.tmp"
-    echo "変更なし：$dir/$u"
+    echo "unchanged: $dir/$u"
   else
     mv "$dir/.$u.tmp" "$dir/$u"
-    echo "置きました：$dir/$u"
+    echo "installed: $dir/$u"
     changed=1
   fi
 done
 ((changed)) && systemctl --user daemon-reload
 
 systemctl --user enable y2-remote-gateway.service y2-remote-helper.service
-# ゲートウェイはすぐに動かす（変更があれば再起動）。helper-linux はグラフィカルなセッションに任せる
+# Start the gateway now (restart it if something changed). helper-linux is left to the graphical session
 if ((changed)); then
   systemctl --user restart y2-remote-gateway.service
 else
   systemctl --user start y2-remote-gateway.service
 fi
 if systemctl --user is-active --quiet graphical-session.target; then
-  # 既にヘッドレスセッションの中なら、いま起動する（seat0 なら ExecCondition で起動しない）
+  # Already inside a headless session: start it now (in seat0, ExecCondition keeps it from starting)
   systemctl --user start y2-remote-helper.service || true
 fi
 echo

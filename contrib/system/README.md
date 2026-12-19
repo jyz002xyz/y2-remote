@@ -23,7 +23,7 @@ or in the local setup.
 - On Ubuntu, the system bus (dbus-daemon) may fail to resolve DynamicUser's transient UID to a name, and the unit fails to start with
   "Failed: The connection is closed". In that case, run `headless-static-user.sh` first
 - The headless session starts with automatic login, so the GNOME login keyring is not unlocked. Unlocking the screen lock requires the user's password
-  (you can use y2-remote's 「鍵入力」 (key input) field)
+  (you can use the "As keys" field in y2-remote's HUD details)
 - A local login and a headless session for the same user cannot be used at the same time (GDM refuses)
 
 ## Example (Ubuntu 26.04)

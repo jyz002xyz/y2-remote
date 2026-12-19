@@ -1,24 +1,38 @@
-// ログイン画面と登録画面（/enroll#token=...）。
+// Login page and enrollment page (/enroll#token=...).
 'use strict';
 
 (() => {
+  const I = window.Y2I18n;
+  const { t, msg } = I;
   const $ = (id) => document.getElementById(id);
   const status = $('status');
   const params = new URLSearchParams(location.hash.slice(1));
   const token = params.get('token');
   const selftest = params.has('selftest');
-  // トークンをアドレスバーと履歴に残さない（メモリ上にだけ持つ）
+  // Keep the token out of the address bar and the history (hold it in memory only)
   if (token) history.replaceState(null, '', location.pathname);
 
-  function setStatus(text, cls) {
-    status.textContent = text;
+  I.apply();
+  // "Register a passkey (standard)." is one sentence with the kind in a <span id="enroll-kind">: translate the
+  // whole sentence and put the span where {kind} is, so the word order can differ between languages
+  {
+    const p = $('enroll-text');
+    const kind = $('enroll-kind');
+    kind.textContent = t('standard');
+    const [before, after] = t('Register a passkey ({kind}).').split('{kind}');
+    p.replaceChildren(before, kind, after || '');
+  }
+
+  // m is a message (Y2I18n.msg) or a plain string. The page shows it translated; the selftest log is English
+  function setStatus(m, cls) {
+    status.textContent = I.text(m);
     status.className = 'status ' + (cls || '');
-    if (selftest) console.log('SELFTEST login-page ' + text);
+    if (selftest) console.log('SELFTEST login-page ' + I.text(m, true));
   }
 
   async function init() {
     if (!Y2Auth.supported()) {
-      setStatus('このブラウザまたはこの URL ではパスキーを使えません（https か http://localhost で開いてください）', 'bad');
+      setStatus(msg('Passkeys cannot be used in this browser or at this URL (open it over https or at http://localhost)'), 'bad');
       return;
     }
     try {
@@ -29,10 +43,10 @@
         return;
       }
       if (!s.registered && !token) {
-        setStatus('パスキーが未登録です。ゲートウェイのマシンで `gateway enroll --admin` を実行し、表示された URL を開いてください', 'warn');
+        setStatus(msg('No passkey is registered yet. Run `gateway enroll --admin` on the gateway machine and open the URL it prints'), 'warn');
       }
     } catch (e) {
-      setStatus('状態を取得できません: ' + Y2Auth.describeError(e), 'bad');
+      setStatus(msg('Cannot get the status: {error}', { error: Y2Auth.describeError(e) }), 'bad');
     }
     if (token) {
       $('enroll-section').hidden = false;
@@ -42,15 +56,15 @@
   }
 
   async function doLogin() {
-    setStatus('パスキーを確認しています…');
+    setStatus(msg('Checking the passkey…'));
     $('login-btn').disabled = true;
     try {
       const r = await Y2Auth.login();
-      setStatus(`ログインしました（${r.label}）`, 'ok');
+      setStatus(msg('Logged in ({label})', { label: r.label }), 'ok');
       if (!selftest) location.replace('/');
       return r;
     } catch (e) {
-      setStatus('ログインできません: ' + Y2Auth.describeError(e), 'bad');
+      setStatus(msg('Cannot log in: {error}', { error: Y2Auth.describeError(e) }), 'bad');
       throw e;
     } finally {
       $('login-btn').disabled = false;
@@ -58,16 +72,16 @@
   }
 
   async function doEnroll() {
-    setStatus('パスキーを登録しています…');
+    setStatus(msg('Registering the passkey…'));
     $('enroll-btn').disabled = true;
     try {
       const r = await Y2Auth.register(token);
-      setStatus(`登録しました（${r.label}${r.admin ? '、管理者' : ''}）`, 'ok');
+      setStatus(r.admin ? msg('Registered ({label}, admin)', { label: r.label }) : msg('Registered ({label})', { label: r.label }), 'ok');
       $('enroll-section').hidden = true;
       if (!selftest) setTimeout(() => location.replace('/'), 800);
       return r;
     } catch (e) {
-      setStatus('登録できません: ' + Y2Auth.describeError(e), 'bad');
+      setStatus(msg('Cannot register: {error}', { error: Y2Auth.describeError(e) }), 'bad');
       $('enroll-btn').disabled = false;
       throw e;
     }
@@ -76,17 +90,17 @@
   $('login-btn').addEventListener('click', () => { doLogin().catch(() => {}); });
   $('enroll-btn').addEventListener('click', () => { doEnroll().catch(() => {}); });
 
-  // 自己テスト（scripts/selftest-chrome.sh。Chrome の仮想認証器で 登録 → ログアウト → ログイン → 画面へ）
+  // Self-test (scripts/selftest-chrome.sh; Chrome's virtual authenticator: register -> log out -> log in -> main page)
   async function runSelftest() {
     if (!token) {
-      // トークンなし：登録済みのパスキーでログインだけをする（設定の変更の確認で、待ち受けのポートを変えた後に、
-      // 登録し直さずにログインできることを確かめる。scripts/test-settings-chrome.sh）
+      // No token: only log in with the registered passkey (the settings-change check uses this to confirm that, after
+      // the listening port changed, logging in works without registering again; scripts/test-settings-chrome.sh)
       try {
         const l = await doLogin();
         console.log('SELFTEST login ok admin=' + l.admin + ' reenroll=0');
         location.replace(params.has('video') ? '/#selftest-video' : '/#selftest');
       } catch (e) {
-        console.log('SELFTEST auth failed ' + Y2Auth.describeError(e));
+        console.log('SELFTEST auth failed ' + I.text(Y2Auth.describeError(e), true));
       }
       return;
     }
@@ -99,10 +113,11 @@
       $('login-section').hidden = false;
       const l = await doLogin();
       console.log('SELFTEST login ok admin=' + l.admin);
-      // video：入力を送らず、映像の受信だけを確かめる（scripts/selftest-helper-linux.sh。実際のデスクトップに入力しないため）
+      // video: send no input and only check that video is received (scripts/selftest-helper-linux.sh; so that nothing
+      // is typed into the real desktop)
       location.replace(params.has('video') ? '/#selftest-video' : '/#selftest');
     } catch (e) {
-      console.log('SELFTEST auth failed ' + Y2Auth.describeError(e));
+      console.log('SELFTEST auth failed ' + I.text(Y2Auth.describeError(e), true));
     }
   }
 

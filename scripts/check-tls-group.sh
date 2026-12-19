@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# y2-remote-tls グループに入れて再ログイン（または再起動）した後に、sg を使わずにゲートウェイが証明書を読めるかを確かめる（sudo 不要）。
+# After joining the y2-remote-tls group and logging in again (or rebooting), checks that the gateway can read the
+# certificate without sg (no sudo needed).
 #
-# 使い方:
+# Usage:
 #   ./scripts/check-tls-group.sh
 #
-# 直接 TLS 構成のゲートウェイを、別ポート（既定 18473/18474）・一時ディレクトリ（資格情報・監査ログ・ソケット）で
-# 一時的に起動し、次を確かめてすぐ停止する。実際の資格情報や監査ログには触れない。モックは起動しない。
-#   1. ゲートウェイのプロセスの /proc/<pid>/status の Groups（補助グループ）に y2-remote-tls の GID があること
-#      （sg で起動した場合は主グループ（Gid の実効 GID）になるので、それも受け付けて「sg 経由」と表示する）
-#   2. ログに「TLS の証明書を読みました」が出て、待ち受けを始めたこと
-#   3. このマシンから curl（-k なし）で接続し、証明書の検証が通って 200 が返ること
-# 結果は「OK」または「NG と理由」で表示し、NG なら終了コード 1 を返す。
-# 指定: Y2_RP_ID（必須。証明書のドメイン、例 rd.example.net）、Y2_DIRECT_HOST、Y2_SERVE_IP、Y2_CHECK_PORT、Y2_CHECK_ICE_PORT
+# Briefly starts a direct-TLS gateway on its own ports (18473/18474 by default) with a temporary directory
+# (credentials, audit log, sockets, XDG directories), checks the following and stops it at once. The real credentials
+# and audit log are not touched, and no mock is started.
+#   1. The gateway process's /proc/<pid>/status Groups (supplementary groups) contain the GID of y2-remote-tls
+#      (when started through sg it is the primary group (the effective GID in Gid); that is accepted too and shown as "via sg")
+#   2. The log has "TLS certificate loaded" and the gateway started listening
+#   3. curl from this machine (without -k) connects, the certificate verifies, and 200 is returned
+# The result is printed as "OK" or "NG with reasons"; on NG the exit code is 1.
+# Settings: Y2_RP_ID (required; the certificate's domain, e.g. rd.example.net), Y2_DIRECT_HOST, Y2_SERVE_IP,
+#           Y2_CHECK_PORT, Y2_CHECK_ICE_PORT
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib/test-sandbox.sh
+y2_sandbox_init
 
 group=y2-remote-tls
 rp=${Y2_RP_ID:-}
-[[ -n $rp ]] || { echo "Y2_RP_ID（証明書のドメイン。例 rd.example.net）を指定してください" >&2; exit 2; }
+[[ -n $rp ]] || { echo "set Y2_RP_ID (the certificate's domain, e.g. rd.example.net)" >&2; exit 2; }
 host=${Y2_DIRECT_HOST:-$(hostname -s | tr '[:upper:]' '[:lower:]').$rp}
 ip=${Y2_SERVE_IP:-$(tailscale ip -4 2>/dev/null | head -n 1 || true)}
 port=${Y2_CHECK_PORT:-18473}
@@ -31,10 +36,10 @@ fail() {
 }
 
 gid=$(getent group "$group" | cut -d: -f3 || true)
-[[ -n $gid ]] || fail "グループ $group がありません（docs/CONFIGURATION.md の TLS の手順を確認してください）"
-[[ -n $ip ]] || fail "Tailscale の IP を取得できません（Y2_SERVE_IP で指定できます）"
+[[ -n $gid ]] || fail "the group $group does not exist (see the TLS steps in docs/CONFIGURATION.md)"
+[[ -n $ip ]] || fail "cannot get the Tailscale IP (it can be set with Y2_SERVE_IP)"
 
-# このシェル自身がグループを持っているか（持っていなければ、子のゲートウェイも持たない）
+# Does this shell itself have the group (if not, the gateway started from it does not either)
 shell_has=no
 for g in $(id -G); do
   [[ $g == "$gid" ]] && shell_has=yes
@@ -42,7 +47,7 @@ done
 
 tmp=$(mktemp -d)
 pid=
-# shellcheck disable=SC2329 # trap から呼ばれる
+# shellcheck disable=SC2329 # called from the trap
 cleanup() {
   if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
     kill -TERM "$pid" 2>/dev/null || true
@@ -51,21 +56,24 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT INT TERM
+y2_sandbox_env "$tmp"
+envs=("${y2_sandbox_envs[@]}")
+y2_sandbox_guard "$tmp/credentials" "$tmp/audit.log" "$tmp/admin.sock" "$tmp/helper.sock"
 
 CGO_ENABLED=0 go build -o "$tmp/gateway" ./gateway/cmd/gateway
 
-# 起動済みのゲートウェイと重ならないよう、ポート・ソケット・資格情報・監査ログはすべて別にする
-"$tmp/gateway" -config none -web web -listen "$ip:$port" -ice-ip "$ip" -ice-port "$iceport" \
+# Ports, sockets, credentials and audit log are all separate, so as not to overlap a running gateway
+env "${envs[@]}" "$tmp/gateway" -config none -web web -listen "$ip:$port" -ice-ip "$ip" -ice-port "$iceport" \
   -rp-id "$rp" -allow-host "$host" \
   -cred-dir "$tmp/credentials" -audit-log "$tmp/audit.log" \
   -admin-socket "$tmp/admin.sock" -socket "$tmp/helper.sock" \
   >"$tmp/gateway.log" 2>&1 &
 pid=$!
 
-# 待ち受けの開始か、プロセスの終了（起動の拒否）を待つ（最大 15 秒）
+# Wait until it starts listening or the process exits (refused to start), up to 15 s
 started=no
 for _ in $(seq 1 60); do
-  if grep -q 'msg=待ち受け開始 listen=' "$tmp/gateway.log"; then
+  if grep -q 'msg=listening listen=' "$tmp/gateway.log"; then
     started=yes
     break
   fi
@@ -73,61 +81,61 @@ for _ in $(seq 1 60); do
   sleep 0.25
 done
 
-# 1. プロセスのグループ
+# 1. The process's groups
 proc_groups=
 how=
 if kill -0 "$pid" 2>/dev/null; then
   proc_groups=$(awk '/^Groups:/ { $1 = ""; sub(/^ /, ""); print }' "/proc/$pid/status")
   proc_egid=$(awk '/^Gid:/ { print $3 }' "/proc/$pid/status")
   for g in $proc_groups; do
-    [[ $g == "$gid" ]] && how="Groups（補助グループ）にある。sg なしで有効"
+    [[ $g == "$gid" ]] && how="in Groups (supplementary groups); effective without sg"
   done
   if [[ -z $how && $proc_egid == "$gid" ]]; then
-    how="主グループ（実効 GID）として有効。sg 経由の起動で、Groups にはない（再起動後の確認としては sg なしで実行すること）"
+    how="effective as the primary group (effective GID); started through sg, not in Groups (to check after a reboot, run without sg)"
   fi
   if [[ -z $how ]]; then
-    ng+=("ゲートウェイのプロセスの Groups に $gid（$group）がありません（Groups: ${proc_groups:-なし}、実効 GID: $proc_egid）")
+    ng+=("the gateway process's Groups do not contain $gid ($group) (Groups: ${proc_groups:-none}, effective GID: $proc_egid)")
   fi
 else
-  ng+=("ゲートウェイが起動直後に終了しました（下のログを参照）")
+  ng+=("the gateway exited right after starting (see the log below)")
 fi
 if [[ $shell_has != yes ]]; then
-  ng+=("このシェルの所属グループ（id -G）に $gid（$group）がありません。再起動前、またはログインし直していない可能性があります（一時的には sg $group -c で起動できます）")
+  ng+=("this shell's groups (id -G) do not contain $gid ($group); probably before a reboot or without logging in again (for now it can be started with sg $group -c)")
 fi
 
-# 2. 証明書の読み込みと待ち受け
-if grep -q 'msg="TLS の証明書を読みました"' "$tmp/gateway.log"; then
-  cert_line=$(grep 'msg="TLS の証明書を読みました"' "$tmp/gateway.log" | grep -oE 'names=[^ ]+ not_after="[^"]*"' || true)
+# 2. Certificate loaded and listening
+if grep -q 'msg="TLS certificate loaded"' "$tmp/gateway.log"; then
+  cert_line=$(grep 'msg="TLS certificate loaded"' "$tmp/gateway.log" | grep -oE 'names=[^ ]+ not_after="[^"]*"' || true)
 else
-  ng+=("ログに「TLS の証明書を読みました」がありません")
+  ng+=("the log has no \"TLS certificate loaded\"")
 fi
-[[ $started == yes ]] || ng+=("待ち受けを開始していません")
+[[ $started == yes ]] || ng+=("it did not start listening")
 
-# 3. 証明書の検証つきの接続（名前は Tailscale の IP に向ける。DNS の確認は getent ahosts で別に行う）
+# 3. Connection with certificate verification (the name is pointed at the Tailscale IP; check DNS separately with getent ahosts)
 http=
 if [[ $started == yes ]]; then
   http=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
     --resolve "$host:$port:$ip" "https://$host:$port/" 2>"$tmp/curl.err" || true)
-  [[ $http == 200 ]] || ng+=("curl（-k なし）で https://$host:$port/ が 200 になりません（HTTP ${http:-なし}: $(tr '\n' ' ' <"$tmp/curl.err")）")
+  [[ $http == 200 ]] || ng+=("curl (without -k) to https://$host:$port/ does not return 200 (HTTP ${http:-none}: $(tr '\n' ' ' <"$tmp/curl.err"))")
 fi
 
-# 停止して、待ち受けが残っていないことを確かめる
+# Stop it, and check that nothing is left listening
 kill -TERM "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 pid=
 if ss -ltn 2>/dev/null | grep -q "$ip:$port "; then
-  ng+=("停止後も $ip:$port の待ち受けが残っています")
+  ng+=("$ip:$port is still listening after the stop")
 fi
 
 if ((${#ng[@]} == 0)); then
   echo "OK"
-  echo "  - ゲートウェイのプロセスで $gid（$group）が有効：$how"
-  echo "  - 証明書を読めた（${cert_line:-}）"
-  echo "  - curl（-k なし）で https://$host:$port/ に 200。停止後に待ち受けは残っていない"
+  echo "  - $gid ($group) is effective in the gateway process: $how"
+  echo "  - the certificate was loaded (${cert_line:-})"
+  echo "  - curl (without -k) to https://$host:$port/ returned 200; nothing is left listening after the stop"
   exit 0
 fi
 echo "NG"
 printf '  - %s\n' "${ng[@]}"
-echo "  ゲートウェイのログ:"
+echo "  gateway log:"
 sed 's/^/    /' "$tmp/gateway.log"
 exit 1

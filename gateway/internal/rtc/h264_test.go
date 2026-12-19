@@ -16,14 +16,14 @@ func TestProfileLevelID(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"VA-API（42c028 → 42e028）", append(append([]byte{}, aud...), 0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x28, 0x8d, 0, 0, 1, 0x68, 0xce), "42e028", true},
-		{"x264（42c01f、3 バイトのスタートコード）", []byte{0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0xda, 0, 0, 1, 0x65, 0x88}, "42e01f", true},
-		{"Baseline（constraint_set1 なし）はそのまま", []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x01}, "42001e", true},
+		{"VA-API (42c028 -> 42e028)", append(append([]byte{}, aud...), 0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x28, 0x8d, 0, 0, 1, 0x68, 0xce), "42e028", true},
+		{"x264 (42c01f, 3-byte start code)", []byte{0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0xda, 0, 0, 1, 0x65, 0x88}, "42e01f", true},
+		{"Baseline (no constraint_set1) is kept as is", []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x01}, "42001e", true},
 		{"High", []byte{0, 0, 0, 1, 0x67, 0x64, 0x00, 0x33, 0xac}, "640033", true},
 		{"emulation prevention", []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x00, 0x03, 0x01, 0xff}, "420000", true},
-		{"SPS なし", []byte{0, 0, 0, 1, 0x41, 0x9a, 0x00}, "", false},
-		{"短すぎる SPS", []byte{0, 0, 0, 1, 0x67, 0x42}, "", false},
-		{"空", nil, "", false},
+		{"no SPS", []byte{0, 0, 0, 1, 0x41, 0x9a, 0x00}, "", false},
+		{"SPS too short", []byte{0, 0, 0, 1, 0x67, 0x42}, "", false},
+		{"empty", nil, "", false},
 	}
 	for _, c := range cases {
 		got, ok := ProfileLevelID(c.au)
@@ -41,7 +41,7 @@ func TestLevelName(t *testing.T) {
 	}
 }
 
-// ブラウザの offer（Safari と同じく 42e01f と 42001f を提示）に対し、SPS から求めた level（4.0）で answer を返すこと
+// For a browser offer (offering 42e01f and 42001f, as Safari does), the answer uses the level derived from the SPS (4.0)
 func TestAnswerUsesStreamLevel(t *testing.T) {
 	e, err := NewEngine(net.ParseIP("127.0.0.1"), 0)
 	if err != nil {
@@ -81,10 +81,10 @@ func TestAnswerUsesStreamLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(answer, "profile-level-id=42e028") || strings.Contains(answer, "profile-level-id=42e01f") {
-		t.Fatalf("answer の profile-level-id が SPS のものではありません:\n%s", answer)
+		t.Fatalf("the answer's profile-level-id is not the one from the SPS:\n%s", answer)
 	}
 	if err := client.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
-		t.Fatalf("クライアントが answer を受け入れません: %v", err)
+		t.Fatalf("the client does not accept the answer: %v", err)
 	}
 }
 
@@ -96,6 +96,6 @@ func TestSetAnswerLevel(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	if SetAnswerLevel(sdp, "") != sdp {
-		t.Fatal("plid が空なら変えない")
+		t.Fatal("an empty plid should leave the SDP unchanged")
 	}
 }

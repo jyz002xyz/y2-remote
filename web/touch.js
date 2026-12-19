@@ -1,50 +1,54 @@
-// タッチ操作の判定（2026-12-15）。指の動きを、マウスの操作（クリック・ドラッグ・右クリック・中クリック・スクロール）と、
-// クライアント側の映像の拡大・表示位置の移動に変換する。ホストへの送信と拡大の適用は呼び出し側（app.js）が行う。
+// Touch gesture recognition (2026-12-15). Turns finger movement into mouse actions (click, drag, right click, middle
+// click, scroll) and into client-side zoom and pan of the video. Sending to the host and applying the zoom are done by
+// the caller (app.js).
 //
-// | 操作                     | 結果                                                               |
-// |--------------------------|--------------------------------------------------------------------|
-// | 1 本指のタップ           | 左クリック（指を離した時点で押下と解放を送る）                     |
-// | 1 本指のダブルタップ     | 2 回目は、触れた時点で 1 回目の位置に押下を送る（ダブルクリック） |
-// | 1 本指のドラッグ         | 指が TAP_SLOP を超えて動いた時点で、触れた位置に押下を送り、移動   |
-// | 長押し（LONG_PRESS_MS）  | 右クリック                                                         |
-// | 2 本指のタップ           | 右クリック（最後の指を離した時点）                                 |
-// | 2 本指のドラッグ         | スクロール（指の中心の移動量）                                     |
-// | 3 本指のタップ           | 中クリック                                                         |
-// | ピンチ                   | 拡大・縮小（ピンチの間は、指の中心の移動で表示位置も動く）         |
-// | 3 本指のドラッグ         | 表示位置の移動（拡大中だけ意味がある）                             |
+// | Gesture                  | Result                                                                  |
+// |--------------------------|-------------------------------------------------------------------------|
+// | One-finger tap           | Left click (press and release are sent when the finger lifts)           |
+// | One-finger double tap    | The second tap sends a press at the first tap's position on touch (double click) |
+// | One-finger drag          | When the finger moves beyond TAP_SLOP, a press at the touch point, then motion |
+// | Long press (LONG_PRESS_MS) | Right click                                                           |
+// | Two-finger tap           | Right click (when the last finger lifts)                                |
+// | Two-finger drag          | Scroll (movement of the fingers' center)                                |
+// | Three-finger tap         | Middle click                                                            |
+// | Pinch                    | Zoom in/out (during a pinch, moving the fingers' center pans as well)   |
+// | Three-finger drag        | Pan (meaningful only while zoomed)                                      |
 //
-// 2 本指のスクロールとピンチの区別：2 本目が触れた時点の「指の間の距離」と「指の中心」を基準にし、
-// 先に閾値を超えたほうに決めて、指をすべて離すまで変えない（途中で切り替えない）。
-// - 距離の比が PINCH_RATIO を超えて変わればピンチ、中心が SCROLL_SLOP を超えて動けばスクロール
-// - スクロールでは 2 本の指がほぼ平行に動くので距離はほとんど変わらず、ピンチでは中心はあまり動かない
-// - 決めた後に切り替えないので、スクロールの途中で指の間が広がっても拡大されず、ピンチの途中で指が流れてもスクロールしない
+// Telling a two-finger scroll from a pinch: the "distance between the fingers" and the "fingers' center" when the second
+// finger touches are the reference; whichever threshold is crossed first decides, and it does not change until all
+// fingers lift (no switching midway).
+// - The distance ratio changing by more than PINCH_RATIO is a pinch; the center moving more than SCROLL_SLOP is a scroll
+// - In a scroll the two fingers move almost in parallel, so the distance hardly changes; in a pinch the center hardly moves
+// - Since the decision does not change, fingers spreading during a scroll do not zoom, and fingers drifting during a
+//   pinch do not scroll
 //
-// 押されたままの入力を残さないための決まり：
-// - ドラッグ中（左ボタンを押している）に 2 本目が触れたら、ボタンを離して、指をすべて離すまで何もしない（'done'）
-// - スクロール・ピンチ・表示位置の移動の途中で指の数が変わったら、指をすべて離すまで何もしない
-// - isPrimary の down（画面に触れている指がほかにない）で、追跡中の指が残っていれば、取りこぼしとみなして
-//   'reset' を知らせ（呼び出し側が release_all を送る）、初めからやり直す
-// - pointercancel では、押しているボタンを離し、クリックは送らない
+// Rules so that no input stays pressed:
+// - If a second finger touches during a drag (left button held), release the button and do nothing until all fingers
+//   lift ('done')
+// - If the number of fingers changes during a scroll, pinch or pan, do nothing until all fingers lift
+// - On an isPrimary down (no other finger touching the screen), any tracked finger still left is considered missed:
+//   report 'reset' (the caller sends release_all) and start over
+// - On pointercancel, release the pressed button and send no click
 //
-// 出力（emit に渡す）：
-//   {t:'button', b, x, y}        ボタンの状態（ビット：1 左・2 右・4 中）。x, y は画面上の位置（CSS px）
-//   {t:'move', x, y}             ボタンを押したままの移動
-//   {t:'scroll', dx, dy, x, y}   2 本指の中心の移動量（CSS px、前回から）。x, y は中心
-//   {t:'viewStart'}              拡大・表示位置の移動の開始
-//   {t:'view', ratio, cx0, cy0, dx, dy}  開始時からの距離の比（表示位置の移動では 1）、開始時の中心、中心の移動量
-//   {t:'reset', reason}          取りこぼしなどで状態を初めに戻した
+// Output (passed to emit):
+//   {t:'button', b, x, y}        button state (bits: 1 left, 2 right, 4 middle). x, y are the screen position (CSS px)
+//   {t:'move', x, y}             movement with the button held
+//   {t:'scroll', dx, dy, x, y}   movement of the two fingers' center (CSS px, since the last one). x, y is the center
+//   {t:'viewStart'}              start of zoom/pan
+//   {t:'view', ratio, cx0, cy0, dx, dy}  distance ratio since the start (1 for a pan), center at the start, center movement
+//   {t:'reset', reason}          the state was reset (a missed finger and the like)
 //
-// ブラウザから <script> で読み込むと window.Y2Touch、Node から require すると module.exports になる（単体テスト用）。
+// Loaded with <script> it defines window.Y2Touch; required from Node it sets module.exports (unit tests).
 (function (root) {
   'use strict';
 
-  const TAP_SLOP = 10;          // CSS px：これ以内の移動はタップ（ドラッグにしない）
-  const LONG_PRESS_MS = 500;    // 長押し（右クリック）
-  const DOUBLE_TAP_MS = 300;    // 前のタップで指を離してから、次に触れるまで（ダブルタップ）
-  const DOUBLE_TAP_SLOP = 30;   // CSS px：前のタップの位置からのずれ（ダブルタップ）
-  const MULTI_TAP_MS = 400;     // 2 本・3 本指のタップとみなす、最初に触れてから最後に離すまでの時間
-  const PINCH_RATIO = 0.12;     // 指の間の距離がこの割合を超えて変わればピンチ
-  const SCROLL_SLOP = 12;       // CSS px：指の中心がこれを超えて動けばスクロール（3 本指なら表示位置の移動）
+  const TAP_SLOP = 10;          // CSS px: movement within this is a tap (not a drag)
+  const LONG_PRESS_MS = 500;    // long press (right click)
+  const DOUBLE_TAP_MS = 300;    // from lifting the finger of the previous tap to the next touch (double tap)
+  const DOUBLE_TAP_SLOP = 30;   // CSS px: offset from the previous tap's position (double tap)
+  const MULTI_TAP_MS = 400;     // time from the first touch to the last lift for a two- or three-finger tap
+  const PINCH_RATIO = 0.12;     // the distance between the fingers changing by more than this ratio is a pinch
+  const SCROLL_SLOP = 12;       // CSS px: the fingers' center moving more than this is a scroll (a pan with three fingers)
 
   const LEFT = 1, RIGHT = 2, MIDDLE = 4;
 
@@ -57,14 +61,14 @@
 
     const touches = new Map(); // pointerId → {x, y, x0, y0}
     let mode = 'idle';         // idle | pending | drag | dtap | long | multi | scroll | view | done
-    let held = 0;              // 送った押下（ボタンのビット）
-    let t0 = 0;                // 最初の指が触れた時刻
+    let held = 0;              // presses sent (button bits)
+    let t0 = 0;                // time the first finger touched
     let maxTouches = 0;
     let longTimer = null;
-    let lastTap = null;        // {t, x, y}：前のタップ（ダブルタップの判定用）
-    let base = null;           // 2 本以上のとき：{cx, cy, d}（基準の中心と距離）
-    let lastC = null;          // スクロール：前回の中心
-    let first = null;          // 1 本指：{id, x, y}（触れた位置）
+    let lastTap = null;        // {t, x, y}: the previous tap (for double-tap detection)
+    let base = null;           // with two or more fingers: {cx, cy, d} (reference center and distance)
+    let lastC = null;          // scroll: the previous center
+    let first = null;          // one finger: {id, x, y} (the touch point)
 
     function centroid() {
       let x = 0, y = 0;
@@ -93,7 +97,7 @@
       if (longTimer !== null) { clearTimer(longTimer); longTimer = null; }
     }
 
-    // 押しているボタンを離して、指をすべて離すまで何もしない
+    // Release the pressed button and do nothing until all fingers lift
     function abandon(x, y) {
       stopLong();
       if (held) setButtons(0, x, y);
@@ -105,7 +109,7 @@
       stopLong();
       touches.clear();
       mode = 'idle';
-      held = 0; // 呼び出し側が release_all で離す
+      held = 0; // the caller releases with release_all
       lastTap = null;
       base = null;
       lastC = null;
@@ -119,7 +123,7 @@
     }
 
     function down(id, x, y, isPrimary) {
-      if (touches.size > 0 && isPrimary) resetAll('stale pointer'); // 取りこぼした指が残っている
+      if (touches.size > 0 && isPrimary) resetAll('stale pointer'); // a missed finger is still tracked
       if (touches.has(id)) return;
       touches.set(id, { x, y, x0: x, y0: y });
       const n = touches.size;
@@ -130,7 +134,8 @@
         first = { id, x, y };
         const tm = now();
         if (lastTap && tm - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP) {
-          // ダブルタップの 2 回目：1 回目の位置に、触れた時点で押下を送る（動かせばダブルクリックからのドラッグ）
+          // Second tap of a double tap: send a press at the first tap's position on touch (moving makes it a drag
+          // after a double click)
           mode = 'dtap';
           first = { id, x: lastTap.x, y: lastTap.y };
           setButtons(LEFT, lastTap.x, lastTap.y);
@@ -146,7 +151,7 @@
         }, LONG_PRESS_MS);
         return;
       }
-      // 2 本目以降
+      // Second and later fingers
       switch (mode) {
         case 'pending':
           stopLong();
@@ -154,7 +159,7 @@
           setBase();
           break;
         case 'multi':
-          setBase(); // 3 本目：基準を取り直す（ピンチ・スクロールはまだ決まっていない）
+          setBase(); // third finger: take the reference again (pinch or scroll is not decided yet)
           break;
         case 'drag':
         case 'dtap': {
@@ -163,7 +168,7 @@
           break;
         }
         default:
-          abandon(x, y); // long・scroll・view・done：指の数が変わったら、離すまで何もしない
+          abandon(x, y); // long, scroll, view, done: the number of fingers changed, do nothing until they lift
       }
     }
 
@@ -178,7 +183,7 @@
             stopLong();
             mode = 'drag';
             lastTap = null;
-            setButtons(LEFT, p.x0, p.y0); // 触れた位置で押してから動かす
+            setButtons(LEFT, p.x0, p.y0); // press at the touch point, then move
             emit({ t: 'move', x, y });
           }
           break;
@@ -199,7 +204,7 @@
               lastC = { x: base.cx, y: base.cy };
               emitScroll();
             } else {
-              mode = 'view'; // 3 本指のドラッグ：表示位置の移動
+              mode = 'view'; // three-finger drag: pan
               base.d = 0;
               emit({ t: 'viewStart' });
               emitView();
@@ -238,7 +243,7 @@
       touches.delete(id);
       const tm = now();
       if (cancelled) {
-        // 取り消し：押しているボタンを離し、クリックは送らない
+        // Cancelled: release the pressed button and send no click
         abandon(p.x, p.y);
       } else {
         switch (mode) {
@@ -250,7 +255,7 @@
             break;
           case 'dtap':
             setButtons(0, first.x, first.y);
-            // 3 回目のタップも同じ位置に重ねられるよう、続けて判定する（トリプルクリック）
+            // Keep detecting so that a third tap also lands on the same position (triple click)
             lastTap = Math.hypot(p.x - first.x, p.y - first.y) <= DOUBLE_TAP_SLOP ? { t: tm, x: first.x, y: first.y } : null;
             mode = 'idle';
             break;
@@ -259,14 +264,15 @@
             mode = 'idle';
             break;
           case 'multi':
-            // 最後の指を離した時点で、短ければ 2 本・3 本指のタップ
+            // When the last finger lifts, a short touch is a two- or three-finger tap
             if (touches.size === 0) {
               if (tm - t0 <= MULTI_TAP_MS && multiC) {
                 if (maxTouches === 2) click(RIGHT, multiC.x, multiC.y);
                 else if (maxTouches === 3) click(MIDDLE, multiC.x, multiC.y);
               }
             } else if (multiC) {
-              // 1 本ずつ離している途中：残りの指で基準を取り直すと誤判定するので、タップかどうかだけを待つ
+              // Fingers lifting one by one: taking a new reference from the remaining fingers would misjudge, so only
+              // wait to see whether it is a tap
               base = { cx: multiC.x, cy: multiC.y, d: base.d };
               mode = 'multiUp';
             }
@@ -279,14 +285,14 @@
             break;
           case 'scroll':
           case 'view':
-            if (touches.size > 0) mode = 'done'; // 指の数が変わった
+            if (touches.size > 0) mode = 'done'; // the number of fingers changed
             break;
           default:
         }
       }
       if (touches.size === 0) {
         stopLong();
-        if (held) setButtons(0, p.x, p.y); // 念のため（ここで押したままになることはない）
+        if (held) setButtons(0, p.x, p.y); // just in case (nothing should still be pressed here)
         mode = 'idle';
         base = null;
         lastC = null;

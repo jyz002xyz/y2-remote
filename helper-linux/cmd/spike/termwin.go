@@ -1,8 +1,8 @@
 package main
 
-// 端末の試験用のウィンドウ：Ptyxis（別インスタンス）で、シェルを起動せずに termview を直接実行する。
-// termview は端末を raw モードにして、受け取ったバイト列を表示・記録するだけ（Enter を受けても何も実行しない）。
-// フォーカスは端末のフォーカス通知（DECSET 1004：ESC [ I / ESC [ O）で知り、ファイルに書く。
+// Terminal test window: runs termview directly in a separate Ptyxis instance, without starting a shell.
+// termview puts the terminal in raw mode and only shows and records the bytes it receives (Enter executes nothing).
+// It learns about focus from the terminal's focus reports (DECSET 1004: ESC [ I / ESC [ O) and writes it to a file.
 
 import (
 	"errors"
@@ -16,7 +16,8 @@ import (
 	"time"
 )
 
-// termviewRun は端末の中で動く。dir/term.log に受け取ったバイト列（16 進）を、dir/focus にフォーカスの状態を書く。
+// termviewRun runs inside the terminal. It writes the received bytes (hex) to dir/term.log and the focus state to
+// dir/focus.
 func termviewRun(dir string) error {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
@@ -37,8 +38,8 @@ func termviewRun(dir string) error {
 	defer logf.Close()
 	setFocus := func(s string) { _ = os.WriteFile(filepath.Join(dir, "focus"), []byte(s), 0o600) }
 	setFocus("unknown")
-	fmt.Fprint(tty, "\x1b[2J\x1b[H\x1b[1;33my2-remote 端末の試験用ウィンドウ（シェルなし。受け取ったバイト列を表示するだけ。試験の後に自動で閉じます）\x1b[0m\r\n\r\n")
-	fmt.Fprint(tty, "\x1b[?1004h") // フォーカスの通知を有効にする
+	fmt.Fprint(tty, "\x1b[2J\x1b[H\x1b[1;33my2-remote terminal test window (no shell; only shows the bytes it receives; closes automatically after the test)\x1b[0m\r\n\r\n")
+	fmt.Fprint(tty, "\x1b[?1004h") // enable focus reports
 	defer fmt.Fprint(tty, "\x1b[?1004l")
 
 	sig := make(chan os.Signal, 1)
@@ -66,7 +67,7 @@ func termviewRun(dir string) error {
 			if !ok {
 				return nil
 			}
-			// フォーカスの通知を取り除く
+			// Strip focus reports
 			for {
 				if i := strings.Index(string(b), "\x1b[I"); i >= 0 {
 					setFocus("in")
@@ -86,12 +87,12 @@ func termviewRun(dir string) error {
 				continue
 			}
 			fmt.Fprintf(logf, "%.3f bytes % x %q\n", time.Since(start).Seconds(), b, b)
-			fmt.Fprintf(tty, "受信 %q\r\n", b)
+			fmt.Fprintf(tty, "received %q\r\n", b)
 		}
 	}
 }
 
-// termwinOpen は Ptyxis の別インスタンスで termview を開き、SIGTERM まで保つ。
+// termwinOpen opens termview in a separate Ptyxis instance and keeps it until SIGTERM.
 func termwinOpen(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -106,14 +107,14 @@ func termwinOpen(dir string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	fmt.Println("端末の試験用のウィンドウを開きました pid", cmd.Process.Pid)
+	fmt.Println("opened the terminal test window pid", cmd.Process.Pid)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case <-sig:
-		// termview を先に止め（シェルがないのでウィンドウには何も残らない）、Ptyxis を止める
+		// Stop termview first (there is no shell, so nothing is left in the window), then stop Ptyxis
 		_ = exec.Command("pkill", "-TERM", "-f", self+" termview -dir "+dir).Run()
 		time.Sleep(300 * time.Millisecond)
 		_ = cmd.Process.Signal(syscall.SIGTERM)
@@ -124,13 +125,13 @@ func termwinOpen(dir string) error {
 			<-done
 		}
 	case err := <-done:
-		fmt.Println("端末の試験用のウィンドウが閉じられました", err)
+		fmt.Println("the terminal test window was closed", err)
 	}
-	fmt.Println("端末の試験用のウィンドウを閉じました")
+	fmt.Println("closed the terminal test window")
 	return nil
 }
 
-// termFocused は端末の試験用のウィンドウにフォーカスがあるかを返す。
+// termFocused reports whether the terminal test window has focus.
 func termFocused(dir string) (bool, error) {
 	b, err := os.ReadFile(filepath.Join(dir, "focus"))
 	if err != nil {
@@ -142,10 +143,10 @@ func termFocused(dir string) (bool, error) {
 	case "out":
 		return false, nil
 	}
-	return false, errors.New("フォーカスの状態がまだ分かりません")
+	return false, errors.New("focus state not known yet")
 }
 
-// termwinLog は端末の試験用のウィンドウの記録を表示する。
+// termwinLog shows the terminal test window's record.
 func termwinLog(dir string) error {
 	b, err := os.ReadFile(filepath.Join(dir, "term.log"))
 	if err != nil {

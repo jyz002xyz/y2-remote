@@ -1,6 +1,6 @@
-"""ゲートウェイの管理用ソケットとの通信（1 行の JSON の要求と応答。docs/SETTINGS.md の 3 章）。
+"""Communication with the gateway's admin socket (one line of JSON per request and response; docs/SETTINGS.md, chapter 3).
 
-接続した相手のプロセスが自分と同じ利用者か（SO_PEERCRED）を確かめる。GTK には依存しない。
+Checks that the process at the other end is the same user (SO_PEERCRED). No GTK dependency.
 """
 
 import json
@@ -9,16 +9,17 @@ import socket
 import struct
 
 from . import BY
+from .i18n import _
 
 MAX_RESPONSE = 64 * 1024
 
 
 class Unavailable(Exception):
-    """管理用ソケットに接続できない（ゲートウェイが動いていない）。"""
+    """Cannot connect to the admin socket (the gateway is not running)."""
 
 
 class GatewayError(Exception):
-    """ゲートウェイが誤りを返した。code は invalid・restart_required・busy・no_trial・not_writable・locked など。"""
+    """The gateway returned an error. code is invalid, restart_required, busy, no_trial, not_writable, locked, etc."""
 
     def __init__(self, message, code="", response=None):
         super().__init__(message)
@@ -27,7 +28,7 @@ class GatewayError(Exception):
 
 
 def default_socket_path():
-    """既定の管理用ソケット（$XDG_RUNTIME_DIR/y2-remote/admin.sock、未設定なら ~/.y2-remote/admin.sock）。"""
+    """The default admin socket ($XDG_RUNTIME_DIR/y2-remote/admin.sock, or ~/.y2-remote/admin.sock if unset)."""
     d = os.environ.get("XDG_RUNTIME_DIR")
     if d:
         return os.path.join(d, "y2-remote", "admin.sock")
@@ -35,14 +36,14 @@ def default_socket_path():
 
 
 def peer_uid(sock):
-    """接続の相手の UID（SO_PEERCRED）。"""
+    """The UID of the other end of the connection (SO_PEERCRED)."""
     creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     _pid, uid, _gid = struct.unpack("3i", creds)
     return uid
 
 
 def call(request, path=None, timeout=5.0):
-    """要求（dict）を送り、応答（dict）を返す。応答に error があれば GatewayError を投げる。"""
+    """Send a request (dict) and return the response (dict). Raises GatewayError if the response has an error."""
     path = path or default_socket_path()
     req = dict(request)
     req.setdefault("by", BY)
@@ -52,10 +53,11 @@ def call(request, path=None, timeout=5.0):
         try:
             s.connect(path)
         except OSError as e:
-            raise Unavailable(f"管理用ソケット {path} に接続できません（{e.strerror or e}）") from e
+            raise Unavailable(_("Cannot connect to the admin socket {path} ({error})").format(
+                path=path, error=e.strerror or e)) from e
         uid = peer_uid(s)
         if uid != os.getuid():
-            raise GatewayError(f"管理用ソケットの相手が自分ではありません（UID {uid}）")
+            raise GatewayError(_("The other end of the admin socket is not this user (UID {uid})").format(uid=uid))
         s.sendall(json.dumps(req, ensure_ascii=False).encode() + b"\n")
         buf = b""
         while not buf.endswith(b"\n"):
@@ -64,11 +66,11 @@ def call(request, path=None, timeout=5.0):
                 break
             buf += chunk
             if len(buf) > MAX_RESPONSE:
-                raise GatewayError("応答が大きすぎます")
+                raise GatewayError(_("The response is too large"))
     finally:
         s.close()
     if not buf:
-        raise GatewayError("ゲートウェイから応答がありません")
+        raise GatewayError(_("No response from the gateway"))
     resp = json.loads(buf.decode())
     if resp.get("error"):
         raise GatewayError(resp["error"], resp.get("code", ""), resp)

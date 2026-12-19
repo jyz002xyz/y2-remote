@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// FuzzReadMessage は任意のバイト列に対してデコーダがパニックせず、
-// 受理したメッセージは再符号化しても同じ内容に戻ることを確認する。
+// FuzzReadMessage checks that the decoder does not panic on arbitrary bytes, and that an accepted
+// message round-trips to the same content when re-encoded.
 func FuzzReadMessage(f *testing.F) {
 	for _, m := range validMessages() {
 		b, err := Encode(m)
@@ -28,18 +28,18 @@ func FuzzReadMessage(f *testing.F) {
 				return
 			}
 			if err := m.Validate(); err != nil {
-				t.Fatalf("受理したメッセージが Validate に失敗: %v", err)
+				t.Fatalf("accepted message fails Validate: %v", err)
 			}
 			enc, err := Encode(m)
 			if err != nil {
-				t.Fatalf("受理したメッセージを再符号化できない: %v", err)
+				t.Fatalf("cannot re-encode accepted message: %v", err)
 			}
 			m2, err := NewReader(bytes.NewReader(enc)).ReadMessage()
 			if err != nil {
-				t.Fatalf("再符号化したメッセージを読めない: %v", err)
+				t.Fatalf("cannot read re-encoded message: %v", err)
 			}
 			if !reflect.DeepEqual(m, m2) {
-				t.Fatalf("往復で変化: %#v != %#v", m, m2)
+				t.Fatalf("changed in round trip: %#v != %#v", m, m2)
 			}
 		}
 	})

@@ -10,7 +10,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// クライアントが offer に playout-delay を入れたときだけ、answer で合意すること
+// The answer agrees to playout-delay only when the client put it in the offer
 func TestPlayoutDelayNegotiation(t *testing.T) {
 	e, err := NewEngine(net.ParseIP("127.0.0.1"), 0)
 	if err != nil {
@@ -39,7 +39,7 @@ func TestPlayoutDelayNegotiation(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(offer.SDP, PlayoutDelayURI) != offerExt {
-			t.Fatalf("offer の作り方が想定と違う（offerExt=%v）", offerExt)
+			t.Fatalf("the offer was not built as expected (offerExt=%v)", offerExt)
 		}
 		p, err := e.NewPeer(nopSink{}, discardLogger(), Hooks{})
 		if err != nil {
@@ -50,14 +50,14 @@ func TestPlayoutDelayNegotiation(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := strings.Contains(answer, PlayoutDelayURI); got != offerExt {
-			t.Errorf("offer に拡張あり=%v なのに、answer に拡張あり=%v", offerExt, got)
+			t.Errorf("offer has extension=%v but answer has extension=%v", offerExt, got)
 		}
 		p.Close()
 		client.Close()
 	}
 }
 
-// 合意した ID で、各パケットに最小 0・最大 0 の playout-delay を付けること。合意していなければ何も付けない
+// Attaches playout-delay with min 0 and max 0 to every packet using the negotiated ID; attaches nothing if not negotiated
 func TestPlayoutDelayInterceptor(t *testing.T) {
 	it, err := playoutDelayFactory{}.NewInterceptor("")
 	if err != nil {
@@ -81,16 +81,16 @@ func TestPlayoutDelayInterceptor(t *testing.T) {
 		}
 		if c.id == 0 {
 			if got.Extension {
-				t.Error("合意していないのに拡張を付けた")
+				t.Error("attached the extension although it was not negotiated")
 			}
 			continue
 		}
 		var pd rtp.PlayoutDelayExtension
 		if err := pd.Unmarshal(got.GetExtension(c.id)); err != nil {
-			t.Fatalf("ID %d の拡張が読めない: %v", c.id, err)
+			t.Fatalf("cannot read the extension with ID %d: %v", c.id, err)
 		}
 		if pd.MinDelay != 0 || pd.MaxDelay != 0 {
-			t.Errorf("最小・最大が 0 でない: %+v", pd)
+			t.Errorf("min/max is not 0: %+v", pd)
 		}
 	}
 }

@@ -5,15 +5,18 @@ import (
 	"github.com/pion/rtp"
 )
 
-// PlayoutDelayURI は RTP のヘッダの拡張 playout-delay（受信側に、再生までの待ちの最小・最大を伝える）。
-// 最小・最大を 0 にすると、Chrome は滑らかさのための待ち（ジッタバッファの目標の遅れ・描画の予定）を使わず、
-// 復号できたフレームをすぐ表示する（2026-12-15 の計測。docs/ARCHITECTURE.md）。
+// PlayoutDelayURI is the RTP header extension playout-delay (tells the receiver the minimum and maximum delay
+// before playout). With minimum and maximum set to 0, Chrome skips the delay it adds for smoothness (the jitter
+// buffer's target delay and the render schedule) and shows each frame as soon as it is decoded (measured
+// 2026-12-15; docs/ARCHITECTURE.md).
 //
-// 送るかどうかはクライアントが決める：クライアントが offer にこの拡張を入れたときだけ answer で合意し、
-// 合意したストリームにだけ付ける（クライアントの設定「低遅延の再生」を切ると、offer から外す）。
+// The client decides whether it is sent: the answer agrees to it only when the client put this extension in its
+// offer, and it is attached only to the negotiated stream (turning off the client setting "low-latency playout"
+// removes it from the offer).
 const PlayoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
 
-// playoutDelayFactory は、合意した映像のストリームの各パケットに playout-delay（最小 0・最大 0）を付ける interceptor を作る。
+// playoutDelayFactory creates an interceptor that attaches playout-delay (min 0, max 0) to every packet of the
+// negotiated video stream.
 type playoutDelayFactory struct{}
 
 func (playoutDelayFactory) NewInterceptor(string) (interceptor.Interceptor, error) {
@@ -24,7 +27,7 @@ type playoutDelayInterceptor struct {
 	interceptor.NoOp
 }
 
-// playoutDelayZero は最小 0・最大 0 の値（3 バイト）。
+// playoutDelayZero is the value for min 0, max 0 (3 bytes).
 var playoutDelayZero = func() []byte {
 	b, err := rtp.PlayoutDelayExtension{MinDelay: 0, MaxDelay: 0}.Marshal()
 	if err != nil {
@@ -33,7 +36,7 @@ var playoutDelayZero = func() []byte {
 	return b
 }()
 
-// playoutDelayID は、合意した拡張の ID を返す（合意していなければ 0）。
+// playoutDelayID returns the ID of the negotiated extension (0 if it was not negotiated).
 func playoutDelayID(info *interceptor.StreamInfo) int {
 	for _, e := range info.RTPHeaderExtensions {
 		if e.URI == PlayoutDelayURI {
@@ -49,7 +52,7 @@ func (*playoutDelayInterceptor) BindLocalStream(info *interceptor.StreamInfo, w 
 		return w
 	}
 	return interceptor.RTPWriterFunc(func(h *rtp.Header, payload []byte, a interceptor.Attributes) (int, error) {
-		if err := h.SetExtension(uint8(id), playoutDelayZero); err != nil { //nolint:gosec // ID は 1〜255
+		if err := h.SetExtension(uint8(id), playoutDelayZero); err != nil { //nolint:gosec // ID is 1-255
 			return 0, err
 		}
 		return w.Write(h, payload, a)

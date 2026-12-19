@@ -11,7 +11,7 @@ import (
 	proto "github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// fakeHelper は 1 接続だけ受け付け、受け取った CONTROL の種別を返すヘルパー。
+// fakeHelper is a helper that accepts a single connection and reports the kinds of CONTROL messages it receives.
 func fakeHelper(t *testing.T, path string, caps []string) (<-chan string, func()) {
 	t.Helper()
 	l, err := proto.Listen(path)
@@ -58,7 +58,7 @@ func next(t *testing.T, ch <-chan string) string {
 	case k := <-ch:
 		return k
 	case <-time.After(3 * time.Second):
-		t.Fatal("CONTROL が届きません")
+		t.Fatal("no CONTROL received")
 		return ""
 	}
 }
@@ -68,7 +68,7 @@ func none(t *testing.T, ch <-chan string) {
 	select {
 	case k, ok := <-ch:
 		if ok {
-			t.Fatalf("余分な CONTROL: %s", k)
+			t.Fatalf("unexpected CONTROL: %s", k)
 		}
 	case <-time.After(200 * time.Millisecond):
 	}
@@ -95,12 +95,12 @@ func TestCaptureOnDemand(t *testing.T) {
 	l, stop := runLink(t, path)
 	defer stop()
 
-	// 接続前に希望を設定しても、接続した時点で capture_start が届く
+	// Even if the wanted state is set before connecting, capture_start arrives once connected
 	l.SetCapture(true)
 	if k := next(t, kinds); k != proto.CtrlCaptureStart {
 		t.Fatalf("got %s", k)
 	}
-	l.SetCapture(true) // 同じ状態は送らない
+	l.SetCapture(true) // the same state is not sent again
 	none(t, kinds)
 	l.SetCapture(false)
 	if k := next(t, kinds); k != proto.CtrlCaptureStop {
@@ -121,7 +121,7 @@ func TestCaptureNotSentWithoutCapability(t *testing.T) {
 	l, stop := runLink(t, path)
 	defer stop()
 	l.SetCapture(true)
-	time.Sleep(300 * time.Millisecond) // 接続を待つ
+	time.Sleep(300 * time.Millisecond) // wait for the connection
 	l.SetCapture(false)
 	l.SetCapture(true)
 	none(t, kinds)
@@ -129,10 +129,10 @@ func TestCaptureNotSentWithoutCapability(t *testing.T) {
 
 func TestSetCaptureNil(t *testing.T) {
 	var l *Link
-	l.SetCapture(true) // パニックしない
+	l.SetCapture(true) // must not panic
 }
 
-// text_method_select を宣言しないヘルパーには set_text_method を送らない
+// set_text_method is not sent to a helper that does not declare text_method_select
 func TestSetTextMethodNeedsCapability(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")
 	kinds, stopHelper := fakeHelper(t, path, []string{proto.CapTextInput})

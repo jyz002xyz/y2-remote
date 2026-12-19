@@ -1,14 +1,14 @@
-# y2-remote のビルド・試験・パッケージ。
+# Build, test and package y2-remote.
 #
-#   make            bin/ にビルドする（gateway・y2-remotectl・helper-linux・mockhelper、作れれば y2-capture）
-#   make test       単体テスト（Go の -race、web、設定の GUI の Python、capture の make check、スクリプトの試験）
-#   make selftest   ヘッドレス Chrome とモックヘルパーの通しの試験（scripts/selftest-chrome.sh）
-#   make deb        dist/ に .deb を作る（nfpm が要る：go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2）
-#   make rpm        dist/ に .rpm を作る（y2-capture は、そのディストリビューションの上でビルドすること）
-#   make licenses   THIRD_PARTY_LICENSES.md を作り直す
+#   make            build into bin/ (gateway, y2-remotectl, helper-linux, mockhelper, and y2-capture when it can be built)
+#   make test       unit tests (Go with -race, web, the settings GUI's Python, capture's make check, the script tests)
+#   make selftest   end-to-end tests with headless Chrome and the mock helper (scripts/selftest-chrome.sh)
+#   make deb        build a .deb in dist/ (needs nfpm: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2)
+#   make rpm        build an .rpm in dist/ (build y2-capture on that distribution)
+#   make licenses   regenerate THIRD_PARTY_LICENSES.md
 #   make clean
 #
-# パッケージの版は VERSION（既定 0.0.0-dev）。y2-capture を作れない環境では、パッケージは作らない（make deb が失敗する）。
+# The package version is VERSION (default 0.0.0-dev). Where y2-capture cannot be built, no package is built (make deb fails).
 
 VERSION ?= 0.0.0-dev
 RELEASE ?= 1
@@ -33,7 +33,7 @@ build:
 	@if pkg-config --exists libpipewire-0.3 gstreamer-app-1.0 gstreamer-allocators-1.0 gstreamer-video-1.0 2>/dev/null; then \
 		$(MAKE) -s capture; \
 	else \
-		echo "注意：y2-capture のビルドに要る開発用のパッケージがありません（README）。helper はカーソルを映像に描き込む方式で動きます" >&2; \
+		echo "note: the development packages needed to build y2-capture are missing (see README); the helper draws the cursor into the video" >&2; \
 	fi
 
 capture:
@@ -42,13 +42,23 @@ capture:
 
 test: test-go test-web test-gui test-capture test-scripts
 
+# Go tests run with temporary XDG_RUNTIME_DIR, XDG_CONFIG_HOME and XDG_STATE_HOME, so that no test can reach the
+# resident gateway's or helper's sockets, configuration or state (the test binaries also refuse to: ipc.GuardDefaultPath).
+# GOENV keeps go's own settings file, which lives under the real XDG_CONFIG_HOME
 test-go:
-	for m in ipc gateway helper-linux mockhelper; do (cd $$m && go vet ./... && go test -race -count=1 ./...) || exit 1; done
+	t=$$(mktemp -d) && mkdir -m 700 "$$t/run" "$$t/config" "$$t/state" && GOENV=$$(go env GOENV) && \
+	for m in ipc gateway helper-linux mockhelper; do \
+		(cd $$m && export GOENV XDG_RUNTIME_DIR="$$t/run" XDG_CONFIG_HOME="$$t/config" XDG_STATE_HOME="$$t/state" && \
+			go vet ./... && go test -race -count=1 ./...) || { rm -rf "$$t"; exit 1; }; \
+	done; \
+	rm -rf "$$t"
 
+# One file per node --test run (node 22 does not accept a directory)
 test-web:
 	for f in web/test/*.test.js; do node --test "$$f" || exit 1; done
 
-# 設定の GUI（y2-remote-settings）の GTK に依存しない部分。標準ライブラリだけで動く
+# The parts of the settings GUI (y2-remote-settings) that do not depend on GTK, including the translations (test_i18n.py).
+# Standard library only
 test-gui:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s settings-gui/tests -p 'test_*.py'
 
@@ -66,19 +76,21 @@ selftest:
 	./scripts/selftest-chrome.sh
 	./scripts/test-settings-chrome.sh
 
-# パッケージの中身を dist/root/ に並べる
+# Lay out the package contents in dist/root/
 stage:
 	rm -rf dist/root
 	install -d $(ROOT)/usr/bin $(ROOT)/usr/libexec/y2-remote $(ROOT)/usr/share/y2-remote \
 		$(ROOT)/usr/lib/systemd/user $(ROOT)/usr/share/doc/y2-remote $(ROOT)/usr/share/y2-remote/contrib/system/systemd \
-		$(ROOT)/usr/share/y2-remote/settings/y2remote_settings $(ROOT)/usr/share/applications
+		$(ROOT)/usr/share/y2-remote/settings/y2remote_settings $(ROOT)/usr/share/applications \
+		$(ROOT)/usr/share/locale/ja/LC_MESSAGES
 	cd gateway && CGO_ENABLED=0 go build $(GOFLAGS_BUILD) \
 		-ldflags '$(LDFLAGS) -X main.defaultWebDir=$(PKG_WEB) -X main.version=$(VERSION)' -o ../$(ROOT)/usr/bin/y2-remote-gateway ./cmd/gateway
 	cd gateway && CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -ldflags '$(LDFLAGS)' -o ../$(ROOT)/usr/bin/y2-remotectl ./cmd/y2-remotectl
-	# 設定の GUI（Python と GTK4・libadwaita）
+	# The settings GUI (Python with GTK4 and libadwaita) and its Japanese translation (compiled without gettext-tools)
 	install -m 0755 settings-gui/y2-remote-settings $(ROOT)/usr/bin/y2-remote-settings
 	install -m 0644 settings-gui/y2remote_settings/*.py $(ROOT)/usr/share/y2-remote/settings/y2remote_settings/
 	install -m 0644 settings-gui/io.github.jyz002xyz.Y2RemoteSettings.desktop $(ROOT)/usr/share/applications/
+	python3 settings-gui/tools/msgfmt.py -o $(ROOT)/usr/share/locale/ja/LC_MESSAGES/y2-remote-settings.mo settings-gui/po/ja.po
 	cd helper-linux && CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -ldflags '$(LDFLAGS)' \
 		-o ../$(ROOT)/usr/libexec/y2-remote/helper-linux ./cmd/helper-linux
 	$(MAKE) -C capture out/y2-capture
@@ -97,7 +109,7 @@ stage:
 	install -m 0644 README.md README.ja.md SECURITY.md SECURITY.ja.md LICENSE NOTICE THIRD_PARTY_LICENSES.md \
 		docs/CONFIGURATION.md docs/CONFIGURATION.ja.md docs/ARCHITECTURE.md docs/ARCHITECTURE.ja.md \
 		docs/IPC.md docs/IPC.ja.md docs/SETTINGS.md docs/SETTINGS.ja.md $(ROOT)/usr/share/doc/y2-remote/
-	# 作業ディレクトリの umask によらず、root の所有で 0755（ディレクトリと実行ファイル）・0644 にする
+	# Owned by root with 0755 (directories and executables) and 0644, whatever the umask of the working directory
 	chmod -R u=rwX,go=rX $(ROOT)
 
 deb: stage

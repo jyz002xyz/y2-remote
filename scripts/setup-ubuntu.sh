@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# y2-remote フェーズ0 の開発に必要なパッケージを Ubuntu に導入する。
-# 何度実行しても同じ結果になる（冪等）。導入済みのものは apt がスキップする。
+# Installs the packages needed for y2-remote phase 0 development on Ubuntu.
+# Running it more than once gives the same result (idempotent); apt skips what is already installed.
 #
-# 使い方:
+# Usage:
 #   sudo ./scripts/setup-ubuntu.sh
 #
-# 導入するもの:
-#   golang-go : gateway / mockhelper / ipc のビルドとテスト（Go 1.22 以上が必要）
-#   ffmpeg    : mockhelper がテスト映像（libx264, testsrc2）を生成するのに使う
-#   git       : リポジトリ管理
+# Installs:
+#   golang-go : building and testing gateway / mockhelper / ipc (Go 1.22 or later)
+#   ffmpeg    : used by mockhelper to generate the test video (libx264, testsrc2)
+#   git       : repository management
 set -euo pipefail
 
 if [[ ${EUID} -ne 0 ]]; then
-  echo "このスクリプトは root 権限が必要です: sudo $0" >&2
+  echo "this script needs root: sudo $0" >&2
   exit 1
 fi
 
@@ -26,16 +26,19 @@ for p in "${PACKAGES[@]}"; do
 done
 
 if ((${#missing[@]} == 0)); then
-  echo "必要なパッケージはすべて導入済みです: ${PACKAGES[*]}"
+  echo "all required packages are already installed: ${PACKAGES[*]}"
 else
-  echo "導入するパッケージ: ${missing[*]}"
+  echo "installing: ${missing[*]}"
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 fi
 
-# 確認
-echo "--- 確認 ---"
+# Check
+echo "--- check ---"
 go version
-ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264 \
-  && echo "ffmpeg: libx264 エンコーダあり" \
-  || { echo "警告: ffmpeg に libx264 エンコーダが見つかりません" >&2; exit 1; }
+if ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264; then
+  echo "ffmpeg: libx264 encoder available"
+else
+  echo "warning: ffmpeg has no libx264 encoder" >&2
+  exit 1
+fi

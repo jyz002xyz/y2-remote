@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/keymap"
 )
 
-// fake は呼ばれた操作を文字列で記録するバックエンド。
+// fake is a backend that records the operations called as strings.
 type fake struct {
 	mu      sync.Mutex
 	calls   []string
-	serve   bool // SetClipboardText の内容をすぐ「渡した」ことにする
+	serve   bool // treat SetClipboardText content as "handed out" immediately
 	clip    string
 	failKey bool
 	stream  *backend.Stream
@@ -62,7 +63,7 @@ func (f *fake) AxisSmooth(dx, dy float64) error {
 }
 func (f *fake) Key(k uint32, down bool) error {
 	if f.failKey {
-		return fmt.Errorf("失敗")
+		return fmt.Errorf("failed")
 	}
 	f.rec(fmt.Sprintf("key %d %v", k, down))
 	return nil
@@ -111,7 +112,7 @@ func TestToStream(t *testing.T) {
 	}{
 		{0, 0, 0, 0},
 		{0.5, 0.5, 768, 480},
-		{1, 1, 1535, 959}, // 右下の端はモニタの内側に寄せる
+		{1, 1, 1535, 959}, // the bottom-right edge is pulled inside the monitor
 		{-0.1, 2, 0, 959},
 		{float32(math.NaN()), 0.25, 0, 240},
 	}
@@ -123,7 +124,7 @@ func TestToStream(t *testing.T) {
 	}
 }
 
-// 映像（1536×960、論理ピクセル）とポインタの範囲（2560×1600、モードの大きさ）が異なるとき、範囲のほうを使う
+// When the video (1536x960, logical pixels) and the pointer range (2560x1600, mode size) differ, the range is used
 func TestPointerUsesModeSize(t *testing.T) {
 	f := &fake{stream: &backend.Stream{Width: 1536, Height: 960, PointerWidth: 2560, PointerHeight: 1600}}
 	in := New(f, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
@@ -135,7 +136,7 @@ func TestPointerUsesModeSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, f.take(), []string{"move 2559.0,1599.0"})
-	// 回転（PointerExtent が幅と高さを入れ替えたもの）
+	// Rotated (PointerExtent swapped width and height)
 	f.stream = &backend.Stream{Width: 960, Height: 1536, PointerWidth: 1600, PointerHeight: 2560}
 	if err := in.Motion(0.5, 0.25); err != nil {
 		t.Fatal(err)
@@ -145,15 +146,15 @@ func TestPointerUsesModeSize(t *testing.T) {
 
 func TestButtonDiff(t *testing.T) {
 	in, f := newInj(t)
-	if err := in.Button(0.5, 0.5, 1); err != nil { // 左を押す
+	if err := in.Button(0.5, 0.5, 1); err != nil { // press left
 		t.Fatal(err)
 	}
 	eq(t, f.take(), []string{"move 768.0,480.0", "button 0x110 true"})
-	_ = in.Button(0.5, 0.5, 1|2) // 右も押す（左は変わらない）
+	_ = in.Button(0.5, 0.5, 1|2) // press right too (left unchanged)
 	eq(t, f.take(), []string{"move 768.0,480.0", "button 0x111 true"})
-	_ = in.Button(0.25, 0.5, 2) // 左を離す
+	_ = in.Button(0.25, 0.5, 2) // release left
 	eq(t, f.take(), []string{"move 384.0,480.0", "button 0x110 false"})
-	_ = in.Button(0.25, 0.5, 2|8|16) // 戻る・進む
+	_ = in.Button(0.25, 0.5, 2|8|16) // back and forward
 	eq(t, f.take(), []string{"move 384.0,480.0", "button 0x113 true", "button 0x114 true"})
 }
 
@@ -163,9 +164,9 @@ func TestWheel(t *testing.T) {
 	eq(t, f.take(), []string{"move 0.0,0.0", "discrete 0 2"})
 	_ = in.Wheel(0, 0, -120, 0)
 	eq(t, f.take(), []string{"move 0.0,0.0", "discrete 1 -1"})
-	_ = in.Wheel(0, 0, 30, -60) // トラックパッドなどの細かい量
+	_ = in.Wheel(0, 0, 30, -60) // fine amounts from trackpads, etc.
 	eq(t, f.take(), []string{"move 0.0,0.0", "smooth 2.50,-5.00"})
-	_ = in.Wheel(0, 0, 30, 120) // 縦はノッチ、横は連続量
+	_ = in.Wheel(0, 0, 30, 120) // vertical in notches, horizontal as a continuous amount
 	eq(t, f.take(), []string{"move 0.0,0.0", "discrete 0 1", "smooth 2.50,0.00"})
 }
 
@@ -173,9 +174,9 @@ func TestKeyDedupAndUnknown(t *testing.T) {
 	in, f := newInj(t)
 	_ = in.Key("ShiftLeft", true)
 	_ = in.Key("KeyA", true)
-	_ = in.Key("KeyA", true) // クライアントのキーリピート → 捨てる
+	_ = in.Key("KeyA", true) // client key repeat -> dropped
 	_ = in.Key("KeyA", false)
-	_ = in.Key("KeyA", false) // 押下していないキーの解放 → 捨てる
+	_ = in.Key("KeyA", false) // release of a key that is not down -> dropped
 	_ = in.Key("Unidentified", true)
 	_ = in.Key("ShiftLeft", false)
 	eq(t, f.take(), []string{"key 42 true", "key 30 true", "key 30 false", "key 42 false"})
@@ -185,11 +186,11 @@ func TestKeyErrorDoesNotTrack(t *testing.T) {
 	in, f := newInj(t)
 	f.failKey = true
 	if err := in.Key("KeyA", true); err == nil {
-		t.Fatal("エラーになるはず")
+		t.Fatal("should be an error")
 	}
 	f.failKey = false
 	if got := in.ReleaseAll(); got != "keys=[] buttons=[]" {
-		t.Fatalf("失敗した押下は追跡しないはず: %s", got)
+		t.Fatalf("a failed press must not be tracked: %s", got)
 	}
 }
 
@@ -200,35 +201,37 @@ func TestReleaseAll(t *testing.T) {
 	_ = in.Button(0, 0, 1|4)
 	f.take()
 	got := in.ReleaseAll()
-	if got != "keys=[ShiftLeft,（文字のキー）] buttons=[left,middle]" { // 文字のキーは伏せる（パスワードがログに残らないように）
-		t.Fatalf("解放内容: %s", got)
+	// Character keys are masked (so passwords do not end up in logs). Names are sorted, so the masked name comes first
+	if got != "keys=["+keymap.MaskedKey+",ShiftLeft] buttons=[left,middle]" {
+		t.Fatalf("released: %s", got)
 	}
 	eq(t, f.take(), []string{"key 42 false", "key 48 false", "button 0x110 false", "button 0x112 false"})
 	if got := in.ReleaseAll(); got != "keys=[] buttons=[]" {
-		t.Fatalf("2 回目は空のはず: %s", got)
+		t.Fatalf("the second call should be empty: %s", got)
 	}
 	if c := f.take(); len(c) != 0 {
-		t.Fatalf("2 回目は何も注入しないはず: %q", c)
+		t.Fatalf("the second call should inject nothing: %q", c)
 	}
-	// 解放の後は、同じキーを再び押下できる
+	// After releasing, the same key can be pressed again
 	_ = in.Key("KeyB", true)
 	eq(t, f.take(), []string{"key 48 true"})
 }
 
 func TestTextPaste(t *testing.T) {
 	in, f := newInj(t)
+	// Japanese committed text is the main use case, so it is used as test data on purpose
 	if err := in.Text("日本語"); err != nil {
 		t.Fatal(err)
 	}
 	eq(t, f.take(), []string{"clip 日本語", "key 29 true", "key 47 true", "key 47 false", "key 29 false"})
 
-	// Ctrl を押下中なら、Ctrl は押下・解放しない（利用者の Ctrl を離してしまわない）
+	// If Ctrl is held down, Ctrl is not pressed or released (so the user's Ctrl is not released)
 	_ = in.Key("ControlLeft", true)
 	f.take()
 	_ = in.Text("a")
 	eq(t, f.take(), []string{"clip a", "key 47 true", "key 47 false"})
 	if got := in.ReleaseAll(); got != "keys=[ControlLeft] buttons=[]" {
-		t.Fatalf("Ctrl は押下中のまま: %s", got)
+		t.Fatalf("Ctrl should still be down: %s", got)
 	}
 }
 
@@ -243,7 +246,7 @@ func TestTextWaitsForServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d := time.Since(start); d < 50*time.Millisecond {
-		t.Fatalf("受け取りを待たずに戻った: %v", d)
+		t.Fatalf("returned without waiting for the content to be received: %v", d)
 	}
 }
 
@@ -261,7 +264,7 @@ func TestPasteKeys(t *testing.T) {
 	}
 	for _, bad := range []string{"", "ctrl+", "hyper+v", "ctrl+vv"} {
 		if _, err := PasteKeys(bad); err == nil {
-			t.Errorf("%q はエラーになるはず", bad)
+			t.Errorf("%q should be an error", bad)
 		}
 	}
 }
@@ -279,7 +282,7 @@ func (c *fakeCommitter) CommitText(t string) error {
 	return nil
 }
 
-// IBus があれば、クリップボードも貼り付けキーも使わない
+// With IBus, neither the clipboard nor the paste keys are used
 func TestTextUsesCommitter(t *testing.T) {
 	in, f := newInj(t)
 	c := &fakeCommitter{}
@@ -292,21 +295,21 @@ func TestTextUsesCommitter(t *testing.T) {
 	}
 	eq(t, f.take(), nil)
 	if f.clip != "" {
-		t.Fatalf("クリップボードに触れた: %q", f.clip)
+		t.Fatalf("touched the clipboard: %q", f.clip)
 	}
-	// IBus が失敗しても、クリップボードには切り替えない（エラーを返す）
+	// Even if IBus fails, it does not switch to the clipboard (it returns an error)
 	c.err = errors.New("no focus")
 	if err := in.Text("x"); err == nil {
-		t.Fatal("エラーを返すはず")
+		t.Fatal("should return an error")
 	}
 	eq(t, f.take(), nil)
-	// nil に戻すと予備の方法（クリップボード）
+	// Setting it back to nil uses the fallback method (clipboard)
 	in.SetTextCommitter(nil)
 	f.serve = true
-	if err := in.Text("予備"); err != nil {
+	if err := in.Text("fallback"); err != nil {
 		t.Fatal(err)
 	}
-	if f.clip != "予備" {
-		t.Fatalf("予備の方法: %q", f.clip)
+	if f.clip != "fallback" {
+		t.Fatalf("fallback method: %q", f.clip)
 	}
 }

@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// Conn は HELLO 交換済みの IPC 接続。送受信の向き（役割ごとに許される type）を強制する。
+// Conn is an IPC connection that has completed the HELLO exchange. It enforces the direction of messages (the types
+// each role may send).
 type Conn struct {
 	nc     net.Conn
 	rd     *Reader
@@ -16,12 +17,13 @@ type Conn struct {
 	local  Hello
 	remote Hello
 
-	sendSeq uint64 // wmu で保護。最後に送った入力系メッセージの通し番号
-	recvSeq uint64 // Recv は単一ゴルーチンから呼ぶ前提
+	sendSeq uint64 // guarded by wmu; sequence number of the last input message sent
+	recvSeq uint64 // Recv is assumed to be called from a single goroutine
 }
 
-// Handshake は local の HELLO を送り、相手の HELLO を受け取って検証する。
-// 相手のバージョン不一致・役割の不整合・最初のメッセージが HELLO でない場合はエラー（呼び出し側が切断する）。
+// Handshake sends the local HELLO, then receives and validates the peer's HELLO.
+// A version mismatch, an inconsistent role, or a first message that is not HELLO is an error (the caller closes
+// the connection).
 func Handshake(nc net.Conn, local Hello, timeout time.Duration) (*Conn, error) {
 	local.Version = ProtocolVersion
 	if err := local.Validate(); err != nil {
@@ -33,7 +35,7 @@ func Handshake(nc net.Conn, local Hello, timeout time.Duration) (*Conn, error) {
 		defer nc.SetDeadline(time.Time{})
 	}
 
-	// 双方が同時に HELLO を送るため、同期的なパイプでも詰まらないよう送信を並行させる
+	// Both sides send HELLO at the same time, so send concurrently to avoid blocking on a synchronous pipe
 	werr := make(chan error, 1)
 	go func() { werr <- c.write(&local) }()
 
@@ -42,31 +44,31 @@ func Handshake(nc net.Conn, local Hello, timeout time.Duration) (*Conn, error) {
 		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)
 	}
 	if err := <-werr; err != nil {
-		return nil, fmt.Errorf("%w: HELLO 送信: %v", ErrHandshake, err)
+		return nil, fmt.Errorf("%w: sending HELLO: %v", ErrHandshake, err)
 	}
 	h, ok := m.(*Hello)
 	if !ok {
-		return nil, fmt.Errorf("%w: 最初のメッセージが HELLO ではありません (%s)", ErrHandshake, m.Type())
+		return nil, fmt.Errorf("%w: first message is not HELLO (%s)", ErrHandshake, m.Type())
 	}
 	if h.Version != ProtocolVersion {
-		return nil, fmt.Errorf("%w: プロトコルバージョン不一致 (相手 %d, 自分 %d)", ErrHandshake, h.Version, ProtocolVersion)
+		return nil, fmt.Errorf("%w: protocol version mismatch (peer %d, self %d)", ErrHandshake, h.Version, ProtocolVersion)
 	}
 	if h.Role == local.Role {
-		return nil, fmt.Errorf("%w: 相手の役割が自分と同じです (%s)", ErrHandshake, h.Role)
+		return nil, fmt.Errorf("%w: peer has the same role as us (%s)", ErrHandshake, h.Role)
 	}
 	c.remote = *h
 	return c, nil
 }
 
-// Local は自分が送った HELLO を返す。
+// Local returns the HELLO we sent.
 func (c *Conn) Local() Hello { return c.local }
 
-// Remote は相手から受け取った HELLO を返す。
+// Remote returns the HELLO received from the peer.
 func (c *Conn) Remote() Hello { return c.remote }
 
-// Send は m を送る。自分の役割で送れない種別ならエラー。複数ゴルーチンから呼んでよい。
-// 入力系メッセージ（Sequenced）には、書き込む順に接続ごとの通し番号（1 から）を振る。
-// m の通し番号フィールドは上書きされる。
+// Send sends m. It returns an error if our role may not send that type. It is safe to call from multiple goroutines.
+// Input messages (Sequenced) get a per-connection sequence number (starting at 1) in the order they are written.
+// The sequence number field of m is overwritten.
 func (c *Conn) Send(m Message) error {
 	if err := allowed(c.local.Role, m); err != nil {
 		return err
@@ -85,10 +87,10 @@ func (c *Conn) write(m Message) error {
 	if err != nil {
 		return err
 	}
-	// 相手が詰まっても送信側を無期限に止めない
+	// Do not block the sender indefinitely if the peer is stuck
 	_ = c.nc.SetWriteDeadline(time.Now().Add(WriteTimeout))
 	if _, err = c.nc.Write(b); err != nil {
-		// 途中まで書いたフレームでストリームが壊れているので接続ごと閉じる
+		// A partially written frame has corrupted the stream, so close the whole connection
 		c.nc.Close()
 		return err
 	}
@@ -98,12 +100,13 @@ func (c *Conn) write(m Message) error {
 	return nil
 }
 
-// WriteTimeout は 1 フレームの書き込みにかけてよい最大時間。超えたら書き込みエラーになる。
+// WriteTimeout is the maximum time allowed for writing one frame. Exceeding it is a write error.
 const WriteTimeout = 2 * time.Second
 
-// Recv は次のメッセージを受け取る。相手の役割で送れない種別や 2 回目の HELLO はエラー。
-// 入力系メッセージの通し番号が直前 +1 でなければ（欠番・逆行・重複）ErrSequence。
-// エラーが返ったら接続を閉じること（一切の不正を受理しない）。単一ゴルーチンから呼ぶこと。
+// Recv receives the next message. A type the peer's role may not send, or a second HELLO, is an error.
+// If an input message's sequence number is not the previous one + 1 (gap, regression or duplicate), it returns
+// ErrSequence.
+// Close the connection when an error is returned (nothing invalid is accepted). Call from a single goroutine.
 func (c *Conn) Recv() (Message, error) {
 	m, err := c.rd.ReadMessage()
 	if err != nil {
@@ -114,21 +117,21 @@ func (c *Conn) Recv() (Message, error) {
 	}
 	if sq, ok := m.(Sequenced); ok {
 		if sq.SeqNo() != c.recvSeq+1 {
-			return nil, fmt.Errorf("%w (%s: 期待 %d, 受信 %d)", ErrSequence, m.Type(), c.recvSeq+1, sq.SeqNo())
+			return nil, fmt.Errorf("%w (%s: expected %d, got %d)", ErrSequence, m.Type(), c.recvSeq+1, sq.SeqNo())
 		}
 		c.recvSeq++
 	}
 	return m, nil
 }
 
-// Close は接続を閉じる。
+// Close closes the connection.
 func (c *Conn) Close() error { return c.nc.Close() }
 
-// allowed は role の送信者が m を送ってよいかを返す。
+// allowed reports whether a sender with the given role may send m.
 func allowed(role string, m Message) error {
 	t := m.Type()
 	if t == TypeHello {
-		return fmt.Errorf("%w: HELLO は接続直後の 1 回のみです", ErrWrongDirection)
+		return fmt.Errorf("%w: HELLO is allowed only once, right after connecting", ErrWrongDirection)
 	}
 	ok := false
 	switch role {
@@ -155,12 +158,12 @@ func allowed(role string, m Message) error {
 		if c, isCtrl := m.(*Control); isCtrl {
 			detail += "/" + c.Kind
 		}
-		return fmt.Errorf("%w: %s は %s から送れません", ErrWrongDirection, detail, role)
+		return fmt.Errorf("%w: %s cannot be sent by %s", ErrWrongDirection, detail, role)
 	}
 	return nil
 }
 
-// IsClosed は err が接続終了を表すかを返す（ログを静かにするため）。
+// IsClosed reports whether err means the connection has ended (to keep logs quiet).
 func IsClosed(err error) bool {
 	return errors.Is(err, net.ErrClosed)
 }

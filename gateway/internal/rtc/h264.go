@@ -7,22 +7,23 @@ import (
 	"strings"
 )
 
-// DefaultProfileLevelID は、実際のストリームの SPS がまだ分からないときに使う profile-level-id
-// （Constrained Baseline / level 3.1）。
+// DefaultProfileLevelID is the profile-level-id used while the SPS of the actual stream is not yet known
+// (Constrained Baseline / level 3.1).
 const DefaultProfileLevelID = "42e01f"
 
-// h264Fmtp は SDP の H.264 の fmtp を返す。level-asymmetry-allowed=1 で、受信側の level の上限が低くても取り決められる。
+// h264Fmtp returns the SDP fmtp for H.264. With level-asymmetry-allowed=1, negotiation succeeds even if the
+// receiver's maximum level is lower.
 func h264Fmtp(profileLevelID string) string {
 	return "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=" + profileLevelID
 }
 
-// ProfileLevelID は Annex-B のアクセスユニットに含まれる SPS から、SDP の profile-level-id（16 進 6 桁）を求める。
-// SPS がなければ ok=false。
+// ProfileLevelID derives the SDP profile-level-id (6 hex digits) from the SPS contained in an Annex-B access
+// unit. ok=false if there is no SPS.
 //
-// profile_idc と level_idc は SPS の値をそのまま使う。constraint のバイトは、Constrained Baseline
-// （profile_idc=66 かつ constraint_set1）のときはブラウザが提示する形（0xe0）にそろえる。Pion は
-// profile-level-id の先頭 2 バイト（profile_idc と constraint）の完全一致で照合するため、エンコーダによって
-// 異なる constraint_set2〜5 の立ち方（x264 の 0xc0 など）で取り決めに失敗しないようにする。
+// profile_idc and level_idc are taken from the SPS as is. For Constrained Baseline (profile_idc=66 with
+// constraint_set1), the constraint byte is normalized to the form browsers offer (0xe0). Pion matches on an
+// exact match of the first 2 bytes of profile-level-id (profile_idc and constraint), so this keeps negotiation
+// from failing because of constraint_set2-5 flags that vary by encoder (such as x264's 0xc0).
 func ProfileLevelID(au []byte) (string, bool) {
 	for _, nal := range annexBNALs(au) {
 		if len(nal) < 4 || nal[0]&0x1f != 7 {
@@ -41,7 +42,7 @@ func ProfileLevelID(au []byte) (string, bool) {
 	return "", false
 }
 
-// LevelName は profile-level-id の level を「3.1」のような表記にする（ログ用）。
+// LevelName formats the level of a profile-level-id like "3.1" (for logs).
 func LevelName(profileLevelID string) string {
 	b, err := hex.DecodeString(profileLevelID)
 	if err != nil || len(b) != 3 {
@@ -53,7 +54,7 @@ func LevelName(profileLevelID string) string {
 	return fmt.Sprintf("%d.%d", b[2]/10, b[2]%10)
 }
 
-// annexBNALs は Annex-B のバイト列を NAL ユニット（スタートコードを除く）に分ける。
+// annexBNALs splits an Annex-B byte stream into NAL units (without start codes).
 func annexBNALs(b []byte) [][]byte {
 	var out [][]byte
 	start := -1
@@ -78,7 +79,7 @@ func annexBNALs(b []byte) [][]byte {
 	return out
 }
 
-// unescapeRBSP は emulation prevention（00 00 03）を取り除き、先頭の n バイトを返す。
+// unescapeRBSP removes emulation prevention bytes (00 00 03) and returns the first n bytes.
 func unescapeRBSP(b []byte, n int) []byte {
 	out := make([]byte, 0, n)
 	zeros := 0
@@ -102,10 +103,11 @@ func unescapeRBSP(b []byte, n int) []byte {
 
 var fmtpPLIDRE = regexp.MustCompile(`(?im)^(a=fmtp:\d+ [^\r\n]*profile-level-id=)([0-9a-f]{6})`)
 
-// SetAnswerLevel は answer の H.264 の fmtp の profile-level-id の level を、実際のストリームのもの（plid）に書き換える。
-// Pion は answer の fmtp に offer の値（ブラウザは 42e01f など）をそのまま写すため、そのままでは SDP の level と
-// 実際のストリームの level が食い違う。profile と constraint（先頭 4 桁）が plid と一致する行だけを書き換える
-// （level-asymmetry-allowed=1 のもとで、level は各方向で異なってよい。RFC 6184 8.2.2）。
+// SetAnswerLevel rewrites the level in the profile-level-id of the answer's H.264 fmtp to that of the actual
+// stream (plid). Pion copies the offer's value (browsers use 42e01f etc.) into the answer's fmtp as is, so
+// otherwise the SDP level and the actual stream's level would disagree. Only lines whose profile and constraint
+// (first 4 digits) match plid are rewritten (with level-asymmetry-allowed=1, the level may differ per direction;
+// RFC 6184 8.2.2).
 func SetAnswerLevel(sdp, plid string) string {
 	if len(plid) != 6 {
 		return sdp
