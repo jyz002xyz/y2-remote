@@ -90,16 +90,21 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
 - Logs: `journalctl --user -u y2-remote-gateway -u y2-remote-helper`
 - Both units restrict themselves with settings that work in any user service manager (`NoNewPrivileges=`,
   `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `UMask=0077`, and for the gateway also `MemoryDenyWriteExecute=`).
-  File system sandboxing for the gateway (`ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`) is an optional
-  drop-in, because in a user unit it needs unprivileged user namespaces, which some distributions restrict (the gateway
+  File system sandboxing (`ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`) is an optional drop-in for each
+  unit, because in a user unit it needs unprivileged user namespaces, which some distributions restrict (the service
   would then fail to start with status 226/NAMESPACE):
 
   ```sh
-  mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d
+  mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
   cp deploy/systemd-user/y2-remote-gateway-sandbox.conf ~/.config/systemd/user/y2-remote-gateway.service.d/sandbox.conf
-  systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.service
-  systemctl --user status y2-remote-gateway.service   # if it failed to start, remove sandbox.conf again
+  cp deploy/systemd-user/y2-remote-helper-sandbox.conf ~/.config/systemd/user/y2-remote-helper.service.d/sandbox.conf
+  systemctl --user daemon-reload
+  systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
+  systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # if one failed to start, remove its sandbox.conf
   ```
+
+  With them, the gateway can write only to the runtime directory, `~/.config/y2-remote` and `~/.local/state/y2-remote`;
+  the helper only to the runtime directory, `~/.local/state/y2-remote` and `~/.cache` (GStreamer and driver caches)
 
 ## 3. Choosing a setup
 

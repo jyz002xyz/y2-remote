@@ -90,15 +90,20 @@ systemctl --user enable y2-remote-helper.service   # グラフィカルなセッ
 - ログ：`journalctl --user -u y2-remote-gateway -u y2-remote-helper`
 - どちらのユニットも、どのユーザーのサービスマネージャーでも効く設定で自分を制限します（`NoNewPrivileges=`、
   `RestrictAddressFamilies=`、`SystemCallArchitectures=`、`UMask=0077`。ゲートウェイは `MemoryDenyWriteExecute=` も）。
-  ゲートウェイのファイルシステムの隔離（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=`）は、選んで入れる drop-in です。
+  ファイルシステムの隔離（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=`）は、ユニットごとに選んで入れる drop-in です。
   ユーザーユニットでは非特権のユーザー名前空間が要り、それを制限しているディストリビューションがあるためです（そこでは状態 226/NAMESPACE で起動できなくなります）：
 
   ```sh
-  mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d
+  mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
   cp deploy/systemd-user/y2-remote-gateway-sandbox.conf ~/.config/systemd/user/y2-remote-gateway.service.d/sandbox.conf
-  systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.service
-  systemctl --user status y2-remote-gateway.service   # 起動できなかったら sandbox.conf を消す
+  cp deploy/systemd-user/y2-remote-helper-sandbox.conf ~/.config/systemd/user/y2-remote-helper.service.d/sandbox.conf
+  systemctl --user daemon-reload
+  systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
+  systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # 起動できなかったほうの sandbox.conf を消す
   ```
+
+  入れると、ゲートウェイが書き込めるのは実行時のディレクトリ・`~/.config/y2-remote`・`~/.local/state/y2-remote` だけ、
+  helper は実行時のディレクトリ・`~/.local/state/y2-remote`・`~/.cache`（GStreamer とドライバーのキャッシュ）だけになります
 
 ## 3. 構成を選ぶ
 
