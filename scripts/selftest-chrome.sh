@@ -62,8 +62,9 @@ CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
 # method (to check that the notice appears only once per connection)
 env "${envs[@]}" "$bin"/mockhelper -ime-reverted >"$tmp/mock.log" 2>&1 &
 pids+=($!)
-# -debug: log the text input path (the src of input messages) to check it
-env "${envs[@]}" "$bin"/gateway -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$ice_port" -debug >"$tmp/gateway.log" 2>&1 &
+# -debug: log the text input path (the src of input messages) to check it. -dev-selftest: let the client run its
+# selftests (#selftest)
+env "${envs[@]}" "$bin"/gateway -dev-selftest -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$ice_port" -debug >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
 
 for _ in $(seq 1 50); do
@@ -358,7 +359,7 @@ spki1=$("$bin"/selftest-cdp gencert -dir "$t2/certs" -name "*.$rp" -serial 1)
 # The direct TLS mock acts as "a helper without IBus": the only text method is the clipboard
 env "${envs2[@]}" "$bin"/mockhelper -text-methods clipboard >"$t2/mock.log" 2>&1 &
 pids+=($!)
-env "${envs2[@]}" "$bin"/gateway -config none -web web -listen "127.0.0.1:$tls_port" -ice-port "$tls_ice" -rp-id "$rp" -allow-host "$host" \
+env "${envs2[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$tls_port" -ice-port "$tls_ice" -rp-id "$rp" -allow-host "$host" \
   -tls-cert "$t2/certs/fullchain.pem" -tls-key "$t2/certs/privkey.pem" >"$t2/gateway.log" 2>&1 &
 pids+=($!)
 # Succeeds only when the certificate with the given public key is served (-k skips the CA check; the public key is pinned)
@@ -441,7 +442,7 @@ mkdir -m 700 "$t3/run"
 envs3=(XDG_RUNTIME_DIR="$t3/run" XDG_CONFIG_HOME="$t3/config" XDG_STATE_HOME="$t3/state")
 env "${envs3[@]}" "$bin"/mockhelper >"$t3/mock.log" 2>&1 &
 pids+=($!)
-env "${envs3[@]}" "$bin"/gateway -config none -web web -listen "127.0.0.1:$idle_port" -ice-port "$((idle_port + 1))" -idle-timeout 12s -idle-warn 5s \
+env "${envs3[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$idle_port" -ice-port "$((idle_port + 1))" -idle-timeout 12s -idle-warn 5s \
   >"$t3/gateway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 50); do

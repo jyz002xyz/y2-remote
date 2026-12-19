@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jyz002xyz/y2-remote/gateway/internal/auth"
 )
 
 type fakeHooks struct {
@@ -40,9 +38,7 @@ func postSettings(h http.Handler, action, origin string, c *http.Cookie) *httpte
 	req.Host = "localhost:8443"
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Content-Type", "application/json")
-	if c != nil {
-		req.AddCookie(c)
-	}
+	addSession(req, c)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -63,11 +59,7 @@ func TestSettingsAPI(t *testing.T) {
 	if rec := postSettings(h, "confirm", origin, user); rec.Code != http.StatusForbidden {
 		t.Fatalf("not an admin: %d", rec.Code)
 	}
-	ss, err := s.auth.Sessions.New([]byte("admin"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin := &http.Cookie{Name: auth.CookieName, Value: ss.ID}
+	admin := loginAs(t, s, "admin", true)
 	if rec := postSettings(h, "confirm", "http://localhost:9999", admin); rec.Code != http.StatusForbidden {
 		t.Fatalf("different Origin: %d", rec.Code)
 	}

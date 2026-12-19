@@ -7,6 +7,10 @@ on:
     tags: ['v*']
 permissions:
   contents: read
+# Build with the Go toolchain pinned in go.work and go.mod (Fedora's Go defaults to GOTOOLCHAIN=local). Each build
+# job checks the toolchain and runs govulncheck on the built binaries before packaging them.
+env:
+  GOTOOLCHAIN: auto
 jobs:
   deb:
     permissions:
@@ -24,8 +28,16 @@ jobs:
             ca-certificates git golang-go gcc make pkg-config \
             libpipewire-0.3-dev libspa-0.2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
           GOBIN=/usr/local/bin go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+      - name: Check the Go toolchain
+        run: ./scripts/check-go-toolchain.sh
       - name: Build .deb
         run: make deb VERSION="${GITHUB_REF_NAME#v}"
+      - name: govulncheck on the built binaries
+        run: |
+          GOBIN=/usr/local/bin go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          for b in dist/root/usr/bin/y2-remote-gateway dist/root/usr/bin/y2-remotectl dist/root/usr/libexec/y2-remote/helper-linux; do
+            govulncheck -mode=binary "$b"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: deb
@@ -44,8 +56,16 @@ jobs:
           dnf install -y git golang gcc make pkgconf-pkg-config pipewire-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel which
           GOBIN=/usr/local/bin go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+      - name: Check the Go toolchain
+        run: ./scripts/check-go-toolchain.sh
       - name: Build .rpm
         run: make rpm VERSION="${GITHUB_REF_NAME#v}"
+      - name: govulncheck on the built binaries
+        run: |
+          GOBIN=/usr/local/bin go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          for b in dist/root/usr/bin/y2-remote-gateway dist/root/usr/bin/y2-remotectl dist/root/usr/libexec/y2-remote/helper-linux; do
+            govulncheck -mode=binary "$b"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rpm

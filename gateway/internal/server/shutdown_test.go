@@ -40,7 +40,7 @@ func dialWS(t *testing.T, url string, c *http.Cookie) *websocket.Conn {
 	h.Set("Cookie", c.String())
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, strings.Replace(url, "http://", "ws://", 1)+"/ws", &websocket.DialOptions{HTTPHeader: h, Host: "localhost:8443"})
+	ws, _, err := websocket.Dial(ctx, strings.Replace(url, "http://", "ws://", 1)+"/ws", &websocket.DialOptions{HTTPHeader: h, Host: "localhost:8443", Subprotocols: wsProtocols(c)})
 	if err != nil {
 		t.Fatal(err)
 	}

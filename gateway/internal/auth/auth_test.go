@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -516,10 +517,26 @@ func call(t *testing.T, s *Service, method, path, origin, cookie, body string) *
 	}
 	if cookie != "" {
 		r.AddCookie(&http.Cookie{Name: CookieName, Value: cookie})
+		if b, ok := testBindings.Load(cookie); ok {
+			r.Header.Set(BindingHeader, b.(string))
+		}
 	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	return w
+}
+
+// testBindings maps a session ID issued by newSession to its binding (call sends it as the browser client does)
+var testBindings sync.Map
+
+func newSession(t *testing.T, s *Service, cred string, admin bool) Session {
+	t.Helper()
+	ss, err := s.Sessions.New([]byte(cred), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testBindings.Store(ss.ID, ss.Binding)
+	return ss
 }
 
 func errCode(w *httptest.ResponseRecorder) string {
@@ -540,8 +557,8 @@ func TestAdminOperations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	adm, _ := s.Sessions.New([]byte("admin1"), true)
-	usr, _ := s.Sessions.New([]byte("phone"), false)
+	adm := newSession(t, s, "admin1", true)
+	usr := newSession(t, s, "phone", false)
 	admID, phoneID := EncodeID([]byte("admin1")), EncodeID([]byte("phone"))
 
 	if w := call(t, s, "GET", "/api/credentials", "", "", ""); w.Code != 401 {
@@ -574,7 +591,7 @@ func TestAdminOperations(t *testing.T) {
 		t.Fatalf("delete before re-authentication: %d %s", w.Code, errCode(w))
 	}
 	// After re-authenticating (new session) deletion works, and sessions of the deleted credential are revoked
-	adm2, _ := s.Sessions.New([]byte("admin1"), true)
+	adm2 := newSession(t, s, "admin1", true)
 	if w := call(t, s, "POST", "/api/credentials/delete", o, adm2.ID, `{"id":"`+phoneID+`"}`); w.Code != 200 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
 	}
@@ -583,7 +600,8 @@ func TestAdminOperations(t *testing.T) {
 	}
 }
 
-// Beginning enrollment with an invalid token counts as a failure, and 5 failures lock out (shared counter)
+// Beginning enrollment with an invalid token counts as a failure; after 5 failures further failing attempts get 429,
+// but a valid token and login still work (failures by others cannot lock the owner out)
 func TestRegisterBeginLockout(t *testing.T) {
 	const o = "http://localhost:8443"
 	s := testService(t, []string{o})
@@ -593,12 +611,159 @@ func TestRegisterBeginLockout(t *testing.T) {
 			t.Fatalf("attempt %d: %d", i+1, w.Code)
 		}
 	}
-	// While locked out, even a correct token is refused
-	if w := call(t, s, "POST", "/api/register/begin", o, "", `{"token":"`+tok+`"}`); w.Code != 429 {
-		t.Fatalf("locked out: %d", w.Code)
+	w := call(t, s, "POST", "/api/register/begin", o, "", `{"token":"wrong"}`)
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("failing attempts while locked out: %d", w.Code)
 	}
-	if w := call(t, s, "POST", "/api/login/begin", o, "", `{}`); w.Code != 429 {
-		t.Fatalf("login is also refused while locked out: %d", w.Code)
+	if w := call(t, s, "POST", "/api/register/begin", o, "", `{"token":"`+tok+`"}`); w.Code != 200 {
+		t.Fatalf("a valid token while locked out: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(t, s, "POST", "/api/login/begin", o, "", `{}`); w.Code != 200 {
+		t.Fatalf("login begin while locked out: %d", w.Code)
+	}
+	// Unknown or forged ceremonies are failures as well, answered with 429 while locked out
+	if w := call(t, s, "POST", "/api/login/finish", o, "", `{"ceremony":"forged","credential":{}}`); w.Code != 429 {
+		t.Fatalf("forged ceremony while locked out: %d", w.Code)
+	}
+}
+
+// Ceremonies are not stored on the server: any number can be begun, and only values issued by this gateway, of the
+// right kind and not expired, are accepted
+func TestCeremoniesAreSealed(t *testing.T) {
+	const o = "http://localhost:8443"
+	s := testService(t, []string{o})
+	var last string
+	for i := 0; i < 500; i++ {
+		w := call(t, s, "POST", "/api/login/begin", o, "", `{}`)
+		if w.Code != 200 {
+			t.Fatalf("begin %d: %d", i+1, w.Code)
+		}
+		var v struct{ Ceremony string }
+		_ = json.Unmarshal(w.Body.Bytes(), &v)
+		last = v.Ceremony
+	}
+	if c := s.openCeremony(last, "login"); c == nil || c.Data == nil {
+		t.Fatal("a ceremony issued by begin cannot be opened")
+	}
+	if c := s.openCeremony(last, "register"); c != nil {
+		t.Fatal("a login ceremony was accepted as an enrollment")
+	}
+	b := []byte(last)
+	b[len(b)/2] ^= 1
+	if c := s.openCeremony(string(b), "login"); c != nil {
+		t.Fatal("a modified ceremony was accepted")
+	}
+	other := testService(t, []string{o})
+	if c := other.openCeremony(last, "login"); c != nil {
+		t.Fatal("a ceremony issued by another gateway instance was accepted")
+	}
+	now := time.Now()
+	s.now = func() time.Time { return now.Add(ceremonyTTL + time.Second) }
+	if c := s.openCeremony(last, "login"); c != nil {
+		t.Fatal("an expired ceremony was accepted")
+	}
+	s.now = time.Now
+	c := s.openCeremony(last, "login")
+	if !s.markUsed(c) || s.markUsed(c) || s.openCeremony(last, "login") != nil {
+		t.Fatal("a ceremony that completed should not be usable again")
+	}
+}
+
+// API requests need the binding as well as the cookie, and a session bound to an Origin is refused from another
+func TestSessionNeedsBinding(t *testing.T) {
+	const o = "http://localhost:8443"
+	s := testService(t, []string{o, "http://localhost:9443"})
+	ss, err := s.Sessions.NewFor([]byte("c"), true, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := func(cookie, binding, origin string) bool {
+		r := httptest.NewRequest("GET", "/api/session", nil)
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: CookieName, Value: cookie})
+		}
+		if binding != "" {
+			r.Header.Set(BindingHeader, binding)
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		_, ok := s.SessionFromRequest(r)
+		return ok
+	}
+	if !req(ss.ID, ss.Binding, "") || !req(ss.ID, ss.Binding, o) {
+		t.Fatal("cookie and binding should be accepted")
+	}
+	if req(ss.ID, "", "") || req(ss.ID, "wrong", "") || req("", ss.Binding, "") {
+		t.Fatal("the cookie or the binding alone should not be accepted")
+	}
+	if req(ss.ID, ss.Binding, "http://localhost:9443") {
+		t.Fatal("a session should not be accepted from another Origin")
+	}
+	// The cookie alone still chooses the page on a navigation, but neither that nor a request without the binding
+	// extends the session's idle deadline
+	now := time.Now()
+	s.Sessions.now = func() time.Time { return now }
+	before, _ := s.Sessions.Peek(ss.ID)
+	now = now.Add(time.Minute)
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: CookieName, Value: ss.ID})
+	if _, ok := s.SessionFromCookie(r); !ok {
+		t.Fatal("SessionFromCookie should accept the cookie")
+	}
+	req(ss.ID, "wrong", "")
+	if after, _ := s.Sessions.Peek(ss.ID); !after.LastSeen.Equal(before.LastSeen) {
+		t.Fatal("the cookie alone extended the session")
+	}
+	req(ss.ID, ss.Binding, "")
+	if after, _ := s.Sessions.Peek(ss.ID); !after.LastSeen.After(before.LastSeen) {
+		t.Fatal("a request with the binding should extend the session")
+	}
+	// The WebSocket carries the binding as a subprotocol
+	r = httptest.NewRequest("GET", "/ws", nil)
+	r.AddCookie(&http.Cookie{Name: CookieName, Value: ss.ID})
+	r.Header.Set("Sec-WebSocket-Protocol", WSProtocol+", "+WSBindingPrefix+ss.Binding)
+	if _, ok := s.SessionFromRequest(r); !ok {
+		t.Fatal("the binding subprotocol should be accepted")
+	}
+	// /api/session does not report a session without the binding
+	if w := call(t, s, "GET", "/api/session", "", ss.ID, ""); strings.Contains(w.Body.String(), `"authenticated":true`) {
+		t.Fatalf("cookie without binding: %s", w.Body.String())
+	}
+}
+
+// Over TLS (or from an https Origin) the cookie uses the __Host- prefix, and logging out clears both names
+func TestHostPrefixCookie(t *testing.T) {
+	const ts = "https://host1.tailnet-example.ts.net"
+	s := testService(t, []string{ts})
+	r := httptest.NewRequest("POST", "/api/login/finish", nil)
+	r.Header.Set("Origin", ts)
+	w := httptest.NewRecorder()
+	ss, err := s.startSession(w, r, []byte("c"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := w.Result().Cookies()[0]
+	if sc.Name != SecureCookieName || !sc.Secure || sc.Path != "/" || sc.Domain != "" {
+		t.Fatalf("cookie: %+v", sc)
+	}
+	r = httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: SecureCookieName, Value: ss.ID})
+	if _, ok := s.SessionFromCookie(r); !ok {
+		t.Fatal("the __Host- cookie is not read")
+	}
+	r = httptest.NewRequest("POST", "/api/logout", nil)
+	r.Header.Set("Origin", ts)
+	w = httptest.NewRecorder()
+	s.setCookie(w, r, "", -1)
+	names := map[string]bool{}
+	for _, c := range w.Result().Cookies() {
+		if c.MaxAge < 0 {
+			names[c.Name] = true
+		}
+	}
+	if !names[SecureCookieName] || !names[CookieName] {
+		t.Fatalf("logout should clear both cookie names: %v", names)
 	}
 }
 
@@ -643,10 +808,11 @@ func TestRegisterBeginReturnsOptions(t *testing.T) {
 	if _, ok := s.Tokens.Lookup(tok); !ok {
 		t.Fatal("begin consumed the token")
 	}
-	if c := s.takeCeremony(v.Ceremony, "register"); c == nil {
-		t.Fatal("the ceremony was not stored")
+	c := s.openCeremony(v.Ceremony, "register")
+	if c == nil || c.Token != tok {
+		t.Fatal("the ceremony cannot be opened")
 	}
-	if c := s.takeCeremony(v.Ceremony, "register"); c != nil {
+	if !s.markUsed(c) || s.openCeremony(v.Ceremony, "register") != nil {
 		t.Fatal("a ceremony should be usable only once")
 	}
 }

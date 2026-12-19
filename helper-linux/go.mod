@@ -2,6 +2,8 @@ module github.com/jyz002xyz/y2-remote/helper-linux
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/godbus/dbus/v5 v5.2.4

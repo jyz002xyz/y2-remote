@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/auth"
@@ -152,7 +153,7 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 	if err := os.MkdirAll(filepath.Join(web, "i18n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "sdp.js", "login.js", "webauthn.js", "style.css", "i18n.js", "i18n/ja.js"} {
+	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "sdp.js", "login.js", "webauthn.js", "style.css", "i18n.js", "i18n/ja.js", "session.js"} {
 		if err := os.WriteFile(filepath.Join(web, f), []byte("FILE:"+f), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -174,13 +175,49 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 	return &Server{cfg: cfg, plan: plan, log: log, auth: svc}
 }
 
-func login(t *testing.T, s *Server) *http.Cookie {
+// testBindings maps a session cookie value issued by login/loginAs to the session's binding
+var testBindings sync.Map
+
+func login(t *testing.T, s *Server) *http.Cookie { return loginAs(t, s, "cred", false) }
+
+func loginAs(t *testing.T, s *Server, cred string, admin bool) *http.Cookie {
 	t.Helper()
-	ss, err := s.auth.Sessions.New([]byte("cred"), false)
+	ss, err := s.auth.Sessions.New([]byte(cred), admin)
 	if err != nil {
 		t.Fatal(err)
 	}
+	testBindings.Store(ss.ID, ss.Binding)
 	return &http.Cookie{Name: auth.CookieName, Value: ss.ID}
+}
+
+// binding returns the binding of a cookie issued by login ("" for other cookies)
+func binding(c *http.Cookie) string {
+	if c == nil {
+		return ""
+	}
+	if b, ok := testBindings.Load(c.Value); ok {
+		return b.(string)
+	}
+	return ""
+}
+
+// addSession adds the cookie and, for an API request, its binding header (as the browser client does)
+func addSession(req *http.Request, c *http.Cookie) {
+	if c == nil {
+		return
+	}
+	req.AddCookie(c)
+	if b := binding(c); b != "" {
+		req.Header.Set(auth.BindingHeader, b)
+	}
+}
+
+// wsProtocols returns the subprotocols the browser client offers for the WebSocket
+func wsProtocols(c *http.Cookie) []string {
+	if b := binding(c); b != "" {
+		return []string{auth.WSProtocol, auth.WSBindingPrefix + b}
+	}
+	return []string{auth.WSProtocol}
 }
 
 func get(h http.Handler, host, path string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -239,6 +276,7 @@ func TestPagesRequireSession(t *testing.T) {
 	// the translation files are needed by the login page, so they are public
 	check("/i18n.js", nil, 200, "FILE:i18n.js")
 	check("/i18n/ja.js", nil, 200, "FILE:i18n/ja.js")
+	check("/session.js", nil, 200, "FILE:session.js")
 	// ServeMux cleans the path and redirects to /app.js, which still requires a session (checked below)
 	check("/i18n/../app.js", nil, 307, "")
 	check("/style.css", nil, 200, "FILE:style.css")
@@ -334,6 +372,7 @@ func wsStatus(t *testing.T, h http.Handler, host, origin string, c *http.Cookie)
 	if c != nil {
 		req.AddCookie(c)
 	}
+	req.Header.Set("Sec-WebSocket-Protocol", strings.Join(wsProtocols(c), ", "))
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set("Sec-WebSocket-Version", "13")

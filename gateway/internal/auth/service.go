@@ -4,6 +4,8 @@ package auth
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -23,14 +25,23 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 )
 
-// CookieName is the name of the session cookie.
-const CookieName = "y2_session"
+// Session cookie names. Over TLS (or from an https Origin) the cookie carries the __Host- prefix, which makes the
+// browser accept it only with Secure, Path=/ and no Domain.
+const (
+	CookieName       = "y2_session"
+	SecureCookieName = "__Host-y2_session"
+)
+
+// The second session secret (Session.Binding) travels in this header for API requests, and for the WebSocket as a
+// subprotocol "y2-binding.<value>" offered next to WSProtocol (browsers cannot set headers on a WebSocket).
+const (
+	BindingHeader   = "X-Y2-Binding"
+	WSProtocol      = "y2-remote.v1"
+	WSBindingPrefix = "y2-binding."
+)
 
 // ceremonyTTL is the time allowed between the start and the completion of an enrollment or login.
 const ceremonyTTL = 5 * time.Minute
-
-// maxCeremonies is the maximum number of ceremonies in progress (begun but not finished) at once.
-const maxCeremonies = 64
 
 const maxBody = 64 << 10
 
@@ -45,6 +56,10 @@ type Config struct {
 	// If PerSourceLimit is true, failures are counted per source IP (direct TLS listener).
 	// If false, a single shared counter is used (serve setup, where every source appears as 127.0.0.1)
 	PerSourceLimit bool
+
+	// Selftest reports, through /api/session, that the browser client may run its built-in selftests (development
+	// and CI only; the gateway's -dev-selftest flag)
+	Selftest bool
 }
 
 // Service holds the authentication API and its state.
@@ -59,16 +74,19 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 
-	mu         sync.Mutex
-	ceremonies map[string]*ceremony
+	// Ceremonies (begin to finish) are not stored on the server: their state is sealed with sealKey and handed to the
+	// client, so unauthenticated requests cannot fill server memory. used remembers the challenges of ceremonies that
+	// completed successfully, so that each one is used only once.
+	sealKey cipher.AEAD
+	mu      sync.Mutex
+	used    map[string]time.Time
 }
 
 type ceremony struct {
-	kind    string // "register" / "login"
-	data    *webauthn.SessionData
-	token   string // register only
-	key     string // failure-count key
-	expires time.Time
+	Kind    string                `json:"k"` // "register" / "login"
+	Data    *webauthn.SessionData `json:"d"`
+	Token   string                `json:"t,omitempty"` // register only
+	Expires time.Time             `json:"e"`
 }
 
 // owner is the WebAuthn user (the single fixed owner).
@@ -105,9 +123,21 @@ func NewService(cfg Config, store *Store, al *audit.Log, log *slog.Logger) (*Ser
 	if err != nil {
 		return nil, fmt.Errorf("WebAuthn configuration: %w", err)
 	}
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(k)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
 	return &Service{
 		cfg: cfg, wa: wa, Store: store, Tokens: NewTokens(), Sessions: NewSessions(), Limiter: NewLimiter(),
-		audit: al, log: log, now: time.Now, ceremonies: map[string]*ceremony{},
+		audit: al, log: log, now: time.Now, sealKey: aead, used: map[string]time.Time{},
 	}, nil
 }
 
@@ -130,13 +160,49 @@ func (s *Service) SecureCookie(r *http.Request) bool {
 	return strings.HasPrefix(o, "https://") && s.OriginAllowed(o)
 }
 
-// SessionFromRequest returns the valid session from the cookie (and updates its last-used time).
-func (s *Service) SessionFromRequest(r *http.Request) (Session, bool) {
-	c, err := r.Cookie(CookieName)
-	if err != nil {
-		return Session{}, false
+// sessionCookie returns the session cookie value (the __Host- form first).
+func sessionCookie(r *http.Request) string {
+	for _, n := range []string{SecureCookieName, CookieName} {
+		if c, err := r.Cookie(n); err == nil && c.Value != "" {
+			return c.Value
+		}
 	}
-	return s.Sessions.Get(c.Value)
+	return ""
+}
+
+// SessionFromCookie returns the valid session from the cookie alone (without updating its last-used time). It is only
+// for choosing which page to serve on a navigation (which cannot carry the binding); API requests and the WebSocket
+// use SessionFromRequest.
+func (s *Service) SessionFromCookie(r *http.Request) (Session, bool) {
+	return s.Sessions.Peek(sessionCookie(r))
+}
+
+// RequestBinding returns the second session secret sent with the request: the X-Y2-Binding header, or for a
+// WebSocket the "y2-binding.<value>" subprotocol.
+func RequestBinding(r *http.Request) string {
+	if b := r.Header.Get(BindingHeader); b != "" {
+		return b
+	}
+	for _, h := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for p := range strings.SplitSeq(h, ",") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(p), WSBindingPrefix); ok {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// SessionFromRequest returns the valid session of an API request or WebSocket (and updates its last-used time).
+// Besides the cookie, it requires the session's binding, and if the request carries an Origin header, that it is
+// the Origin the session was issued to.
+func (s *Service) SessionFromRequest(r *http.Request) (Session, bool) {
+	if o := r.Header.Get("Origin"); o != "" {
+		if ss, ok := s.Sessions.Peek(sessionCookie(r)); ok && ss.Origin != "" && o != ss.Origin {
+			return Session{}, false
+		}
+	}
+	return s.Sessions.GetBound(sessionCookie(r), RequestBinding(r))
 }
 
 func (s *Service) owner() *owner {
@@ -229,40 +295,69 @@ func strictJSON(b []byte, v any) error {
 	return nil
 }
 
-// ---- Keeping ceremonies (begin to finish) ----
+// ---- Ceremonies (begin to finish) ----
 
+// maxCeremony is the upper limit of a sealed ceremony accepted back from the client.
+const maxCeremony = 8 << 10
+
+// putCeremony seals the ceremony state into an opaque string for the client (nothing is stored on the server).
 func (s *Service) putCeremony(c *ceremony) (string, error) {
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
+	c.Expires = s.now().Add(ceremonyTTL)
+	plain, err := json.Marshal(c)
+	if err != nil {
 		return "", err
 	}
-	id := base64.RawURLEncoding.EncodeToString(raw)
-	c.expires = s.now().Add(ceremonyTTL)
+	nonce := make([]byte, s.sealKey.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	sealed := s.sealKey.Seal(nonce, nonce, plain, []byte(c.Kind))
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+// openCeremony opens a sealed ceremony of the given kind. It returns nil if the value was not issued by this
+// gateway (since it started), is of another kind, has expired, or its challenge was already used successfully.
+func (s *Service) openCeremony(id, kind string) *ceremony {
+	if len(id) > maxCeremony {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(id)
+	ns := s.sealKey.NonceSize()
+	if err != nil || len(raw) < ns {
+		return nil
+	}
+	plain, err := s.sealKey.Open(nil, raw[:ns], raw[ns:], []byte(kind))
+	if err != nil {
+		return nil
+	}
+	var c ceremony
+	if json.Unmarshal(plain, &c) != nil || c.Kind != kind || c.Data == nil || !s.now().Before(c.Expires) {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.used[c.Data.Challenge]; ok {
+		return nil
+	}
+	return &c
+}
+
+// markUsed records that the ceremony completed successfully, so that it cannot be completed again. Only successful
+// ceremonies are recorded (each needs a valid passkey), so the set stays small; entries are dropped after they expire.
+func (s *Service) markUsed(c *ceremony) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	for k, v := range s.ceremonies {
-		if now.After(v.expires) {
-			delete(s.ceremonies, k)
+	for k, exp := range s.used {
+		if now.After(exp) {
+			delete(s.used, k)
 		}
 	}
-	if len(s.ceremonies) >= maxCeremonies {
-		return "", errors.New("too many authentications in progress")
+	if _, ok := s.used[c.Data.Challenge]; ok {
+		return false
 	}
-	s.ceremonies[id] = c
-	return id, nil
-}
-
-// takeCeremony takes a ceremony out and deletes it (one use only).
-func (s *Service) takeCeremony(id, kind string) *ceremony {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c := s.ceremonies[id]
-	delete(s.ceremonies, id)
-	if c == nil || c.kind != kind || s.now().After(c.expires) {
-		return nil
-	}
-	return c
+	s.used[c.Data.Challenge] = c.Expires
+	return true
 }
 
 // ---- Recording failures ----
@@ -275,41 +370,60 @@ func (s *Service) sourceKey(r *http.Request) string {
 	return SourceKey(r.RemoteAddr)
 }
 
-func (s *Service) checkLocked(w http.ResponseWriter, key string) bool {
-	if ok, wait := s.Limiter.Allowed(key); !ok {
-		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "locked", fmt.Sprintf("Too many failures; try again in %d seconds", int(wait.Seconds())+1))
-		return true
-	}
-	return false
-}
-
+// fail records a failed enrollment or login and answers it.
+//
+// Failures are counted (per source IP with a direct TLS listener, otherwise in one shared counter, because every
+// source appears as 127.0.0.1). The lockout only applies to failing attempts: a request that presents a valid
+// enrollment token or passkey always succeeds, so nobody can lock the owner out by sending failures. While locked,
+// failures are answered with 429 and Retry-After instead of 403. Guessing is not a practical attack either way
+// (tokens are 256-bit random values and logins need a passkey signature); the counter mainly makes repeated
+// failures visible in the logs.
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reason string, err error) {
+	ok, wait := s.Limiter.Allowed(key)
 	locked := s.Limiter.Fail(key)
 	fields := map[string]any{"reason": reason, "source": key, "remote": r.RemoteAddr}
 	s.audit.Write(event, fields)
 	s.log.Warn("authentication failed", "event", event, "reason", reason, "source", key, "err", err)
 	if locked {
 		s.audit.Write("lockout", map[string]any{"source": key, "seconds": int(LockoutPeriod.Seconds())})
-		s.log.Warn("locked out after repeated failures", "source", key, "period", LockoutPeriod)
+		s.log.Warn("repeated authentication failures; failing attempts are now refused", "source", key, "period", LockoutPeriod)
+	}
+	if !ok { // already locked out before this failure
+		sec := int(wait.Seconds()) + 1
+		w.Header().Set("Retry-After", fmt.Sprint(sec))
+		writeErr(w, http.StatusTooManyRequests, "locked", fmt.Sprintf("Too many failures; try again in %d seconds", sec))
+		return
 	}
 	writeErr(w, http.StatusForbidden, "auth_failed", "Authentication failed")
 }
 
+// setCookie sets (or with maxAge < 0 clears) the session cookie. The __Host- name is used when the cookie can be
+// Secure; when clearing, both names are cleared.
+func (s *Service) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
+	secure := s.SecureCookie(r)
+	name := CookieName
+	if secure {
+		name = SecureCookieName
+	}
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: secure})
+	if maxAge < 0 && secure {
+		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+			SameSite: http.SameSiteStrictMode, Secure: true})
+	}
+}
+
 func (s *Service) startSession(w http.ResponseWriter, r *http.Request, credID []byte, admin bool) (Session, error) {
 	// Replace any existing session (prevents session fixation)
-	if c, err := r.Cookie(CookieName); err == nil {
-		s.Sessions.Revoke(c.Value)
+	if v := sessionCookie(r); v != "" {
+		s.Sessions.Revoke(v)
 	}
-	ss, err := s.Sessions.New(credID, admin)
+	// post() has checked that Origin is an allowed Origin
+	ss, err := s.Sessions.NewFor(credID, admin, r.Header.Get("Origin"))
 	if err != nil {
 		return Session{}, err
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: CookieName, Value: ss.ID, Path: "/",
-		MaxAge: int(SessionTTL.Seconds()), HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: s.SecureCookie(r),
-	})
+	s.setCookie(w, r, ss.ID, int(SessionTTL.Seconds()))
 	return ss, nil
 }
 
@@ -324,6 +438,9 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 		"rp_id":         s.cfg.RPID,
 		"registered":    len(s.Store.Records()) > 0,
 	}
+	if s.cfg.Selftest {
+		res["selftest"] = true
+	}
 	if ok && s.cfg.SessionExtra != nil {
 		for k, v := range s.cfg.SessionExtra(ss.Admin) {
 			res[k] = v
@@ -334,9 +451,6 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleRegisterBegin(w http.ResponseWriter, r *http.Request, body []byte) {
 	key := s.sourceKey(r)
-	if s.checkLocked(w, key) {
-		return
-	}
 	var req struct {
 		Token string `json:"token"`
 	}
@@ -359,9 +473,9 @@ func (s *Service) handleRegisterBegin(w http.ResponseWriter, r *http.Request, bo
 		writeErr(w, http.StatusInternalServerError, "internal", "Cannot begin registration")
 		return
 	}
-	id, err := s.putCeremony(&ceremony{kind: "register", data: data, token: req.Token, key: key})
+	id, err := s.putCeremony(&ceremony{Kind: "register", Data: data, Token: req.Token})
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, "busy", err.Error())
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot begin registration")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ceremony": id, "options": opts, "label": tok.Label, "admin": tok.Admin})
@@ -374,15 +488,12 @@ type finishReq struct {
 
 func (s *Service) handleRegisterFinish(w http.ResponseWriter, r *http.Request, body []byte) {
 	key := s.sourceKey(r)
-	if s.checkLocked(w, key) {
-		return
-	}
 	var req finishReq
 	if err := strictJSON(body, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
-	c := s.takeCeremony(req.Ceremony, "register")
+	c := s.openCeremony(req.Ceremony, "register")
 	if c == nil {
 		s.fail(w, r, key, "register_failure", "unknown_ceremony", nil)
 		return
@@ -392,13 +503,17 @@ func (s *Service) handleRegisterFinish(w http.ResponseWriter, r *http.Request, b
 		s.fail(w, r, key, "register_failure", "parse", err)
 		return
 	}
-	cred, err := s.wa.CreateCredential(s.owner(), *c.data, parsed)
+	cred, err := s.wa.CreateCredential(s.owner(), *c.Data, parsed)
 	if err != nil {
 		s.fail(w, r, key, "register_failure", "verify", err)
 		return
 	}
+	if !s.markUsed(c) {
+		s.fail(w, r, key, "register_failure", "ceremony_reused", nil)
+		return
+	}
 	// Consume the token only after verification (of concurrent enrollments with the same token, only one succeeds)
-	tok, ok := s.Tokens.Consume(c.token)
+	tok, ok := s.Tokens.Consume(c.Token)
 	if !ok {
 		s.fail(w, r, key, "register_failure", "token_expired_or_used", nil)
 		return
@@ -423,14 +538,10 @@ func (s *Service) handleRegisterFinish(w http.ResponseWriter, r *http.Request, b
 		"session": audit.Ref(ss.ID), "source": key, "remote": r.RemoteAddr,
 	})
 	s.log.Info("passkey registered", "label", label, "admin", tok.Admin)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": tok.Admin, "label": label})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": tok.Admin, "label": label, "binding": ss.Binding})
 }
 
 func (s *Service) handleLoginBegin(w http.ResponseWriter, r *http.Request, body []byte) {
-	key := s.sourceKey(r)
-	if s.checkLocked(w, key) {
-		return
-	}
 	var req struct{}
 	if err := strictJSON(body, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
@@ -442,9 +553,9 @@ func (s *Service) handleLoginBegin(w http.ResponseWriter, r *http.Request, body 
 		writeErr(w, http.StatusInternalServerError, "internal", "Cannot begin login")
 		return
 	}
-	id, err := s.putCeremony(&ceremony{kind: "login", data: data, key: key})
+	id, err := s.putCeremony(&ceremony{Kind: "login", Data: data})
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, "busy", err.Error())
+		writeErr(w, http.StatusInternalServerError, "internal", "Cannot begin login")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ceremony": id, "options": opts})
@@ -452,15 +563,12 @@ func (s *Service) handleLoginBegin(w http.ResponseWriter, r *http.Request, body 
 
 func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request, body []byte) {
 	key := s.sourceKey(r)
-	if s.checkLocked(w, key) {
-		return
-	}
 	var req finishReq
 	if err := strictJSON(body, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "Cannot parse the request")
 		return
 	}
-	c := s.takeCeremony(req.Ceremony, "login")
+	c := s.openCeremony(req.Ceremony, "login")
 	if c == nil {
 		s.fail(w, r, key, "login_failure", "unknown_ceremony", nil)
 		return
@@ -476,9 +584,13 @@ func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request, body
 			return nil, errors.New("unknown user handle")
 		}
 		return o, nil
-	}, *c.data, parsed)
+	}, *c.Data, parsed)
 	if err != nil {
 		s.fail(w, r, key, "login_failure", "verify", err)
+		return
+	}
+	if !s.markUsed(c) {
+		s.fail(w, r, key, "login_failure", "ceremony_reused", nil)
 		return
 	}
 	rec, ok := s.Store.Get(cred.ID)
@@ -507,15 +619,16 @@ func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request, body
 		"session": audit.Ref(ss.ID), "source": key, "remote": r.RemoteAddr,
 	})
 	s.log.Info("logged in", "label", rec.Label, "admin", rec.Admin)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": rec.Admin, "label": rec.Label})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": rec.Admin, "label": rec.Label, "binding": ss.Binding})
 }
 
 func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request, _ []byte) {
-	if c, err := r.Cookie(CookieName); err == nil && s.Sessions.Revoke(c.Value) {
-		s.audit.Write("logout", map[string]any{"session": audit.Ref(c.Value), "remote": r.RemoteAddr})
+	// The session is revoked only with its binding (a cookie that leaked to another server cannot log the owner out);
+	// the cookie is cleared in any case
+	if ss, ok := s.SessionFromRequest(r); ok && s.Sessions.Revoke(ss.ID) {
+		s.audit.Write("logout", map[string]any{"session": audit.Ref(ss.ID), "remote": r.RemoteAddr})
 	}
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: s.SecureCookie(r)})
+	s.setCookie(w, r, "", -1)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

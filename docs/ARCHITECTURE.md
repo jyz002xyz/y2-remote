@@ -75,10 +75,12 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 - **Enrollment tokens**: issued with `y2-remote-gateway enroll [--admin] [--label NAME]` through the admin socket (0600, UID checked). Single use, valid for 10 minutes.
   They are passed in the URL fragment (`/enroll#token=…`) so they are not left in server logs. The gateway keeps only their hash in memory
 - **Administrators**: only passkeys registered with a token issued with `--admin` are administrators. Admin operations (list, change label, delete) require re-authentication within the last 5 minutes
-- **Login sessions**: a 32-byte random ID is held in a cookie (`HttpOnly`, `SameSite=Strict`). Sessions have a 12-hour absolute lifetime and a 30-minute idle timeout
-- State-changing APIs require an exact Origin match and JSON. `/ws` requires a valid session and an exact Origin match
+- **Login sessions**: a 32-byte random ID is held in a cookie (`HttpOnly`, `SameSite=Strict`; named `__Host-y2_session` over HTTPS and `y2_session` otherwise). Sessions have a 12-hour absolute lifetime and a 30-minute idle timeout
+- **Session binding**: cookies are shared by every port of a host, so the cookie alone is not enough. At login the gateway also returns a second random value, which the client keeps in the Origin's own storage (`localStorage`) and sends with every API request (`X-Y2-Binding` header) and with `/ws` (as a WebSocket subprotocol). The session is also tied to the Origin it was created from. Only page loads (which cannot carry a header) use the cookie alone, to choose between the login page and the client
+- State-changing APIs require an exact Origin match and JSON. `/ws` requires a valid session with its binding and an exact Origin match
+- **Login and enrollment ceremonies** are not kept on the server: the challenge state is sealed (authenticated encryption with a key made at startup) and returned to the browser, so starting many ceremonies uses no server memory. A completed ceremony cannot be used again
 - **DTLS binding**: offers are accepted only from an authenticated `/ws`; the fingerprint of the DTLS remote certificate is checked against the one in the offer and recorded in the audit log
-- **Failure limits**: after 5 failed logins or enrollments, they are blocked for 5 minutes (counted per source IP with direct TLS, and globally on loopback)
+- **Failure limits**: after 5 failed logins or enrollments, further failing attempts get 429 for 5 minutes (counted per source IP with direct TLS, and globally on loopback). A valid passkey or enrollment token is still accepted while the limit is in effect, so failures by someone else cannot lock you out
 - **Audit log**: `~/.local/state/y2-remote/audit.log` (JSON Lines, 0600). Enrollment, login, admin operations, connections and disconnections (with the reason and per-input-path counts), etc.
   The content of input, the kinds of keys, and the number of characters or keys sent via the key-input field are not recorded
 
@@ -89,6 +91,8 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 - **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update
 - ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated
 - The Host header is accepted only for the listen address, `localhost:<port>` on loopback, and the `allow-host` names (DNS rebinding protection)
+- **On loopback the gateway holds the port on both 127.0.0.1 and ::1**, whichever of the two `listen` names. Browsers resolve `localhost` to both, so a port left free on one of them could be taken by another program. If either address is already in use, startup is refused (logged, and recorded as `listen_conflict` in the audit log). Without IPv6, only 127.0.0.1 is used
+- HTTP connections have time limits (10 seconds for the request header, 30 seconds for the request, 60 seconds for the response, 90 seconds idle; WebSocket connections are exempt after the upgrade), a 16 KiB header limit, and at most 256 simultaneous connections (at the limit, a new connection replaces the oldest one that is not a WebSocket, so holding connections open cannot keep you out)
 
 There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)).
 

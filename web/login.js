@@ -8,7 +8,8 @@
   const status = $('status');
   const params = new URLSearchParams(location.hash.slice(1));
   const token = params.get('token');
-  const selftest = params.has('selftest');
+  // Self-test only when the gateway runs with -dev-selftest (init turns it off otherwise)
+  let selftest = params.has('selftest');
   // Keep the token out of the address bar and the history (hold it in memory only)
   if (token) history.replaceState(null, '', location.pathname);
 
@@ -37,6 +38,7 @@
     }
     try {
       const s = await Y2Auth.api('GET', '/api/session');
+      if (!s.selftest) selftest = false;
       $('rp-id').textContent = s.rp_id;
       if (s.authenticated && !token) {
         location.replace('/');
@@ -46,6 +48,7 @@
         setStatus(msg('No passkey is registered yet. Run `gateway enroll --admin` on the gateway machine and open the URL it prints'), 'warn');
       }
     } catch (e) {
+      selftest = false;
       setStatus(msg('Cannot get the status: {error}', { error: Y2Auth.describeError(e) }), 'bad');
     }
     if (token) {

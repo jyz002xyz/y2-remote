@@ -10,14 +10,20 @@ Description=y2-remote gateway
 Documentation=https://github.com/jyz002xyz/y2-remote
 # wait for tailscaled when listen = tailscale:... (a user unit can only order itself; if it cannot start, it retries)
 After=network-online.target
+# keep retrying (see RestartSec below)
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
 WorkingDirectory=@WORKDIR@
 ExecStart=@GATEWAY@
-# if it cannot listen (e.g. before Tailscale is up), retry after 10 seconds
+# Restart quickly after a crash, so that the listen port is free for as short a time as possible (while it is free,
+# another program could take it). If it cannot listen (e.g. before Tailscale is up, or the port is taken), the delay
+# grows to 10 seconds
 Restart=always
-RestartSec=10
+RestartSec=1
+RestartSteps=5
+RestartMaxDelaySec=10
 # do not retry on a configuration error (an error in the settings file or a value; exit code 2)
 RestartPreventExitStatus=2
 # wait for the shutdown work (release_all, recording the end of sessions)

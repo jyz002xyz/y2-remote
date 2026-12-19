@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -76,6 +77,8 @@ type Config struct {
 	// Settings provides the pending-confirmation state and confirm/revert from clients (nil means no pending
 	// confirmation)
 	Settings SettingsHooks
+	// DevSelftest lets the browser client run its built-in selftests (-dev-selftest; development and CI only)
+	DevSelftest bool
 	// AdminHandler handles admin socket requests other than enroll (reading and writing settings)
 	AdminHandler admin.HandlerFunc
 }
@@ -334,7 +337,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), SessionExtra: s.sessionExtra},
+	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), SessionExtra: s.sessionExtra, Selftest: cfg.DevSelftest},
 		store, s.audit, log.With("component", "auth")); err != nil {
 		return nil, err
 	}
@@ -442,19 +445,15 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.ownAudit {
 		defer s.audit.Close()
 	}
-	network := "tcp4"
-	if s.plan.ListenIP.To4() == nil {
-		network = "tcp6"
-	}
-	ln, err := net.Listen(network, s.cfg.Listen)
+	lns, err := s.listen()
 	if err != nil {
 		s.admin.Close()
 		return err
 	}
-	srv := &http.Server{
-		Handler:           s.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	ln := lns[0]
+	limit := newConnLimit(maxConns, s.log)
+	srv := newHTTPServer(s.Handler())
+	srv.ConnState = limit.connState
 	scheme := "http"
 	if s.certs != nil {
 		scheme = "https"
@@ -484,8 +483,13 @@ func (s *Server) Run(ctx context.Context) error {
 	}()
 	recs := s.auth.Store.Records()
 	admins := s.auth.Store.AdminCount()
+	var also []string
+	for _, l := range lns[1:] {
+		also = append(also, l.Addr().String())
+	}
 	s.log.Info("listening",
 		"listen", scheme+"://"+ln.Addr().String()+"/",
+		"also_listening", also,
 		"origins", s.plan.Origins,
 		"ice", s.engine.Addr(),
 		"rp_id", s.cfg.RPID,
@@ -500,16 +504,94 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.cfg.OnListening != nil {
 		s.cfg.OnListening()
 	}
-	if s.certs != nil {
-		err = srv.ServeTLS(ln, "", "")
-	} else {
-		err = srv.Serve(ln)
+	errc := make(chan error, len(lns))
+	for _, l := range lns {
+		go func(l net.Listener) {
+			l = limit.wrap(l)
+			if s.certs != nil {
+				errc <- srv.ServeTLS(l, "", "")
+			} else {
+				errc <- srv.Serve(l)
+			}
+		}(l)
 	}
+	err = <-errc
 	if !errors.Is(err, http.ErrServerClosed) {
+		_ = srv.Close()
 		return err
 	}
 	<-shutdownDone // Serve returns as soon as Shutdown starts, so wait for the shutdown to finish
 	return nil
+}
+
+// newHTTPServer returns the HTTP server with limits on slow or idle connections and on the header size.
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second, // the WebSocket clears it after the upgrade (handleWS)
+		WriteTimeout:      60 * time.Second, // likewise
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    maxHeaderBytes,
+	}
+}
+
+// listen opens the HTTP listeners. The first one is -listen. When listening on loopback, the gateway also holds
+// the same port on 127.0.0.1 and ::1: browsers resolve localhost to both and may try ::1 first, so a port left free
+// on the other address could be taken by another user of the machine, who would then receive the browser's
+// requests (and the session cookie). If one of them is in use, the gateway refuses to start. If the machine has no
+// IPv6 loopback, ::1 is skipped (browsers cannot connect to it either).
+func (s *Server) listen() ([]net.Listener, error) {
+	addrs := []string{s.cfg.Listen}
+	if s.plan.Loopback {
+		ps := strconv.Itoa(s.plan.ListenPort)
+		for _, a := range []string{net.JoinHostPort("127.0.0.1", ps), net.JoinHostPort("::1", ps)} {
+			if !sameAddr(a, s.cfg.Listen) {
+				addrs = append(addrs, a)
+			}
+		}
+	}
+	var lns []net.Listener
+	closeAll := func() {
+		for _, l := range lns {
+			_ = l.Close()
+		}
+	}
+	for i, a := range addrs {
+		host, _, _ := net.SplitHostPort(a)
+		network := "tcp4"
+		if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+			network = "tcp6"
+		}
+		l, err := net.Listen(network, a)
+		if err != nil {
+			if i > 0 && network == "tcp6" && (errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+				s.log.Info("IPv6 loopback is not available; not listening on it", "addr", a, "err", err)
+				continue
+			}
+			closeAll()
+			if errors.Is(err, syscall.EADDRINUSE) {
+				s.audit.Write("listen_conflict", map[string]any{"addr": a})
+				s.log.Error("the listen port is in use by another program; refusing to start (another user may be holding it)",
+					"addr", a, "listen", s.cfg.Listen)
+				return nil, fmt.Errorf("listen address %s is in use by another program: %w", a, err)
+			}
+			return nil, err
+		}
+		lns = append(lns, l)
+	}
+	return lns, nil
+}
+
+// sameAddr reports whether two host:port values name the same address.
+func sameAddr(a, b string) bool {
+	ah, ap, err1 := net.SplitHostPort(a)
+	bh, bp, err2 := net.SplitHostPort(b)
+	if err1 != nil || err2 != nil || ap != bp {
+		return false
+	}
+	ai, bi := net.ParseIP(ah), net.ParseIP(bh)
+	return ai != nil && bi != nil && ai.Equal(bi)
 }
 
 // shutdownWait is the upper limit for waiting for the screen-sharing session to close on shutdown.
@@ -548,7 +630,7 @@ func (s *Server) shutdown(srv *http.Server) {
 
 // Static files. public ones are served even without authentication (only what the login page needs)
 var (
-	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js"}
+	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js"}
 )
 
@@ -559,8 +641,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/confirm", s.auth.Post(s.handleSettings(false)))
 	mux.HandleFunc("POST /api/settings/revert", s.auth.Post(s.handleSettings(true)))
 	mux.HandleFunc("GET /ws", s.handleWS)
+	// Navigations cannot carry the session binding, so pages are chosen by the cookie alone. They contain no data;
+	// the app page asks /api/session (which needs the binding) and goes back to the login page if that fails
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.auth.SessionFromRequest(r); ok {
+		if _, ok := s.auth.SessionFromCookie(r); ok {
 			s.serveFile(w, r, "index.html")
 			return
 		}
@@ -568,7 +652,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /enroll", func(w http.ResponseWriter, r *http.Request) { s.serveFile(w, r, "login.html") })
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.auth.SessionFromRequest(r); !ok {
+		if _, ok := s.auth.SessionFromCookie(r); !ok {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
@@ -579,7 +663,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	for p, f := range privateFiles {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := s.auth.SessionFromRequest(r); !ok {
+			if _, ok := s.auth.SessionFromCookie(r); !ok {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -919,7 +1003,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	// The Origin was already checked for an exact match above. Specified explicitly because the library's default
 	// comparison does not match when Host has :443
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{u.Host}})
+	// The client offers WSProtocol together with the binding ("y2-binding.<value>"); only WSProtocol is echoed back.
+	// The connection outlives the HTTP read/write timeouts, so clear the deadlines they set before hijacking it
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{u.Host}, Subprotocols: []string{auth.WSProtocol}})
 	if err != nil {
 		return
 	}

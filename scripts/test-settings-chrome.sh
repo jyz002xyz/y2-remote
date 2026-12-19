@@ -65,7 +65,7 @@ chmod 600 "$conf"
 
 env "${envs[@]}" "$bin"/mockhelper >"$tmp/mock.log" 2>&1 &
 pids+=($!)
-env "${envs[@]}" "$bin"/gateway -config "$conf" -web web -settings-trial 90s >"$tmp/gateway.log" 2>&1 &
+env "${envs[@]}" "$bin"/gateway -dev-selftest -config "$conf" -web web -settings-trial 90s >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 50); do
   curl -fsS -o /dev/null -H "Host: localhost:$p1" "http://127.0.0.1:$p1/" 2>/dev/null && break

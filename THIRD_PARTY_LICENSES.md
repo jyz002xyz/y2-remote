@@ -7,7 +7,7 @@ The browser client (web/) uses no external libraries.
 
 | Module | Version | License |
 |---|---|---|
-| Go standard library | go1.26.8 | BSD-3-Clause |
+| Go standard library | go1.26.12 | BSD-3-Clause |
 | github.com/coder/websocket | v1.8.16 | ISC |
 | github.com/fxamacker/cbor/v2 | v2.9.4 | MIT |
 | github.com/go-viper/mapstructure/v2 | v2.5.0 | MIT |
@@ -37,8 +37,8 @@ The browser client (web/) uses no external libraries.
 | github.com/tinylib/msgp | v1.6.4 | MIT |
 | github.com/wlynxg/anet | v0.0.5 | BSD-3-Clause |
 | github.com/x448/float16 | v0.8.4 | MIT |
-| golang.org/x/crypto | v0.57.0 | BSD-3-Clause |
-| golang.org/x/net | v0.58.0 | BSD-3-Clause |
+| golang.org/x/crypto | v0.62.0 | BSD-3-Clause |
+| golang.org/x/net | v0.65.0 | BSD-3-Clause |
 | golang.org/x/sys | v0.51.0 | BSD-3-Clause |
 | golang.org/x/time | v0.14.0 | BSD-3-Clause |
 
@@ -812,7 +812,7 @@ SOFTWARE.
 
 ```
 
-## golang.org/x/crypto v0.57.0 (BSD-3-Clause)
+## golang.org/x/crypto v0.62.0 (BSD-3-Clause)
 
 ```
 Copyright 2009 The Go Authors.
@@ -844,7 +844,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## golang.org/x/net v0.58.0 (BSD-3-Clause)
+## golang.org/x/net v0.65.0 (BSD-3-Clause)
 
 ```
 Copyright 2009 The Go Authors.

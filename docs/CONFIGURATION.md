@@ -44,6 +44,8 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `socket`・`admin-socket` | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`・`admin.sock` | IPC with the helper, and the admin socket |
 | `debug` | `false` | Debug logging (input contents are not written) |
 
+For development only, the gateway also takes the flag `-dev-selftest`, which lets the client run its built-in selftests (`#selftest` in the URL). It can be given only on the command line (startup is refused if it appears in a configuration file) and should not be used on a gateway you actually use.
+
 ### Helper keys
 
 | Key | Default | Description |
@@ -90,6 +92,8 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
 ### Local setup (browser on the same machine; no configuration needed)
 
 Start with the defaults and open `http://localhost:8443/` (because of WebAuthn, open it as localhost, not 127.0.0.1).
+
+On a machine that other people also log in to, keep in mind that loopback ports are shared by all users of the machine. While the gateway is not running (for example before you log in, or during the second it takes to restart), another user could listen on the same port, and your browser would then talk to their program. The gateway holds the port on both 127.0.0.1 and ::1 and the systemd unit restarts it within seconds, but on a shared machine prefer the serve or direct TLS setup, and open the page only when the gateway is running (`systemctl --user status y2-remote-gateway`).
 
 ### serve setup (TLS terminated by tailscale serve)
 

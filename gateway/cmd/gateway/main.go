@@ -80,6 +80,7 @@ func runGateway() int {
 	credDir := flag.String("cred-dir", "", "credential directory (default $XDG_CONFIG_HOME/y2-remote/credentials)")
 	auditPath := flag.String("audit-log", "", "audit log (default $XDG_STATE_HOME/y2-remote/audit.log)")
 	debug := flag.Bool("debug", false, "enable debug logging")
+	devSelftest := flag.Bool("dev-selftest", false, "development and CI only: let the browser client run its built-in selftests (URL fragment #selftest); command line only, never in a configuration file")
 	idleTimeout := flag.Duration("idle-timeout", server.DefaultIdleTimeout, "disconnect when there is no input from the client (including pointer movement) for this long (0 disables; minimum "+server.MinIdleTimeout.String()+")")
 	idleWarn := flag.Duration("idle-warn", server.DefaultIdleWarn, "how long before an idle disconnect the client is warned (capped at half of -idle-timeout)")
 	var allowHosts multiFlag
@@ -145,18 +146,24 @@ func runGateway() int {
 		}
 		return code
 	}
+	// openAudit uses its own error variable so that calling it does not overwrite the caller's err
 	openAudit := func() error {
 		if aud != nil {
 			return nil
 		}
 		p := *auditPath
 		if p == "" {
-			if p, err = audit.DefaultPath(); err != nil {
-				return err
+			var perr error
+			if p, perr = audit.DefaultPath(); perr != nil {
+				return perr
 			}
 		}
-		aud, err = audit.Open(p)
-		return err
+		a, oerr := audit.Open(p)
+		if oerr != nil {
+			return oerr
+		}
+		aud = a
+		return nil
 	}
 
 	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
@@ -171,6 +178,13 @@ func runGateway() int {
 	}
 	if *debug {
 		level.Set(slog.LevelDebug)
+	}
+	if *devSelftest {
+		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags)["dev-selftest"]; !ok {
+			_ = openAudit()
+			return fail(2, "refusing to start", fmt.Errorf("dev-selftest can only be given on the command line"))
+		}
+		log.Warn("development selftests are enabled (-dev-selftest); do not use this for normal operation")
 	}
 	if err := settings.ValidateTrial(*trial); err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
@@ -195,7 +209,7 @@ func runGateway() int {
 		return fail(2, "refusing to start", err)
 	}
 	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
-		Values: conffile.CommandLineValues(os.Args[1:], map[string]bool{"debug": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true})})
+		Values: conffile.CommandLineValues(os.Args[1:], boolFlags)})
 	mgr = settings.New(mopt)
 	if mgr.Begin() == settings.StartRestart {
 		return reexec(log)
@@ -231,6 +245,7 @@ func runGateway() int {
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
 		CredDir: *credDir, Audit: aud,
 		IdleTimeout: idleT, IdleWarn: idleW, HostLayout: *hostLayout,
+		DevSelftest:  *devSelftest,
 		OnListening:  mgr.Listening,
 		Settings:     settingsHooks{mgr, requestRestart},
 		AdminHandler: mgr.Handle,
@@ -324,6 +339,9 @@ func readLayers(specs []layerSpec) ([]settings.Layer, error) {
 	return out, nil
 }
 
+// boolFlags are the boolean flags (they take no separate value on the command line).
+var boolFlags = map[string]bool{"debug": true, "dev-selftest": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true}
+
 // ExitRestartFailed is the exit code when the gateway cannot re-execute itself (Restart=always in the user unit
 // starts it again).
 const ExitRestartFailed = 75
@@ -350,7 +368,7 @@ var tailscaleCmd = []string{"tailscale", "ip", "-4"}
 
 // resolveTailscale replaces a value whose host is tailscale (tailscale:<port> for -listen, tailscale for -ice-ip)
 // with the first address from `tailscale ip -4`. Other values are returned unchanged.
-// It fails if Tailscale is not running yet, and the user unit retries after 10 seconds.
+// It fails if Tailscale is not running yet, and the user unit retries (after 1 to 10 seconds).
 func resolveTailscale(v string, withPort bool) (string, error) {
 	host, port := v, ""
 	if withPort {

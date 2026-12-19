@@ -76,7 +76,7 @@ const Y2Auth = (() => {
   }
 
   async function api(method, path, body) {
-    const opt = { method, credentials: 'same-origin', headers: {} };
+    const opt = { method, credentials: 'same-origin', headers: window.Y2Session.headers() };
     if (body !== undefined) {
       opt.headers['Content-Type'] = 'application/json';
       opt.body = JSON.stringify(body);
@@ -93,7 +93,7 @@ const Y2Auth = (() => {
     const begin = await api('POST', '/api/login/begin', {});
     const cred = await navigator.credentials.get(requestOptions(begin.options));
     if (!cred) throw new ClientError(msg('No passkey was selected'));
-    return api('POST', '/api/login/finish', { ceremony: begin.ceremony, credential: credentialJSON(cred) });
+    return keepBinding(await api('POST', '/api/login/finish', { ceremony: begin.ceremony, credential: credentialJSON(cred) }));
   }
 
   // Register a passkey with an enrollment token. On success the browser is logged in right away
@@ -101,11 +101,22 @@ const Y2Auth = (() => {
     const begin = await api('POST', '/api/register/begin', { token });
     const cred = await navigator.credentials.create(creationOptions(begin.options));
     if (!cred) throw new ClientError(msg('No passkey was created'));
-    return api('POST', '/api/register/finish', { ceremony: begin.ceremony, credential: credentialJSON(cred) });
+    return keepBinding(await api('POST', '/api/register/finish', { ceremony: begin.ceremony, credential: credentialJSON(cred) }));
+  }
+
+  // Keep the second session secret returned with a successful login or enrollment (web/session.js)
+  function keepBinding(r) {
+    if (r && r.binding) window.Y2Session.set(r.binding);
+    if (r) delete r.binding;
+    return r;
   }
 
   async function logout() {
-    return api('POST', '/api/logout', {});
+    try {
+      return await api('POST', '/api/logout', {});
+    } finally {
+      window.Y2Session.clear();
+    }
   }
 
   function supported() {

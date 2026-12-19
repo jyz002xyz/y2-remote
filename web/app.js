@@ -34,8 +34,16 @@
   let imeSinkPos = null;     // current position of the input field {left, top} (not moved while composing)
   const kf = { form: $('kf'), input: $('kf-input'), enter: $('kf-enter'), send: $('kf-send'), status: $('kf-status') };
   // #selftest: self-test that sends input automatically. #selftest-touch: only logs; the actions come from outside (DevTools Protocol)
-  const selftest = location.hash.startsWith('#selftest');
-  const selftestAuto = location.hash === '#selftest';
+  // Only when the gateway runs with -dev-selftest (/api/session says selftest); loadSession turns both off otherwise,
+  // before connecting
+  let selftest = location.hash.startsWith('#selftest');
+  let selftestAuto = location.hash === '#selftest';
+  function disableSelftest() {
+    selftest = selftestAuto = false;
+    delete window.__y2SelftestView;
+    delete window.__y2SelftestIme;
+    delete window.__y2SelftestCursorToggle;
+  }
 
   // Static texts (data-i18n) in the current language
   I.apply();
@@ -78,7 +86,7 @@
     showTextMethod(null); // switching lasts only for the session; a new connection waits for the helper's notice
     setStatus(ui.conn, msg('Connecting to signaling…'), 'warn');
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws = new WebSocket(`${proto}//${location.host}/ws`, window.Y2Session.wsProtocols());
     ws.onopen = startPeer;
     ws.onmessage = (ev) => onSignal(JSON.parse(ev.data));
     ws.onclose = async () => {
@@ -99,13 +107,23 @@
     };
   }
 
+  // Go back to the login page. The page is chosen by the cookie alone, so the cookie is cleared first (otherwise a
+  // cookie without its binding, e.g. after the device storage was cleared, would bring back this page)
+  async function backToLogin() {
+    try {
+      await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: '{}' });
+    } catch (_) { /* go to the login page anyway */ }
+    window.Y2Session.clear();
+    location.replace('/');
+  }
+
   // Go back to the login page if the login session has expired
   async function stillLoggedIn() {
     try {
-      const r = await fetch('/api/session', { credentials: 'same-origin' });
+      const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers() });
       const s = await r.json();
       if (!s.authenticated) {
-        location.replace('/');
+        await backToLogin();
         return false;
       }
       showSettingsTrial(s.settings_trial);
@@ -1656,11 +1674,7 @@
   $('logout').addEventListener('click', async () => {
     releaseAll('logout');
     teardown('close_logout');
-    try {
-      await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    } finally {
-      location.replace('/');
-    }
+    await backToLogin();
   });
 
   // ---------------- Self-test (#selftest; for checks with a headless browser) ----------------
@@ -1859,7 +1873,7 @@
   async function settingsAction(action) {
     $('settings-keep').disabled = $('settings-revert').disabled = true;
     try {
-      const r = await fetch('/api/settings/' + action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const r = await fetch('/api/settings/' + action, { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: '{}' });
       const j = await r.json().catch(() => ({}));
       if (selftest) console.log(`SELFTEST settings_${action} status=${r.status}`);
       hideSettingsTrial();
@@ -1883,15 +1897,24 @@
   // Receive the information for the logged-in client (host keyboard layout, device defaults, pending confirmation) before
   // connecting (low-latency playback is decided when connecting, so the defaults must be known first). If it cannot be
   // received, the built-in defaults stay
+  // Returns false if the session is not valid (the page then goes back to the login page)
   async function loadSession() {
     try {
-      const r = await fetch('/api/session', { credentials: 'same-origin' });
+      const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers() });
       const s = await r.json();
+      if (!s.selftest) disableSelftest();
+      if (!s.authenticated) {
+        await backToLogin();
+        return false;
+      }
       if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
       applyClientDefaults(s.client_defaults);
       showSettingsTrial(s.settings_trial);
-    } catch (_) { /* keep the defaults */ }
+    } catch (_) {
+      disableSelftest(); /* keep the defaults */
+    }
+    return true;
   }
 
-  loadSession().finally(() => connect('initial'));
+  loadSession().then((ok) => { if (ok) connect('initial'); });
 })();

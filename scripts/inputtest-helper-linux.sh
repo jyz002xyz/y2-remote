@@ -178,7 +178,7 @@ echo "=== 1B. Through the gateway (input of the headless Chrome client selftest)
 port=18473
 helper -config none -socket "$tmp/run/y2-remote/helper.sock" -debug >"$tmp/helper-b.log" 2>&1 &
 pids+=($!)
-env "${envs[@]}" "$bin/gateway" -config none -web web -listen "127.0.0.1:$port" -ice-port $((port + 1)) -debug >"$tmp/gateway.log" 2>&1 &
+env "${envs[@]}" "$bin/gateway" -dev-selftest -config none -web web -listen "127.0.0.1:$port" -ice-port $((port + 1)) -debug >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 50); do
   curl -fsS -o /dev/null -H "Host: localhost:$port" "http://127.0.0.1:$port/" 2>/dev/null && break

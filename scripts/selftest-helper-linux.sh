@@ -90,7 +90,7 @@ gw_extra=()
 if [[ ${Y2_SELFTEST_IDLE:-} == 1 ]]; then
   gw_extra=(-idle-timeout 10s -idle-warn 4s)
 fi
-env "${envs[@]}" "$bin/gateway" -config none -web web -listen "127.0.0.1:$port" -ice-port "$ice_port" "${gw_extra[@]}" >"$tmp/gateway.log" 2>&1 &
+env "${envs[@]}" "$bin/gateway" -dev-selftest -config none -web web -listen "127.0.0.1:$port" -ice-port "$ice_port" "${gw_extra[@]}" >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
 
 for _ in $(seq 1 50); do
