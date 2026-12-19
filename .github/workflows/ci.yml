@@ -27,10 +27,13 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git golang-go gcc pkg-config
+            ca-certificates git golang-go
       - name: Check the Go toolchain
         run: ./scripts/check-go-toolchain.sh
       - name: govulncheck (pinned version)
+        # the Go programs are built without cgo (as in the Makefile), so analyse them the same way
+        env:
+          CGO_ENABLED: "0"
         run: |
           GOBIN=/usr/local/bin go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           for m in gateway helper-linux ipc mockhelper; do
