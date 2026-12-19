@@ -853,6 +853,13 @@ func (ss *session) end(reason string) {
 	ss.mu.Unlock()
 }
 
+// ended reports whether a reason for ending has been recorded.
+func (ss *session) ended() bool {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return ss.endReason != ""
+}
+
 // clientEvent records an event reported by the client.
 func (ss *session) clientEvent(ev string) {
 	ss.mu.Lock()
@@ -967,6 +974,9 @@ func (s *Server) onSessionRevoked(id string) {
 	cur := s.cur
 	s.mu.Unlock()
 	if cur != nil && cur.sid == id {
+		if cur.ended() {
+			return // already disconnecting for another reason (e.g. the idle disconnect, which ends the session itself)
+		}
 		cur.log.Info("disconnecting because the login session was revoked")
 		cur.end("session_revoked")
 		go func() {
@@ -1191,6 +1201,12 @@ func (s *Server) checkIdle(ss *session, w *idleWatch, now time.Time) bool {
 		ss.log.Info("disconnecting due to inactivity", "idle_timeout", w.timeout.String())
 		ss.end("idle") // reason and gateway_reason of client_disconnected in the audit log are idle
 		ss.send(signalMsg{Type: "error", Message: "disconnected after " + idleMinutes(w.timeout) + " of inactivity", Code: "idle"})
+		// The login session ends too, so connecting again needs the passkey (a device left unattended cannot be
+		// picked up again with the cookie alone)
+		if s.auth.Sessions.Revoke(ss.sid) {
+			s.audit.Write("session_ended", map[string]any{"session": audit.Ref(ss.sid), "reason": "idle"})
+			ss.log.Info("ended the login session after the idle disconnect")
+		}
 		ss.cancel()
 		return true
 	}

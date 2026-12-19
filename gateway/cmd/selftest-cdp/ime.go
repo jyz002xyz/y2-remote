@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -376,7 +377,7 @@ func runIdle(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err != nil {
 		return err
 	}
-	reGoneText, err := uiPattern(lang, `Disconnected because there was no activity ("Reconnect" connects again)`)
+	reGoneText, err := uiPattern(lang, `Disconnected because there was no activity ("Reconnect" logs in again with your passkey)`)
 	if err != nil {
 		return err
 	}
@@ -424,5 +425,32 @@ func runIdle(ctx context.Context, cdp *client, lines <-chan string) error {
 		return fmt.Errorf("[idle] the disconnect reason is not shown (expected in %s: %s): %s", lang, reGoneText, status)
 	}
 	fmt.Printf("  ✔ [idle] the warning and the disconnect reason were shown in %s\n", lang)
-	return expectNone(ctx, lines, "[idle] does not reconnect by itself", regexp.MustCompile(`^SELFTEST (state=connecting|state=connected|channel open)`), 4*time.Second)
+	if err := expectNone(ctx, lines, "[idle] does not reconnect by itself", regexp.MustCompile(`^SELFTEST (state=connecting|state=connected|channel open)`), 4*time.Second); err != nil {
+		return err
+	}
+	// The login session ended with the idle disconnect (even with the second secret, /api/session is not
+	// authenticated), and "Reconnect" goes back to the login page
+	auth, err := evaluateAwait(ctx, cdp, `fetch('/api/session', { headers: window.Y2Session.headers() }).then((r) => r.json()).then((j) => String(j.authenticated))`)
+	if err != nil {
+		return err
+	}
+	if auth != "false" {
+		return fmt.Errorf("[idle] the login session is still valid after the idle disconnect (authenticated=%s)", auth)
+	}
+	fmt.Println("  ✔ [idle] the login session was ended")
+	if _, err := evaluate(ctx, cdp, `document.getElementById('reconnect').click()`); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		title, err := evaluate(ctx, cdp, `location.pathname + ' ' + (document.getElementById('login-btn') ? 'login' : '')`)
+		if err == nil && strings.HasSuffix(title, " login") {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("[idle] \"Reconnect\" did not go back to the login page (%s)", title)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	fmt.Println("  ✔ [idle] \"Reconnect\" went back to the login page")
+	return nil
 }

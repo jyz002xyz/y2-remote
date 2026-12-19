@@ -1789,7 +1789,16 @@ func runKeyField(ctx context.Context, cdp *client, lines <-chan string) error {
 }
 
 func evaluate(ctx context.Context, cdp *client, expr string) (string, error) {
-	r, err := cdp.call(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true})
+	return evaluateOpts(ctx, cdp, expr, false)
+}
+
+// evaluateAwait is evaluate for an expression that returns a Promise (waits for its value).
+func evaluateAwait(ctx context.Context, cdp *client, expr string) (string, error) {
+	return evaluateOpts(ctx, cdp, expr, true)
+}
+
+func evaluateOpts(ctx context.Context, cdp *client, expr string, await bool) (string, error) {
+	r, err := cdp.call(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true, "awaitPromise": await})
 	if err != nil {
 		return "", err
 	}

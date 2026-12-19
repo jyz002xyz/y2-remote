@@ -68,7 +68,7 @@
   let inSeq = 0;        // sequence number of the input channel (from 1 for each PeerConnection)
   let retryTimer = null;
   let replaced = false; // replaced by another client: do not reconnect automatically
-  let idleClosed = false; // disconnected for inactivity: do not reconnect automatically (the "Reconnect" button connects again; 2026-12-19)
+  let idleClosed = false; // disconnected for inactivity: do not reconnect automatically (the gateway ended the login session, so the "Reconnect" button goes back to the login page)
   let imeNoticeShown = false; // whether "the host input source cannot be used" was shown on this connection (once per connection)
   let videoRejected = false;
   // Why this connection was started (when control opens, the gateway is told with client_event connect_* and records it
@@ -92,7 +92,8 @@
     ws.onclose = async () => {
       teardown();
       if (idleClosed) {
-        setStatus(ui.conn, msg('Disconnected because there was no activity ("Reconnect" connects again)'), 'bad');
+        // The gateway also ended the login session, so "Reconnect" goes back to the login page (passkey)
+        setStatus(ui.conn, msg('Disconnected because there was no activity ("Reconnect" logs in again with your passkey)'), 'bad');
         if (selftest) console.log('SELFTEST idle disconnected');
         return;
       }
@@ -1653,6 +1654,11 @@
     ev.stopPropagation();
     reconnectBtn.blur();
     if (selftest) console.log('SELFTEST reconnect');
+    if (idleClosed) {
+      // After an idle disconnect the login session has ended: log in again
+      backToLogin();
+      return;
+    }
     sink.blur();
     releaseAll('reconnect'); // teardown calls it too, but send it while the channels are still open
     teardown('close_reconnect');

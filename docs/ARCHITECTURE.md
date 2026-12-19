@@ -106,6 +106,7 @@ There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)).
 
 - If there is no input from the client (including pointer movement) for `idle-timeout` (default 30 minutes), the gateway closes the connection. A warning is given `idle-warn` (default 1 minute) beforehand
 - After disconnection, the client does not reconnect automatically
+- The login session ends with the idle disconnect, so connecting again needs the passkey ("Reconnect" goes back to the login page). The audit log records `client_disconnected` with reason `idle` and `session_ended` with reason `idle`
 
 ## 7. Changing settings while running
 

@@ -41,7 +41,7 @@
     // ---- app.js (remote screen: connection status) ----
     'Not connected': '未接続',
     'Connecting to signaling…': 'シグナリング接続中…',
-    'Disconnected because there was no activity ("Reconnect" connects again)': '操作がなかったため切断しました（「再接続」で接続し直せます）',
+    'Disconnected because there was no activity ("Reconnect" logs in again with your passkey)': '操作がなかったため切断しました（「再接続」でパスキーでログインし直せます）',
     'Another client connected ("Reconnect" takes the connection back)': '別のクライアントが接続しました（「再接続」で取り戻せます）',
     'Disconnected (reconnecting in 2 s)': '切断（2 秒後に再接続）',
     'Preparing': '準備中',
