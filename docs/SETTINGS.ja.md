@@ -183,6 +183,10 @@ y2-remotectl recover                 # ゲートウェイが動いていない�
 
 ## 9. 試験
 
+- 手で試すとき：`./scripts/try-settings-gui.sh` が、一時のディレクトリと一時のゲートウェイ（ループバックだけ、ポート 18800。常駐のものとは
+  ソケットも設定ファイルも別）を作って GUI を開き、CLI のコマンドを表示します。GUI を閉じるか Ctrl+C で片付けます。
+  画面のない環境では `--no-gui` で GUI の直前まで動きます（試験は `scripts/test-try-settings-gui.sh`）
+
 - 単体試験：`gateway/internal/settings`（検証、書き込み、確定・取り消し・期限・起動の失敗、起動の前の状態の扱い、監査ログ）、
   `gateway/internal/admin`（要求と応答）、`gateway/internal/server`（確定・取り消しの API、即時の反映）、`ipc/conffile`（行の書き換え）、
   `settings-gui/tests`（GUI の GTK に依存しない部分）

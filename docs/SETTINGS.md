@@ -183,6 +183,10 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 
 ## 9. Tests
 
+- To try it by hand: `./scripts/try-settings-gui.sh` creates a temporary directory and a temporary gateway (loopback only, port 18800, with its own
+  sockets and configuration file, separate from the resident one), opens the GUI, and prints CLI commands to try. Closing the GUI or pressing Ctrl+C
+  cleans everything up. Without a display, `--no-gui` runs everything up to the point of starting the GUI (tested by `scripts/test-try-settings-gui.sh`)
+
 - Unit tests: `gateway/internal/settings` (validation, writing, confirm, revert, timeout, start failure, handling the state at startup, audit log),
   `gateway/internal/admin` (requests and responses), `gateway/internal/server` (confirm/revert API, live changes), `ipc/conffile` (line editing),
   and `settings-gui/tests` (the parts of the GUI that do not depend on GTK)

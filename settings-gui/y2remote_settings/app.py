@@ -372,7 +372,10 @@ class SettingsWindow(Adw.ApplicationWindow):
 
 class SettingsApp(Adw.Application):
     def __init__(self, socket_path=None):
-        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        # 管理用ソケットを指定したとき（試験用のゲートウェイなど）は、既に開いている画面（既定のゲートウェイを見ている）に
+        # まとめられないよう、一意にしない
+        flags = Gio.ApplicationFlags.NON_UNIQUE if socket_path else Gio.ApplicationFlags.DEFAULT_FLAGS
+        super().__init__(application_id=APP_ID, flags=flags)
         self.socket_path = socket_path
 
     def do_activate(self):

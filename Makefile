@@ -60,6 +60,7 @@ test-scripts:
 	./contrib/system/test-headless-resume.sh
 	./scripts/test-packaging.sh
 	./scripts/test-settings.sh
+	./scripts/test-try-settings-gui.sh
 
 selftest:
 	./scripts/selftest-chrome.sh
