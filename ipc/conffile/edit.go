@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 // Entry is one line (key and value) of a configuration file.
@@ -154,32 +156,8 @@ func quote(v string) string {
 }
 
 // WriteAtomic writes to a temporary file in the same directory and then replaces path with rename (mode 0600).
-// The directory is created with mode 0700 if it does not exist.
+// The directory must be ours and is created or tightened to 0700; an existing symbolic link at path is refused
+// (safefile.WriteFileAtomic).
 func WriteAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return safefile.WriteFileAtomic(path, data)
 }

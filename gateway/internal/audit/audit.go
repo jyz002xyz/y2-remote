@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/fsutil"
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 // Log is the audit log. Write on a nil *Log does nothing (for tests).
@@ -36,15 +37,10 @@ func DefaultPath() (string, error) {
 
 // Open opens path for appending. The directory is 0700 and the file is 0600.
 func Open(path string) (*Log, error) {
-	if err := fsutil.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-		return nil, fmt.Errorf("audit log directory: %w", err)
-	}
-	if err := fsutil.CheckPrivateFile(path); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("audit log: %w", err)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	// The directory is checked (ours, 0700) and the file is opened with O_NOFOLLOW and checked on the descriptor
+	f, err := safefile.OpenAppend(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("audit log: %w", err)
 	}
 	return &Log{f: f, path: path, now: time.Now}, nil
 }

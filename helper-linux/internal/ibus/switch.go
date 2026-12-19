@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 // API reads and writes the global engine (implemented by Bus; unit tests use a fake).
@@ -47,7 +49,7 @@ type Switcher struct {
 // It restores only when the current global engine is y2-remote-commit or unset (if the user has selected another
 // input source since then, that choice is respected and not overwritten). The record is removed.
 func (s *Switcher) Recover() error {
-	b, err := os.ReadFile(s.State)
+	b, err := safefile.ReadFile(s.State)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -193,15 +195,9 @@ func EnsureEngine(api API, target string, tries int, interval time.Duration, log
 	return fmt.Errorf("cannot restore the IBus global engine to %s: %w", target, last)
 }
 
+// writeState records the engine name (0600 in a 0700 directory of ours; a symbolic link is refused).
 func writeState(path, engine string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(engine+"\n"), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return safefile.WriteFileAtomic(path, []byte(engine+"\n"))
 }
 
 func orNone(s string) string {

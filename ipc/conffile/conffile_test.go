@@ -147,3 +147,25 @@ func TestLoadErrors(t *testing.T) {
 		t.Error("no error for a directory")
 	}
 }
+
+// A loaded file in a directory that others can write to gives a warning (the file could be replaced); a sticky
+// directory and a 0755 directory do not
+func TestDirWarnings(t *testing.T) {
+	for mode, warn := range map[os.FileMode]bool{0o700: false, 0o755: false, 0o775: true, 0o777: true, os.ModeSticky | 0o777: false} {
+		dir := t.TempDir()
+		p := write(t, dir, "gateway.conf", "listen = 127.0.0.1:1\n", 0o600)
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		fs, _, _, _, _ := newSet()
+		files, err := Load(fs, "gateway", []string{"-config=" + p})
+		if err != nil {
+			t.Fatalf("mode %v: %v", mode, err)
+		}
+		w := DirWarnings(files)
+		if warn != (len(w) == 1) || (warn && !strings.Contains(w[0], "chmod go-w")) {
+			t.Errorf("mode %v: warnings %q (want a warning: %v)", mode, w, warn)
+		}
+		os.Chmod(dir, 0o700)
+	}
+}

@@ -95,6 +95,9 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	log.Info("config files", "files", confFiles)
+	for _, w := range conffile.DirWarnings(confFiles) {
+		log.Warn("config file directory is not private", "detail", w)
+	}
 
 	paste, err := inject.PasteKeys(*pasteSpec)
 	if err != nil {

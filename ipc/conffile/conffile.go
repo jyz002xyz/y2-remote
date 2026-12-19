@@ -23,6 +23,8 @@
 //   - an unknown key, -config itself, or a line without a value
 //   - the file is writable by someone other than its owner (group or other write permission)
 //   - the file's owner is neither root nor the user running this process
+//
+// A directory holding a loaded file that others could write to is reported by DirWarnings (logged, not refused).
 package conffile
 
 import (
@@ -141,6 +143,30 @@ func checkOwner(f *os.File, path string) error {
 		}
 	}
 	return nil
+}
+
+// DirWarnings returns a warning for each loaded file whose directory others could use to replace it: the directory
+// is writable by group or other (without the sticky bit), or owned by someone other than root or this user.
+// These are warnings rather than errors because a directory made by hand with umask 002 is group-writable, and
+// refusing to start for that would be surprising; the callers log them.
+func DirWarnings(files []string) []string {
+	var out []string
+	for _, path := range files {
+		dir := filepath.Dir(path)
+		di, err := os.Stat(dir)
+		if err != nil {
+			continue
+		}
+		if di.Mode().Perm()&0o022 != 0 && di.Mode()&os.ModeSticky == 0 {
+			out = append(out, fmt.Sprintf("the directory %s of config file %s is writable by users other than its owner (mode %v); fix it with chmod go-w %s", dir, path, di.Mode().Perm(), dir))
+		}
+		if sys, ok := di.Sys().(*syscall.Stat_t); ok {
+			if uid := int(sys.Uid); uid != 0 && uid != os.Getuid() {
+				out = append(out, fmt.Sprintf("the directory %s of config file %s is owned by uid %d, which is neither root nor this user (uid %d)", dir, path, uid, os.Getuid()))
+			}
+		}
+	}
+	return out
 }
 
 func apply(fset *flag.FlagSet, f *os.File, path string) error {

@@ -11,6 +11,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 // Phases of a pending change
@@ -59,9 +60,10 @@ func StateDir() (string, error) {
 func pendingPath(dir string) string { return filepath.Join(dir, "settings-pending.json") }
 func lastPath(dir string) string    { return filepath.Join(dir, "settings-last.json") }
 
-// LoadPending reads the pending state (nil if there is none).
+// LoadPending reads the pending state (nil if there is none). The file must be a regular file owned by us (not a
+// symbolic link), since its File and Backup decide which file a revert rewrites.
 func LoadPending(dir string) (*Pending, error) {
-	b, err := os.ReadFile(pendingPath(dir))
+	b, err := safefile.ReadFile(pendingPath(dir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -96,7 +98,7 @@ func removePending(dir string) error {
 
 // LoadLast reads the result of the last confirmation or revert (nil if there is none).
 func LoadLast(dir string) *admin.Last {
-	b, err := os.ReadFile(lastPath(dir))
+	b, err := safefile.ReadFile(lastPath(dir))
 	if err != nil {
 		return nil
 	}

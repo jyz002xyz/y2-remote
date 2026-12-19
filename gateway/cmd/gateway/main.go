@@ -215,6 +215,9 @@ func runGateway() int {
 		return 1
 	}
 	log.Info("configuration files", "files", confFiles)
+	for _, w := range conffile.DirWarnings(confFiles) {
+		log.Warn("configuration file directory is not private", "detail", w)
+	}
 
 	// Build the settings manager from the value layers (defaults, configuration files, command line)
 	mopt.Trial = *trial
