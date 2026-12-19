@@ -1,6 +1,7 @@
 # Release (tags starting with v). The .deb is built in an Ubuntu 26.04 container and the .rpm in a Fedora container
 # (because y2-capture links against that distribution's libraries). The packages and SHA256SUMS are put on GitHub
-# Releases. Signed apt and dnf repositories will be added in a later stage.
+# Releases with build provenance attestations (gh attestation verify). Signed apt and dnf repositories will be added
+# in a later stage.
 name: release
 on:
   push:
@@ -75,16 +76,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # build provenance (SLSA) attestations signed through Sigstore with the workflow's OIDC identity
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum -- *.deb *.rpm > SHA256SUMS
+      # Anyone can check that a package was built by this workflow from this repository:
+      #   gh attestation verify <file> --repo jyz002xyz/y2-remote
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
       - name: Put on Releases (as a draft; published after checking the contents)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd dist && sha256sum -- *.deb *.rpm > SHA256SUMS
+          cd dist
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
-            --notes "Packages for Ubuntu 26.04 (.deb) and Fedora (.rpm, untested). Verify them with SHA256SUMS." \
+            --notes "Packages for Ubuntu 26.04 (.deb) and Fedora (.rpm, untested). Verify them with SHA256SUMS and with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` (build provenance)." \
             -- *.deb *.rpm SHA256SUMS

@@ -42,6 +42,8 @@ Tailscale などの閉じたネットワークの中で、ホストの持ち主 
 [Releases](https://github.com/jyz002xyz/y2-remote/releases) から .deb（Ubuntu 26.04）を取得して入れます。
 
 ```sh
+sha256sum --check --ignore-missing SHA256SUMS                     # リリースに添えたチェックサム
+gh attestation verify y2-remote_<版>_amd64.deb --repo jyz002xyz/y2-remote   # このリポジトリのリリースの workflow で作られたか
 sudo apt install ./y2-remote_<版>_amd64.deb
 ```
 
