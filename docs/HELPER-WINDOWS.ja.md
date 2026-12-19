@@ -212,3 +212,8 @@ Linux の開発用のホストの上の Windows 11 Enterprise の評価版の仮
 エミュレートした TPM 2.0）。ほかの仮想ネットワークにもローカルのネットワークにも届かない専用の NAT のネットワークに置き、
 鍵の認証でログインできるよう OpenSSH サーバーを有効にします。評価期間（90 日）は開発には足ります。期限が切れたら、
 スクリプトから仮想マシンを作り直します。
+
+試験に使う実行ファイル（gateway.exe、y2-remotectl.exe、helper-windows.exe、y2-remote-launcher.exe、強化した
+y2-wincap.exe）は、CI の windows のジョブが成果物 `y2-remote-windows`（保存 7 日）として上げます。SHA256SUMS と
+BUILDINFO（Go のバージョンとコミット）を含み、同じ値をジョブのログにも出します。Go の部品は Makefile と同じ
+`-trimpath -buildvcs=false` で作るので、同じコミットと同じ Go から別の機械で作っても同じバイト列になります。

@@ -218,8 +218,11 @@ jobs:
         run: |
           go vet ./...
           go test -count=1 ./...
-          go build -o "$RUNNER_TEMP/helper-windows.exe" ./cmd/helper-windows
-          go build -o "$RUNNER_TEMP/y2-remote-launcher.exe" ./cmd/y2-remote-launcher
+          mkdir -p "$RUNNER_TEMP/bin"
+          # the same flags as the Makefile, so that a build on another machine from the same commit and Go version
+          # gives the same bytes (the test VM compares them)
+          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/helper-windows.exe" ./cmd/helper-windows
+          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/y2-remote-launcher.exe" ./cmd/y2-remote-launcher
       - name: ipc and gateway on Windows (Go, no cgo; vet and unit tests)
         env:
           CGO_ENABLED: "0"
@@ -235,7 +238,8 @@ jobs:
           # case the runner exercised
           (cd ipc && go test -count=1 -v -run 'TestServiceAdminPipe|TestServiceLayout' . ./safefile | grep -E '^(--- |    )')
           (cd gateway && go vet ./... && go test -count=1 ./...)
-          (cd gateway && go build -o "$RUNNER_TEMP/gateway.exe" ./cmd/gateway && go build -o "$RUNNER_TEMP/y2-remotectl.exe" ./cmd/y2-remotectl)
+          (cd gateway && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/gateway.exe" ./cmd/gateway &&
+            go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/y2-remotectl.exe" ./cmd/y2-remotectl)
       - name: helper-windows fuzz (parsers of the capture program's output and of clipboard data)
         working-directory: helper-windows
         env:
@@ -269,3 +273,21 @@ jobs:
         env:
           FUZZ_SECONDS: "60"
         run: call build.cmd fuzz
+      - name: Collect the Windows binaries and their SHA-256
+        run: |
+          # y2-wincap.exe is the hardened release build checked with dumpbin above (the sanitizer builds are in
+          # subdirectories of out\ and are not shipped)
+          cp capture-win/out/y2-wincap.exe "$RUNNER_TEMP/bin/"
+          cd "$RUNNER_TEMP/bin"
+          go version >| BUILDINFO
+          echo "commit $GITHUB_SHA" >> BUILDINFO
+          sha256sum gateway.exe y2-remotectl.exe helper-windows.exe y2-remote-launcher.exe y2-wincap.exe BUILDINFO >| SHA256SUMS
+          # also in the log, so that the files can be checked against a record that is not part of the artifact
+          cat BUILDINFO SHA256SUMS
+      - name: Upload the Windows binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: y2-remote-windows
+          path: ${{ runner.temp }}/bin/
+          if-no-files-found: error
+          retention-days: 7

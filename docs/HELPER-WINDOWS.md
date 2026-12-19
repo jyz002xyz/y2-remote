@@ -217,3 +217,9 @@ A Windows 11 Enterprise evaluation VM (libvirt, UEFI with Secure Boot, TPM 2.0 e
 development host, on its own NAT network that cannot reach other virtual networks or the local network, with the
 OpenSSH server enabled for key-based login. The evaluation period (90 days) is enough for development; the VM is rebuilt
 from the script when it expires.
+
+The executables used for the tests (gateway.exe, y2-remotectl.exe, helper-windows.exe, y2-remote-launcher.exe and the
+hardened y2-wincap.exe) are uploaded by the CI windows job as the artifact `y2-remote-windows` (kept for 7 days), with
+SHA256SUMS and BUILDINFO (Go version and commit); the same values are printed in the job log. The Go parts are built
+with `-trimpath -buildvcs=false` as in the Makefile, so a build of the same commit with the same Go on another machine
+gives the same bytes.
