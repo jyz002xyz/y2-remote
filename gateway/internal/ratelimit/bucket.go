@@ -26,6 +26,14 @@ func New(rate, burst float64) *Bucket {
 	return &Bucket{rate: rate, burst: burst, tokens: burst, now: time.Now}
 }
 
+// WithClock は時計を差し替える（試験用。補充が実際の時間の経過に左右されないようにする）。b を返す。
+func (b *Bucket) WithClock(now func() time.Time) *Bucket {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.now = now
+	return b
+}
+
 // Allow はトークンを 1 つ使えれば true を返す。使えなければ破棄数を増やして false を返す。
 func (b *Bucket) Allow() bool {
 	b.mu.Lock()

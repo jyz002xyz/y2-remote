@@ -122,14 +122,17 @@ type nopWriter struct{}
 func (nopWriter) WriteSample(media.Sample) error { return nil }
 
 // testPeer は PeerConnection なしで入力処理だけを試すピアを作る。
+// testPeer のレート制限は止まった時計を使う（遅い環境や -race で、試験の途中にトークンが補充されないように）
 func testPeer(sink Sink, inputRate float64) *Peer {
+	t0 := time.Now()
+	frozen := func() time.Time { return t0 }
 	return &Peer{
 		sink: sink, log: discardLogger(),
 		video:    newVideoQueue(nopWriter{}, func() {}),
-		motionRL: ratelimit.New(MotionRate, 0),
-		inputRL:  ratelimit.New(inputRate, 0),
-		errorRL:  ratelimit.New(ClientErrorRate, ClientErrorBurst),
-		eventRL:  ratelimit.New(ClientEventRate, ClientEventBurst),
+		motionRL: ratelimit.New(MotionRate, 0).WithClock(frozen),
+		inputRL:  ratelimit.New(inputRate, 0).WithClock(frozen),
+		errorRL:  ratelimit.New(ClientErrorRate, ClientErrorBurst).WithClock(frozen),
+		eventRL:  ratelimit.New(ClientEventRate, ClientEventBurst).WithClock(frozen),
 		channels: map[string]*webrtc.DataChannel{},
 		heldKeys: map[string]bool{},
 		logAt:    map[string]time.Time{},
