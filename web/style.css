@@ -1,0 +1,309 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #111;
+  color: #eee;
+  font: 13px/1.4 system-ui, sans-serif;
+  overflow: hidden;
+}
+
+#stage {
+  position: fixed;
+  inset: 0; /* HUD を余白に置くときは、app.js が右端・下端を HUD の分だけ寄せる */
+  overflow: hidden; /* 拡大した映像が HUD の領域にはみ出さないように */
+}
+
+#video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  touch-action: none;
+  transform-origin: 0 0; /* 拡大（app.js の view）の原点 */
+  /* マウスでは、ブラウザの通常の矢印を手元の位置にすぐ出す（映像の中のホストのカーソルは、映像の遅れの分だけ後から付いてくる）。
+     指で直接触る操作では、ブラウザはカーソルを出さない */
+  cursor: default;
+  outline: none;
+}
+
+body.input-active #video {
+  box-shadow: inset 0 0 0 2px #3a8;
+}
+
+/* 見えないが IME を受け付けられる入力欄。位置は app.js の placeIme が、最後にクリック・タップした位置の近くに決める
+   （手元の IME の候補の窓は、この欄の文字カーソルの位置に出る。高さは #preedit の 1 行にそろえる） */
+#sink {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 24px;
+  opacity: 0;
+  pointer-events: none; /* 映像の上に置くので、指やマウスの操作は受けない（フォーカスは app.js が focus() で移す） */
+  border: 0;
+  padding: 0;
+  resize: none;
+  font-size: 16px; /* iOS のズームを防ぐ */
+}
+
+/* ---- HUD（帯と詳細。置き場所は app.js の layoutHud が data-layout で決める） ----
+   HUD が覆う部分のタップは HUD が受ける（pointer-events: auto）。映像に重ねるのは、余白が足りないときの帯（と開いた詳細）だけ */
+#hud {
+  position: fixed;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.72);
+  pointer-events: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 映像の右上に重ねる（余白が足りないとき） */
+#hud[data-layout=overlay] {
+  top: calc(8px + env(safe-area-inset-top));
+  right: calc(8px + env(safe-area-inset-right));
+  max-width: min(calc(100vw - 16px), 380px);
+  max-height: calc(100vh - 16px - env(safe-area-inset-top));
+  border-radius: 6px;
+}
+
+/* 映像の下の余白に置く（縦向き）。#stage の下端を HUD の高さだけ上げる */
+#hud[data-layout=below] {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 100vh;
+  padding-left: calc(10px + env(safe-area-inset-left));
+  padding-right: calc(10px + env(safe-area-inset-right));
+  padding-bottom: calc(6px + env(safe-area-inset-bottom));
+}
+
+/* 映像の右の余白に置く（横向き）。#stage の右端を HUD の幅だけ左へ寄せる。ボタンは縦に並べる */
+#hud[data-layout=side] {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: calc(132px + env(safe-area-inset-right)); /* 幅は固定（文言が変わっても映像の位置が動かないように） */
+  padding-top: calc(6px + env(safe-area-inset-top));
+  padding-right: calc(10px + env(safe-area-inset-right));
+  padding-bottom: calc(6px + env(safe-area-inset-bottom));
+}
+#hud[data-layout=side] .tools { white-space: normal; }
+#hud[data-layout=side] .tools button { display: block; width: 100%; margin: 0 0 6px; }
+
+/* 利用者が取っ手で動かした位置に置く。left・top は app.js が決める（画面の端と安全領域からはみ出さない） */
+#hud[data-layout=free] {
+  max-width: min(calc(100vw - 16px), 380px);
+  max-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  border-radius: 6px;
+}
+/* 詳細を開いて HUD の中をスクロールしても、取っ手のある帯は見えたままにする */
+#hud[data-layout=free] #hud-bar { position: sticky; top: -6px; background: rgba(0, 0, 0, 0.9); }
+
+/* 取っ手（ドラッグで HUD を動かす）。タッチの既定の動作（スクロール・拡大）はさせない */
+#hud-grip {
+  display: inline-block;
+  min-width: 32px;
+  height: 28px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: #333;
+  color: #9ab;
+  font-size: 18px;
+  line-height: 28px;
+  text-align: center;
+  vertical-align: middle;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+#hud.dragging #hud-grip { background: #3a8; color: #fff; cursor: grabbing; }
+#hud .hudpos { margin-top: 6px; }
+
+/* 安全領域の幅を app.js から読むための値（HUD を動かせる範囲の計算に使う） */
+:root {
+  --y2-sa-top: env(safe-area-inset-top, 0px);
+  --y2-sa-right: env(safe-area-inset-right, 0px);
+  --y2-sa-bottom: env(safe-area-inset-bottom, 0px);
+  --y2-sa-left: env(safe-area-inset-left, 0px);
+}
+
+/* 詳細が余白に収まらないときは、帯の外に浮かせて映像に重ねる（開いている間だけ） */
+#hud.details-float { overflow: visible; }
+#hud.details-float #hud-details {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.85);
+  overflow-y: auto;
+}
+#hud[data-layout=below].details-float #hud-details { left: 0; right: 0; bottom: 100%; max-height: 60vh; }
+#hud[data-layout=side].details-float #hud-details { right: 100%; top: 0; width: min(360px, 70vw); max-height: 100vh; }
+#hud[data-layout=overlay].details-float #hud-details { right: 0; top: 100%; width: min(360px, calc(100vw - 16px)); max-height: 70vh; }
+
+#hud .status { margin-bottom: 4px; }
+/* 帯のボタンは折り返さない（等倍に戻すボタンの表示・文言の変化で帯の高さが変わり、映像の位置が動くのを避ける）。
+   収まらなければ横にスクロールする */
+#hud .tools { white-space: nowrap; overflow-x: auto; }
+#hud-details { margin-top: 2px; border-top: 1px solid #333; padding-top: 4px; }
+/* 詳細の各行は 1 行に収める（統計などの文言の変化で高さが変わらないように） */
+#hud-details > div:not(.links) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hud-details[hidden], #hud [hidden] { display: none; }
+
+#hud .label {
+  display: inline-block;
+  width: 3.5em;
+  color: #9ab;
+}
+
+#hud .echo {
+  min-height: 1.4em; /* 空でも 1 行分の高さを取る（中身が出たときに HUD の高さが変わらないように） */
+  margin-top: 4px;
+  color: #bdf;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ok { color: #6d8; }
+.warn { color: #fc6; }
+.bad { color: #f77; }
+
+#hud .links { margin-top: 6px; }
+#hud a { color: #9cf; margin-right: 8px; }
+#hud .tm button { margin-left: 4px; }
+
+/* 帯のボタン（キーボード・再接続・等倍に戻す・詳細）。指で押しやすい大きさにする */
+#hud .tools button { min-height: 32px; padding: 4px 10px; margin: 0 6px 0 0; font-size: 14px; }
+#hud .tools button[aria-pressed=true], #hud .tools button[aria-expanded=true] { background: #3a8; color: #fff; }
+/* HUD の操作部品は、ダブルタップの判定（拡大）を待たずに押せるようにする（映像のタップの直後でも click が遅れない・失われない） */
+#hud button, #hud input, #hud label { touch-action: manipulation; }
+
+/* キー入力として送る欄（パスワード用） */
+#hud .kf { margin-top: 4px; }
+#hud .kf input[type=password] { width: 9em; font-size: 16px; /* iOS の自動拡大を防ぐ */ }
+#hud .kf label { margin-left: 4px; }
+#hud .lowlat label { margin-right: 4px; }
+#kf-status { font-size: 11px; min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* クリップボード方式の警告（帯の先頭。詳細を閉じていても見える） */
+#tm-warning {
+  margin-bottom: 4px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(150, 40, 20, 0.92);
+  color: #fff;
+  font-weight: bold;
+}
+
+/* ---- ログイン・登録・管理画面 ---- */
+
+body.page {
+  overflow: auto;
+  font-size: 15px;
+}
+
+.card {
+  max-width: 420px;
+  margin: 10vh auto;
+  padding: 24px;
+  background: #1c1f24;
+  border-radius: 10px;
+}
+
+.card.wide { max-width: 860px; }
+
+.card h1 { font-size: 20px; margin: 0 0 12px; }
+
+button {
+  font: inherit;
+  padding: 8px 14px;
+  margin: 2px 4px 2px 0;
+  border: 1px solid #3a6;
+  border-radius: 6px;
+  background: #264;
+  color: #fff;
+  cursor: pointer;
+}
+
+#hud button { padding: 2px 8px; font-size: 12px; }
+
+button:disabled { opacity: 0.5; cursor: default; }
+button.danger { border-color: #a44; background: #622; }
+
+.status { min-height: 1.4em; }
+.muted { color: #9ab; }
+.small { font-size: 12px; }
+
+table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #333; vertical-align: middle; }
+td input { width: 12em; font: inherit; padding: 4px; background: #111; color: #eee; border: 1px solid #444; border-radius: 4px; }
+
+/* 操作画面ではページ全体をパン・ズーム・引っ張りの対象にしない。
+   入力欄にフォーカスがあると、映像上のドラッグがブラウザのパンと判定されて pointercancel になることがあるため */
+html:has(#stage), html:has(#stage) body {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* ホストのカーソルを重ねて描く要素（web/cursor.js が位置と大きさを決める）。映像の上、HUD の下 */
+#host-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 1; /* HUD（z-index 2）の下 */
+  image-rendering: auto;
+}
+#host-cursor[hidden] { display: none; }
+
+/* 変換中の文字（app.js の placeIme が #sink と同じ位置に置く）。指やマウスの操作は受けない */
+#preedit {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 3; /* HUD（z-index 2）の上。置き場所は HUD と重ならないように選ぶ */
+  box-sizing: border-box;
+  height: 24px;
+  max-width: calc(100vw - 8px);
+  padding: 0 6px;
+  font: 16px/22px system-ui, sans-serif;
+  color: #fff;
+  background: rgba(20, 20, 20, 0.92);
+  border: 1px solid #3a8;
+  border-radius: 4px;
+  white-space: pre;
+  overflow: hidden;
+  text-decoration: underline;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#preedit[hidden] { display: none; }
+
+/* 数秒で消える知らせと、無操作の切断の予告（画面の上の中央） */
+#toast, #idle-warn {
+  position: fixed;
+  left: 50%;
+  top: calc(12px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 4;
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  font-size: 14px;
+  color: #fff;
+  border-radius: 6px;
+  pointer-events: none;
+  text-align: center;
+}
+#toast { background: rgba(30, 60, 110, 0.95); }
+#idle-warn { background: rgba(140, 70, 0, 0.95); top: calc(60px + env(safe-area-inset-top)); } /* 知らせと重ならないように */
+#toast[hidden], #idle-warn[hidden] { display: none; }

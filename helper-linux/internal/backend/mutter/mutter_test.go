@@ -1,0 +1,166 @@
+package mutter
+
+import (
+	"testing"
+
+	"github.com/godbus/dbus/v5"
+)
+
+// GetCurrentState の応答（a(ssss)… は godbus が [][]any に変換する）を模したもの。
+func state(lms ...[]any) []any {
+	return []any{uint32(1), [][]any{}, lms, map[string]any{}}
+}
+
+// monitor は GetCurrentState の monitors の 1 件（現在のモードが w×h）。
+func monitor(connector string, w, h int32) []any {
+	modes := [][]any{
+		{"other", int32(1920), int32(1080), 60.0, 1.0, []float64{1}, map[string]dbus.Variant{}},
+		{"cur", w, h, 60.0, 1.667, []float64{1, 1.667}, map[string]dbus.Variant{"is-current": dbus.MakeVariant(true)}},
+	}
+	return []any{[]any{connector, "v", "p", "s"}, modes, map[string]dbus.Variant{}}
+}
+
+func lmT(transform uint32, connectors ...string) []any {
+	l := lm(false, connectors...)
+	l[2] = 1.6666666269302368
+	l[3] = transform
+	return l
+}
+
+func TestPointerExtent(t *testing.T) {
+	body := []any{uint32(1), [][]any{monitor("eDP-1", 2560, 1600), monitor("HDMI-1", 1920, 1080)},
+		[][]any{lmT(0, "eDP-1"), lmT(1, "HDMI-1")}, map[string]dbus.Variant{}}
+	if w, h, err := PointerExtent(body, "eDP-1"); err != nil || w != 2560 || h != 1600 {
+		t.Errorf("eDP-1: %v %v %v", w, h, err)
+	}
+	// 90 度回転なら幅と高さを入れ替える
+	if w, h, err := PointerExtent(body, "HDMI-1"); err != nil || w != 1080 || h != 1920 {
+		t.Errorf("HDMI-1（回転）: %v %v %v", w, h, err)
+	}
+	if _, _, err := PointerExtent(body, "DP-9"); err == nil {
+		t.Error("ないモニタはエラーになるはず")
+	}
+	nocur := []any{uint32(1), [][]any{{[]any{"eDP-1", "v", "p", "s"}, [][]any{}, map[string]dbus.Variant{}}}, [][]any{}, map[string]dbus.Variant{}}
+	if _, _, err := PointerExtent(nocur, "eDP-1"); err == nil {
+		t.Error("現在のモードがなければエラーになるはず")
+	}
+}
+
+func lm(primary bool, connectors ...string) []any {
+	var mons [][]any
+	for _, c := range connectors {
+		mons = append(mons, []any{c, "vendor", "product", "serial"})
+	}
+	return []any{int32(0), int32(0), 1.0, uint32(0), primary, mons, map[string]any{}}
+}
+
+func TestPrimaryConnector(t *testing.T) {
+	cases := []struct {
+		body []any
+		want string
+	}{
+		{state(lm(true, "eDP-1")), "eDP-1"},
+		{state(lm(false, "HDMI-1"), lm(true, "eDP-1")), "eDP-1"},
+		{state(lm(false, "DP-2"), lm(false, "eDP-1")), "DP-2"}, // 主モニタがなければ最初のもの
+		{state(lm(true, "DP-1", "DP-2")), "DP-1"},              // ミラーリングでは最初のモニタ
+	}
+	for i, c := range cases {
+		got, err := PrimaryConnector(c.body)
+		if err != nil || got != c.want {
+			t.Errorf("%d: got %q, %v want %q", i, got, err, c.want)
+		}
+	}
+}
+
+func TestPrimaryConnectorErrors(t *testing.T) {
+	for i, body := range [][]any{
+		nil,
+		{uint32(1), [][]any{}},
+		state(),
+		state(lm(true)),
+		state([]any{int32(0)}),
+		{uint32(1), [][]any{}, "x", nil},
+	} {
+		if _, err := PrimaryConnector(body); err == nil {
+			t.Errorf("%d: エラーになるはず", i)
+		}
+	}
+}
+
+func TestChooseCapture(t *testing.T) {
+	seat0 := []any{uint32(1), [][]any{monitor("eDP-1", 2560, 1600)}, [][]any{lmT(0, "eDP-1")}}
+	withVirtual := []any{uint32(1), [][]any{monitor("eDP-1", 2560, 1600), monitor("Meta-0", 1280, 720)}, [][]any{lmT(0, "eDP-1"), lmT(0, "Meta-0")}}
+	headless := []any{uint32(1), [][]any{}, [][]any{}}
+	headlessWithVirtual := []any{uint32(1), [][]any{monitor("Meta-3", 1280, 720)}, [][]any{lmT(0, "Meta-3")}}
+	cases := []struct {
+		capture string
+		body    []any
+		want    string
+	}{
+		{"auto", seat0, CaptureMonitor},
+		{"", seat0, CaptureMonitor},
+		{"auto", withVirtual, CaptureMonitor}, // 仮想モニタは物理モニタに数えない
+		{"auto", headless, CaptureVirtual},
+		{"auto", headlessWithVirtual, CaptureVirtual},
+		{"monitor", headless, CaptureMonitor}, // 明示すればそのまま（Open が失敗する）
+		{"virtual", seat0, CaptureVirtual},
+	}
+	for _, c := range cases {
+		got, err := ChooseCapture(c.capture, c.body)
+		if err != nil || got != c.want {
+			t.Errorf("%q: %q %v（期待 %q）", c.capture, got, err, c.want)
+		}
+	}
+	if _, err := ChooseCapture("window", seat0); err == nil {
+		t.Error("未知の方式は拒否するはず")
+	}
+	if got := VirtualMonitors(withVirtual); len(got) != 1 || got[0] != "Meta-0" {
+		t.Errorf("仮想モニタ %v", got)
+	}
+	if got := PhysicalMonitors(withVirtual); len(got) != 1 || got[0] != "eDP-1" {
+		t.Errorf("物理モニタ %v", got)
+	}
+}
+
+func TestVirtualProperties(t *testing.T) {
+	p := VirtualProperties(1280, 720, 30)
+	if sig := dbus.SignatureOf(p).String(); sig != "a{sv}" {
+		t.Fatal(sig)
+	}
+	if got := p["modes"].Signature().String(); got != "aa{sv}" {
+		t.Fatalf("modes の型 %s", got)
+	}
+	modes := p["modes"].Value().([]map[string]dbus.Variant)
+	if len(modes) != 1 {
+		t.Fatal(len(modes))
+	}
+	m := modes[0]
+	if got := m["size"].Signature().String(); got != "(uu)" {
+		t.Fatalf("size の型 %s", got)
+	}
+	if m["is-preferred"].Value() != true || m["refresh-rate"].Value() != 30.0 {
+		t.Fatalf("%v", m)
+	}
+	if p["cursor-mode"].Value() != uint32(cursorEmbedded) {
+		t.Fatal("cursor-mode")
+	}
+	if _, ok := VirtualProperties(1280, 720, 0)["modes"].Value().([]map[string]dbus.Variant)[0]["refresh-rate"]; ok {
+		t.Fatal("refresh 0 では指定しない")
+	}
+}
+
+// カーソルの扱いの値（Mutter の cursor-mode：0 hidden、1 embedded、2 metadata）。空は従来どおり embedded
+func TestCursorModeValue(t *testing.T) {
+	for in, want := range map[string]uint32{"": 1, CursorEmbedded: 1, CursorHidden: 0, CursorMetadata: 2} {
+		got, err := cursorModeValue(in)
+		if err != nil || got != want {
+			t.Errorf("%q: got %d,%v want %d", in, got, err, want)
+		}
+	}
+	if _, err := cursorModeValue("bogus"); err == nil {
+		t.Error("不明な値を受け付けた")
+	}
+	if virtualProperties(1280, 720, 30, 2)["cursor-mode"].Value() != uint32(2) {
+		t.Error("virtualProperties の cursor-mode")
+	}
+}

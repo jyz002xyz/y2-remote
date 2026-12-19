@@ -1,0 +1,13 @@
+# y2-remote（フェーズ2b）：ローカルのセッションが終わったときに、ヘッドレスセッションを再開する（イベント駆動）。
+# インスタンス名はユーザー名。setup-headless-session.sh --auto-resume が /etc/systemd/system/ に置き、
+# y2-remote-headless-resume@<ユーザー>.path を有効にする。teardown-headless-session.sh が撤去する。
+# logind はセッションの開始・状態の変化・終了のたびに /run/systemd/sessions/ のファイルを書き換える（rename）・消す。
+[Unit]
+Description=y2-remote：ローカルのセッションの変化を見張り、ヘッドレスセッションを再開する（%i）
+
+[Path]
+PathChanged=/run/systemd/sessions
+Unit=y2-remote-headless-resume@%i.service
+
+[Install]
+WantedBy=multi-user.target

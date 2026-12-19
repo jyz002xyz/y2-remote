@@ -1,0 +1,30 @@
+# y2-remote の helper-linux（ユーザーユニット。GNOME の Wayland のセッションで動く）。
+# パッケージでは /usr/lib/systemd/user/ に入る（有効にはしない。`systemctl --user enable y2-remote-helper.service`）。
+# ソースからは scripts/install-user-units.sh が @…@ を置き換えて ~/.config/systemd/user/ に置く。
+# 設定は /etc/y2-remote/helper.conf と ~/.config/y2-remote/helper.conf（docs/CONFIGURATION.md）。
+#
+# グラフィカルなセッション（graphical-session.target）とともに起動・停止する。既定では ExecCondition により
+# 「席のないセッション（GDM のヘッドレスセッション）」のときだけ動き、機械の前の画面（seat0）は共有しない。
+# 普段のデスクトップ（seat0）でも使うなら、ドロップインで ExecCondition を空にする（docs/CONFIGURATION.md。
+# 画面共有の間は GNOME の上部バーに表示が出る）。
+[Unit]
+Description=y2-remote helper (GNOME)
+Documentation=https://github.com/jyz002xyz/y2-remote
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Type=exec
+WorkingDirectory=@WORKDIR@
+ExecCondition=@IS_HEADLESS@
+# 物理モニタのないヘッドレスセッションでは -capture auto が仮想モニタを選ぶ
+ExecStart=@HELPER@ -capture auto
+Restart=on-failure
+RestartSec=5
+# 2：設定の誤り。3：画面共有のセッションが外から止められた（利用者の意思）。どちらも再起動しない
+RestartPreventExitStatus=2 3
+TimeoutStopSec=15
+
+[Install]
+WantedBy=graphical-session.target

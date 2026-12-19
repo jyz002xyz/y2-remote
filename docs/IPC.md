@@ -1,0 +1,290 @@
+# IPC プロトコル仕様 v1
+
+ゲートウェイとヘルパーの間の通信方式を定める。OS に依存しない。
+実装は共有モジュール `ipc/`（Go）にあり、ゲートウェイ・モックヘルパー・将来の helper-linux で使う。
+helper-macos（Swift）はこの仕様に従って別に実装する。
+
+v0 からの変更点は [7 章](#7-v0-との差分) にまとめた。v0 と v1 は互換性がなく、ハンドシェイクで切断される。
+
+## 1. トランスポート
+
+| 項目 | 内容 |
+|---|---|
+| 種類 | Unix ドメインソケット（SOCK_STREAM） |
+| パス | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`。`XDG_RUNTIME_DIR` が未設定なら `~/.y2-remote/helper.sock` |
+| ディレクトリ | パーミッション 0700。自分の所有でなければエラー。シンボリックリンクは不可。緩いパーミッションなら 0700 に直す |
+| ソケット | パーミッション 0600（umask 0177 で作成し、作成後に chmod もする） |
+| 待ち受け | ヘルパーが listen し、ゲートウェイが connect する |
+| 既存ソケット | 応答があれば「別のプロセスが動作中」としてエラーにする。応答がなければ古いソケットとみなして削除する。ソケット以外のファイルは削除しない |
+| 接続数 | ヘルパーが同時に受け付けるゲートウェイは 1 つ。2 つ目の接続は閉じる |
+
+### ピアの UID 確認
+
+接続の直後、双方が相手プロセスの UID を確認し、自分の UID と違えば切断する。cgo は使わず `golang.org/x/sys/unix` で実装する。
+
+- Linux：`getsockopt(SOL_SOCKET, SO_PEERCRED)`（`unix.GetsockoptUcred`）
+- macOS：`getsockopt(SOL_LOCAL, LOCAL_PEERCRED)`（`unix.GetsockoptXucred`。`getpeereid(3)` と同じ情報源）
+
+ゲートウェイの管理用ソケット（`admin.sock`、`gateway enroll` が使う）も、同じ置き場所・パーミッション・UID 確認の規則に従う。プロトコルは IPC とは別（1 行の JSON の要求と応答）。
+
+## 2. フレーミング
+
+```
++----------------+--------+------------------+
+| length (4, BE) | type(1)| payload (length-1)|
++----------------+--------+------------------+
+```
+
+- `length` は **type の 1 バイトと payload を合わせた長さ**で、符号なし 32 ビットのビッグエンディアン。
+- `length` が 0 のとき、または `MaxFrameLength = 8 MiB（8,388,608）` を超えるときは、payload を読む前に即切断する。
+- 未知の `type` も、payload を読む前に即切断する。
+- フレームの途中で EOF になった場合（ヘッダの途中または payload の途中）はエラーとして切断する。フレームの境界での EOF だけを正常終了とみなす。
+- **不正な type・長さ・内容・通し番号は、ログに残してから切断する。** 不正なメッセージを読み飛ばして続行することはしない。
+- 1 フレームの書き込みは 2 秒以内に終わらなければならない。超えたら書き込み側が接続を閉じる（途中まで書いたフレームでストリームが壊れるため）。
+
+## 3. ハンドシェイク
+
+1. 接続したら、双方が最初のメッセージとして `HELLO` を送る（相手の HELLO を待たずに送る）。
+2. 最初に受け取ったメッセージが `HELLO` でなければ切断する。
+3. `version` が自分のバージョンと違えば切断する（v1 では `1`。v0 の相手とは接続しない）。
+4. `role` が自分と同じなら切断する（gateway どうし、helper どうしは不可）。
+5. 2 回目以降の `HELLO` は不正なメッセージとして切断する。
+6. ハンドシェイクのタイムアウトは 3 秒。
+
+## 4. メッセージ種別
+
+| type | 名前 | 送信者 | 通し番号 | payload |
+|---|---|---|---|---|
+| 0x01 | HELLO | 双方 | なし | JSON |
+| 0x02 | VIDEO_FRAME | helper | なし | バイナリ |
+| 0x03 | MOTION | gateway | なし | バイナリ 8 バイト |
+| 0x04 | KEY | gateway | **あり** | バイナリ |
+| 0x05 | TEXT | gateway | **あり** | バイナリ（通し番号 + UTF-8） |
+| 0x06 | CONTROL | 双方（種別ごとに向きが決まっている） | なし | JSON |
+| 0x07 | BUTTON | gateway | **あり** | バイナリ 17 バイト |
+| 0x08 | WHEEL | gateway | **あり** | バイナリ 20 バイト |
+| 0x09 | CURSOR_SHAPE | helper | なし | バイナリ（20 バイト + PNG）。2026-12-15 追加 |
+| 0x0A | CURSOR_STATE | helper | なし | バイナリ 13 バイト。2026-12-15 追加 |
+
+受信側は送信者の役割を確認する。役割が送れない種別を受け取ったら切断する。例：ヘルパーから KEY が届いた、ゲートウェイから VIDEO_FRAME が届いた、など。
+
+JSON の payload はすべて厳格に解釈する。具体的には、UTF-8 として正しいこと、未知のフィールドがないこと、JSON 値の後ろに余分なデータがないことを求める。
+
+座標（x, y）は float32 BE で、映像に対する正規化座標（左上が 0, 0、右下が 1, 1）。NaN と 0..1 の範囲外は不正とする。
+
+### 4.1 HELLO（0x01）
+
+```json
+{"version":1,"role":"helper","platform":"mock","capabilities":["text_input","input_echo"]}
+```
+
+| フィールド | 型 | 説明 |
+|---|---|---|
+| version | int（必須） | プロトコルバージョン。v1 では `1` |
+| role | string | `gateway` または `helper` |
+| platform | string | helper の場合は必須で `macos` / `linux-wayland` / `linux-x11` / `mock` のいずれか。gateway の場合は空 |
+| capabilities | string[] | 最大 32 個。各要素は `[a-z0-9_]{1,32}`。未知の capability は受理して無視する |
+
+既知の capability：`window_capture`（ウィンドウ単位の取得、フェーズ4）、`text_input`（TEXT を注入できる）、`clipboard`（将来）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）。
+
+`capture_on_demand`：ヘルパーは、接続しただけでは画面の取得と入力の注入を始めず、CONTROL の `capture_start` を受けてから始め、`capture_stop`（または切断）で止める。ゲートウェイは、認証済みのクライアント（画面共有の WebSocket）が 1 つ以上になったときに `capture_start` を、0 になったときに `capture_stop` を送る。ヘルパーが再接続したときは、クライアントがいれば `capture_start` を送り直す。画面の取得をしていない間にヘルパーが受け取った入力は捨てる。宣言しないヘルパー（モックなど）には送らず、従来どおり接続中ずっと映像を受け取る。
+
+`text_method_select`：ヘルパーは、確定文字列（TEXT）の入れ方をクライアントの操作で切り替えられる。入れ方は `ibus`（入力メソッドで確定文字列を渡す。クリップボードは使わない）と `clipboard`（クリップボードに入れて貼り付けキーを注入する。クリップボードを上書きする）。
+- ヘルパーは、画面の取得の開始時（`capture_on_demand` なら `capture_start` の後。宣言しなければ接続の直後）と、`set_text_method` を受けるたびに、CONTROL の `text_method` で現在の方法（`method`）と使える方法（`methods`）を知らせる。使える方法は環境で決まる（IBus が使えなければ `["clipboard"]` だけ）。既定は `methods` の先頭
+- ゲートウェイは、クライアントの control チャネルの `set_text_method` をそのまま中継し、ヘルパーからの `text_method` をクライアントへ中継する（最後の通知を覚えておき、control チャネルが開いたときにも送る）
+- 切り替えはセッションの間だけ有効：ゲートウェイは、認証済みのクライアントが接続するたびに（リロードなどの置き換えを含む）`set_text_method`（`ibus`）を送り、既定に戻す。使えない方法を求められたヘルパーは方法を変えずに、現在の方法を知らせ直す
+- 宣言しないヘルパーには `set_text_method` を送らない（ゲートウェイの送信側で拒否する）
+
+ゲートウェイは受け取った HELLO を保持し、クライアントへ control チャネルで通知する。
+
+HELLO の JSON は 4 KiB まで。
+
+### 4.2 VIDEO_FRAME（0x02、helper → gateway）
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 8 | `pts_us`：uint64 BE。表示時刻（マイクロ秒）。単調増加が望ましい |
+| 8 | 1 | flags：bit0 = keyframe（IDR を含む）。それ以外のビットは 0 でなければならない |
+| 9 | 残り | H.264 Annex-B の 1 アクセスユニット。`00 00 01` または `00 00 00 01` で始まること |
+
+- IDR を含むアクセスユニットには SPS/PPS も含めること。途中から参加したピアが復号を始められるようにするため。
+- AUD（NAL type 9）は含めても含めなくてもよい（ゲートウェイの RTP パケッタイザが除去する）。
+- ゲートウェイは連続するフレームの `pts_us` の差を RTP タイムスタンプの進み幅に使う。差が取れないときは 33ms、上限は 1 秒。
+- ゲートウェイはピアごとに上限付きの送信キュー（8 フレーム）を持つ。あふれたら次のキーフレームまでそのピア宛てのフレームを捨て、`keyframe_request` を送る（docs/ARCHITECTURE.md）。
+
+### 4.3 MOTION（0x03、gateway → helper）
+
+8 バイト固定。ポインタの移動（絶対座標）だけを表す。
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 4 | x：float32 BE |
+| 4 | 4 | y：float32 BE |
+
+- クライアントからは再送なしのチャネル（motion）で届くため、途中が抜けることがある。次の MOTION で上書きされるので、ヘルパーは抜けを気にせず最新の座標へ移動すればよい。
+- ボタンの状態は持たない（BUTTON で送る）。
+
+### 4.4 BUTTON（0x07、gateway → helper）
+
+17 バイト固定。
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 8 | seq：通し番号（uint64 BE。[5 章](#5-入力系メッセージの通し番号)） |
+| 8 | 4 | x：float32 BE |
+| 12 | 4 | y：float32 BE |
+| 16 | 1 | buttons：変化後に押下中のボタン全体。bit0 = 左、bit1 = 右、bit2 = 中、bit3 = 戻る、bit4 = 進む（W3C の `PointerEvent.buttons` と同じ割り当て）。bit5〜7 は 0 |
+
+- ヘルパーは、まずポインタを (x, y) へ移動してから、前回の buttons との差分で押下・解放を注入する。
+- 押下・解放はこの座標で起きたものとして扱う（直前の MOTION が失われていても位置がずれない）。
+
+### 4.5 WHEEL（0x08、gateway → helper）
+
+20 バイト固定。
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 8 | seq：通し番号 |
+| 8 | 4 | x：float32 BE |
+| 12 | 4 | y：float32 BE |
+| 16 | 2 | dx：int16 BE。1 ノッチ = 120。正は右方向 |
+| 18 | 2 | dy：int16 BE。1 ノッチ = 120。正は下方向 |
+
+- dx, dy が両方 0 のものは不正とする。
+
+### 4.6 KEY（0x04、gateway → helper）
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 8 | seq：通し番号 |
+| 8 | 1 | flags：bit0 = down（1 なら押下、0 なら解放）。それ以外のビットは 0 |
+| 9 | 1 | mods：bit0 = Shift、bit1 = Ctrl、bit2 = Alt、bit3 = Meta、bit4 = CapsLock。bit5〜7 は 0 |
+| 10 | 1 | code_len |
+| 11 | code_len | code：W3C `KeyboardEvent.code` 文字列（ASCII） |
+
+- code の書式は `^[A-Z][A-Za-z0-9]{0,31}$`（例：`KeyA`、`ArrowLeft`、`F12`、`NumpadEnter`、`IntlRo`）。
+- payload の長さは `11 + code_len` と一致しなければならない。
+- OS 固有のキーコード（evdev、macOS の仮想キーコード）への変換は各ヘルパーが行う。変換表にない code はヘルパーがログに残して無視する（切断はしない）。
+- mods は参考情報である。修飾キーそのものも KEY（例：`ShiftLeft`）として届くので、ヘルパーは原則として個々の KEY を注入する。
+
+### 4.7 TEXT（0x05、gateway → helper）
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 8 | seq：通し番号 |
+| 8 | 残り | 確定済みの文字列（UTF-8）。IME の compositionend や iPhone のソフトキーボードからの入力 |
+
+- 文字列は 1〜**1024** バイト（v0 は 4096）。UTF-8 として不正なもの、および改行（U+000A）とタブ（U+0009）以外の制御文字（U+0000〜001F、U+007F〜009F）を含むものは不正とする。制御キーは KEY で送る。
+- `text_input` capability を持たないヘルパーに TEXT を送ってはならない（ゲートウェイは送信前に確認し、該当する場合は破棄する）。
+
+### 4.8 CONTROL（0x06）
+
+JSON。`type` で種別を表す。未知の種別と、種別に合わないフィールドは不正とする。16 KiB まで。
+
+| type | 向き | フィールド | 説明 |
+|---|---|---|---|
+| `keyframe_request` | gateway → helper | なし | 次のフレームを IDR にするよう求める |
+| `set_video` | gateway → helper | width, height, fps | 解像度と fps の変更を求める |
+| `release_all` | gateway → helper | なし | **（v1）** 押下中のキーとボタンをすべて解放するよう求める（[6 章](#6-押しっぱなし防止release_all)） |
+| `video_info` | helper → gateway | width, height, fps, encoder（任意） | 現在の映像パラメータを知らせる。接続直後と変更時に送る。encoder は使っているエンコーダの名前（英小文字・数字・`_`・`-` で 32 文字まで。例 `vah264lpenc`、`x264enc`）。ゲートウェイはクライアントにそのまま渡し、画面隅に表示する（2026-12-14 追加。後方互換：省略してよく、`video_info` 以外の種別に付けると不正） |
+| `input_echo` | helper → gateway | text（1〜256 バイト） | 受け取った入力の要約（モック用。`input_echo` capability） |
+| `capture_start` | gateway → helper | なし | 画面の取得と入力の注入を始めるよう求める（`capture_on_demand` のヘルパーだけに送る。2026-12-15 追加） |
+| `capture_stop` | gateway → helper | なし | 画面の取得と入力の注入を止めるよう求める（同上） |
+| `set_text_method` | gateway → helper | method（`ibus` / `clipboard`） | 確定文字列の入れ方の切り替えを求める（`text_method_select` のヘルパーだけに送る。2026-12-15 追加） |
+| `text_method` | helper → gateway | method、methods（1〜2 個、重複なし、method を含む） | 現在の確定文字列の入れ方と、使える方法（同上） |
+| `set_cursor_mode` | gateway → helper | mode（`client` / `embedded`） | カーソルの描き方の切り替えを求める（`cursor_metadata` のヘルパーだけに送る。2026-12-15 追加） |
+| `cursor_mode` | helper → gateway | mode、modes（1〜2 個、重複なし、mode を含む） | 現在のカーソルの描き方と、使える描き方。画面共有の開始時と変更時に送る（同上） |
+| `ime_reverted` | helper → gateway | なし | ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていたため、確定文字列を渡す前に y2-remote-commit に戻したことの知らせ（2026-12-19 追加）。戻すたびに送る。ゲートウェイはクライアントの control チャネルへ `{"type":"ime_reverted"}` を中継し、クライアントは接続ごとに一度だけ「ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください」と数秒出す。capability は要らない（送らないヘルパーとはこれまでどおり） |
+| `scroll_pref` | helper → gateway | natural（真偽値、必須。ほかの種別では指定しない） | ホストのタッチパッドの「自然なスクロール」の設定（2026-12-15 追加）。ヘルパーは画面の取得の開始時に知らせる（読めなければ知らせない）。ゲートウェイはクライアントへ中継し、最後の通知を覚えておいて control チャネルが開いたときにも送る。クライアントは 2 本指のスクロールの向きをこれに合わせる |
+
+制約：width は 160〜7680 の偶数、height は 120〜4320 の偶数、fps は 1〜120。
+
+例：
+
+```json
+{"type":"keyframe_request"}
+{"type":"set_video","width":1920,"height":1080,"fps":30}
+{"type":"release_all"}
+{"type":"video_info","width":1280,"height":720,"fps":30}
+{"type":"video_info","width":1536,"height":960,"fps":30,"encoder":"vah264lpenc"}
+{"type":"input_echo","text":"KEY KeyA down mods=[shift] #4"}
+{"type":"set_text_method","method":"clipboard"}
+{"type":"text_method","method":"ibus","methods":["ibus","clipboard"]}
+{"type":"scroll_pref","natural":true}
+{"type":"text_method","method":"clipboard","methods":["clipboard"]}
+{"type":"ime_reverted"}
+```
+
+`method` と `methods` は `set_text_method` と `text_method` 以外では指定できない（指定すれば不正なメッセージ）。`mode` と `modes` も同様に、`set_cursor_mode` と `cursor_mode` 以外では指定できない。
+
+ゲートウェイは `keyframe_request` を 500ms に 1 回までに間引く。間引いた要求は捨てずに、間隔が空いた時点で 1 回だけ送る。
+
+### 4.9 CURSOR_SHAPE（0x09、helper → gateway）
+
+ホストのカーソルの形（`cursor_metadata` capability。2026-12-15 追加）。カーソルを映像に描き込まず、クライアントが手元で描くときに使う。
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 4 | id（uint32 BE、0 以外。画像・大きさ・ホットスポットから作る識別子で、同じ id は同じ内容） |
+| 4 | 2 + 2 | 幅・高さ（uint16 BE、1〜256 画素） |
+| 8 | 2 + 2 | ホットスポット（uint16 BE、0 ≤ hx ≤ 幅、0 ≤ hy ≤ 高さ） |
+| 12 | 4 + 4 | 表示の大きさ（float32 BE、映像の幅・高さに対する割合。0 より大きく 1 以下） |
+| 20 | 残り | PNG（RGBA、アルファは乗算しない。32 KiB まで。IHDR の幅・高さは上の値と一致） |
+
+- 表示の大きさは、元の形を映像に重ねたときの大きさ。映像を縮小して送っていても、ヘルパーが画像を縮小していても、クライアントはこの割合で描けば元の大きさになる
+- 大きい形（256 画素を超える、または PNG が 32 KiB を超える）は、ヘルパーが半分ずつ縮小する。32 KiB は、ゲートウェイが base64 にした JSON を DataChannel の 1 メッセージ（64 KiB）で送れる大きさ
+- ゲートウェイは PNG の署名と IHDR の大きさだけを確かめる（画素は展開しない）
+- ヘルパーは、同じ id の形をくり返し送らない。ゲートウェイは id ごとに覚え（128 個まで）、クライアントへは id ごとに 1 回だけ送る
+
+### 4.10 CURSOR_STATE（0x0A、helper → gateway）
+
+ホストのカーソルの状態（同上）。
+
+| オフセット | 長さ | 内容 |
+|---|---|---|
+| 0 | 1 | フラグ（bit0：表示する、bit1：ホスト側で動いた。ほかのビットは不正） |
+| 1 | 4 | id（uint32 BE。表示するときは形の id、しないときは 0） |
+| 5 | 4 + 4 | ホットスポットの位置（float32 BE、映像に対する正規化座標 0..1。表示しないときは最後の位置） |
+
+- 「表示しない」は、カーソルが映像の外にある、隠れている、形が空、のいずれか。クライアントは描かない
+- 「ホスト側で動いた」は、ヘルパーが最近（1 秒以内）注入したどの位置とも 3 画素より離れていること。ホストのマウスやアプリがカーソルを動かした。クライアントは、手元で操作している間は手元のポインタの位置に描き、この印があるときだけこの位置に描く
+- ヘルパーは状態が変わったときだけ送る。ゲートウェイは 30 Hz までに間引く（間引いた分は最後の状態だけを送る）
+
+## 5. 入力系メッセージの通し番号
+
+BUTTON・WHEEL・KEY・TEXT（入力系メッセージ）は、先頭 8 バイトに通し番号（seq、uint64 BE）を持つ。
+
+- 送信側（ゲートウェイ）は、**接続ごとに 1 から**、書き込む順に 1 ずつ増やして振る。MOTION・CONTROL は番号を消費しない。Go 実装では `Conn.Send` が自動で振る（呼び出し側が入れた値は上書きされる）。
+- 受信側（ヘルパー）は、直前の番号 +1 でなければ（欠番・逆行・重複・0）不正として切断する。ストリームは信頼性があり順序も保たれるので、正しい実装でこれが起きることはない。
+- 目的：クライアントからヘルパーまで、入力の順序が保たれていることを各段で確かめられるようにする。クライアント → ゲートウェイ間にも別の通し番号があり、ゲートウェイが検査する（docs/ARCHITECTURE.md）。IPC の番号はそれとは独立に振り直す（クライアントの接続が替わっても IPC の番号は続く）。
+- ヘルパーはログに番号を残すと、取りこぼしや入れ替わりの調査に使える（モックは `#番号` を表示する）。
+
+## 6. 押しっぱなし防止（release_all）
+
+- ゲートウェイは、クライアントのピアが切断したとき・input チャネルが閉じたとき・クライアントから release_all が届いたときに、CONTROL `release_all` を送る（直前の release_all 以降に入力を送っていなければ省略する）。
+- ヘルパーは `release_all` を受けたら、自分が注入して未解放のキーとボタンをすべて解放する。押下状態はヘルパー自身が追跡する（ゲートウェイの状態を当てにしない）。
+- **ヘルパーは IPC 接続が切れたときにも、release_all を待たずに自発的に全解放する**（ゲートウェイの異常終了に備える）。
+- モックヘルパーは解放したキーとボタンを表示し、`input_echo` で `RELEASE_ALL keys=[...] buttons=[...]` を返す。
+
+## 7. v0 との差分
+
+| 項目 | v0 | v1 |
+|---|---|---|
+| HELLO の version | 0 | 1（v0 とはハンドシェイクで切断） |
+| 0x03 | POINTER（13 バイト：x, y, buttons, wheel_x, wheel_y） | MOTION（8 バイト：x, y のみ） |
+| ボタン | POINTER の buttons | BUTTON（0x07、通し番号つき、座標つき） |
+| ホイール | POINTER の wheel_x / wheel_y | WHEEL（0x08、通し番号つき、座標つき。0, 0 は不正） |
+| KEY | flags, mods, len, code | 先頭に seq（8 バイト）を追加 |
+| TEXT | UTF-8 のみ、最大 4096 バイト | 先頭に seq（8 バイト）を追加、最大 1024 バイト |
+| CONTROL | keyframe_request / set_video / video_info / input_echo | release_all（gateway → helper）を追加 |
+| 通し番号の検査 | なし | 受信側が欠番・逆行で切断（5 章） |
+| IPC 切断時 | 規定なし | ヘルパーが自発的に全解放（6 章） |
+
+変更の理由（docs/ARCHITECTURE.md）：v0 では key と text が別々の DataChannel だったため、両者の順序が入れ替わることがあった（フェーズ0 の確認で実際に発生）。また、再送なしの pointer チャネルにボタンの押下・解放を載せていたため、解放が失われると押しっぱなしになった。v1 では、失われてよい移動（MOTION）と、失われてはならず順序も大事な入力（BUTTON・WHEEL・KEY・TEXT）を分け、後者には通し番号を付けた。
+
+## 8. 互換性
+
+- 厳格で、未知のフィールド・種別・フラグはすべて切断の対象とする。
+- 互換性のない変更をするときは `version` を上げる。バージョンが違えばハンドシェイクで切断される。
+- capability を追加するだけなら互換である（未知の capability は無視される）。
+- CURSOR_SHAPE・CURSOR_STATE・`cursor_mode` は、`cursor_metadata` を宣言したヘルパーだけが送る。宣言しないヘルパーとゲートウェイの組み合わせでは使われない。古いゲートウェイは未知の種別として切断するので、ヘルパーは、ゲートウェイの版を問わず宣言してよいとは限らない（同じリポジトリの版をそろえて使う）

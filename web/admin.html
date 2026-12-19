@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>y2-remote パスキーの管理</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="page">
+<main class="card wide">
+  <h1>パスキーの管理</h1>
+  <p class="muted">一覧・ラベル変更・削除には、管理者のパスキーで 5 分以内に認証している必要があります。最後の管理者パスキーは削除できません。</p>
+  <div id="reauth" hidden>
+    <button id="reauth-btn" type="button">管理者のパスキーで再認証</button>
+  </div>
+  <table id="creds" hidden>
+    <thead><tr><th>ラベル</th><th>種別</th><th>登録</th><th>最終使用</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+  <p><a href="/">画面に戻る</a></p>
+</main>
+<script src="/webauthn.js"></script>
+<script src="/admin.js"></script>
+</body>
+</html>

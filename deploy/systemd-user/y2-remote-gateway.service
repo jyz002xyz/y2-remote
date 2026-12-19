@@ -1,0 +1,26 @@
+# y2-remote のゲートウェイ（ユーザーユニット）。
+# パッケージでは /usr/lib/systemd/user/ に入る（有効にはしない。`systemctl --user enable --now y2-remote-gateway.service`）。
+# ソースからは scripts/install-user-units.sh が @…@ を置き換えて ~/.config/systemd/user/ に置く。
+# 設定は /etc/y2-remote/gateway.conf と ~/.config/y2-remote/gateway.conf（docs/CONFIGURATION.md）。
+# 既定はループバック（127.0.0.1:8443）だけで待ち受ける。ほかの端末から使うには、設定ファイルで listen などを指定する。
+# 常に動かすには、利用者の Linger を有効にする（`loginctl enable-linger`。docs/CONFIGURATION.md）。
+[Unit]
+Description=y2-remote gateway
+Documentation=https://github.com/jyz002xyz/y2-remote
+# listen = tailscale:… のときに tailscaled を待つ（ユーザーユニットからは順序だけ。起動できなければやり直す）
+After=network-online.target
+
+[Service]
+Type=exec
+WorkingDirectory=@WORKDIR@
+ExecStart=@GATEWAY@
+# Tailscale の起動前などで待ち受けられなければ、10 秒後にやり直す
+Restart=always
+RestartSec=10
+# 設定の誤り（設定ファイルや値の誤り。終了コード 2）では、やり直さない
+RestartPreventExitStatus=2
+# 終了処理（release_all、セッションの終了の記録）を待つ
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

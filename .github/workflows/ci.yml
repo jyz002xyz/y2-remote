@@ -1,0 +1,39 @@
+# 試験（push と pull request）。Ubuntu 26.04 のコンテナの中で、Go・web・capture・スクリプトの試験を行う。
+# ヘッドレス Chrome の通しの試験（make selftest）は、Chrome とモックの映像（ffmpeg）を入れて行う。
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 依存するパッケージ
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git golang-go gcc clang libclang-rt-dev make pkg-config nodejs \
+            libpipewire-0.3-dev libspa-0.2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            util-linux procps
+      - name: 試験
+        run: make test
+  selftest:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 依存するパッケージ
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git golang-go make ffmpeg python3 procps
+          # Ubuntu の chromium は snap への移行用でコンテナでは動かないので、Google の Chrome を入れる
+          curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/chrome.deb
+      - name: ヘッドレス Chrome とモックヘルパーの通しの試験
+        run: ./scripts/selftest-chrome.sh 180

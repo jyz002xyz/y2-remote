@@ -1,0 +1,18 @@
+# y2-remote（フェーズ2b）：y2-remote-headless-resume@<ユーザー>.path から起動される確認用のサービス。
+# 判定は /usr/local/libexec/y2-remote/headless-resume（contrib/system/headless-resume.sh の複製。root の所有）。
+# 何もしなかったときはログを残さない（LogLevelMax=notice は、systemd がこのユニットについて出す
+# 「開始」「終了」の info のログにも効く）。開始したとき（notice）とエラー（err）だけが残る。
+[Unit]
+Description=y2-remote：ヘッドレスセッションの再開の確認（%i）
+After=gdm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/y2-remote/headless-resume %i
+RuntimeDirectory=y2-remote-headless-resume
+RuntimeDirectoryPreserve=yes
+SyslogLevelPrefix=yes
+LogLevelMax=notice
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes

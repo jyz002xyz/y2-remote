@@ -1,0 +1,14 @@
+y2-remote
+Copyright 2026 jyz002xyz
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software developed by third parties. The Go modules
+linked into the y2-remote binaries, their versions and license texts are
+listed in THIRD_PARTY_LICENSES.md (MIT, BSD-2-Clause, BSD-3-Clause, ISC and
+Apache-2.0).
+
+y2-capture dynamically links GLib, GStreamer and PipeWire, which are
+licensed under the GNU Lesser General Public License, version 2.1 or later.
+They are not distributed with y2-remote; they are installed from the
+operating system's package repositories.

@@ -1,0 +1,99 @@
+# y2-remote の .deb と .rpm（nfpm）。`make deb` / `make rpm` が dist/root/ に並べてから呼ぶ。
+# 環境変数：VERSION（例 0.1.0）、ARCH（amd64）、RELEASE（rpm のリリース番号。既定 1）
+name: y2-remote
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: ${RELEASE}
+section: net
+priority: optional
+maintainer: jyz002xyz <46134095+jyz002xyz@users.noreply.github.com>
+vendor: jyz002xyz
+homepage: https://github.com/jyz002xyz/y2-remote
+license: Apache-2.0
+description: |-
+  Browser-based remote desktop for GNOME (Wayland) over WebRTC.
+  A gateway (WebRTC, WebAuthn passkeys, signaling) and a GNOME helper
+  (Mutter screen cast, input injection, IBus text input). Intended for use
+  over a private network such as Tailscale.
+
+contents:
+  - src: dist/root/usr/bin/y2-remote-gateway
+    dst: /usr/bin/y2-remote-gateway
+    file_info: { mode: 0755 }
+  - src: dist/root/usr/libexec/y2-remote/helper-linux
+    dst: /usr/libexec/y2-remote/helper-linux
+    file_info: { mode: 0755 }
+  - src: dist/root/usr/libexec/y2-remote/y2-capture
+    dst: /usr/libexec/y2-remote/y2-capture
+    file_info: { mode: 0755 }
+  - src: dist/root/usr/libexec/y2-remote/is-headless-session
+    dst: /usr/libexec/y2-remote/is-headless-session
+    file_info: { mode: 0755 }
+  - src: dist/root/usr/share/y2-remote/web/
+    dst: /usr/share/y2-remote/web/
+    type: tree
+  - src: dist/root/usr/share/y2-remote/contrib/
+    dst: /usr/share/y2-remote/contrib/
+    type: tree
+  - src: dist/root/usr/lib/systemd/user/y2-remote-gateway.service
+    dst: /usr/lib/systemd/user/y2-remote-gateway.service
+    file_info: { mode: 0644 }
+  - src: dist/root/usr/lib/systemd/user/y2-remote-helper.service
+    dst: /usr/lib/systemd/user/y2-remote-helper.service
+    file_info: { mode: 0644 }
+  - src: dist/root/usr/share/doc/y2-remote/
+    dst: /usr/share/doc/y2-remote/
+    type: tree
+  - src: packaging/gateway.conf
+    dst: /etc/y2-remote/gateway.conf
+    type: config|noreplace
+    file_info: { mode: 0644 }
+  - src: packaging/helper.conf
+    dst: /etc/y2-remote/helper.conf
+    type: config|noreplace
+    file_info: { mode: 0644 }
+
+scripts:
+  postinstall: packaging/postinstall.sh
+  postremove: packaging/postremove.sh
+
+overrides:
+  # Ubuntu 26.04（GNOME 50）。Debian 系の名前
+  deb:
+    depends:
+      - libc6
+      - libglib2.0-0t64
+      - libpipewire-0.3-0t64
+      - libgstreamer1.0-0
+      - libgstreamer-plugins-base1.0-0
+      - gstreamer1.0-tools
+      - gstreamer1.0-plugins-base
+      - gstreamer1.0-plugins-bad
+      - gstreamer1.0-pipewire
+      - ibus
+      - gnome-shell
+    recommends:
+      # H.264 のエンコーダ：VA-API（gstreamer1.0-plugins-extra の va）か、なければ x264enc（plugins-ugly）
+      - gstreamer1.0-plugins-extra
+      - gstreamer1.0-plugins-ugly
+    suggests:
+      - tailscale
+      - gdm3
+  # Fedora の現行版（GNOME）。H.264 のエンコーダは Fedora の公式のリポジトリにないため、RPM Fusion の
+  # gstreamer1-plugin-x264 か、VA-API の H.264 エンコードに対応したドライバ（intel-media-driver・mesa-va-drivers-freeworld）が要る
+  rpm:
+    depends:
+      - glibc
+      - glib2
+      - pipewire-libs
+      - gstreamer1
+      - gstreamer1-plugins-base
+      - gstreamer1-plugins-bad-free
+      - pipewire-gstreamer
+      - ibus
+      - gnome-shell
+    recommends:
+      - gstreamer1-plugin-x264
+    suggests:
+      - tailscale
