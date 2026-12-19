@@ -40,6 +40,9 @@ jobs:
             echo "== $m"
             (cd "$m" && govulncheck ./...)
           done
+          # helper-windows is analysed as it is built: for Windows
+          echo "== helper-windows (GOOS=windows)"
+          (cd helper-windows && GOOS=windows govulncheck ./...)
   secrets:
     permissions:
       contents: read
@@ -116,3 +119,55 @@ jobs:
         run: ./scripts/selftest-chrome.sh 240
       - name: Settings changes in the browser (login on the new port, device defaults, pending-confirmation banner)
         run: ./scripts/test-settings-chrome.sh 180
+  # macOS and Windows (design: docs/PLATFORMS.md). The runners' preinstalled Go downloads the pinned toolchain
+  # (GOTOOLCHAIN=auto); no setup action is needed. The helpers are skeletons for now.
+  macos:
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Go toolchain
+        # macOS ships bash 3.2 (no mapfile), so compare with go.work directly
+        run: |
+          want=$(sed -n 's/^toolchain[[:space:]]*\(go[0-9.]*\)[[:space:]]*$/\1/p' go.work)
+          have=$(go env GOVERSION)
+          echo "go $have (pinned $want)"
+          test "$have" = "$want"
+      - name: Go on darwin (ipc tests, gateway build)
+        env:
+          CGO_ENABLED: "0"
+          # short socket paths: sun_path is 104 bytes on macOS
+          TMPDIR: /tmp
+        run: |
+          (cd ipc && go vet ./... && go test -count=1 ./...)
+          (cd gateway && go vet ./cmd/gateway ./internal/... && go build -o "$RUNNER_TEMP/gateway" ./cmd/gateway)
+      - name: helper-macos skeleton (Swift)
+        working-directory: helper-macos
+        run: |
+          swift --version
+          swift build
+          swift test
+  windows:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Go toolchain
+        run: ./scripts/check-go-toolchain.sh
+      - name: helper-windows skeleton (Go, no cgo)
+        working-directory: helper-windows
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+          go build -o "$RUNNER_TEMP/helper-windows.exe" ./cmd/helper-windows

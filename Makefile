@@ -47,7 +47,7 @@ test: test-go test-web test-gui test-capture test-scripts
 # GOENV keeps go's own settings file, which lives under the real XDG_CONFIG_HOME
 test-go:
 	t=$$(mktemp -d) && mkdir -m 700 "$$t/run" "$$t/config" "$$t/state" && GOENV=$$(go env GOENV) && \
-	for m in ipc gateway helper-linux mockhelper; do \
+	for m in ipc gateway helper-linux helper-windows mockhelper; do \
 		(cd $$m && export GOENV XDG_RUNTIME_DIR="$$t/run" XDG_CONFIG_HOME="$$t/config" XDG_STATE_HOME="$$t/state" && \
 			go vet ./... && go test -race -count=1 ./...) || { rm -rf "$$t"; exit 1; }; \
 	done; \

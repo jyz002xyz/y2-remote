@@ -4,6 +4,9 @@ bin/
 dist/
 # binaries written by `go build` inside a command's directory
 /mockhelper/mockhelper
+# Swift build output (helper-macos)
+/helper-macos/.build/
+/helper-macos/.swiftpm/
 # Python caches (they contain absolute paths)
 __pycache__/
 *.pyc
