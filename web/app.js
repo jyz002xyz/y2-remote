@@ -1526,6 +1526,8 @@
   function showToast(text, ms, tag) {
     toast.textContent = text;
     toast.hidden = false;
+    // 自己テストは、ページの時計で表示の長さを測る（試験の側の待ちに左右されないように）
+    if (selftest) toast.dataset.shownAt = String(performance.now());
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toast.hidden = true;

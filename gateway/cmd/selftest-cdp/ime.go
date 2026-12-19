@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -330,10 +331,19 @@ func runIME(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if d := time.Since(shownAt); d < 3*time.Second {
-		return fmt.Errorf("[知らせ] すぐに消えました（%.1f 秒）", d.Seconds())
+	// 表示の長さはページの時計で測る（shownAt は後に続く処理を待ってから記録するので、遅い環境では実際より短く出る）
+	v, err := evaluate(ctx, cdp, `String(Math.round(performance.now() - Number(document.getElementById('toast').dataset.shownAt)))`)
+	if err != nil {
+		return err
+	}
+	ms, err := strconv.Atoi(v)
+	if err != nil {
+		return fmt.Errorf("[知らせ] 表示の長さを読めません: %q", v)
+	}
+	if ms < 3000 {
+		return fmt.Errorf("[知らせ] すぐに消えました（%.1f 秒）", float64(ms)/1000)
 	} else {
-		fmt.Printf("  ✔ [知らせ] 数秒で消えた（出してから約 %.0f 秒以内）\n", d.Seconds())
+		fmt.Printf("  ✔ [知らせ] 数秒で消えた（ページの時計で、出してから約 %.0f 秒以内）\n", float64(ms)/1000)
 	}
 	return expectNone(ctx, lines, "[知らせ] 同じ接続で知らせを出し直さない", reNoticeShown, 300*time.Millisecond)
 }
