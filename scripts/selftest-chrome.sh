@@ -301,7 +301,11 @@ else:
 if tot.get("text_unknown", 0):
     print("  ✘ [counts] there is committed text with an unknown method: %d" % tot["text_unknown"], file=sys.stderr)
     ok = False
-leaked = [c for c in contents | {"aB@:_"} if c in raw or json.dumps(c)[1:-1] in raw]
+# Random identifiers and times (hex IDs, hashes, addresses) are left out: a short test text such as "abc" can appear
+# in them by chance
+ids = {"conn", "session", "remote", "time", "started", "ended", "fingerprint", "credential", "token"}
+scan = "\n".join(json.dumps({k: v for k, v in r.items() if k not in ids}, ensure_ascii=False) for r in recs)
+leaked = [c for c in contents | {"aB@:_"} if c in scan or json.dumps(c)[1:-1] in scan]
 if leaked:
     print("  ✘ [counts] the audit log contains input content (%d items)" % len(leaked), file=sys.stderr)
     ok = False
