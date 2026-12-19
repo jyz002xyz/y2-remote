@@ -179,7 +179,7 @@ test('the language select offers auto, en and ja and is not translated itself', 
 test('every page loads the catalog and web/i18n.js before its other scripts', () => {
   for (const page of ['index.html', 'login.html', 'admin.html']) {
     const src = fs.readFileSync(path.join(WEB, page), 'utf8');
-    const scripts = [...src.matchAll(/<script\s+src="([^"]+)"\s*><\/script\s*>/gi)].map((m) => m[1]);
+    const scripts = [...src.matchAll(/<script\s+src="([^"]+)"/gi)].map((m) => m[1]);
     assert.deepEqual(scripts.slice(0, 2), ['/i18n/ja.js', '/i18n.js'], page);
   }
 });
