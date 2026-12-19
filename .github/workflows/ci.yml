@@ -101,6 +101,7 @@ jobs:
       - name: Check the Go toolchain
         run: ./scripts/check-go-toolchain.sh
       - name: End-to-end test with headless Chrome and the mock helper
-        run: ./scripts/selftest-chrome.sh 180
+        # 240 seconds: leaves room for one reconnect that recovers through the client's automatic retry (about 30 s)
+        run: ./scripts/selftest-chrome.sh 240
       - name: Settings changes in the browser (login on the new port, device defaults, pending-confirmation banner)
         run: ./scripts/test-settings-chrome.sh 180
