@@ -272,8 +272,8 @@ func ServiceSID(name string) (*windows.SID, error) {
 //   - the owner is SYSTEM or the Administrators group
 //   - the DACL exists and is protected (no entries inherited from %ProgramData%, whose entries let Users create
 //     folders and give CREATOR OWNER full access)
-//   - every allow entry is a plain entry for SYSTEM, Administrators or self (the gateway's account; nil when the
-//     caller is SYSTEM or an administrator); deny entries are fine
+//   - every allow entry is a plain entry for SYSTEM, Administrators or self (the gateway's virtual account, whoever
+//     runs the check; nil allows only SYSTEM and Administrators); deny entries are fine
 func (s *Security) CheckServiceDir(self *windows.SID) error {
 	if !IsSystemOrAdministrators(s.Owner) {
 		owner := "nobody"

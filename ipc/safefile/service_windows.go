@@ -54,14 +54,13 @@ func isInside(path, dir string) bool {
 	return len(p) > len(d)+1 && strings.EqualFold(p[:len(d)], d) && p[len(d)] == filepath.Separator
 }
 
-// serviceSelf returns the account the service directories may grant access to besides SYSTEM and Administrators: the
-// current user, unless that is SYSTEM or an administrator (who are allowed anyway).
-func serviceSelf() *windows.SID {
-	u, err := winacl.CurrentUser()
-	if err != nil || winacl.IsSystemOrAdministrators(u) {
-		return nil
-	}
-	return u
+// gatewayAccount returns the account the service directories may grant access to besides SYSTEM and Administrators:
+// the gateway's virtual account, whoever checks the directory. createServiceDir grants this SID, so a directory created
+// by an elevated administrator must pass the check run by that administrator as well as by the service. (An earlier
+// version allowed the current user instead, which refused the administrator's own new directory; only a non-elevated
+// run had been tested.)
+func gatewayAccount() (*windows.SID, error) {
+	return winacl.ServiceSID(GatewayServiceName)
 }
 
 // EnsureServiceDir checks dir, a directory of the service layout, after creating it (and the layout directory above
@@ -96,7 +95,7 @@ func createServiceDir(dir string) error {
 		return fmt.Errorf("%s does not exist: create it with the installer, or run the gateway once as an administrator", dir)
 	}
 	// Grant the gateway's virtual account (it is the same SID whether or not the service is installed yet)
-	svc, err := winacl.ServiceSID(GatewayServiceName)
+	svc, err := gatewayAccount()
 	if err != nil {
 		return err
 	}
@@ -138,7 +137,11 @@ func CheckServiceDir(dir string) error {
 	if err != nil {
 		return fmt.Errorf("cannot read the security of %s: %w", dir, err)
 	}
-	if err := sec.CheckServiceDir(serviceSelf()); err != nil {
+	svc, err := gatewayAccount()
+	if err != nil {
+		return err
+	}
+	if err := sec.CheckServiceDir(svc); err != nil {
 		return fmt.Errorf("%s cannot be used: it %w; it was not created by the installer (remove it as an administrator and reinstall)", dir, err)
 	}
 	return nil
