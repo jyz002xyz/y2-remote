@@ -52,6 +52,11 @@ The gateway's admin socket (`admin.sock`, used by `gateway enroll`) follows the 
 4. If `role` is the same as one's own, disconnect (gateway-to-gateway and helper-to-helper are not allowed).
 5. A second or later `HELLO` is treated as an invalid message and causes a disconnect.
 6. The handshake timeout is 3 seconds.
+7. The gateway connects again after a disconnect. Failed attempts double the wait before the next one, starting at
+   200 ms: up to 2 seconds while the helper cannot be reached, up to 30 seconds after a failed handshake or a
+   connection that ended within 10 seconds of the handshake (something accepts the connection but no working helper is
+   behind it, e.g. a socket-activated ssh to a machine whose helper is not running). A connection that lasts 10 seconds
+   ends the run of failures. Only the first failure of a run is logged at its own level, and the end of the run once.
 
 ## 4. Message types
 

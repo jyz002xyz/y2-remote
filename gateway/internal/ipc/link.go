@@ -146,43 +146,86 @@ func (l *Link) Status() Status {
 	return l.statusCache
 }
 
+// Waits between connection attempts (variables for tests). A failed attempt doubles the wait: up to retryDialMax
+// while the helper cannot be reached (it is usually restarting, so it is found again quickly), up to retryMax after a
+// failed handshake or a connection that ended within stableAfter of the handshake. The second kind repeats without
+// end when something accepts the connection but no working helper is behind it (a socket-activated ssh to a guest
+// whose helper is not running, a helper that fails right after HELLO), and each round would cost a process start, a
+// status change for the clients and log lines.
+var (
+	retryMin     = 200 * time.Millisecond
+	retryDialMax = 2 * time.Second
+	retryMax     = 30 * time.Second
+	stableAfter  = 10 * time.Second
+)
+
+// retryState is the current run of failed attempts. Only the first failure of a run is logged at its own level; the
+// rest go to Debug, and the end of the run is logged once.
+type retryState struct {
+	wait     time.Duration
+	failures int
+}
+
+// failed records a failed attempt, logs it (the first of a run at level, the rest at Debug) and returns the wait
+// before the next attempt.
+func (l *Link) failed(r *retryState, max time.Duration, level slog.Level, msg string, args ...any) time.Duration {
+	if r.failures == 0 {
+		l.log.Log(context.Background(), level, msg, args...)
+	} else {
+		l.log.Debug(msg, append(args, "failures", r.failures+1)...)
+	}
+	r.failures++
+	switch {
+	case r.wait < retryMin:
+		r.wait = retryMin
+	case r.wait < max:
+		r.wait = min(2*r.wait, max)
+	}
+	return r.wait
+}
+
 // Run connects and reconnects repeatedly until ctx is done.
 func (l *Link) Run(ctx context.Context) {
-	backoff := 200 * time.Millisecond
-	warned := false
+	var r retryState
 	for ctx.Err() == nil {
+		var wait time.Duration
 		nc, err := proto.DialHelper(l.path) // Unix socket, or the helper's named pipe on Windows
 		if err != nil {
-			if !warned {
-				l.log.Info("cannot connect to the helper; retrying", "socket", l.path, "err", err)
-				warned = true
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			if backoff < 2*time.Second {
-				backoff *= 2
-			}
-			continue
-		}
-		backoff, warned = 200*time.Millisecond, false
-
-		c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{}}, 3*time.Second)
-		if err != nil {
-			l.log.Error("handshake with the helper failed; disconnecting", "err", err)
+			wait = l.failed(&r, retryDialMax, slog.LevelInfo, "cannot connect to the helper; retrying", "socket", l.path, "err", err)
+		} else if c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{}}, 3*time.Second); err != nil {
 			nc.Close()
-			time.Sleep(time.Second)
-			continue
+			wait = l.failed(&r, retryMax, slog.LevelError, "handshake with the helper failed; retrying", "err", err)
+		} else {
+			start := time.Now()
+			l.serve(ctx, c, r.failures > 0)
+			if ctx.Err() != nil {
+				return
+			}
+			if time.Since(start) >= stableAfter {
+				if r.failures > 0 {
+					l.log.Info("the helper connection is working again", "failed_attempts", r.failures)
+				}
+				r = retryState{}
+				continue
+			}
+			wait = l.failed(&r, retryMax, slog.LevelWarn, "the helper connection ended soon after it was made; retrying with longer waits")
 		}
-		l.serve(ctx, c)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
 }
 
-func (l *Link) serve(ctx context.Context, c *proto.Conn) {
+// serve handles one connection. quiet (during a run of failed attempts) logs its start and end at Debug.
+func (l *Link) serve(ctx context.Context, c *proto.Conn, quiet bool) {
 	remote := c.Remote()
-	l.log.Info("connected to the helper", "platform", remote.Platform, "capabilities", remote.Capabilities)
+	info := l.log.Info
+	if quiet {
+		info = l.log.Debug
+	}
+	info("connected to the helper", "platform", remote.Platform, "capabilities", remote.Capabilities)
 	l.mu.Lock()
 	l.conn = c
 	l.sentCapture = false
@@ -203,7 +246,9 @@ recv:
 			case ctx.Err() != nil || l.stopping.Load():
 				l.log.Info("helper connection closed while the gateway was stopping", "err", err)
 			case errors.Is(err, io.EOF) || proto.IsClosed(err):
-				l.log.Info("helper connection closed")
+				info("helper connection closed")
+			case quiet:
+				l.log.Debug("invalid message from the helper; disconnecting", "err", err)
 			default:
 				l.log.Error("invalid message from the helper; disconnecting", "err", err)
 			}
