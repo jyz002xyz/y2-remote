@@ -44,10 +44,10 @@ type Encoder interface {
 	Refresh()
 }
 
-// wakeRefresh are the waits before each Refresh after the display was woken up (cumulative: 1 s and 3 s after the
-// start). The frame taken while the display is coming on can be black, and a still screen gives no new frame: on a
-// Windows 11 VM the client stayed black until the screen changed (2026-12-20)
-var wakeRefresh = []time.Duration{time.Second, 2 * time.Second}
+// defaultRefreshWaits are the waits before each Refresh after the display was woken up or the user's desktop came
+// back (cumulative: 1 s and 3 s). The frame taken while the display is coming on can be black, and a still screen
+// gives no new frame: on a Windows 11 VM the client stayed black until the screen changed (2026-12-20)
+var defaultRefreshWaits = []time.Duration{time.Second, 2 * time.Second}
 
 // TextClipboard is what the `clipboard` text method needs (clipboard.Win32).
 type TextClipboard interface {
@@ -97,6 +97,9 @@ type Config struct {
 	// while the display is off, the screen is not captured at all and the client sees no picture (power.WakeDisplay).
 	// nil: not done
 	WakeDisplay func() error
+	// RefreshWaits are the waits before each Encoder.Refresh after a wake or a return to the user's desktop (user
+	// helper; nil: defaultRefreshWaits)
+	RefreshWaits []time.Duration
 	// PasteSettle is how long to wait after pasting before the next input (the target reads the clipboard
 	// asynchronously)
 	PasteSettle time.Duration
@@ -506,9 +509,12 @@ func (s *session) clearClipboard(why string, all bool) {
 	}
 }
 
-// refreshAfterWake asks the encoder to take the whole screen again after each wait in wakeRefresh (until ctx ends).
-func refreshAfterWake(ctx context.Context, enc Encoder) {
-	for _, d := range wakeRefresh {
+// refreshLater asks the encoder to take the whole screen again after each wait (until ctx ends).
+func refreshLater(ctx context.Context, enc Encoder, waits []time.Duration) {
+	if waits == nil {
+		waits = defaultRefreshWaits
+	}
+	for _, d := range waits {
 		t := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
@@ -537,7 +543,7 @@ func (s *session) startCapture(ctx context.Context) {
 			if err := s.h.cfg.WakeDisplay(); err != nil {
 				s.log.Warn("cannot wake the display", "err", err)
 			} else {
-				go refreshAfterWake(cctx, cp.enc)
+				go refreshLater(cctx, cp.enc, s.h.cfg.RefreshWaits)
 			}
 		}
 	}
@@ -615,6 +621,11 @@ func (s *session) watchDesktop(ctx context.Context, cp *capture, locked bool) {
 				s.currentScene()
 				if cp.clip != nil {
 					cp.clip.SetScene(locked, locked)
+				}
+				if !locked {
+					// back from the lock screen or a UAC prompt: y2-wincap may still hold the picture taken while the
+					// other desktop was in front (on a Windows 11 VM it stayed black after unlocking, 2026-12-20)
+					go refreshLater(ctx, cp.enc, s.h.cfg.RefreshWaits)
 				}
 			}
 		}

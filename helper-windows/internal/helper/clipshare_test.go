@@ -193,6 +193,7 @@ func TestTextMethodSwitchKeepsSharedContent(t *testing.T) {
 func TestUserHelperOnLockScreen(t *testing.T) {
 	var locked atomic.Bool
 	r := newRig(t, func(c *Config) {
+		c.RefreshWaits = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}
 		c.ForegroundPoll = 10 * time.Millisecond
 		c.InputDesktopSecure = func() (bool, bool) { return locked.Load(), true }
 	})
@@ -225,15 +226,21 @@ func TestUserHelperOnLockScreen(t *testing.T) {
 	if ev := r.sender.take(); len(ev) != 1 {
 		t.Fatalf("not injected after unlocking: %+v", ev)
 	}
+	// back on the user's desktop, the whole screen is taken again (no wake configured here, so these are the only ones)
+	deadline := time.Now().Add(2 * time.Second)
+	for r.rf.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := r.rf.Load(); n != 2 {
+		t.Fatalf("%d refresh commands after unlocking", n)
+	}
 }
 
 // The user helper keeps the display awake during screen sharing and wakes it at the start; the secure helper does not
 func TestKeepAwakeAndWake(t *testing.T) {
-	saved := wakeRefresh
-	wakeRefresh = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}
-	t.Cleanup(func() { wakeRefresh = saved })
 	var wakes, running atomic.Int32
 	mod := func(c *Config) {
+		c.RefreshWaits = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}
 		c.WakeDisplay = func() error { wakes.Add(1); return nil }
 		c.KeepAwake = func(ctx context.Context) { running.Add(1); <-ctx.Done(); running.Add(-1) }
 	}

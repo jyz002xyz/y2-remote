@@ -163,7 +163,8 @@ Proposal: A (IPC method name `keyevent`, shared with macOS) with B as the fallba
   does not declare `secure_desktop`; with it, the usual "Lock screen: sent as keystrokes". y2-wincap cannot capture
   that desktop either (`DuplicateOutput` is denied): such failures do not count towards giving up the capture, and the
   helper waits for the `Default` desktop and starts y2-wincap again, keeping the connection (the client keeps the last
-  picture)
+  picture). When the `Default` desktop comes back, the helper asks y2-wincap to take the whole screen again 1 and 3
+  seconds later (`refresh`), as the picture can stay black after unlocking otherwise
 - Counting and logging follow SECURE-INPUT.md (no content, no counts of characters or keys)
 
 ## 6. The secure helper's token
