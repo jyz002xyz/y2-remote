@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/desktop"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 )
@@ -182,6 +184,78 @@ func TestTextMethodSwitchKeepsSharedContent(t *testing.T) {
 	defer r.clip.mu.Unlock()
 	if !slices.Equal(r.clip.clearAll, []bool{false}) {
 		t.Fatalf("clears %v", r.clip.clearAll)
+	}
+}
+
+// While the input desktop is not the user's desktop (or cannot be read), the user helper reports the locked scene,
+// drops key presses and committed text (key releases still go out), and reports normal again afterwards
+func TestUserHelperOnLockScreen(t *testing.T) {
+	var locked atomic.Bool
+	r := newRig(t, func(c *Config) {
+		c.ForegroundPoll = 10 * time.Millisecond
+		c.InputDesktopSecure = func() (bool, bool) { return locked.Load(), true }
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("first scene %+v", sc)
+	}
+	r.send(&ipc.Key{Code: "ShiftLeft", Down: true}) // held when the desktop switches
+	r.counts()
+	r.sender.take()
+	locked.Store(true)
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneLocked {
+		t.Fatalf("scene while locked %+v", sc)
+	}
+	r.send(&ipc.Key{Code: "KeyA", Down: true})
+	r.send(&ipc.Text{Text: "hunter2"})
+	r.send(&ipc.Key{Code: "KeyA", Down: false})
+	r.send(&ipc.Key{Code: "ShiftLeft", Down: false})
+	r.counts()
+	ev := r.sender.take()
+	if len(ev) != 1 || ev[0].Flags&input.KeyUp == 0 {
+		t.Fatalf("injected while locked (want only the Shift release): %+v", ev)
+	}
+	locked.Store(false)
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("scene after unlocking %+v", sc)
+	}
+	r.send(&ipc.Key{Code: "KeyA", Down: true})
+	r.counts()
+	if ev := r.sender.take(); len(ev) != 1 {
+		t.Fatalf("not injected after unlocking: %+v", ev)
+	}
+}
+
+// The user helper keeps the display awake during screen sharing and wakes it at the start; the secure helper does not
+func TestKeepAwakeAndWake(t *testing.T) {
+	var wakes, running atomic.Int32
+	mod := func(c *Config) {
+		c.WakeDisplay = func() error { wakes.Add(1); return nil }
+		c.KeepAwake = func(ctx context.Context) { running.Add(1); <-ctx.Done(); running.Add(-1) }
+	}
+	r := newRig(t, mod)
+	for i := 1; i <= 2; i++ {
+		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+		r.counts()
+		time.Sleep(20 * time.Millisecond)
+		if wakes.Load() != int32(i) || running.Load() != 1 {
+			t.Fatalf("period %d: wakes %d, keep-awake running %d", i, wakes.Load(), running.Load())
+		}
+		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
+		r.counts()
+		time.Sleep(20 * time.Millisecond)
+		if running.Load() != 0 {
+			t.Fatal("keep-awake still running after screen sharing stopped")
+		}
+	}
+	st := &desktop.State{}
+	st.Set(true)
+	r2 := newRig(t, func(c *Config) { mod(c); c.Secure, c.Desktop, c.Clipboard = true, st, nil })
+	r2.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r2.counts()
+	time.Sleep(20 * time.Millisecond)
+	if wakes.Load() != 2 || running.Load() != 0 {
+		t.Fatal("the secure helper woke the display or kept it awake")
 	}
 }
 

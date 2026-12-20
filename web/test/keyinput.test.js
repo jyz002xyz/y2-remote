@@ -357,9 +357,24 @@ test('secure input scenes: a quiet notice for locked, password and unknown, noth
   // The macOS helper does not type on the lock screen (D5)
   assert.equal(I.text(K.sceneNotice('locked', 'macos'), true), 'Lock screen: input cannot be sent (unlock it on the Mac)');
   assert.equal(I.text(K.sceneNotice('password', 'macos'), true), 'Password field: sent as keystrokes');
+  // The Windows user helper cannot reach the lock screen; the secure desktop helper types there
+  assert.equal(I.text(K.sceneNotice('locked', 'windows', false), true), 'Lock screen: input cannot be sent (unlock it at the Windows computer)');
+  assert.equal(I.text(K.sceneNotice('locked', 'windows'), true), 'Lock screen: input cannot be sent (unlock it at the Windows computer)');
+  assert.equal(I.text(K.sceneNotice('locked', 'windows', true), true), 'Lock screen: sent as keystrokes');
   assert.equal(I.text(K.sceneNotice('unknown'), true), 'Lock state unknown: use the key-input field for passwords');
   assert.match(I.text(K.refusedNotice(), true), /^This field cannot take these characters .*Japanese keyboard/);
   assert.deepEqual(K.SCENES, ['normal', 'locked', 'password', 'unknown']);
+});
+
+test('noVideo: only after NO_VIDEO_MS connected without one decoded frame', () => {
+  const K = require('../keyinput.js');
+  assert.equal(K.NO_VIDEO_MS, 3000);
+  assert.equal(K.noVideo(0, 10000, 0), false); // not connected
+  assert.equal(K.noVideo(1000, 3999, 0), false); // not long enough
+  assert.equal(K.noVideo(1000, 4000, 0), true);
+  assert.equal(K.noVideo(1000, 4000, null), true); // no video report at all
+  assert.equal(K.noVideo(1000, 4000, undefined), true);
+  assert.equal(K.noVideo(1000, 60000, 1), false); // a frame was decoded
 });
 
 test('capture_closed: notices for external and repeated, nothing for unknown reasons', () => {

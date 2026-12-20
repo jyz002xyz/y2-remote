@@ -15,6 +15,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -82,6 +83,13 @@ type Config struct {
 	InputDesktopSecure func() (secure, known bool)
 	// ClipTick is how often stalled clipboard transfers are checked (default 1 second)
 	ClipTick time.Duration
+	// KeepAwake keeps the display on (and the computer awake) until ctx ends; it is run in its own goroutine for every
+	// screen sharing period of the user helper (power.KeepAwake). nil: not done
+	KeepAwake func(ctx context.Context)
+	// WakeDisplay turns the display on if it is off, at the start of every screen sharing period of the user helper:
+	// while the display is off, the screen is not captured at all and the client sees no picture (power.WakeDisplay).
+	// nil: not done
+	WakeDisplay func() error
 	// PasteSettle is how long to wait after pasting before the next input (the target reads the clipboard
 	// asynchronously)
 	PasteSettle time.Duration
@@ -145,8 +153,10 @@ type session struct {
 	layout      string // host layout for secure input (CONTROL host_layout, else the detected one)
 	method      string // current text method
 	counts      ipc.InputCounts
+	sceneMu     sync.Mutex      // guards scene and secureTyped (the desktop watcher reports scene changes too)
 	scene       string          // last scene sent
 	secureTyped bool            // something was typed in the current secure scene (counted once in SecureInputSends)
+	deskLocked  atomic.Bool     // user helper: the input desktop is not the user's desktop, or cannot be read
 	keyField    bool            // key_source: the following KEY messages come from the key-input field (never counted)
 	clipPolicy  *ipc.ClipPolicy // last clip_policy from the gateway (kept across screen sharing periods)
 }
@@ -158,7 +168,7 @@ type capture struct {
 	cancel  context.CancelFunc
 	encDone chan struct{}
 	clip    *clipshare.Manager // clipboard sharing (nil without ClipShare)
-	clipped chan struct{}      // closed when watchClip has ended
+	watched chan struct{}      // closed when watchDesktop has ended (nil if it was not started)
 
 	moves     cursor.HostMoves
 	cmu       sync.Mutex
@@ -289,6 +299,9 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 		err = in.Wheel(v.X, v.Y, v.DX, v.DY)
 	case *ipc.Key:
 		scene := s.currentScene()
+		if v.Down && s.lockedForUser() {
+			return // see lockedForUser (key releases still go out, so that nothing stays pressed)
+		}
 		if scene == ipc.SceneNormal {
 			// character keys are masked, so passwords typed as key input do not end up in the log
 			s.log.Debug("KEY", "seq", v.N, "code", input.LogName(v.Code), "down", v.Down)
@@ -306,12 +319,29 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 	}
 }
 
+// lockedForUser reports whether this is the user helper and the input desktop is not the user's desktop (the lock
+// screen or a UAC prompt, or it cannot be read). Nothing it injects reaches that desktop, and typing must not go on
+// into the user's applications if the desktop switches back in the middle (a password typed for the lock screen), so
+// key presses and committed text are dropped then.
+func (s *session) lockedForUser() bool { return !s.h.cfg.Secure && s.deskLocked.Load() }
+
 // currentScene decides the scene at the time of injection and tells the gateway when it changed (before the input is
-// handled, so the client's HUD and the gateway's counting follow the decision).
+// handled, so the client's HUD and the gateway's counting follow the decision). It is also called by the desktop
+// watcher, so the scene state is guarded by sceneMu.
 func (s *session) currentScene() string {
+	s.sceneMu.Lock()
+	defer s.sceneMu.Unlock()
+	return s.currentSceneLocked()
+}
+
+func (s *session) currentSceneLocked() string {
 	scene := ipc.SceneNormal
 	switch {
 	case s.h.cfg.Secure:
+		scene = ipc.SceneLocked
+	case s.deskLocked.Load():
+		// the user helper sees the lock screen only as "another desktop" (a UAC prompt looks the same); the client
+		// says that input cannot be sent there (no secure_desktop capability)
 		scene = ipc.SceneLocked
 	case s.h.cfg.PasswordFocused != nil && s.h.cfg.PasswordFocused():
 		scene = ipc.ScenePassword
@@ -329,7 +359,9 @@ func (s *session) currentScene() string {
 // text enters committed text. In secure scenes it is typed as keystrokes on the host's layout and nothing about it is
 // logged or counted except SecureInputSends.
 func (s *session) text(t *ipc.Text) error {
-	if scene := s.currentScene(); scene != ipc.SceneNormal {
+	if scene := s.currentScene(); s.lockedForUser() {
+		return nil // see lockedForUser
+	} else if scene != ipc.SceneNormal {
 		err := s.cp.in.TypeSecure(t.Text, s.lookup())
 		if input.IsUntypeable(err) {
 			if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlSecureInputRefused}); err != nil {
@@ -340,8 +372,11 @@ func (s *session) text(t *ipc.Text) error {
 		if err != nil {
 			return err
 		}
-		if !s.secureTyped {
-			s.secureTyped = true
+		s.sceneMu.Lock()
+		first := !s.secureTyped
+		s.secureTyped = true
+		s.sceneMu.Unlock()
+		if first {
 			s.counts.SecureInputSends++
 		}
 		return nil
@@ -470,8 +505,18 @@ func (s *session) startCapture(ctx context.Context) {
 	cctx, cancel := context.WithCancel(ctx)
 	cp.cancel = cancel
 	s.cp = cp
-	s.secureTyped = false
 	s.keyField = false // key_source starts as direct in every screen sharing period
+	if !s.h.cfg.Secure {
+		// before y2-wincap starts, so that its first frames are not waiting for a screen that is off
+		if s.h.cfg.KeepAwake != nil {
+			go s.h.cfg.KeepAwake(cctx)
+		}
+		if s.h.cfg.WakeDisplay != nil {
+			if err := s.h.cfg.WakeDisplay(); err != nil {
+				s.log.Warn("cannot wake the display", "err", err)
+			}
+		}
+	}
 	go func() {
 		defer close(cp.encDone)
 		err := cp.enc.Run(cctx, func(f video.Frame) error {
@@ -486,39 +531,47 @@ func (s *session) startCapture(ctx context.Context) {
 	}()
 	s.sendTextMethod()
 	s.sendCursorMode()
+	locked := s.desktopLocked()
+	s.deskLocked.Store(locked)
+	s.sceneMu.Lock()
+	s.secureTyped = false
 	s.scene = "" // always report the scene at the start of screen sharing
-	s.currentScene()
+	s.currentSceneLocked()
+	s.sceneMu.Unlock()
 	if !s.h.cfg.Secure && s.h.cfg.ForegroundElevated != nil {
 		go s.watchForeground(cctx)
 	}
 	if cs := s.h.cfg.ClipShare; cs != nil {
 		cp.clip = &clipshare.Manager{Host: cs, Send: s.c.Send, Log: s.log}
-		cp.clipped = make(chan struct{})
-		locked := s.desktopLocked()
 		cp.clip.SetScene(locked, locked)
 		if s.clipPolicy != nil {
 			cp.clip.SetPolicy(s.clipPolicy)
 		}
 		cs.Watch(cp.clip.OwnerChanged)
-		go s.watchClip(cctx, cp, locked)
+	}
+	if !s.h.cfg.Secure && (s.h.cfg.InputDesktopSecure != nil || cp.clip != nil) {
+		cp.watched = make(chan struct{})
+		go s.watchDesktop(cctx, cp, locked)
 	}
 }
 
-// desktopLocked reports whether clipboard sharing must stop: the input desktop is not the user's desktop, or that
-// cannot be told.
+// desktopLocked reports, for the user helper, whether the input desktop is not the user's desktop, or that cannot be
+// told (both count as locked).
 func (s *session) desktopLocked() bool {
-	if s.h.cfg.InputDesktopSecure == nil {
+	if s.h.cfg.Secure || s.h.cfg.InputDesktopSecure == nil {
 		return false
 	}
 	secure, known := s.h.cfg.InputDesktopSecure()
 	return secure || !known
 }
 
-// watchClip checks clipboard transfers for stalls and follows the input desktop for clipboard sharing during one
-// screen sharing period: while the lock screen or a UAC prompt is the input desktop (or that cannot be told), nothing
-// is exchanged and running transfers are aborted (docs/CLIPBOARD.md section 5). Nothing about it is logged.
-func (s *session) watchClip(ctx context.Context, cp *capture, locked bool) {
-	defer close(cp.clipped)
+// watchDesktop follows the input desktop for the user helper during one screen sharing period and checks clipboard
+// transfers for stalls. While the lock screen or a UAC prompt is the input desktop (or that cannot be told), the scene
+// is reported as locked (the client says that input cannot be sent there), key presses and committed text are dropped,
+// and nothing is exchanged through the clipboard: running transfers are aborted (docs/CLIPBOARD.md section 5).
+// Nothing about it is logged.
+func (s *session) watchDesktop(ctx context.Context, cp *capture, locked bool) {
+	defer close(cp.watched)
 	poll := time.NewTicker(s.h.cfg.ForegroundPoll)
 	defer poll.Stop()
 	tick := time.NewTicker(s.h.cfg.ClipTick)
@@ -528,11 +581,17 @@ func (s *session) watchClip(ctx context.Context, cp *capture, locked bool) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			cp.clip.Tick()
+			if cp.clip != nil {
+				cp.clip.Tick()
+			}
 		case <-poll.C:
 			if now := s.desktopLocked(); now != locked {
 				locked = now
-				cp.clip.SetScene(locked, locked)
+				s.deskLocked.Store(locked)
+				s.currentScene()
+				if cp.clip != nil {
+					cp.clip.SetScene(locked, locked)
+				}
 			}
 		}
 	}
@@ -575,9 +634,11 @@ func (s *session) stopCapture(reason string) {
 	case <-time.After(5 * time.Second):
 		s.log.Warn("timed out waiting for y2-wincap to stop")
 	}
+	if cp.watched != nil {
+		<-cp.watched
+	}
 	if cp.clip != nil {
 		s.h.cfg.ClipShare.Watch(nil)
-		<-cp.clipped
 		cp.clip.Close()
 	}
 	s.clearClipboard("stopping screen sharing", true)

@@ -319,7 +319,7 @@ html:has(#stage), html:has(#stage) body {
 #preedit[hidden] { display: none; }
 
 /* Notices that disappear after a few seconds, and the warning before disconnecting for inactivity (top center of the screen) */
-#toast, #idle-warn, #input-blocked {
+#toast, #idle-warn, #input-blocked, #no-video {
   position: fixed;
   left: 50%;
   top: calc(12px + env(safe-area-inset-top));
@@ -339,7 +339,9 @@ html:has(#stage), html:has(#stage) body {
 /* Input does not reach the host (input_blocked): in the middle of the screen, where it cannot overlap the notices above
    when they wrap; wrapped to the screen width on a phone */
 #input-blocked { background: rgba(150, 30, 30, 0.95); top: 50%; transform: translate(-50%, -50%); width: max-content; }
-#toast[hidden], #idle-warn[hidden], #input-blocked[hidden] { display: none; }
+/* No picture since connecting (the host's screen may be off): over the black video, above the input_blocked notice */
+#no-video { background: rgba(60, 60, 60, 0.95); top: 35%; transform: translate(-50%, -50%); width: max-content; }
+#toast[hidden], #idle-warn[hidden], #input-blocked[hidden], #no-video[hidden] { display: none; }
 /* Waiting for a settings change to be confirmed (pointer-events restored so that the buttons can be pressed) */
 #settings-trial {
   position: fixed;

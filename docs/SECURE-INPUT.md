@@ -77,7 +77,7 @@ Capabilities: `secure_input` (the helper detects scenes and sends `input_scene`)
 
 | | macOS | Windows |
 |---|---|---|
-| `locked` | `CGSessionCopyCurrentDictionary` → `CGSSessionScreenIsLocked` (D5: the lock screen itself is not handled in the first version, so input is refused while locked) | The secure desktop (Winlogon: lock screen, UAC) is active: handled by the secure helper, which only ever types keystrokes |
+| `locked` | `CGSessionCopyCurrentDictionary` → `CGSSessionScreenIsLocked` (D5: the lock screen itself is not handled in the first version, so input is refused while locked) | The secure desktop (Winlogon: lock screen, UAC) is active: handled by the secure helper, which only ever types keystrokes. While the secure helper is not in use, the user helper reports `locked` for any input desktop other than `Default` and refuses input there (the client asks to unlock it at the computer when `secure_desktop` is not declared) |
 | `password` | `IsSecureEventInputEnabled()` (password fields turn on Secure Event Input) | UI Automation: the focused element's `IsPassword` property (helper-user) |
 | Keystrokes | `CGEvent` key codes for the host's layout (JIS/US) instead of Unicode string events | `SendInput` scan codes for the host's layout instead of `KEYEVENTF_UNICODE` |
 | Clipboard | Not used in these scenes | Not used in these scenes (the secure desktop has its own clipboard anyway) |

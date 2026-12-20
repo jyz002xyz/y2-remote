@@ -93,6 +93,7 @@
     // ---- app.js (remote screen: notices, warnings, settings trial) ----
     'The host input source cannot be used. Use the IME on this device to convert and commit Japanese text': 'ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください',
     'A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer': '管理者として動いている窓が前面にあるため、マウスとキーが届きません。その窓を閉じるか、コンピューターの前で後ろに回してください',
+    'No picture from the computer: its screen may be off, or the screen cannot be captured': 'ホストの画面が消えているか、映像を取り込めません',
     'No activity: disconnecting in {seconds} s (any input keeps the connection)': '操作がないため、あと {seconds} 秒で切断します（操作すると続きます）',
     'Trying the new settings. They will be reverted in {seconds} s.': '新しい設定を試しています。残り {seconds} 秒で元の設定に戻ります。',
     'The new settings were kept.': '新しい設定を残しました。',
@@ -159,6 +160,7 @@
     'Password field: sent as keystrokes': 'パスワードの欄：キー入力で送信',
     'Lock screen: sent as keystrokes': 'ロック画面：キー入力で送信',
     'Lock screen: input cannot be sent (unlock it on the Mac)': 'ロック画面：入力できません（Mac の前で解除してください）',
+    'Lock screen: input cannot be sent (unlock it at the Windows computer)': 'ロック画面：入力できません（Windows の前で解除してください）',
     'Lock state unknown: use the key-input field for passwords': 'ロックの状態が不明：パスワードは鍵入力の欄から送ってください',
     'This field cannot take these characters (the Japanese keyboard or IME of this device may be on)': 'この欄には入力できない文字です（この端末の日本語キーボードや IME がオンになっているかもしれません）',
     'Screen sharing was stopped on the host. Reconnect to start it again.': 'ホストで画面共有が止められました。もう一度つなぐと再開します。',

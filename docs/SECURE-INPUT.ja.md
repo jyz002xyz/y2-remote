@@ -72,7 +72,7 @@ HUD のキー入力の欄（`web/keyinput.js`）で回避はできますが、�
 
 | | macOS | Windows |
 |---|---|---|
-| `locked` | `CGSessionCopyCurrentDictionary` → `CGSSessionScreenIsLocked`（D5：最初の版ではロック画面そのものは扱わないため、ロック中の入力は拒否する） | セキュアデスクトップ（Winlogon：ロック画面、UAC）が有効：セキュア用のヘルパーが扱う。このヘルパーはキー操作だけを入力する |
+| `locked` | `CGSessionCopyCurrentDictionary` → `CGSSessionScreenIsLocked`（D5：最初の版ではロック画面そのものは扱わないため、ロック中の入力は拒否する） | セキュアデスクトップ（Winlogon：ロック画面、UAC）が有効：セキュア用のヘルパーが扱う。このヘルパーはキー操作だけを入力する。セキュア用のヘルパーを使っていない間は、ユーザー用のヘルパーが、`Default` 以外の入力のデスクトップで `locked` を知らせ、そこでの入力を拒否する（`secure_desktop` の宣言がなければ、クライアントはコンピューターの前での解除を求める） |
 | `password` | `IsSecureEventInputEnabled()`（パスワードの欄は Secure Event Input を有効にする） | UI Automation：フォーカスのある要素の `IsPassword` の属性（利用者用のヘルパー） |
 | キー操作 | Unicode の文字列のイベントの代わりに、ホストの配列（JIS/US）の `CGEvent` のキーコード | `KEYEVENTF_UNICODE` の代わりに、ホストの配列の `SendInput` のスキャンコード |
 | クリップボード | これらの場面では使わない | これらの場面では使わない（セキュアデスクトップには、もともと別のクリップボードがある） |

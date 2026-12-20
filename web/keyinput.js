@@ -143,12 +143,17 @@
   // the quiet HUD text for a scene (null for normal and unknown values); refusedNotice the notice for
   // secure_input_refused (text that cannot be typed on the host's layout; nothing of it was typed)
   const SCENES = ['normal', 'locked', 'password', 'unknown'];
-  // platform is the helper's platform: the macOS helper does not type on the lock screen (D5), so it gets its own text
-  function sceneNotice(scene, platform) {
+  // platform is the helper's platform: the macOS helper does not type on the lock screen (D5), so it gets its own text;
+  // so does a Windows helper without secure_desktop (secureDesktop false: the user's helper, which cannot reach the
+  // lock screen until the secure desktop helper is in use)
+  function sceneNotice(scene, platform, secureDesktop) {
     switch (scene) {
       case 'password': return msg('Password field: sent as keystrokes');
       case 'locked':
         if (platform === 'macos') return msg('Lock screen: input cannot be sent (unlock it on the Mac)');
+        if (platform === 'windows' && !secureDesktop) {
+          return msg('Lock screen: input cannot be sent (unlock it at the Windows computer)');
+        }
         return msg('Lock screen: sent as keystrokes');
       case 'unknown': return msg('Lock state unknown: use the key-input field for passwords');
       default: return null;
@@ -156,6 +161,14 @@
   }
   function refusedNotice() {
     return msg('This field cannot take these characters (the Japanese keyboard or IME of this device may be on)');
+  }
+
+  // No picture: the WebRTC connection has been up for NO_VIDEO_MS (connectedAt, from performance.now(); 0 when not
+  // connected) and not one video frame was decoded (decoded: framesDecoded, null when there is no video report yet).
+  // The host's screen is probably off (Windows sends nothing until the screen shows something), or capture fails
+  const NO_VIDEO_MS = 3000;
+  function noVideo(connectedAt, now, decoded) {
+    return connectedAt > 0 && now - connectedAt >= NO_VIDEO_MS && !(decoded > 0);
   }
 
   // capture_closed (gateway): screen sharing was stopped on the host from outside. external: once (reconnecting
@@ -171,7 +184,7 @@
 
   const api = {
     SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText,
-    SCENES, sceneNotice, refusedNotice, captureClosedNotice,
+    SCENES, sceneNotice, refusedNotice, captureClosedNotice, NO_VIDEO_MS, noVideo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2KeyInput = api;

@@ -37,6 +37,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/helper"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/keylayout"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/power"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/video"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
@@ -124,6 +125,9 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 	} else {
 		cfg.Sender = input.SystemSender{}
 		cfg.ForegroundElevated = foreground.Elevated
+		cfg.InputDesktopSecure = inputDesktopSecure
+		cfg.KeepAwake = power.KeepAwake
+		cfg.WakeDisplay = power.WakeDisplay
 		share := clipboard.NewShare()
 		clip, err := clipboard.Open(ctx, share.Changed)
 		if err != nil {
@@ -132,7 +136,6 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 			cfg.Clipboard = clip
 			share.Start(ctx, clip)
 			cfg.ClipShare = share
-			cfg.InputDesktopSecure = inputDesktopSecure
 		}
 	}
 

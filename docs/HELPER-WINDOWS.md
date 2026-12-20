@@ -78,6 +78,22 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
   SPS/PPS before every IDR if needed **(verify what the MFT emits)**
 - Virtual machines without a GPU use WARP (software Direct3D) and the software encoder: slower, enough for tests
 
+### Display off
+
+While the display is off (the power plan's display timeout), Windows draws nothing new: Desktop Duplication returns no
+frame and y2-wincap, which encodes only real frames, sends nothing, so the client sees no picture at all.
+
+- During every screen sharing period the user helper keeps the display on and the computer awake
+  (`SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)` on a locked thread, withdrawn
+  at the end)
+- At the start of sharing it turns the display on if it is off: a relative mouse move by zero with `SendInput` (no
+  pointer movement, nothing an application acts on), which resets the display timer
+- The client shows "No picture from the computer: its screen may be off, or the screen cannot be captured" when the
+  WebRTC connection has been up for 3 seconds without one decoded frame (all hosts: the client decides it from its own
+  statistics, so it also covers a Linux or macOS host that sends no picture; the Linux helper has no display-off
+  handling of its own)
+- Locking (Win+L, or the policy to lock after inactivity) is not held off: the lock screen comes as before
+
 ## 4. Input
 
 - `SendInput`: mouse with `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` (0–65535 over the virtual desktop; the
@@ -133,6 +149,11 @@ Proposal: A (IPC method name `keyevent`, shared with macOS) with B as the fallba
   (`IUIAutomation::GetFocusedElement`, `UIA_IsPasswordPropertyId`) at each committed text; when it is a password field
   the scene is `password` and the same conversion is used. UI Automation is COM: it is called from the C++ program of
   D7 or through a small COM binding in Go; if it fails, the scene is `normal` and the key-input field is the fallback
+- **While the secure helper is not in use** (it is not enabled, or not yet released): the user helper cannot reach the
+  secure desktop. While the input desktop is not `Default` (or cannot be read), it reports the scene `locked`, drops
+  key presses and committed text (key releases still go out, so that nothing stays pressed), and stops clipboard
+  sharing. The client shows "Lock screen: input cannot be sent (unlock it at the Windows computer)" when the helper
+  does not declare `secure_desktop`; with it, the usual "Lock screen: sent as keystrokes"
 - Counting and logging follow SECURE-INPUT.md (no content, no counts of characters or keys)
 
 ## 6. The secure helper's token
