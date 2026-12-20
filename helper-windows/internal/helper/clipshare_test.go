@@ -248,27 +248,33 @@ func TestKeepAwakeAndWake(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 		r.counts()
-		time.Sleep(20 * time.Millisecond)
-		if wakes.Load() != int32(i) || running.Load() != 1 {
+		// Wait for the state instead of a fixed time: Windows timers tick every 15.6 ms, so the two 5 ms refresh waits
+		// can take over 30 ms on a CI runner
+		if !eventually(func() bool { return wakes.Load() == int32(i) && running.Load() == 1 }) {
 			t.Fatalf("period %d: wakes %d, keep-awake running %d", i, wakes.Load(), running.Load())
 		}
 		// after the wake, the whole screen is taken again (twice per period)
-		if n := r.rf.Load(); n != int32(2*i) {
-			t.Fatalf("period %d: %d refresh commands", i, n)
+		if !eventually(func() bool { return r.rf.Load() == int32(2*i) }) {
+			t.Fatalf("period %d: %d refresh commands", i, r.rf.Load())
 		}
 		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
 		r.counts()
-		time.Sleep(20 * time.Millisecond)
-		if running.Load() != 0 {
+		if !eventually(func() bool { return running.Load() == 0 }) {
 			t.Fatal("keep-awake still running after screen sharing stopped")
 		}
+	}
+	// No more refresh commands than two per period (checked after the waits above had time to finish)
+	time.Sleep(50 * time.Millisecond)
+	if n := r.rf.Load(); n != 4 {
+		t.Fatalf("%d refresh commands after two periods, want 4", n)
 	}
 	st := &desktop.State{}
 	st.Set(true)
 	r2 := newRig(t, func(c *Config) { mod(c); c.Secure, c.Desktop, c.Clipboard = true, st, nil })
 	r2.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 	r2.counts()
-	time.Sleep(20 * time.Millisecond)
+	// Checks that something does not happen: wait longer than the refresh waits take on Windows (see above)
+	time.Sleep(100 * time.Millisecond)
 	if wakes.Load() != 2 || running.Load() != 0 || r2.rf.Load() != 0 {
 		t.Fatal("the secure helper woke the display, kept it awake or refreshed")
 	}
@@ -276,10 +282,22 @@ func TestKeepAwakeAndWake(t *testing.T) {
 	r3 := newRig(t, func(c *Config) { mod(c); c.WakeDisplay = func() error { return errors.New("access denied") } })
 	r3.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 	r3.counts()
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if r3.rf.Load() != 0 {
 		t.Fatal("refreshed after a failed wake")
 	}
+}
+
+// eventually reports whether cond becomes true within 2 seconds (checked every millisecond).
+func eventually(cond func() bool) bool {
+	end := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return true
 }
 
 // The secure helper never shares the clipboard, even if a ClipShare is given
