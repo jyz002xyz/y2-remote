@@ -176,6 +176,8 @@ macOS; on Windows it exits with code 75 so that the service manager starts it ag
 | D17 | Windows: who may use the admin pipe (third review) | **Elevated administrators and the user signed in to the console session** (not `INTERACTIVE`); a standard user at the console can therefore create enrollment tokens (section 3.1) |
 | D18 | macOS and Windows: screen sharing stopped from outside (third review) | **As on Linux** (the helper keeps running, tells the client, and starts again on the next connection; at most 3 times in 5 minutes), implemented after the devices have been tested. On macOS a withdrawn Screen Recording permission gets its own message. Not implemented yet |
 | D19 | CI (third review) | **Also** run the y2-wincap parser checks on Linux (`make -C capture-win check`) and govulncheck for the macOS and Windows builds of the gateway and `ipc` |
+| D20 | Windows: scope of clipboard sharing (2026-12-20) | **Text and PNG images in both directions first**, through the clipboard sharing component shared with Linux (`ipc/clipshare`); files later. Images in other formats only (CF_DIB from Paint or Print Screen) are not offered |
+| D21 | Windows: display off and the lock screen (2026-12-20) | **Keep the display on during sharing and wake it at the start**; the client says when no picture has come for 3 seconds (all hosts). Until the secure helper is in use, the lock screen is reported as `locked` and the client asks to unlock it at the computer, as on macOS (HELPER-WINDOWS.md section 3, "Display off") |
 
 Secure input (typing on the lock screen and into password fields without the input method) is designed in
 [SECURE-INPUT.md](SECURE-INPUT.md).
