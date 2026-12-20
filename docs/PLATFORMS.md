@@ -151,6 +151,12 @@ Tailscale address without the CLI, and TLS default paths for macOS and Windows (
 everywhere; give `-tls-cert` and `-tls-key`). Restarting after a settings change re-executes the gateway on Linux and
 macOS; on Windows it exits with code 75 so that the service manager starts it again.
 
+Until the switch to the secure helper exists, the gateway service on Windows works with the user helper only: the
+lock screen's sign-in, a UAC prompt (Yes or No, or the credentials it asks for) and anything else that needs it (for
+example signing out another user) must be done at the Windows computer. The picture of the secure desktop is not
+shared either. The switch is planned to cover unlocking and UAC prompts (decided 2026-12-20); Ctrl+Alt+Del will not be
+sent.
+
 ## 4. Order of work (proposal)
 
 1. Clipboard on Linux first ([CLIPBOARD.md](CLIPBOARD.md)): the DataChannel, IPC messages, gateway policy and client
