@@ -146,7 +146,18 @@ func (l *PipeListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := l.connect(h); err != nil {
+	for {
+		err := l.connect(h)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, windows.ERROR_NO_DATA) {
+			// A client opened this instance and closed it again before ConnectNamedPipe (for example a peer that
+			// rejected this server at once): make the same instance listen again instead of failing Accept, which
+			// would leave no instance under the name and stop the caller's accept loop
+			windows.DisconnectNamedPipe(h)
+			continue
+		}
 		windows.CloseHandle(h)
 		return nil, err
 	}

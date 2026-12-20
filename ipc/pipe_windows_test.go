@@ -151,6 +151,49 @@ func TestPipeNextInstanceAfterClose(t *testing.T) {
 	}
 }
 
+// A client that opens the pending instance and closes it before Accept calls ConnectNamedPipe (ERROR_NO_DATA) must
+// not make Accept fail: the next client is accepted on the same name
+func TestPipeClientGoneBeforeAccept(t *testing.T) {
+	name := testPipeName(t, PipeRoleUser)
+	l, err := ListenPipe(name, selfUser(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	p, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatalf("open the pending instance: %v", err)
+	}
+	windows.CloseHandle(h)
+	type result struct {
+		c   net.Conn
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		c, err := l.Accept()
+		got <- result{c, err}
+	}()
+	c, err := DialPipe(name, selfCheck(t), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial after a client that went away: %v", err)
+	}
+	defer c.Close()
+	select {
+	case r := <-got:
+		if r.err != nil {
+			t.Fatalf("Accept: %v", r.err)
+		}
+		r.c.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("Accept did not return")
+	}
+}
+
 func TestPipeServerChecks(t *testing.T) {
 	name := testPipeName(t, PipeRoleUser)
 	l, err := ListenPipe(name, selfUser(t))
@@ -161,7 +204,11 @@ func TestPipeServerChecks(t *testing.T) {
 	go func() {
 		for {
 			c, err := l.Accept()
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
 			if err != nil {
+				t.Errorf("Accept: %v", err) // the loop would stop and leave no instance for the next case
 				return
 			}
 			c.Close()
