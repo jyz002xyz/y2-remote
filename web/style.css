@@ -319,7 +319,7 @@ html:has(#stage), html:has(#stage) body {
 #preedit[hidden] { display: none; }
 
 /* Notices that disappear after a few seconds, and the warning before disconnecting for inactivity (top center of the screen) */
-#toast, #idle-warn {
+#toast, #idle-warn, #input-blocked {
   position: fixed;
   left: 50%;
   top: calc(12px + env(safe-area-inset-top));
@@ -336,7 +336,10 @@ html:has(#stage), html:has(#stage) body {
 }
 #toast { background: rgba(30, 60, 110, 0.95); }
 #idle-warn { background: rgba(140, 70, 0, 0.95); top: calc(60px + env(safe-area-inset-top)); } /* so that it does not overlap the notice */
-#toast[hidden], #idle-warn[hidden] { display: none; }
+/* Input does not reach the host (input_blocked): in the middle of the screen, where it cannot overlap the notices above
+   when they wrap; wrapped to the screen width on a phone */
+#input-blocked { background: rgba(150, 30, 30, 0.95); top: 50%; transform: translate(-50%, -50%); width: max-content; }
+#toast[hidden], #idle-warn[hidden], #input-blocked[hidden] { display: none; }
 /* Waiting for a settings change to be confirmed (pointer-events restored so that the buttons can be pressed) */
 #settings-trial {
   position: fixed;

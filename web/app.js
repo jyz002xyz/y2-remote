@@ -29,6 +29,7 @@
   const preedit = $('preedit');
   const toast = $('toast');
   const idleWarnEl = $('idle-warn');
+  const inputBlockedEl = $('input-blocked');
   let imeAnchor = null;      // where the input field goes (normalized video coordinates {x, y}): the last click or tap; with a mouse, the host cursor
   let imePlaceQueued = false;
   let imeSinkPos = null;     // current position of the input field {left, top} (not moved while composing)
@@ -162,6 +163,7 @@
   function teardown(closeEvent) {
     releaseAll('disconnect');
     hideIdleWarning();
+    showInputBlocked(false);
     clip.detach(); // running transfers end; nothing partial is kept
     showScene(null);
     if (closeEvent) sendClientEvent(closeEvent);
@@ -410,6 +412,7 @@
         ui.alert.hidden = false;
         if (selftest) console.log('SELFTEST helper disconnected');
         showScene(null);
+        showInputBlocked(false);
         resetCursor();
         I.setText(ui.size, '');
       }
@@ -433,6 +436,8 @@
       // Text that cannot be typed on the host's layout in a secure input scene: nothing of it was typed
       showToast(window.Y2KeyInput.refusedNotice(), REFUSED_NOTICE_MS, 'refused');
       if (selftest) console.log('SELFTEST secure_input_refused shown');
+    } else if (m.type === 'input_blocked') {
+      showInputBlocked(m.active === true);
     } else if (m.type === 'capture_closed') {
       onCaptureClosed(m.reason);
     } else if (m.type === 'idle_warning') {
@@ -1731,6 +1736,16 @@
     if (selftest) console.log('SELFTEST notice ime shown');
   }
 
+  // ---- The host drops our input (input_blocked; Windows: a window running as administrator is in front, UIPI) ----
+  // Shown for as long as the helper reports it; the helper sends only changes and the gateway replays "true" when the
+  // control channel opens. It never names the window or the program (the message has no such field)
+  function showInputBlocked(on) {
+    if (on === !inputBlockedEl.hidden) return;
+    if (on) I.setText(inputBlockedEl, msg('A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer'));
+    inputBlockedEl.hidden = !on;
+    if (selftest) console.log('SELFTEST input_blocked ' + (on ? 'shown' : 'hidden'));
+  }
+
   // ---- Warning before disconnecting for inactivity (the gateway's idle_warning; input during the warning clears it with idle_cleared) ----
   let idleTimer = 0;
   function showIdleWarning(m) {
@@ -1816,6 +1831,7 @@
   // Screen sharing was stopped on the host from outside. The notice stays in the bar until "Reconnect"; the client
   // does not reconnect by itself
   function onCaptureClosed(reason) {
+    showInputBlocked(false); // the gateway forgets it too; the next sharing period starts from "not blocked"
     const n = window.Y2KeyInput.captureClosedNotice(reason);
     if (!n) return;
     captureClosed = n;

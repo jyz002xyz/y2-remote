@@ -35,6 +35,10 @@ var textMethods []string
 // 2026-12-19)
 var imeReverted bool
 
+// inputBlockedKey is -input-blocked-key (each press of this key code toggles CONTROL input_blocked, as the Windows
+// helper reports an elevated foreground window; the key itself is handled like any other key; added 2026-12-20)
+var inputBlockedKey string
+
 // naturalScroll is -natural-scroll (the host scroll direction reported with scroll_pref).
 var naturalScroll bool
 
@@ -72,6 +76,7 @@ func main() {
 	debug := flag.Bool("debug", false, "enable debug logging")
 	methods := flag.String("text-methods", "ibus,clipboard", "methods to report for inserting committed text (the first is the default; e.g. clipboard simulates \"IBus not available\")")
 	flag.BoolVar(&imeReverted, "ime-reverted", false, "send ime_reverted (host input source switched back) each time committed text is received")
+	flag.StringVar(&inputBlockedKey, "input-blocked-key", "", "each press of this KeyboardEvent.code toggles input_blocked (empty: never sent)")
 	flag.BoolVar(&naturalScroll, "natural-scroll", true, "\"natural scrolling\" setting to report with scroll_pref")
 	cursorFlag := flag.String("cursor", "client,embedded", "cursor drawing modes to report (the first is the initial mode; none means cursor_metadata is not declared)")
 	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "interval at which the cursor pretends to move on the host side (0 disables)")
@@ -201,7 +206,8 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 	secure := inputScene == ipc.SceneLocked || inputScene == ipc.ScenePassword
 	var counts ipc.InputCounts
-	keyField := false // key_source: keys from the key-input field are not counted as keys
+	keyField := false     // key_source: keys from the key-input field are not counted as keys
+	inputBlocked := false // -input-blocked-key
 	clip := newMockClip(c.Send)
 	var cur *mockCursor
 	if cursorModes != nil {
@@ -295,6 +301,11 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			s := describeKey(v)
 			fmt.Println(s)
 			echo.now(s)
+			if v.Down && inputBlockedKey != "" && v.Code == inputBlockedKey {
+				inputBlocked = !inputBlocked
+				fmt.Printf("INPUT_BLOCKED %t\n", inputBlocked)
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: new(inputBlocked)})
+			}
 		case *ipc.Text:
 			if secure {
 				if !printableASCII(v.Text) {

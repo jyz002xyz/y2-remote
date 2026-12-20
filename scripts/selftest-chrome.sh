@@ -60,8 +60,9 @@ CGO_ENABLED=0 go build -o "$bin/mockhelper" ./mockhelper
 CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
-# method (to check that the notice appears only once per connection)
-env "${envs[@]}" "$bin"/mockhelper -ime-reverted >"$tmp/mock.log" 2>&1 &
+# method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
+# input_blocked (selftest-cdp checks that the notice is shown and hidden; 2026-12-20)
+env "${envs[@]}" "$bin"/mockhelper -ime-reverted -input-blocked-key F24 >"$tmp/mock.log" 2>&1 &
 pids+=($!)
 # -debug: log the text input path (the src of input messages) to check it. -dev-selftest: let the client run its
 # selftests (#selftest)

@@ -178,6 +178,11 @@ func (s *Server) onHelperClip(m ipc.Message) {
 	}
 }
 
+// inputBlockedMsg is the control message for the client (input_blocked; carries no window or program name).
+func inputBlockedMsg(active bool) map[string]any {
+	return map[string]any{"type": "input_blocked", "active": active}
+}
+
 // inputSceneMsg is the control message for the client. Scene changes are never logged.
 func inputSceneMsg(scene string) map[string]any {
 	return map[string]any{"type": "input_scene", "scene": scene}

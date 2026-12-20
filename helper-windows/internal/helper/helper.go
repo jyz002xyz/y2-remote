@@ -57,6 +57,13 @@ type Config struct {
 	PasswordFocused func() bool
 	// Desktop is the input desktop state (secure helper only)
 	Desktop *desktop.State
+	// ForegroundElevated reports whether the foreground window belongs to a process with a higher integrity level
+	// than the helper (UIPI then drops all injected input, docs/HELPER-WINDOWS.md D9). known is false when it cannot be
+	// told (no foreground window, or its process cannot be queried); that counts as not blocked. User helper only; nil
+	// disables the check
+	ForegroundElevated func() (elevated, known bool)
+	// ForegroundPoll is how often ForegroundElevated is checked while screen sharing runs (default 500 ms)
+	ForegroundPoll time.Duration
 	// PasteSettle is how long to wait after pasting before the next input (the target reads the clipboard
 	// asynchronously)
 	PasteSettle time.Duration
@@ -76,6 +83,9 @@ func New(cfg Config) *Helper {
 	}
 	if cfg.FPS == 0 {
 		cfg.FPS = 30
+	}
+	if cfg.ForegroundPoll <= 0 {
+		cfg.ForegroundPoll = 500 * time.Millisecond
 	}
 	return &Helper{cfg: cfg}
 }
@@ -432,6 +442,36 @@ func (s *session) startCapture(ctx context.Context) {
 	s.sendCursorMode()
 	s.scene = "" // always report the scene at the start of screen sharing
 	s.currentScene()
+	if !s.h.cfg.Secure && s.h.cfg.ForegroundElevated != nil {
+		go s.watchForeground(cctx)
+	}
+}
+
+// watchForeground tells the gateway while an elevated window is in the foreground (CONTROL input_blocked), because
+// UIPI then silently drops everything the helper injects, wherever it is aimed (SendInput still reports success).
+// It polls during screen sharing: GetForegroundWindow plus one integrity query costs microseconds, a notice within
+// half a second is soon enough, and polling also sees changes no window event reports (e.g. returning from the
+// secure desktop) without a message loop thread. Only changes are sent; "not blocked" is assumed at the start (the
+// gateway forgets the state when sharing stops). Nothing about the window or the program is sent or logged.
+func (s *session) watchForeground(ctx context.Context) {
+	t := time.NewTicker(s.h.cfg.ForegroundPoll)
+	defer t.Stop()
+	blocked := false
+	for {
+		elevated, known := s.h.cfg.ForegroundElevated()
+		if now := elevated && known; now != blocked && ctx.Err() == nil {
+			blocked = now
+			s.log.Info("elevated foreground window: injected input is blocked by the system", "blocked", blocked)
+			if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: &now}); err != nil {
+				s.log.Debug("cannot send input_blocked", "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 func (s *session) stopCapture(reason string) {

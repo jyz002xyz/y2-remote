@@ -398,6 +398,14 @@ as not running: the next client connection sends `capture_start` again, even whe
 - CONTROL `desktop` (helper → gateway, capability `secure_desktop`, field `active`: boolean, required): whether the
   helper's desktop (Windows: the Winlogon secure desktop with the lock screen and UAC prompts) is the input desktop
   ([HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 1). The gateway does not use it yet and ignores it
+- CONTROL `input_blocked` (helper → gateway, no capability, field `active`: boolean, required; added 2026-12-20): the
+  host currently drops the helper's injected input. Windows: a window of a process with a higher integrity level than
+  the user helper (a program running as administrator) is in the foreground, and UIPI then drops all injected mouse
+  and keyboard input, wherever it is aimed ([HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 4, D9). Sent only on
+  changes during screen sharing; "not blocked" is assumed when sharing starts. It never names the window or the
+  program. The gateway logs each change (`blocked=true|false`), keeps the state until capturing stops or the helper
+  disconnects, relays `{"type":"input_blocked","active":…}` to the client and replays `true` when the control channel
+  opens; the client shows a notice for as long as it lasts
 
 ### 9.5 Still planned (design only)
 

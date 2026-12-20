@@ -388,6 +388,22 @@ test('app.js handles input_scene, secure_input_refused and capture_closed (no au
   assert.match(src, /function showScene\(s\) \{/);
 });
 
+// input_blocked: shown while active, hidden when it ends, on disconnect, when the helper leaves and when the host
+// closes screen sharing; the notice is a fixed sentence (nothing from the message is shown)
+test('app.js handles input_blocked', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  const on = src.slice(src.indexOf('function onControl('), src.indexOf('// ---------------- Host cursor'));
+  assert.match(on, /m\.type === 'input_blocked'\) \{\s*showInputBlocked\(m\.active === true\);\s*\}/);
+  assert.match(src.slice(src.indexOf('function teardown('), src.indexOf('clip.detach()')), /showInputBlocked\(false\)/);
+  assert.match(src.slice(src.indexOf('function onCaptureClosed('), src.indexOf('captureClosedNotice(reason)')), /showInputBlocked\(false\)/);
+  assert.match(src.slice(src.indexOf("SELFTEST helper disconnected"), src.indexOf('resetCursor();', src.indexOf("SELFTEST helper disconnected"))), /showInputBlocked\(false\)/);
+  const fn = src.slice(src.indexOf('function showInputBlocked(on) {'), src.indexOf('// ---- Warning before disconnecting'));
+  assert.match(fn, /I\.setText\(inputBlockedEl, msg\('A window running as administrator is in front/);
+  assert.doesNotMatch(fn, /m\./);
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  assert.match(html, /<div id="input-blocked" role="alert" hidden><\/div>/);
+});
+
 test('index.html loads keychars.js before keyinput.js', () => {
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   const a = html.indexOf('src="/keychars.js"');

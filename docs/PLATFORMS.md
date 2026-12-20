@@ -41,7 +41,7 @@ the macOS and Windows CI runners. The table is the design; what is implemented s
 |---|---|---|---|
 | IPC transport | Unix socket `$XDG_RUNTIME_DIR/y2-remote/helper.sock` (0600, directory 0700) | Unix socket in the per-user temporary directory (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, 0700): `…/T/y2-remote/helper.sock`. `sun_path` is limited to 104 bytes, so the path is checked at startup | Named pipe `\\.\pipe\y2-remote-<session>-<role>` with an explicit DACL, `PIPE_REJECT_REMOTE_CLIENTS` and `FILE_FLAG_FIRST_PIPE_INSTANCE` |
 | Who listens | The helper | The helper (as on Linux) | The helper creates the pipe; the gateway connects |
-| Peer check | `SO_PEERCRED` (UID) | `LOCAL_PEERCRED` / `getpeereid` (UID). Optionally also the peer's code signature (audit token → `SecCode`) | Pipe peer process → token: the helper accepts only the gateway service SID; the gateway accepts only the expected account (the session's user or SYSTEM) **and** a helper executable inside the installation directory |
+| Peer check | `SO_PEERCRED` (UID) | `LOCAL_PEERCRED` / `getpeereid` (UID). Optionally also the peer's code signature (audit token → `SecCode`) | The helper reads the client's token by impersonating it (identification level) and accepts only the gateway service SID; the gateway accepts only the expected account (the session's user or SYSTEM) **and** a helper executable inside the installation directory |
 | Admin socket | Unix socket, same rules | Unix socket, same rules | Named pipe; DACL: Administrators and the interactive user of the console session |
 | Settings, passkeys | `~/.config/y2-remote` (0700) | `~/Library/Application Support/y2-remote` (0700) | `%ProgramData%\y2-remote\gateway` (DACL: SYSTEM, Administrators, the gateway service SID; inheritance off) |
 | State, audit log | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%ProgramData%\y2-remote\gateway\state` |
@@ -163,7 +163,7 @@ macOS; on Windows it exits with code 75 so that the service manager starts it ag
 | D6 | Windows process structure | **Two helpers**; the SYSTEM helper with a restricted token handles only the secure desktop |
 | D7 | Windows capture and encoding | **Small C++ child program**, under the same rules as `y2-capture`: input from the other process is validated, compiler hardening (`/GS`, `/guard:cf`, `/Qspectre`, CET shadow stack `/CETCOMPAT`, `/DYNAMICBASE`, `/HIGHENTROPYVA`, `/NXCOMPAT`), tests under AddressSanitizer, fuzzing |
 | D8 | Windows code signing for releases | **Deferred**: decided by the owner before the first Windows release |
-| D9 | Input to elevated windows on the normal desktop | **Accepted as a limitation and documented**; `uiAccess` is considered after D8 |
+| D9 | Input to elevated windows on the normal desktop | **Accepted as a limitation and documented**. While an elevated window is in the foreground, no injected input reaches anything (checked 2026-12-20); the client shows a notice while it lasts (CONTROL `input_blocked`). `uiAccess` and the secure helper on the normal desktop are compared again with D8 |
 | D10 | Physical screen | **Accepted and documented** |
 | D11 | Clipboard limits | **The defaults in CLIPBOARD.md section 3** (text 1 MiB, image 32 MiB, file 256 MiB, 20 files and 1 GiB per transfer, 8 MiB/s) |
 | D12 | Shared content after disconnect | **Cleared only if y2-remote wrote it and is still the clipboard owner**; if something else was copied on the host since, it is left alone |

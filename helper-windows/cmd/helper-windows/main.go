@@ -32,6 +32,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/clipboard"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/cursor"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/desktop"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/foreground"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/helper"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/keylayout"
@@ -121,6 +122,7 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		cfg.Sender = &deskSender{ctx: ctx, t: desktop.NewThread(ctx, log, true)}
 	} else {
 		cfg.Sender = input.SystemSender{}
+		cfg.ForegroundElevated = foreground.Elevated
 		clip, err := clipboard.Open(ctx, nil)
 		if err != nil {
 			log.Warn("cannot open the clipboard; the clipboard text method is not available", "err", err)

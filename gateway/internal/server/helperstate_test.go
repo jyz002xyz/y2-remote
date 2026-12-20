@@ -270,6 +270,50 @@ func TestInputSceneForwarded(t *testing.T) {
 	}
 }
 
+// input_blocked reaches the client, is logged once per change (without any window or program name; the message has
+// none) and is kept for replay until capturing stops
+func TestInputBlockedForwarded(t *testing.T) {
+	s := newTestServer(t, base())
+	logs := &lockedBuffer{}
+	s.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var mu sync.Mutex
+	var sent []string
+	s.testToClient = func(v any) {
+		b, _ := json.Marshal(v)
+		mu.Lock()
+		sent = append(sent, string(b))
+		mu.Unlock()
+	}
+	withHelper(t, s, nil)
+	s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: new(true)})
+	s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: new(true)})
+	s.mu.Lock()
+	kept := s.inputBlocked
+	s.mu.Unlock()
+	if !kept {
+		t.Fatal("input_blocked not kept for replay")
+	}
+	s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: new(false)})
+	mu.Lock()
+	got := strings.Join(sent, " ")
+	mu.Unlock()
+	if !strings.Contains(got, `{"active":true,"type":"input_blocked"}`) || !strings.Contains(got, `{"active":false,"type":"input_blocked"}`) {
+		t.Fatalf("to the client: %s", got)
+	}
+	if n := strings.Count(logs.String(), "injected input blocked"); n != 2 {
+		t.Fatalf("logged %d times (want one line per change): %s", n, logs.String())
+	}
+	// Stopping the capture forgets it (the helper starts from "not blocked" in the next sharing period)
+	s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: new(true)})
+	s.updateCapture()
+	s.mu.Lock()
+	kept = s.inputBlocked
+	s.mu.Unlock()
+	if kept {
+		t.Fatal("input_blocked kept after capturing stopped")
+	}
+}
+
 // host_layout and clip_policy reach a helper with the capabilities when it connects and when settings change; never a
 // helper without them
 func TestHelperStatePushed(t *testing.T) {

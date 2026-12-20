@@ -255,6 +255,9 @@ type Server struct {
 	// inputScene is the secure input scene the helper reported last (input_scene; "" if none). Replayed when the
 	// control channel opens; never logged
 	inputScene string
+	// inputBlocked is the helper's last input_blocked (the host drops injected input, e.g. an elevated window is in
+	// the foreground on Windows). Reset with inputScene; replayed when the control channel opens
+	inputBlocked bool
 	// counts matches the helper's input_counts replies to requests (input_counts capability)
 	counts countsQueue
 	// testToClient replaces the control channel of the current client (tests only)
@@ -441,6 +444,7 @@ func (s *Server) updateCapture() {
 	want := s.clients > 0
 	if !want {
 		s.inputScene = "" // the helper reports the scene again when capturing starts
+		s.inputBlocked = false
 	}
 	s.mu.Unlock()
 	s.link.SetCapture(want)
@@ -781,6 +785,17 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.sendToClient(inputSceneMsg(c.Scene))
 	case ipc.CtrlSecureInputRefused:
 		s.sendToClient(map[string]any{"type": "secure_input_refused"})
+	case ipc.CtrlInputBlocked:
+		// The host drops the helper's injected input (Windows: an elevated window is in the foreground; UIPI). The
+		// helper sends only changes; the client shows a notice while it lasts
+		s.mu.Lock()
+		changed := s.inputBlocked != *c.Active
+		s.inputBlocked = *c.Active
+		s.mu.Unlock()
+		if changed {
+			s.log.Info("helper reports injected input blocked by the host", "blocked", *c.Active)
+		}
+		s.sendToClient(inputBlockedMsg(*c.Active))
 	case ipc.CtrlInputCounts:
 		s.counts.deliver(*c.Counts)
 	case ipc.CtrlCaptureClosed:
@@ -790,6 +805,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.mu.Lock()
 		s.resetProfileLocked() // the next capture is a new stream: wait for its SPS
 		s.inputScene = ""
+		s.inputBlocked = false
 		s.mu.Unlock()
 		s.link.CaptureClosed()
 		s.sendToClient(map[string]any{"type": "capture_closed", "reason": c.Reason})
@@ -841,6 +857,7 @@ func (s *Server) pushHelperStatus() {
 		s.textMethodNow.Store("")
 		s.scrollPref = nil
 		s.inputScene = ""
+		s.inputBlocked = false
 		s.mu.Unlock()
 		s.cursor.reset()
 		s.counts.reset()
@@ -1350,9 +1367,13 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			}
 			s.mu.Lock()
 			scene := s.inputScene
+			blocked := s.inputBlocked
 			s.mu.Unlock()
 			if scene != "" {
 				p.SendControl(inputSceneMsg(scene))
+			}
+			if blocked {
+				p.SendControl(inputBlockedMsg(true))
 			}
 			s.cursor.controlOpen()
 		},

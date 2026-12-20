@@ -368,6 +368,67 @@ func TestPasswordScene(t *testing.T) {
 	}
 }
 
+// While an elevated window is in the foreground the user helper sends input_blocked true, and false when it is gone;
+// only changes are sent, "cannot tell" counts as not blocked, and nothing is checked outside screen sharing
+func TestInputBlocked(t *testing.T) {
+	var elevated, known atomic.Bool
+	var calls atomic.Int32
+	r := newRig(t, func(c *Config) {
+		c.ForegroundPoll = 10 * time.Millisecond
+		c.ForegroundElevated = func() (bool, bool) { calls.Add(1); return elevated.Load(), known.Load() }
+	})
+	time.Sleep(50 * time.Millisecond)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("checked %d times before screen sharing", n)
+	}
+	elevated.Store(true) // known is false: cannot tell -> not blocked
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	time.Sleep(50 * time.Millisecond)
+	known.Store(true)
+	if c := r.expect(ipc.CtrlInputBlocked); !*c.Active {
+		t.Fatalf("first input_blocked %+v", c)
+	}
+	time.Sleep(50 * time.Millisecond) // still elevated: nothing more is sent
+	elevated.Store(false)
+	if c := r.expect(ipc.CtrlInputBlocked); *c.Active {
+		t.Fatalf("second input_blocked %+v", c)
+	}
+	for _, m := range r.skipped {
+		if c, ok := m.(*ipc.Control); ok && c.Kind == ipc.CtrlInputBlocked {
+			t.Fatalf("input_blocked sent without a change: %+v", c)
+		}
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
+	r.counts() // the stop has been handled
+	time.Sleep(30 * time.Millisecond)
+	before := calls.Load()
+	time.Sleep(60 * time.Millisecond)
+	if n := calls.Load(); n != before {
+		t.Fatalf("still checking after screen sharing stopped (%d -> %d)", before, n)
+	}
+	if n := strings.Count(r.logs.String(), "injected input is blocked"); n != 2 {
+		t.Fatalf("logged %d times (want one line per change):\n%s", n, r.logs.String())
+	}
+}
+
+// The secure helper never runs the check (it is only about the normal desktop's UIPI)
+func TestInputBlockedNotInSecureHelper(t *testing.T) {
+	var calls atomic.Int32
+	st := &desktop.State{}
+	st.Set(true)
+	r := newRig(t, func(c *Config) {
+		c.Secure, c.Desktop, c.Clipboard = true, st, nil
+		c.ForegroundPoll = 10 * time.Millisecond
+		c.ForegroundElevated = func() (bool, bool) { calls.Add(1); return true, true }
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.counts()
+	time.Sleep(60 * time.Millisecond)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("the secure helper checked the foreground %d times", n)
+	}
+}
+
 func TestSecureDesktopHelper(t *testing.T) {
 	st := &desktop.State{}
 	st.Set(false)

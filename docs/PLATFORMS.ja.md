@@ -40,7 +40,7 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 |---|---|---|---|
 | IPC のトランスポート | Unix ソケット `$XDG_RUNTIME_DIR/y2-remote/helper.sock`（0600、ディレクトリは 0700） | 利用者ごとの一時ディレクトリ（`confstr(_CS_DARWIN_USER_TEMP_DIR)`、0700）の Unix ソケット：`…/T/y2-remote/helper.sock`。`sun_path` は 104 バイトまでなので、起動時にパスを確かめる | 名前付きパイプ `\\.\pipe\y2-remote-<session>-<role>`。明示的な DACL、`PIPE_REJECT_REMOTE_CLIENTS`、`FILE_FLAG_FIRST_PIPE_INSTANCE` を付ける |
 | 待ち受ける側 | ヘルパー | ヘルパー（Linux と同じ） | ヘルパーがパイプを作り、ゲートウェイが接続する |
-| ピアの確認 | `SO_PEERCRED`（UID） | `LOCAL_PEERCRED` / `getpeereid`（UID）。任意で相手のコード署名も確かめる（audit token → `SecCode`） | パイプの相手のプロセス → トークン：ヘルパーはゲートウェイのサービス SID だけを受け付け、ゲートウェイは想定したアカウント（そのセッションの利用者か SYSTEM）**かつ**インストール先のディレクトリの中にあるヘルパーの実行ファイルだけを受け付ける |
+| ピアの確認 | `SO_PEERCRED`（UID） | `LOCAL_PEERCRED` / `getpeereid`（UID）。任意で相手のコード署名も確かめる（audit token → `SecCode`） | ヘルパーは相手のトークンを偽装（識別のレベル）で読み、ゲートウェイのサービス SID だけを受け付け、ゲートウェイは想定したアカウント（そのセッションの利用者か SYSTEM）**かつ**インストール先のディレクトリの中にあるヘルパーの実行ファイルだけを受け付ける |
 | 管理用ソケット | Unix ソケット、同じ規則 | Unix ソケット、同じ規則 | 名前付きパイプ。DACL：Administrators とコンソールセッションの対話ユーザー |
 | 設定、パスキー | `~/.config/y2-remote`（0700） | `~/Library/Application Support/y2-remote`（0700） | `%ProgramData%\y2-remote\gateway`（DACL：SYSTEM、Administrators、ゲートウェイのサービス SID。継承なし） |
 | 状態、監査ログ | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%ProgramData%\y2-remote\gateway\state` |
@@ -159,7 +159,7 @@ Windows では終了コード 75 で終わり、サービスの管理の側に�
 | D6 | Windows のプロセスの構成 | **ヘルパーを 2 つ**。制限付きのトークンで動く SYSTEM のヘルパーは、セキュアデスクトップだけを扱う |
 | D7 | Windows の取得とエンコード | **小さな C++ の子プログラム**。`y2-capture` と同じ規則に従う：ほかのプロセスからの入力を検証し、コンパイラーでの強化（`/GS`、`/guard:cf`、`/Qspectre`、CET のシャドウスタック `/CETCOMPAT`、`/DYNAMICBASE`、`/HIGHENTROPYVA`、`/NXCOMPAT`）、AddressSanitizer でのテスト、ファジング |
 | D8 | リリース用の Windows のコード署名 | **保留**：Windows 版の最初のリリースの前に持ち主が決める |
-| D9 | 通常のデスクトップでの昇格したウィンドウへの入力 | **制限として受け入れ、文書に書く**。`uiAccess` は D8 の後に検討する |
+| D9 | 通常のデスクトップでの昇格したウィンドウへの入力 | **制限として受け入れ、文書に書く**。昇格したウィンドウが前面にある間は、入れた入力がどこにも届かない（2026-12-20 確認）。その間、クライアントに知らせを出す（CONTROL `input_blocked`）。`uiAccess` と、secure の helper に通常のデスクトップも扱わせる案は、D8 のときに改めて比べる |
 | D10 | 物理画面 | **受け入れて文書に書く** |
 | D11 | クリップボードの上限 | **CLIPBOARD.md の 3 章の既定値**（文字 1 MiB、画像 32 MiB、ファイル 256 MiB、1 回のやり取りで 20 ファイルと 1 GiB、8 MiB/s） |
 | D12 | 切断の後の共有した内容 | **y2-remote が書き、今もクリップボードの持ち主である場合だけ消す**。その後にホストでほかのものをコピーしていれば、そのままにする |

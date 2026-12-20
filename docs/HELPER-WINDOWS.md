@@ -94,8 +94,22 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
   (UIPI). Options: (a) mark the user helper `uiAccess="true"` (requires an Authenticode signature trusted by the
   machine and installation under `%ProgramFiles%`), (b) accept the limitation (the UAC prompt itself is on the secure
   desktop and works), (c) let the secure helper also handle the Default desktop (more code as SYSTEM).
-  **Decision (D9): (b)**, documented for users ("input does not reach windows of programs running as administrator;
-  the UAC prompt works"). `uiAccess` is considered after the signing decision (D8)
+  **Decision (D9): (b)**, documented for users. `uiAccess` and (c) are compared again with the signing decision (D8)
+  - **Scope (checked on a Windows 11 VM, 2026-12-20)**: the limitation is wider than "elevated windows do not get
+    input". **While an elevated window is in the foreground, Windows drops everything the user helper injects,
+    wherever it is aimed**: clicks on the taskbar or on other windows and pointer moves included. `SendInput` still
+    reports that all events were inserted, so the helper cannot tell from it. The remote user cannot even move the
+    elevated window to the back; someone at the computer has to close it or bring another window to the front
+  - **Notice (2026-12-20)**: the user helper checks every 500 ms during screen sharing whether the foreground window
+    belongs to a process with a higher integrity level than its own (`GetForegroundWindow` → process →
+    `TokenIntegrityLevel`; a process it cannot query counts as not blocked), and reports changes with CONTROL
+    `input_blocked` ([IPC.md](IPC.md) section 9.4). The client shows "A window running as administrator is in front,
+    so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer" while
+    it lasts. Neither the window nor the program is named, in the client or in any log. Polling was chosen over a
+    foreground event hook: it costs microseconds, needs no message loop thread, and also sees changes no window event
+    reports (such as returning from the secure desktop)
+  - For users: "While a program running as administrator is in front, the mouse and keys do not reach the computer
+    at all; close it or move it to the back at the computer. UAC prompts themselves work (secure desktop)"
 - Keyboard layout: the user helper reports `host_layout` from the foreground thread's layout (`GetKeyboardLayout`,
   language 0x0411 with the Japanese keyboard type → `jp`, otherwise `us` or the layout name)
 

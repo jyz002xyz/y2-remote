@@ -518,6 +518,9 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := checkSceneUI(ctx, cdp, lang); err != nil {
 		return err
 	}
+	if err := checkInputBlocked(ctx, cdp, lang); err != nil {
+		return err
+	}
 
 	// 6. Japanese: switch the HUD language, send text once more, check the notices and the scene indicator
 	other := map[string]string{"en": "ja", "ja": "en"}[lang]
@@ -536,6 +539,9 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	if err := checkSceneUI(ctx, cdp, other); err != nil {
+		return err
+	}
+	if err := checkInputBlocked(ctx, cdp, other); err != nil {
 		return err
 	}
 	if err := setLangSelect(ctx, cdp, "auto"); err != nil {
@@ -606,6 +612,43 @@ func checkSceneUI(ctx context.Context, cdp *client, lang string) error {
 		return err
 	}
 	return waitToast(ctx, cdp, "[scene] the refusal notice ("+lang+")", want)
+}
+
+// inputBlockedKey is the key that makes the mock helper toggle input_blocked (mockhelper -input-blocked-key; the
+// selftest script starts the mock with it).
+const inputBlockedKey = "F24"
+
+// checkInputBlocked has the mock helper report input_blocked (as the Windows helper does while an elevated window is
+// in the foreground) and checks that the notice is shown with the expected text and hidden when it ends.
+func checkInputBlocked(ctx context.Context, cdp *client, lang string) error {
+	want, err := uiText(lang, "A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer")
+	if err != nil {
+		return err
+	}
+	shownJS := `(() => { const e = document.getElementById('input-blocked'); return e.hidden ? '(hidden)' : e.textContent; })()`
+	press := func() error {
+		// Keys reach the gateway only when no form control has the focus (onDocKey)
+		if _, err := evaluate(ctx, cdp, `(document.activeElement && document.activeElement.blur(), 'ok')`); err != nil {
+			return err
+		}
+		for _, typ := range []string{"rawKeyDown", "keyUp"} {
+			p := map[string]any{"type": typ, "key": inputBlockedKey, "code": inputBlockedKey, "windowsVirtualKeyCode": 135, "nativeVirtualKeyCode": 135}
+			if _, err := cdp.call(ctx, "Input.dispatchKeyEvent", p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, s := range []struct{ name, want string }{{"shown", want}, {"hidden", "(hidden)"}} {
+		if err := press(); err != nil {
+			return err
+		}
+		if v, err := waitJS(ctx, cdp, shownJS, s.want, 10*time.Second); err != nil {
+			return fmt.Errorf("[input_blocked] %s (%s): the page shows %q, want %q (%v)", s.name, lang, v, s.want, err)
+		}
+		fmt.Printf("  ✔ [input_blocked] %s (%s)\n", s.name, lang)
+	}
+	return nil
 }
 
 // waitDownloads waits until dir holds finished files with exactly the given contents.

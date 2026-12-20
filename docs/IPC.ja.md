@@ -393,6 +393,13 @@ BUTTON・WHEEL・KEY・TEXT（入力系メッセージ）は、先頭 8 バイ�
 - CONTROL `desktop`（helper → gateway、capability `secure_desktop`、フィールド `active`：真偽、必須）：ヘルパーのデスクトップ
   （Windows のロック画面と UAC の Winlogon のセキュアデスクトップ）が入力のデスクトップかどうか
   （[HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 1 章）。ゲートウェイはまだ使わず、受け取っても無視する
+- CONTROL `input_blocked`（helper → gateway、capability なし、フィールド `active`：真偽、必須。2026-12-20 追加）：ヘルパーが
+  入れる入力を、いまホストが捨てていること。Windows：ヘルパー（user）より整合性レベルの高いプロセス（管理者として動いている
+  プログラム）の窓が前面にあり、UIPI によって、注入したマウスとキーの入力が、どこに向けたものでも捨てられる
+  （[HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 4 章、D9）。画面共有の間、変わったときだけ送る。共有の始めは「捨てられていない」
+  とみなす。窓やプログラムの名前は決して含めない。ゲートウェイは変化ごとにログに書き（`blocked=true|false`）、取得が止まるか
+  ヘルパーが切れるまで状態を保ち、クライアントへ `{"type":"input_blocked","active":…}` を中継し、control チャネルが開いたときに
+  `true` を送り直す。クライアントは、続いている間、知らせを出す
 
 ### 9.5 引き続き予定（設計のみ）
 
