@@ -16,7 +16,8 @@ import (
 //
 // -clipboard (with the mock helper, which keeps what it receives as its host clipboard and announces it back):
 //   - text, an image (a JPEG converted to PNG by the client) and two files go to the host through a synthetic paste
-//     event and the file picker; text and images are followed by the paste key (Ctrl+V), files are not
+//     event and the file picker; text and images are followed by the paste key (Ctrl+V), files are not; Ctrl+Shift+V
+//     and the HUD's "Paste into terminal" are followed by Ctrl+Shift+V
 //   - what comes back is copied to the browser's clipboard automatically (text, image) or downloaded after a tap on
 //     "Download" (files, into a temporary directory), and the contents are compared
 //   - the device restriction turns a kind off (the client refuses, and the gateway rejects a forged offer)
@@ -394,6 +395,11 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 	}
 
+	// 1b. Ctrl+Shift+V (the terminals' paste key): the same paste, followed by Ctrl+Shift+V instead of Ctrl+V
+	if err := checkTerminalPaste(ctx, cdp, lines); err != nil {
+		return err
+	}
+
 	// 2. An image (JPEG, converted to PNG)
 	if _, err := evaluateAwait(ctx, cdp, pasteJPEG); err != nil {
 		return err
@@ -612,6 +618,67 @@ func checkSceneUI(ctx context.Context, cdp *client, lang string) error {
 		return err
 	}
 	return waitToast(ctx, cdp, "[scene] the refusal notice ("+lang+")", want)
+}
+
+// checkTerminalPaste presses Ctrl+Shift+V on the input field and then fires a paste event (a synthetic key press does
+// not make Chrome paste), and checks that the text goes to the host followed by Ctrl+Shift+V, not Ctrl+V. The held
+// Ctrl and Shift were sent as keys and are released before the paste key, so ShiftLeft releases are expected here.
+func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) error {
+	allowShiftUp = true
+	defer func() { allowShiftUp = false }()
+	if _, err := evaluate(ctx, cdp, `(document.getElementById('sink').focus(), 'ok')`); err != nil {
+		return err
+	}
+	key := func(typ, k, code string, vk, mods int) error {
+		p := map[string]any{"type": typ, "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk, "modifiers": mods}
+		_, err := cdp.call(ctx, "Input.dispatchKeyEvent", p)
+		return err
+	}
+	// CDP modifiers: Ctrl = 2, Shift = 8
+	for _, k := range []struct {
+		typ, key, code string
+		vk, mods       int
+	}{
+		{"rawKeyDown", "Control", "ControlLeft", 17, 2},
+		{"rawKeyDown", "Shift", "ShiftLeft", 16, 10},
+		{"rawKeyDown", "V", "KeyV", 86, 10},
+	} {
+		if err := key(k.typ, k.key, k.code, k.vk, k.mods); err != nil {
+			return err
+		}
+	}
+	// The paste event follows within the client's fallback time (400 ms)
+	if _, err := evaluate(ctx, cdp, pasteTextJS(clipText+" term")); err != nil {
+		return err
+	}
+	for _, k := range []struct {
+		key, code string
+		vk, mods  int
+	}{{"V", "KeyV", 86, 10}, {"Shift", "ShiftLeft", 16, 2}, {"Control", "ControlLeft", 17, 0}} {
+		if err := key("keyUp", k.key, k.code, k.vk, k.mods); err != nil {
+			return err
+		}
+	}
+	if err := expect(ctx, lines, []check{
+		{"[clipboard] Ctrl+Shift+V: the text was sent to the host", regexp.MustCompile(`^SELFTEST clip sent kind=text$`)},
+		{"[clipboard] Ctrl+Shift+V: the terminals' paste key followed", regexp.MustCompile(`^SELFTEST clip paste key sent terminal$`)},
+		{"[clipboard] Ctrl+Shift+V: Ctrl+Shift+V reached the mock", regexp.MustCompile(`^SELFTEST echo KEY KeyV down mods=\[shift,ctrl\]`)},
+		{"[clipboard] Ctrl+Shift+V: the host announced the text back", regexp.MustCompile(`^SELFTEST clip available kind=text items=1 secret=false$`)},
+		{"[clipboard] Ctrl+Shift+V: the text was fetched again", regexp.MustCompile(`^SELFTEST clip received kind=text items=1$`)},
+	}); err != nil {
+		return err
+	}
+	// The HUD's "Paste into terminal" (for devices without Ctrl+Shift+V): reads the browser clipboard (the text that came
+	// back above), sends it and then Ctrl+Shift+V
+	if _, err := evaluate(ctx, cdp, `(document.getElementById('clip-send-term').click(), 'ok')`); err != nil {
+		return err
+	}
+	return expect(ctx, lines, []check{
+		{"[clipboard] Paste into terminal: the text was sent to the host", regexp.MustCompile(`^SELFTEST clip sent kind=text$`)},
+		{"[clipboard] Paste into terminal: the terminals' paste key followed", regexp.MustCompile(`^SELFTEST clip paste key sent terminal$`)},
+		{"[clipboard] Paste into terminal: Ctrl+Shift+V reached the mock", regexp.MustCompile(`^SELFTEST echo KEY KeyV down mods=\[shift,ctrl\]`)},
+		{"[clipboard] Paste into terminal: the text was fetched again", regexp.MustCompile(`^SELFTEST clip received kind=text items=1$`)},
+	})
 }
 
 // inputBlockedKey is the key that makes the mock helper toggle input_blocked (mockhelper -input-blocked-key; the

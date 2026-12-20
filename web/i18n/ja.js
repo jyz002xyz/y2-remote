@@ -105,6 +105,8 @@
     'Copy to this device': 'この端末にコピー',
     'Download': 'ダウンロード',
     'Send clipboard to host': 'クリップボードをホストへ送る',
+    'Paste into terminal': '端末に貼る',
+    'Send the text and press Ctrl+Shift+V on the host (Linux terminals do not paste with Ctrl+V)': '文字を送り、ホストで Ctrl+Shift+V を押します（Linux の端末は Ctrl+V では貼り付けません）',
     'Send files to host': 'ファイルをホストへ送る',
     'text': '文字',
     'image (PNG)': '画像（PNG）',

@@ -90,9 +90,15 @@ Before receiving files the helper checks the free space of the destination (keep
 - **Chrome and other desktop browsers**: while the video (the input sink) has focus, `Ctrl+V` / `⌘V` fires a `paste`
   event; the client takes text, images and files from `clipboardData`, sends them, and then sends the paste key to the
   host so that the host application pastes the new content
+  - The paste key is `Ctrl+V` (`⌘V` on a macOS host). `Ctrl+Shift+V` on the device sends `Ctrl+Shift+V` instead, the
+    paste key of Linux terminals: there `Ctrl+V` is not a paste but a control character (zsh then waits for the next
+    character, and a later bracketed paste shows `^[[200~` … `~`)
 - **Files** also by drag and drop onto the video and with a file picker button in the HUD
 - **Safari on iPhone and iPad**: the HUD button "Send clipboard to host" reads `navigator.clipboard.read()` inside the tap
   (Safari shows its "Paste" confirmation); the Files picker button sends files
+- **"Paste into terminal"** (HUD): reads the device clipboard like "Send clipboard to host", sends the text and then
+  `Ctrl+Shift+V` (`⌘V` on a macOS host). For devices that have no `Ctrl+Shift+V`, such as the iPhone, whose Paste menu
+  is followed by `Ctrl+V`
 
 ### Host → client
 

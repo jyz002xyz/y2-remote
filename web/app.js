@@ -1483,10 +1483,12 @@
       noteKeyEvent(msg('{type} (no code)', { type: ev.type }));
       return;
     }
-    // Ctrl+V / Cmd+V with clipboard sharing: the key is not sent and its default action is kept, so that the browser
-    // fires the paste event; the content goes to the host first and the paste key follows (web/clipboard.js)
-    if (isPasteShortcut(ev)) {
-      if (down) armPasteFallback();
+    // Ctrl+V / Cmd+V / Ctrl+Shift+V with clipboard sharing: the key is not sent and its default action is kept, so that
+    // the browser fires the paste event; the content goes to the host first and the paste key follows
+    // (web/clipboard.js; Ctrl+Shift+V sends Ctrl+Shift+V, the terminals' paste key)
+    const pasteKind = pasteShortcut(ev);
+    if (pasteKind) {
+      if (down) armPasteFallback(pasteKind);
       noteKeyEvent(msg('{type} {code} (paste: clipboard sharing)', { type: ev.type, code: ev.code }));
       return;
     }
@@ -1869,43 +1871,63 @@
     if (selftest) console.log('SELFTEST capture_closed ' + reason);
   }
 
-  // Ctrl+V / Cmd+V (without other modifiers) goes to the paste event when clipboard sharing to the host is on
-  function isPasteShortcut(ev) {
-    if (ev.code !== 'KeyV' || ev.altKey || ev.shiftKey || ev.ctrlKey === ev.metaKey) return false;
-    return !!clip.ctrl.server() && clip.ctrl.effective().to_host.length > 0;
+  // The paste shortcuts that go to the paste event when clipboard sharing to the host is on:
+  //   'normal'   Ctrl+V / Cmd+V (without other modifiers): the host gets Ctrl+V (Cmd+V on macOS)
+  //   'terminal' Ctrl+Shift+V: the host gets Ctrl+Shift+V, the paste key of Linux terminals (Ctrl+V there is a
+  //              control character: zsh waits for the next character and a later bracketed paste shows "^[[200~")
+  // Returns null for any other key
+  function pasteShortcut(ev) {
+    if (ev.code !== 'KeyV' || ev.altKey || ev.ctrlKey === ev.metaKey) return null;
+    if (ev.shiftKey && !ev.ctrlKey) return null;
+    if (!clip.ctrl.server() || clip.ctrl.effective().to_host.length === 0) return null;
+    return ev.shiftKey ? 'terminal' : 'normal';
   }
 
   // If no paste event follows the shortcut (e.g. the browser fired none), the paste key is sent as before, so that the
   // host application pastes the host's own clipboard
   let pasteFallback = 0;
-  function armPasteFallback() {
+  let pasteArmed = null; // the kind of the shortcut waiting for its paste event
+  function armPasteFallback(kind) {
     clearTimeout(pasteFallback);
+    pasteArmed = kind;
     pasteFallback = setTimeout(() => {
       pasteFallback = 0;
-      sendPasteKey();
-      if (selftest) console.log('SELFTEST clip paste fallback');
+      pasteArmed = null;
+      sendPasteKey(kind);
+      if (selftest) console.log('SELFTEST clip paste fallback ' + kind);
     }, 400);
   }
+  // The paste event arrived: returns the paste key to send after the content (null: the default, Ctrl+V / Cmd+V).
+  // A paste without a shortcut (the iPhone's Paste menu, the browser's context menu) uses the default
   function pasteSeen() {
     clearTimeout(pasteFallback);
     pasteFallback = 0;
+    const kind = pasteArmed;
+    pasteArmed = null;
+    return kind === 'terminal' ? () => sendPasteKey('terminal') : null;
   }
 
   // The paste key combination on the host, after the content was put on the host clipboard. Modifiers still held are
-  // released first, so that only Ctrl (Cmd) is held with V
-  function sendPasteKey() {
+  // released first, so that only the paste key's own modifiers are held with V. kind 'terminal' sends Ctrl+Shift+V
+  // (on a macOS host, Cmd+V: terminals there paste with it as well)
+  function sendPasteKey(kind) {
     const mac = /^mac/i.test(hostPlatform);
+    const term = kind === 'terminal' && !mac;
     const mod = mac ? 'MetaLeft' : 'ControlLeft';
     const bit = mac ? 8 : 2;
-    const src = 'clipboard.paste';
+    const all = term ? bit | 1 : bit;
+    // src: one dot and letters only (the gateway's srcRE)
+    const src = term ? 'clipboard.pasteTerminal' : 'clipboard.paste';
     for (const code of [...pressed]) {
       if (/^(Control|Meta|Alt|Shift)(Left|Right)$/.test(code)) sendKey(code, false, 0, src);
     }
     sendKey(mod, true, bit, src);
-    sendKey('KeyV', true, bit, src);
-    sendKey('KeyV', false, bit, src);
+    if (term) sendKey('ShiftLeft', true, all, src);
+    sendKey('KeyV', true, all, src);
+    sendKey('KeyV', false, all, src);
+    if (term) sendKey('ShiftLeft', false, bit, src);
     sendKey(mod, false, 0, src);
-    if (selftest) console.log('SELFTEST clip paste key sent');
+    if (selftest) console.log('SELFTEST clip paste key sent' + (term ? ' terminal' : ''));
   }
 
   const safeStorage = {
@@ -1916,13 +1938,14 @@
     I, video, storage: safeStorage,
     dom: {
       bar: $('clip-bar'), avail: $('clip-avail'), copy: $('clip-copy'), download: $('clip-download'), row: $('clip-row'),
-      send: $('clip-send'), files: $('clip-files'), fileInput: $('clip-file-input'), status: $('clip-status'), state: $('clip-state'),
-      device: $('clip-device'),
+      send: $('clip-send'), sendTerm: $('clip-send-term'), files: $('clip-files'), fileInput: $('clip-file-input'),
+      status: $('clip-status'), state: $('clip-state'), device: $('clip-device'),
     },
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),
     // not at the HUD's own fields
     isInputTarget: (t) => !t || t === sink || t === video || t === document.body || t === document.documentElement,
-    pasteKey: sendPasteKey,
+    pasteKey: () => sendPasteKey('normal'),
+    pasteKeyTerminal: () => sendPasteKey('terminal'),
     onPaste: pasteSeen,
     scene: () => scene,
     typeText: (t) => sendText(t, 'paste.secure'),

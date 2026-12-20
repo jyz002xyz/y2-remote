@@ -867,7 +867,8 @@
       if (!opts.isInputTarget(ev.target) || !ctrl.server()) return;
       ev.preventDefault();
       ev.stopPropagation();
-      if (opts.onPaste) opts.onPaste();
+      // onPaste may return the paste key for this paste (Ctrl+Shift+V: the terminals' key); otherwise the default
+      const key = (opts.onPaste && opts.onPaste()) || opts.pasteKey;
       const c = pasteContent(ev.clipboardData);
       const scene = opts.scene ? opts.scene() : 'normal';
       if (scene && scene !== 'normal') {
@@ -875,7 +876,7 @@
         else if (c) opts.notify(notices.notSent(c.kind, c.kind === 'file' ? c.sources.map((s) => s.name) : null, c.kind === 'text' ? 'disabled' : 'locked'), 'bad');
         return;
       }
-      sendContent(c, c ? opts.pasteKey : null).catch((e) => opts.noteError('clipboard', e));
+      sendContent(c, c ? key : null).catch((e) => opts.noteError('clipboard', e));
     }
     document.addEventListener('paste', onPaste, true);
 
@@ -910,10 +911,9 @@
       if (files.length) ctrl.send('file', files.map((f) => ({ data: f, name: f.name }))).catch((e) => opts.noteError('clipboard', e));
     });
 
-    // "Send clipboard to host": reads the device's clipboard inside the tap (Safari shows its "Paste" confirmation)
-    dom.send.addEventListener('click', async (ev) => {
-      ev.stopPropagation();
-      dom.send.blur();
+    // Reads the device's clipboard (inside the tap: Safari shows its "Paste" confirmation). Returns the content, null
+    // when it is empty, or undefined when the browser refused (the notice is shown)
+    async function readDevice() {
       let c = null;
       try {
         if (nav.clipboard && typeof nav.clipboard.read === 'function') {
@@ -937,10 +937,31 @@
         }
       } catch (e) {
         opts.notify(notices.readDenied(), 'bad');
-        return;
+        return undefined;
       }
+      return c;
+    }
+
+    // "Send clipboard to host": the content only (the host application is not told to paste)
+    dom.send.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      dom.send.blur();
+      const c = await readDevice();
+      if (c === undefined) return;
       sendContent(c, null).catch((e) => opts.noteError('clipboard', e));
     });
+
+    // "Paste into terminal": sends the text, then the terminals' paste key (Ctrl+Shift+V) to the host. For devices
+    // without that key (the iPhone): the default paste sends Ctrl+V, which a Linux terminal does not paste with
+    if (dom.sendTerm) {
+      dom.sendTerm.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        dom.sendTerm.blur();
+        const c = await readDevice();
+        if (c === undefined) return;
+        sendContent(c, c && c.kind === 'text' ? opts.pasteKeyTerminal : null).catch((e) => opts.noteError('clipboard', e));
+      });
+    }
 
     // ---- host -> client ----
 
@@ -1081,6 +1102,7 @@
         }
       }
       dom.send.disabled = !eff.to_host.includes('text') && !eff.to_host.includes('image');
+      if (dom.sendTerm) dom.sendTerm.disabled = !eff.to_host.includes('text');
       dom.files.disabled = !eff.to_host.includes('file');
       const busy = ctrl.busy();
       const p = ctrl.progress();
