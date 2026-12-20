@@ -159,18 +159,21 @@ var (
 	stableAfter  = 10 * time.Second
 )
 
-// retryState is the current run of failed attempts. Only the first failure of a run is logged at its own level; the
-// rest go to Debug, and the end of the run is logged once.
+// retryState is the current run of failed attempts. A failure is logged at its own level when it is the first of the
+// run or of another kind than the last one logged that way (the message: for example the helper's pipe was missing
+// and is now there but its server is refused); repeats go to Debug, and the end of the run is logged once. The error
+// text alone does not count as a change: it varies for the same cause (EOF or a reset connection).
 type retryState struct {
 	wait     time.Duration
 	failures int
+	last     string // message of the last failure logged at its own level
 }
 
-// failed records a failed attempt, logs it (the first of a run at level, the rest at Debug) and returns the wait
-// before the next attempt.
+// failed records a failed attempt, logs it (see retryState) and returns the wait before the next attempt.
 func (l *Link) failed(r *retryState, max time.Duration, level slog.Level, msg string, args ...any) time.Duration {
-	if r.failures == 0 {
-		l.log.Log(context.Background(), level, msg, args...)
+	if r.failures == 0 || msg != r.last {
+		l.log.Log(context.Background(), level, msg, append(args, "failures", r.failures+1)...)
+		r.last = msg
 	} else {
 		l.log.Debug(msg, append(args, "failures", r.failures+1)...)
 	}
@@ -190,7 +193,11 @@ func (l *Link) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		var wait time.Duration
 		nc, err := proto.DialHelper(l.path) // Unix socket, or the helper's named pipe on Windows
-		if err != nil {
+		if err != nil && proto.IsPeerRejected(err) {
+			// the endpoint exists but is not the helper (another account may have taken its name): Warn, as it does not
+			// go away by itself
+			wait = l.failed(&r, retryDialMax, slog.LevelWarn, "the helper's endpoint is not the expected process; retrying", "socket", l.path, "err", err)
+		} else if err != nil {
 			wait = l.failed(&r, retryDialMax, slog.LevelInfo, "cannot connect to the helper; retrying", "socket", l.path, "err", err)
 		} else if c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{}}, 3*time.Second); err != nil {
 			nc.Close()

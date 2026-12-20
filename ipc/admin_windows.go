@@ -212,13 +212,9 @@ func checkServiceAdminServer(h windows.Handle) error {
 	if _, err := pipeServerPID(h); err != nil {
 		return err
 	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	owner, err := pipeOwner(h)
 	if err != nil {
-		return fmt.Errorf("%w: cannot read the owner of the pipe: %v", ErrPipePeer, err)
-	}
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil {
-		return fmt.Errorf("%w: the pipe has no owner", ErrPipePeer)
+		return err
 	}
 	svc, err := serviceAdminOwner()
 	if err != nil {

@@ -18,12 +18,14 @@ import (
 //
 // The helper creates its pipe (ListenPipe) with FILE_FLAG_FIRST_PIPE_INSTANCE (creation fails if anyone else created
 // the name first), PIPE_REJECT_REMOTE_CLIENTS, at most pipeMaxInstances instances and an explicit DACL (PipeSDDL:
-// SYSTEM and the gateway service SID only). It always keeps one instance waiting for the next client, so the name is
-// never released while the listener is open (another account cannot create it in between). It accepts a client only if
-// the client runs as the allowed SID (read from the client's token by impersonation, checkClientUser).
+// SYSTEM and the gateway service SID only) and owner (its own user). It always keeps one instance waiting for the next
+// client, so the name is never released while the listener is open (another account cannot create it in between). It
+// accepts a client only if the client runs as the allowed SID (read from the client's token by impersonation,
+// checkClientUser).
 // The gateway connects (DialPipe) with SECURITY_IDENTIFICATION (the helper cannot impersonate it) and accepts the
-// server only if the server process runs as the expected account, in the expected session, from an executable inside
-// the installation directory. This defeats pipe-name squatting by another local account.
+// server only if the pipe is owned by the expected account and the server process runs in the expected session from an
+// executable inside the installation directory (checkPipeServer; none of it needs a handle to the server process,
+// which the gateway service cannot open). This defeats pipe-name squatting by another local account.
 //
 // Handles are opened for overlapped I/O and wrapped in an os.File, which puts them on the runtime poller, so read and
 // write deadlines work as on the Unix socket.
@@ -74,7 +76,14 @@ func ListenPipe(name string, allowClient *windows.SID) (*PipeListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newPipeListener(name, sddl, allowClient)
+	// The owner is set to this process's user explicitly (not left to the token's default owner, which is
+	// Administrators for SYSTEM and elevated tokens): the gateway checks the owner (checkPipeServer), and no other
+	// non-administrator account can create an object owned by this user
+	self, err := currentUserSID()
+	if err != nil {
+		return nil, err
+	}
+	return newPipeListener(name, "O:"+self.String()+sddl, allowClient)
 }
 
 // newPipeListener creates the pipe name with the security descriptor sddl and claims it at once; Accept lets through
@@ -352,23 +361,33 @@ func pipeServerPID(h windows.Handle) (uint32, error) {
 	return pid, nil
 }
 
-// checkPipeServer checks the process that created the pipe instance h.
+// checkPipeServer checks the pipe instance h and the process that created it, without opening that process: the
+// gateway service's account has no access to the processes of the signed-in user (their DACL admits the user and
+// SYSTEM only), and it runs without SeDebugPrivilege.
+//   - the account: the owner of the pipe object (ListenPipe sets it to the helper's user; a pipe created first by
+//     another account has that account as its owner, and only administrators can give an object another owner)
+//   - the session: GetNamedPipeServerSessionId
+//   - the executable: the image name of the server process id (SystemProcessIdInformation, readable without a handle)
 func checkPipeServer(h windows.Handle, want PipeServerCheck) error {
 	pid, err := pipeServerPID(h)
 	if err != nil {
 		return err
 	}
-	if err := checkProcessUser(pid, want.User); err != nil {
+	owner, err := pipeOwner(h)
+	if err != nil {
 		return err
 	}
+	if !owner.Equals(want.User) {
+		return fmt.Errorf("%w: the pipe is owned by %s, expected %s", ErrPipePeer, owner.String(), want.User.String())
+	}
 	var sess uint32
-	if err := windows.ProcessIdToSessionId(pid, &sess); err != nil {
+	if err := getNamedPipeServerSessionID(h, &sess); err != nil {
 		return fmt.Errorf("%w: cannot get the server session: %v", ErrPipePeer, err)
 	}
 	if sess != want.Session {
 		return fmt.Errorf("%w: server runs in session %d, expected %d", ErrPipePeer, sess, want.Session)
 	}
-	img, err := processImage(pid)
+	img, err := processImageOnDrive(pid, want.InstallDir)
 	if err != nil {
 		return fmt.Errorf("%w: cannot get the server executable: %v", ErrPipePeer, err)
 	}
@@ -376,6 +395,91 @@ func checkPipeServer(h windows.Handle, want PipeServerCheck) error {
 		return fmt.Errorf("%w: server executable %s: %w", ErrPipePeer, img, ErrPathOutside)
 	}
 	return nil
+}
+
+// pipeOwner returns the owner of the pipe object behind h (opened with GENERIC_READ, which includes READ_CONTROL).
+func pipeOwner(h windows.Handle) (*windows.SID, error) {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, fmt.Errorf("%w: cannot read the owner of the pipe: %v", ErrPipePeer, err)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil {
+		return nil, fmt.Errorf("%w: the pipe has no owner", ErrPipePeer)
+	}
+	return owner, nil
+}
+
+var procGetNamedPipeServerSessionId = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetNamedPipeServerSessionId")
+
+// getNamedPipeServerSessionID returns the Windows session of the process that created the pipe instance h.
+func getNamedPipeServerSessionID(h windows.Handle, sess *uint32) error {
+	if err := procGetNamedPipeServerSessionId.Find(); err != nil {
+		return err
+	}
+	r, _, e := procGetNamedPipeServerSessionId.Call(uintptr(h), uintptr(unsafe.Pointer(sess)))
+	if r == 0 {
+		if e == nil || errors.Is(e, windows.ERROR_SUCCESS) {
+			e = errors.New("GetNamedPipeServerSessionId failed")
+		}
+		return e
+	}
+	return nil
+}
+
+// systemProcessIDInformation is SYSTEM_PROCESS_ID_INFORMATION.
+type systemProcessIDInformation struct {
+	ProcessID uintptr
+	ImageName windows.NTUnicodeString
+}
+
+// processImageNT returns the NT path of the executable of process pid (\Device\HarddiskVolumeN\...), without opening
+// the process.
+func processImageNT(pid uint32) (string, error) {
+	size := uint16(512)
+	for {
+		buf := make([]uint16, size/2)
+		info := systemProcessIDInformation{ProcessID: uintptr(pid)}
+		info.ImageName.MaximumLength = size
+		info.ImageName.Buffer = &buf[0]
+		err := windows.NtQuerySystemInformation(windows.SystemProcessIdInformation, unsafe.Pointer(&info),
+			uint32(unsafe.Sizeof(info)), nil)
+		if errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) && info.ImageName.MaximumLength > size {
+			size = info.ImageName.MaximumLength // the length needed
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return windows.UTF16ToString(buf[:info.ImageName.Length/2]), nil
+	}
+}
+
+// processImageOnDrive returns the path of the executable of process pid on the drive of dir (C:\...), or an error if
+// it is on another volume.
+func processImageOnDrive(pid uint32, dir string) (string, error) {
+	img, err := processImageNT(pid)
+	if err != nil {
+		return "", err
+	}
+	if len(dir) < 2 {
+		return "", fmt.Errorf("invalid directory %q", dir)
+	}
+	drive := dir[:2]
+	d, err := windows.UTF16PtrFromString(drive)
+	if err != nil {
+		return "", err
+	}
+	buf := make([]uint16, windows.MAX_PATH)
+	if _, err := windows.QueryDosDevice(d, &buf[0], uint32(len(buf))); err != nil {
+		return "", fmt.Errorf("cannot get the device of %s: %w", drive, err)
+	}
+	device := windows.UTF16ToString(buf) // the first of the NUL-separated targets
+	p, ok := NTPathToDrive(img, device, drive)
+	if !ok {
+		return "", fmt.Errorf("the executable %s is not on %s (%s)", img, drive, device)
+	}
+	return p, nil
 }
 
 // checkClientUser checks that the client connected to the server end h runs as want. The client's token is read by
@@ -419,21 +523,6 @@ func checkProcessUser(pid uint32, want *windows.SID) error {
 		return fmt.Errorf("%w: process %d runs as %s, expected %s", ErrPipePeer, pid, tu.User.Sid.String(), want.String())
 	}
 	return nil
-}
-
-// processImage returns the full Win32 path of the executable of process pid.
-func processImage(pid uint32) (string, error) {
-	ph, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return "", err
-	}
-	defer windows.CloseHandle(ph)
-	buf := make([]uint16, windows.MAX_LONG_PATH)
-	n := uint32(len(buf))
-	if err := windows.QueryFullProcessImageName(ph, 0, &buf[0], &n); err != nil {
-		return "", err
-	}
-	return windows.UTF16ToString(buf[:n]), nil
 }
 
 type pipeAddr string

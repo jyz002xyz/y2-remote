@@ -86,3 +86,36 @@ func TestPathInsideDir(t *testing.T) {
 		t.Error("an invalid directory was accepted")
 	}
 }
+
+func TestNTPathToDrive(t *testing.T) {
+	const dev = `\Device\HarddiskVolume3`
+	for _, tc := range []struct{ path, want string }{
+		{dev + `\Program Files\y2-remote\helper-windows.exe`, `C:\Program Files\y2-remote\helper-windows.exe`},
+		{`\device\harddiskvolume3\x.exe`, `C:\x.exe`},
+	} {
+		got, ok := NTPathToDrive(tc.path, dev, "C:")
+		if !ok || got != tc.want {
+			t.Errorf("NTPathToDrive(%q) = %q, %v; want %q", tc.path, got, ok, tc.want)
+		}
+	}
+	for _, bad := range []struct{ path, dev, drive string }{
+		{`\Device\HarddiskVolume33\x.exe`, dev, "C:"}, // another volume with the same prefix
+		{`\Device\HarddiskVolume4\x.exe`, dev, "C:"},
+		{dev, dev, "C:"},
+		{dev + `\`, dev, "C:"},
+		{`C:\x.exe`, dev, "C:"},
+		{dev + `\x.exe`, dev + `\`, "C:"},
+		{dev + `\x.exe`, `HarddiskVolume3`, "C:"},
+		{dev + `\x.exe`, dev, "C"},
+		{dev + `\x.exe`, dev, "1:"},
+		{``, dev, "C:"},
+	} {
+		if got, ok := NTPathToDrive(bad.path, bad.dev, bad.drive); ok {
+			t.Errorf("NTPathToDrive(%q, %q, %q) = %q, accepted", bad.path, bad.dev, bad.drive, got)
+		}
+	}
+	// the result goes through PathInsideDir: ".." after the device is refused there
+	if p, ok := NTPathToDrive(dev+`\Program Files\y2-remote\..\evil.exe`, dev, "C:"); ok && PathInsideDir(p, `C:\Program Files\y2-remote`) {
+		t.Error("a path with .. passed")
+	}
+}

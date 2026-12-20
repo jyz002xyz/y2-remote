@@ -149,6 +149,29 @@ func TestRetryShortConnectionsBackOffAndRecover(t *testing.T) {
 	}
 }
 
+// A run of failures is logged again at its own level when the kind of failure changes (the helper's pipe was missing
+// and is now there but refused), and repeats stay at Debug even when their error text differs
+func TestRetryLogsChangedFailures(t *testing.T) {
+	var buf bytes.Buffer
+	l := &Link{log: slog.New(slog.NewTextHandler(&buf, nil))}
+	var r retryState
+	for _, f := range []struct{ msg, err string }{
+		{"cannot connect", "not found"}, {"cannot connect", "not found again"},
+		{"not the expected process", "owner"}, {"not the expected process", "owner"}, {"not the expected process", "session"},
+		{"cannot connect", "not found"},
+	} {
+		l.failed(&r, time.Second, slog.LevelInfo, f.msg, "err", f.err)
+	}
+	out := buf.String()
+	if c := strings.Count(out, "msg="); c != 3 {
+		t.Fatalf("logged %d times at Info, want 3:\n%s", c, out)
+	}
+	if !strings.Contains(out, `msg="not the expected process" err=owner failures=3`) ||
+		!strings.Contains(out, `msg="cannot connect" err="not found" failures=6`) {
+		t.Fatalf("missing the changed failures:\n%s", out)
+	}
+}
+
 // A helper that cannot be reached is retried at most every retryDialMax, logged once
 func TestRetryDialFailures(t *testing.T) {
 	setRetry(t, 10*time.Millisecond, 20*time.Millisecond, time.Second, time.Second)

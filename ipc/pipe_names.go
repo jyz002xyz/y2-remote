@@ -108,3 +108,20 @@ func splitWinPath(s string, allowTrailing bool) ([]string, bool) {
 }
 
 func isDriveLetter(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }
+
+// NTPathToDrive turns an NT path on device (such as \Device\HarddiskVolume3\Program Files\y2-remote\helper.exe, as
+// SystemProcessIdInformation returns image names) into the same path on drive ("C:", whose NT device QueryDosDevice
+// gives as device). ok is false when the path is not on that device. The result still has to pass PathInsideDir,
+// which refuses ".." and other tricks.
+func NTPathToDrive(path, device, drive string) (string, bool) {
+	if len(drive) != 2 || !isDriveLetter(drive[0]) || drive[1] != ':' {
+		return "", false
+	}
+	if !strings.HasPrefix(device, `\Device\`) || strings.HasSuffix(device, `\`) || len(path) <= len(device)+1 {
+		return "", false
+	}
+	if !strings.EqualFold(path[:len(device)], device) || path[len(device)] != '\\' {
+		return "", false
+	}
+	return drive + path[len(device):], true
+}

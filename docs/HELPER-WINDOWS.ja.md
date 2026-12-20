@@ -53,10 +53,13 @@
   ゲートウェイのサービス SID（`NT SERVICE\y2-remote-gateway` の `S-1-5-80-…`）と SYSTEM だけを許す DACL で作ります
 - **helper がゲートウェイを確かめる**：`GetNamedPipeClientProcessId` → `OpenProcessToken` → トークンのユーザーが
   ゲートウェイのサービス SID であること。違えば切断します
-- **ゲートウェイが helper を確かめる**：`GetNamedPipeServerProcessId` → トークンのユーザーが想定のアカウント
-  （`-user` ならコンソールセッションのユーザー、`-secure` なら SYSTEM）であること、プロセスが想定のセッションにあること、
-  イメージのパス（`QueryFullProcessImageNameW`）がインストール先のディレクトリの中にあること。これで、ほかのローカルのユーザーが
-  パイプの名前を先に取ること（取られると、持ち主のキー入力を受け取られるおそれがある）を防ぎます
+- **ゲートウェイが helper を確かめる**：helper のプロセスは開かずに確かめます（ゲートウェイのサービスのアカウントは、
+  サインインしている利用者のプロセスを開けません）。パイプの所有者が想定のアカウント（`-user` ならコンソールセッションの
+  ユーザー、`-secure` なら SYSTEM）であること（helper は所有者を自分の利用者に明示し、管理者でないほかのアカウントは、
+  その利用者が所有するオブジェクトを作れません）、`GetNamedPipeServerSessionId` が想定のセッションであること、
+  `GetNamedPipeServerProcessId` のイメージのパス（プロセスのハンドルなしで読める `SystemProcessIdInformation`）が
+  インストール先のディレクトリの中にあること。これで、ほかのローカルのユーザーがパイプの名前を先に取ること（取られると、
+  持ち主のキー入力を受け取られるおそれがある）を防ぎます。断った相手は、ゲートウェイのログに警告として出します
 - フレームの区切り、HELLO、上限、厳密な解析は、IPC v1 とまったく同じです。helper（secure）の IPC の解析部は、SYSTEM で動く
   主な攻撃面なので、CI でファズテスト（`go test -fuzz`）を行います
 - ゲートウェイの管理用のパイプ（登録、設定）`\\.\pipe\y2-remote-admin`：DACL は Administrators と、コンソールの
