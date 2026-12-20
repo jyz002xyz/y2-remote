@@ -161,6 +161,13 @@ of several characters came at once, the ones still waiting all became the last c
 20 ms apart still lost a character now and then, 30 ms did not). If the input desktop changes while typing (lock
 screen or UAC prompt), the rest is dropped.
 
+Known issue (not a y2-remote bug): on an English Windows without the Japanese supplemental fonts, Japanese text
+typed into an application whose font has no Japanese glyphs (the Notepad's default font, Consolas) shows as boxes.
+The text itself is correct (the Notepad tab title, drawn with the UI font, shows it, and UI Automation reads the right
+code points). Install the optional feature "Japanese Supplemental Fonts"
+(`Add-WindowsCapability -Online -Name Language.Fonts.Jpan~~~und-JPAN~0.0.1.0`, elevated), or choose a font with
+Japanese glyphs in that application (for example Yu Gothic UI or MS Gothic).
+
 ### Secure input ([SECURE-INPUT.md](SECURE-INPUT.md))
 
 - **Secure desktop** (lock screen, sign-in screen, UAC prompt): handled by the secure helper, which never uses Unicode
