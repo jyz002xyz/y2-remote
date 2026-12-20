@@ -10,6 +10,7 @@ namespace y2w {
 Command ParseCommand(std::string_view line) {
   if (line == "keyframe") return Command::Keyframe;
   if (line == "resend") return Command::Resend;
+  if (line == "refresh") return Command::Refresh;
   if (line == "stop") return Command::Stop;
   return Command::Invalid;
 }

@@ -69,10 +69,13 @@ func Args(p Params, metaHandle uintptr) []string {
 const (
 	CmdKeyframe = "keyframe" // make the next frame an IDR
 	CmdResend   = "resend"   // send FORMAT, MONITOR, the current shape and state again
+	CmdRefresh  = "refresh"  // re-create the duplication: the next frame is the whole current screen
 	CmdStop     = "stop"     // stop capturing and exit
 )
 
-func validCommand(c string) bool { return c == CmdKeyframe || c == CmdResend || c == CmdStop }
+func validCommand(c string) bool {
+	return c == CmdKeyframe || c == CmdResend || c == CmdRefresh || c == CmdStop
+}
 
 // Process is a running y2-wincap. The real one is started by StartWincap (Windows); tests use fakes.
 type Process interface {
@@ -105,6 +108,13 @@ type Encoder struct {
 	// RestartDelay is the wait before restarting y2-wincap (DXGI_ERROR_ACCESS_LOST on a desktop switch makes it exit
 	// with a distinct code and is restarted at once; 0 means 1 second)
 	RestartDelay time.Duration
+	// Blocked reports that the screen cannot be captured for now (user helper: the input desktop is the lock screen or
+	// a UAC prompt, which only the secure helper can reach; DuplicateOutput then fails with access denied). When
+	// y2-wincap fails while Blocked is true, the failure is not counted towards ErrCaptureBroken: Run waits until
+	// Blocked is false and starts y2-wincap again, so the connection and the client's last picture stay. nil: never
+	Blocked func() bool
+	// BlockedPoll is how often Blocked is checked while waiting (0 means 250 ms)
+	BlockedPoll time.Duration
 
 	mu  sync.Mutex
 	ctl io.Writer
@@ -130,6 +140,9 @@ func (e *Encoder) RequestKeyframe() { _ = e.Command(CmdKeyframe) }
 // ResendCursor asks y2-wincap to send the cursor information again.
 func (e *Encoder) ResendCursor() { _ = e.Command(CmdResend) }
 
+// Refresh asks y2-wincap to take the whole screen again (after the display was woken up).
+func (e *Encoder) Refresh() { _ = e.Command(CmdRefresh) }
+
 // Run runs y2-wincap until ctx ends. out receives the frames; an error from out ends Run with that error (wrapped in
 // OutError). If y2-wincap fails crashLimit times within crashWindow, Run returns ErrCaptureBroken.
 func (e *Encoder) Run(ctx context.Context, out func(Frame) error) error {
@@ -145,6 +158,16 @@ func (e *Encoder) Run(ctx context.Context, out func(Frame) error) error {
 		}
 		if errors.As(err, &oe) {
 			return err
+		}
+		if e.Blocked != nil && e.Blocked() {
+			// not a failure of y2-wincap: wait for the user's desktop (logged once per wait, without details)
+			e.Log.Info("the screen cannot be captured while another desktop is in front; waiting for it to return",
+				"frames", n)
+			if !e.waitUnblocked(ctx) {
+				return nil
+			}
+			crashes = crashes[:0]
+			continue
 		}
 		now := time.Now()
 		if n == 0 {
@@ -169,6 +192,24 @@ func (e *Encoder) Run(ctx context.Context, out func(Frame) error) error {
 		case <-time.After(d):
 		}
 	}
+}
+
+// waitUnblocked waits until Blocked reports false (true) or ctx ends (false).
+func (e *Encoder) waitUnblocked(ctx context.Context) bool {
+	poll := e.BlockedPoll
+	if poll == 0 {
+		poll = 250 * time.Millisecond
+	}
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	for e.Blocked() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+		}
+	}
+	return ctx.Err() == nil
 }
 
 func (e *Encoder) runOnce(ctx context.Context, out func(Frame) error) (int, error) {

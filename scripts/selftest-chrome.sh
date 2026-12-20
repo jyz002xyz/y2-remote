@@ -518,5 +518,55 @@ if ((status != 0)); then
   echo "--- gateway log (idle disconnect)" >&2
   grep -v 'level=DEBUG' "$t3/gateway.log" | tail -n 30 >&2
 fi
+
+# ---- No picture (2026-12-20) ----
+# The notice in the middle of the client when no picture comes: screen (the mock helper starts screen sharing but sends
+# no frame, as a host whose screen gives nothing) and helper (the gateway runs without a helper). In English only
+echo "=== no picture"
+nv_port=${Y2_SELFTEST_NOVIDEO_PORT:-$((port + 30))}
+nv_ok() { echo "  ✔ [no picture] $1"; }
+nv_ng() {
+  echo "  ✘ [no picture] $1" >&2
+  status=1
+}
+for kind in screen helper; do
+  t4=$tmp/novideo-$kind
+  mkdir -p "$t4"
+  mkdir -m 700 "$t4/run"
+  envs4=(XDG_RUNTIME_DIR="$t4/run" XDG_CONFIG_HOME="$t4/config" XDG_STATE_HOME="$t4/state")
+  if [[ $kind == screen ]]; then
+    env "${envs4[@]}" "$bin"/mockhelper -no-frames >"$t4/mock.log" 2>&1 &
+    pids+=($!)
+  fi
+  env "${envs4[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$nv_port" -ice-port "$((nv_port + 1))" \
+    >"$t4/gateway.log" 2>&1 &
+  gw_pid=$!
+  pids+=("$gw_pid")
+  for _ in $(seq 1 50); do
+    curl -fsS -o /dev/null -H "Host: localhost:$nv_port" "http://127.0.0.1:$nv_port/" 2>/dev/null && break
+    sleep 0.2
+  done
+  enroll_out=$(env "${envs4[@]}" "$bin"/gateway enroll --admin --label "selftest-novideo-$kind")
+  url=$(grep -o "http://localhost:$nv_port/enroll#token=[A-Za-z0-9_-]*" <<<"$enroll_out" || true)
+  if [[ -z $url ]]; then
+    nv_ng "no enrollment URL was issued ($kind)"
+  else
+    url=${url/\#token=/#selftest\&video\&token=}
+    if "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -expect-no-video "$kind" -lang en -timeout "${secs}s"; then
+      nv_ok "the client showed the $kind notice"
+    else
+      nv_ng "the client did not show the $kind notice"
+      grep -v 'level=DEBUG' "$t4/gateway.log" | tail -n 20 >&2
+    fi
+  fi
+  # the next case uses the same port: stop this gateway (and the mock helper) first
+  kill "$gw_pid" 2>/dev/null || true
+  wait "$gw_pid" 2>/dev/null || true
+  if [[ $kind == screen ]]; then
+    kill "${pids[-2]}" 2>/dev/null || true
+    wait "${pids[-2]}" 2>/dev/null || true
+  fi
+done
+
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

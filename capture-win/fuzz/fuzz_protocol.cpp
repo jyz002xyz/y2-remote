@@ -24,7 +24,8 @@ void FuzzCommands(const std::uint8_t* d, std::size_t n) {
   r.Feed(d, half, out);
   r.Feed(d + half, n - half, out);
   for (y2w::Command c : out) {
-    if (c != y2w::Command::Keyframe && c != y2w::Command::Resend && c != y2w::Command::Stop &&
+    if (c != y2w::Command::Keyframe && c != y2w::Command::Resend && c != y2w::Command::Refresh &&
+        c != y2w::Command::Stop &&
         c != y2w::Command::Invalid) {
       std::abort();
     }

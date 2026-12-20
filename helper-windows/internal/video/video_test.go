@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,6 +222,50 @@ func TestEncoderGivesUpAfterRepeatedCrashes(t *testing.T) {
 	err := e.Run(context.Background(), func(Frame) error { return nil })
 	if !errors.Is(err, ErrCaptureBroken) || starts != crashLimit {
 		t.Fatalf("Run = %v after %d starts", err, starts)
+	}
+}
+
+// Failures while another desktop is in front (lock screen, UAC prompt) are not counted: Run waits for the desktop and
+// starts y2-wincap again, without giving up
+func TestEncoderWaitsWhileBlocked(t *testing.T) {
+	var blocked atomic.Bool
+	blocked.Store(true)
+	var starts atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e := &Encoder{
+		Params:       Params{FPS: 30, BitrateKbps: 4000, Output: "0"},
+		Log:          quietLog(),
+		RestartDelay: time.Millisecond,
+		BlockedPoll:  5 * time.Millisecond,
+		Blocked:      blocked.Load,
+		Start: func(ctx context.Context, args func(uintptr) []string) (Process, error) {
+			starts.Add(1)
+			return &fakeProc{out: bytes.NewReader(nil), meta: bytes.NewReader(nil), killed: make(chan struct{})}, nil
+		},
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.Run(ctx, func(Frame) error { return nil }) }()
+	time.Sleep(100 * time.Millisecond)
+	if n := starts.Load(); n != 1 {
+		t.Fatalf("%d starts while blocked (want 1: started, failed, then waiting)", n)
+	}
+	blocked.Store(false)
+	// unblocked: started again; the failures now count and Run gives up after crashLimit
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrCaptureBroken) || starts.Load() != 1+crashLimit {
+			t.Fatalf("Run = %v after %d starts", err, starts.Load())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run did not end")
+	}
+	// ctx ends while waiting: Run returns nil
+	blocked.Store(true)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	go func() { time.Sleep(50 * time.Millisecond); cancel2() }()
+	if err := e.Run(ctx2, func(Frame) error { return nil }); err != nil {
+		t.Fatalf("Run after cancel while blocked = %v", err)
 	}
 }
 

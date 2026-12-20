@@ -94,6 +94,7 @@
     'The host input source cannot be used. Use the IME on this device to convert and commit Japanese text': 'ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください',
     'A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer': '管理者として動いている窓が前面にあるため、マウスとキーが届きません。その窓を閉じるか、コンピューターの前で後ろに回してください',
     'No picture from the computer: its screen may be off, or the screen cannot be captured': 'ホストの画面が消えているか、映像を取り込めません',
+    'No picture: y2-remote is not running on the computer (its helper is not connected)': '映像がありません：ホストで y2-remote が動いていません（ヘルパーが接続していません）',
     'No activity: disconnecting in {seconds} s (any input keeps the connection)': '操作がないため、あと {seconds} 秒で切断します（操作すると続きます）',
     'Trying the new settings. They will be reverted in {seconds} s.': '新しい設定を試しています。残り {seconds} 秒で元の設定に戻ります。',
     'The new settings were kept.': '新しい設定を残しました。',

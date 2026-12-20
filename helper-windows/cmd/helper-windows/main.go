@@ -102,13 +102,19 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	// The user helper cannot capture the lock screen or a UAC prompt: y2-wincap fails there, which is not a reason to
+	// give up the connection (the secure helper follows the input desktop instead)
+	var captureBlocked func() bool
+	if !secure {
+		captureBlocked = func() bool { s, known := inputDesktopSecure(); return s || !known }
+	}
 	cfg := helper.Config{
 		Secure:   secure,
 		Log:      log,
 		FPS:      params.FPS,
 		MaxWidth: params.MaxWidth,
 		NewEncoder: func(onMeta func(cursor.Event)) helper.Encoder {
-			return &video.Encoder{Start: video.StartWincap(wincap), Params: params, Log: log, OnCursor: onMeta}
+			return &video.Encoder{Start: video.StartWincap(wincap), Params: params, Log: log, OnCursor: onMeta, Blocked: captureBlocked}
 		},
 		DetectLayout: keylayout.Detect,
 		PasteSettle:  300 * time.Millisecond,

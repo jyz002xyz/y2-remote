@@ -377,6 +377,25 @@ test('noVideo: only after NO_VIDEO_MS connected without one decoded frame', () =
   assert.equal(K.noVideo(1000, 60000, 1), false); // a frame was decoded
 });
 
+test('noVideoNotice: which notice, by the helper state', () => {
+  const K = require('../keyinput.js');
+  // not long enough, or not connected: nothing yet
+  assert.equal(K.noVideoNotice(1000, 2000, 0, 'down', false), null);
+  assert.equal(K.noVideoNotice(0, 99999, 0, 'down', false), null);
+  // the helper is not connected: said even if a picture came before (it is frozen)
+  assert.equal(K.noVideoNotice(1000, 4000, 0, 'down', false), 'helper');
+  assert.equal(K.noVideoNotice(1000, 4000, 50, 'down', false), 'helper');
+  // the helper is there but no frame
+  assert.equal(K.noVideoNotice(1000, 4000, 0, 'up', false), 'screen');
+  assert.equal(K.noVideoNotice(1000, 4000, null, 'up', false), 'screen');
+  assert.equal(K.noVideoNotice(1000, 4000, 3, 'up', false), null);
+  // the helper's state not reported yet
+  assert.equal(K.noVideoNotice(1000, 4000, 0, '', false), null);
+  // screen sharing stopped on the host has its own notice
+  assert.equal(K.noVideoNotice(1000, 4000, 0, 'up', 'stopped'), null);
+  assert.equal(K.noVideoNotice(1000, 4000, 0, 'down', 'stopped'), null);
+});
+
 test('capture_closed: notices for external and repeated, nothing for unknown reasons', () => {
   const I = require('../i18n.js');
   assert.equal(I.text(K.captureClosedNotice('external'), true), 'Screen sharing was stopped on the host. Reconnect to start it again.');

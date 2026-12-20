@@ -9,7 +9,7 @@
 //     SHAPE (2): u32 id, u16 w, u16 h, u16 hot x, u16 hot y, w*h*4 bytes of premultiplied RGBA
 //     STATE (3): u32 visible, u32 shape id, i32 x, i32 y
 //     MONITOR (4): i32 left, i32 top, u32 width, u32 height (virtual-desktop pixels of the captured output)
-// Commands on standard input (one per line, exactly these words): keyframe, resend, stop.
+// Commands on standard input (one per line, exactly these words): keyframe, resend, refresh, stop.
 #ifndef Y2W_PROTOCOL_H
 #define Y2W_PROTOCOL_H
 
@@ -23,7 +23,9 @@ namespace y2w {
 
 // ---- commands ----
 
-enum class Command { Keyframe, Resend, Stop, Invalid };
+// Refresh: re-create the duplication, whose first frame is the whole current screen (after the display was woken
+// up, the frame taken while it was coming on may be black and a still screen gives no new frame)
+enum class Command { Keyframe, Resend, Refresh, Stop, Invalid };
 
 // Longest accepted command line (without the newline). Longer lines are Invalid.
 constexpr std::size_t kMaxCommandLine = 16;

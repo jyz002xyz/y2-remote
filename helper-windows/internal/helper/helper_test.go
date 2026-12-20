@@ -23,6 +23,7 @@ import (
 type fakeEncoder struct {
 	onMeta    func(cursor.Event)
 	keyframes *atomic.Int32
+	refreshes *atomic.Int32
 }
 
 func (e *fakeEncoder) Run(ctx context.Context, out func(video.Frame) error) error {
@@ -42,6 +43,7 @@ func (e *fakeEncoder) Run(ctx context.Context, out func(video.Frame) error) erro
 }
 func (e *fakeEncoder) RequestKeyframe() { e.keyframes.Add(1) }
 func (e *fakeEncoder) ResendCursor()    {}
+func (e *fakeEncoder) Refresh()         { e.refreshes.Add(1) }
 
 type fakeSender struct {
 	mu   sync.Mutex
@@ -104,6 +106,7 @@ type rig struct {
 	clip   *fakeClipboard
 	logs   *syncBuffer
 	kf     *atomic.Int32
+	rf     *atomic.Int32 // refresh commands
 	done   chan struct{}
 	cancel context.CancelFunc
 	// skipped holds the messages expect passed over, in order (the helper sends some concurrently)
@@ -122,10 +125,12 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 	t.Helper()
 	skipWithoutWindowsPlatform(t)
 	r := &rig{t: t, msgs: make(chan ipc.Message, 64), sender: &fakeSender{}, clip: &fakeClipboard{},
-		logs: &syncBuffer{}, kf: &atomic.Int32{}, done: make(chan struct{})}
+		logs: &syncBuffer{}, kf: &atomic.Int32{}, rf: &atomic.Int32{}, done: make(chan struct{})}
 	cfg := Config{
-		Log:          slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		NewEncoder:   func(on func(cursor.Event)) Encoder { return &fakeEncoder{onMeta: on, keyframes: r.kf} },
+		Log: slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		NewEncoder: func(on func(cursor.Event)) Encoder {
+			return &fakeEncoder{onMeta: on, keyframes: r.kf, refreshes: r.rf}
+		},
 		Sender:       r.sender,
 		Clipboard:    r.clip,
 		DetectLayout: func() (string, string) { return ipc.LayoutJP, "test" },

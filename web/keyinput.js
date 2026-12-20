@@ -171,6 +171,17 @@
     return connectedAt > 0 && now - connectedAt >= NO_VIDEO_MS && !(decoded > 0);
   }
 
+  // Which "no picture" notice to show in the middle of the screen: 'helper' when the gateway reports the helper as not
+  // connected (whether or not a picture came before: it is frozen), 'screen' when the helper is connected and noVideo
+  // holds, null otherwise (not connected for NO_VIDEO_MS yet, the helper's state not known yet, or screen sharing was
+  // stopped on the host, which has its own notice). helper: 'up', 'down' or anything else for unknown
+  function noVideoNotice(connectedAt, now, decoded, helper, captureClosed) {
+    if (captureClosed || !(connectedAt > 0) || now - connectedAt < NO_VIDEO_MS) return null;
+    if (helper === 'down') return 'helper';
+    if (helper === 'up' && noVideo(connectedAt, now, decoded)) return 'screen';
+    return null;
+  }
+
   // capture_closed (gateway): screen sharing was stopped on the host from outside. external: once (reconnecting
   // starts it again); repeated: several times in a row, so the helper stopped recreating it for a while. Returns the
   // notice, or null for an unknown reason. The client does not reconnect by itself
@@ -184,7 +195,7 @@
 
   const api = {
     SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText,
-    SCENES, sceneNotice, refusedNotice, captureClosedNotice, NO_VIDEO_MS, noVideo,
+    SCENES, sceneNotice, refusedNotice, captureClosedNotice, NO_VIDEO_MS, noVideo, noVideoNotice,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2KeyInput = api;

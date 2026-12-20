@@ -7,9 +7,9 @@
 //   y2-wincap --check     probe the capture and the encoder and exit (0: usable)
 //
 // Standard output: access units with the Y2AU header (protocol.h). The metadata pipe (an inherited handle):
-// FORMAT, MONITOR, SHAPE and STATE messages. Standard input: the commands keyframe, resend, stop; anything else ends
-// the program (the helper never sends anything else). End of input ends the program. Standard error: logs, which
-// never contain screen content.
+// FORMAT, MONITOR, SHAPE and STATE messages. Standard input: the commands keyframe, resend, refresh, stop; anything
+// else ends the program (the helper never sends anything else). End of input ends the program. Standard error: logs,
+// which never contain screen content.
 //
 // First version: frames are converted on the CPU (BgraToNv12) and encoded with a synchronous (software) encoder MFT,
 // which also works in virtual machines without a GPU. TODO: the GPU path (ID3D11VideoProcessor and an asynchronous
@@ -84,6 +84,7 @@ bool WriteAll(HANDLE h, const std::uint8_t* p, std::size_t n) {
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_keyframe{false};
 std::atomic<bool> g_resend{false};
+std::atomic<bool> g_refresh{false};
 std::atomic<int> g_exit{0};
 
 void StdinThread() {
@@ -107,6 +108,9 @@ void StdinThread() {
           break;
         case y2w::Command::Resend:
           g_resend = true;
+          break;
+        case y2w::Command::Refresh:
+          g_refresh = true;
           break;
         case y2w::Command::Stop:
           g_stop = true;
@@ -481,9 +485,16 @@ int Run(const y2w::Options& opt) {
     const auto wait = next > now ? std::chrono::duration_cast<std::chrono::milliseconds>(next - now).count() : 0;
     DXGI_OUTDUPL_FRAME_INFO fi{};
     ComPtr<IDXGIResource> res;
-    HRESULT hr = cap.dup->AcquireNextFrame(static_cast<UINT>(wait), &fi, &res);
+    HRESULT hr;
+    if (g_refresh.exchange(false)) {
+      // the refresh command: take the same path as a lost duplication (its first frame is the whole screen)
+      Log("re-creating the duplication (refresh)");
+      hr = DXGI_ERROR_ACCESS_LOST;
+    } else {
+      hr = cap.dup->AcquireNextFrame(static_cast<UINT>(wait), &fi, &res);
+    }
     if (hr == DXGI_ERROR_ACCESS_LOST) {
-      // desktop switch, mode change or a full-screen application: re-create the duplication
+      // desktop switch, mode change, a full-screen application or the refresh command: re-create the duplication
       bool reopened = false;
       while (!g_stop && !reopened) {
         if (++lost > 50) {

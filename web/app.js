@@ -32,7 +32,7 @@
   const inputBlockedEl = $('input-blocked');
   const noVideoEl = $('no-video');
   let connectedAt = 0;       // performance.now() when the WebRTC connection first came up (0: not connected)
-  let helperUp = false;      // the gateway reported the helper connected (the no-picture notice is only about the screen)
+  let helperState = '';      // the gateway's report on the helper: 'up', 'down' ('' until the first report)
   let imeAnchor = null;      // where the input field goes (normalized video coordinates {x, y}): the last click or tap; with a mouse, the host cursor
   let imePlaceQueued = false;
   let imeSinkPos = null;     // current position of the input field {left, top} (not moved while composing)
@@ -168,7 +168,8 @@
     hideIdleWarning();
     showInputBlocked(false);
     connectedAt = 0;
-    showNoVideo(false);
+    helperState = ''; // the next connection gets its own report
+    showNoVideo(null);
     clip.detach(); // running transfers end; nothing partial is kept
     showScene(null);
     if (closeEvent) sendClientEvent(closeEvent);
@@ -406,7 +407,7 @@
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
-        helperUp = true;
+        helperState = 'up';
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
         setStatus(ui.platform, m.platform + caps, 'ok');
         ui.alert.hidden = !captureClosed; // the capture_closed notice stays until "Reconnect"
@@ -421,8 +422,7 @@
         if (selftest) console.log('SELFTEST helper disconnected');
         showScene(null);
         showInputBlocked(false);
-        helperUp = false;
-        showNoVideo(false); // "Helper not connected" says why there is no picture
+        helperState = 'down'; // the middle of the screen says so after NO_VIDEO_MS (the bar above may be hidden)
         resetCursor();
         I.setText(ui.size, '');
       }
@@ -620,7 +620,7 @@
       }
     });
     if (pc && connectedAt) {
-      showNoVideo(helperUp && !captureClosed && window.Y2KeyInput.noVideo(connectedAt, performance.now(), decoded));
+      showNoVideo(window.Y2KeyInput.noVideoNotice(connectedAt, performance.now(), decoded, helperState, captureClosed));
     }
   }, 1000);
 
@@ -1751,17 +1751,21 @@
     if (selftest) console.log('SELFTEST notice ime shown');
   }
 
+  // ---- No picture (keyinput.js noVideoNotice; checked with the received-fps statistics every second) ----
+  // kind: 'screen' (connected, the helper is there, no frame decoded), 'helper' (the helper is not connected) or null
+  let noVideoKind = null;
+  function showNoVideo(kind) {
+    if (kind === noVideoKind) return;
+    noVideoKind = kind;
+    if (kind === 'screen') I.setText(noVideoEl, msg('No picture from the computer: its screen may be off, or the screen cannot be captured'));
+    if (kind === 'helper') I.setText(noVideoEl, msg('No picture: y2-remote is not running on the computer (its helper is not connected)'));
+    noVideoEl.hidden = !kind;
+    if (selftest) console.log('SELFTEST no_video ' + (kind || 'hidden'));
+  }
+
   // ---- The host drops our input (input_blocked; Windows: a window running as administrator is in front, UIPI) ----
   // Shown for as long as the helper reports it; the helper sends only changes and the gateway replays "true" when the
   // control channel opens. It never names the window or the program (the message has no such field)
-  // No picture since the connection came up (keyinput.js noVideo): checked with the received-fps statistics
-  function showNoVideo(on) {
-    if (on === !noVideoEl.hidden) return;
-    if (on) I.setText(noVideoEl, msg('No picture from the computer: its screen may be off, or the screen cannot be captured'));
-    noVideoEl.hidden = !on;
-    if (selftest) console.log('SELFTEST no_video ' + (on ? 'shown' : 'hidden'));
-  }
-
   function showInputBlocked(on) {
     if (on === !inputBlockedEl.hidden) return;
     if (on) I.setText(inputBlockedEl, msg('A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer'));

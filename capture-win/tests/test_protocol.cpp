@@ -33,13 +33,15 @@ std::vector<Command> Feed(const std::string& s) {
 void TestCommands() {
   CHECK(y2w::ParseCommand("keyframe") == Command::Keyframe);
   CHECK(y2w::ParseCommand("resend") == Command::Resend);
+  CHECK(y2w::ParseCommand("refresh") == Command::Refresh);
   CHECK(y2w::ParseCommand("stop") == Command::Stop);
-  for (const char* bad : {"", "Keyframe", "keyframe ", " stop", "stop\r", "embed 1"}) {
+  for (const char* bad : {"", "Keyframe", "keyframe ", " stop", "stop\r", "embed 1", "Refresh", "refresh "}) {
     CHECK(y2w::ParseCommand(bad) == Command::Invalid);
   }
   CHECK(y2w::ParseCommand(std::string("keyframe\0", 9)) == Command::Invalid);
-  auto c = Feed("keyframe\nresend\nstop\n");
-  CHECK(c.size() == 3 && c[0] == Command::Keyframe && c[1] == Command::Resend && c[2] == Command::Stop);
+  auto c = Feed("keyframe\nresend\nrefresh\nstop\n");
+  CHECK(c.size() == 4 && c[0] == Command::Keyframe && c[1] == Command::Resend && c[2] == Command::Refresh &&
+        c[3] == Command::Stop);
   // split across reads
   y2w::CommandReader r;
   std::vector<Command> out;

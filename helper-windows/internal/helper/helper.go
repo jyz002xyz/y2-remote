@@ -40,7 +40,14 @@ type Encoder interface {
 	Run(ctx context.Context, out func(video.Frame) error) error
 	RequestKeyframe()
 	ResendCursor()
+	// Refresh takes the whole screen again (y2-wincap re-creates the duplication), after the display was woken up
+	Refresh()
 }
+
+// wakeRefresh are the waits before each Refresh after the display was woken up (cumulative: 1 s and 3 s after the
+// start). The frame taken while the display is coming on can be black, and a still screen gives no new frame: on a
+// Windows 11 VM the client stayed black until the screen changed (2026-12-20)
+var wakeRefresh = []time.Duration{time.Second, 2 * time.Second}
 
 // TextClipboard is what the `clipboard` text method needs (clipboard.Win32).
 type TextClipboard interface {
@@ -499,6 +506,20 @@ func (s *session) clearClipboard(why string, all bool) {
 	}
 }
 
+// refreshAfterWake asks the encoder to take the whole screen again after each wait in wakeRefresh (until ctx ends).
+func refreshAfterWake(ctx context.Context, enc Encoder) {
+	for _, d := range wakeRefresh {
+		t := time.NewTimer(d)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		enc.Refresh()
+	}
+}
+
 func (s *session) startCapture(ctx context.Context) {
 	cp := &capture{in: input.New(s.h.cfg.Sender, s.log), encDone: make(chan struct{}), badShapes: map[uint32]bool{}}
 	cp.enc = s.h.cfg.NewEncoder(func(ev cursor.Event) { s.onMeta(cp, ev) })
@@ -511,9 +532,12 @@ func (s *session) startCapture(ctx context.Context) {
 		if s.h.cfg.KeepAwake != nil {
 			go s.h.cfg.KeepAwake(cctx)
 		}
-		if s.h.cfg.WakeDisplay != nil {
+		// not on the lock screen or a UAC prompt: the user helper's input does not reach it (access denied)
+		if s.h.cfg.WakeDisplay != nil && !s.desktopLocked() {
 			if err := s.h.cfg.WakeDisplay(); err != nil {
 				s.log.Warn("cannot wake the display", "err", err)
+			} else {
+				go refreshAfterWake(cctx, cp.enc)
 			}
 		}
 	}

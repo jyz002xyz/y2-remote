@@ -86,12 +86,19 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
 - During every screen sharing period the user helper keeps the display on and the computer awake
   (`SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)` on a locked thread, withdrawn
   at the end)
-- At the start of sharing it turns the display on if it is off: a relative mouse move by zero with `SendInput` (no
-  pointer movement, nothing an application acts on), which resets the display timer
+- At the start of sharing it turns the display on if it is off: `SetThreadExecutionState(ES_DISPLAY_REQUIRED)` (on a
+  Windows 11 VM the system log records the display coming on with this as the reason), then a relative mouse move by
+  zero with `SendInput` (no pointer movement, nothing an application acts on). Not while the lock screen or a UAC
+  prompt is in front (the user helper's input does not reach it)
+- The frame taken while the display is coming on can be black, and a still screen gives no new frame (on a Windows 11
+  VM the client stayed black until something on the screen changed). So after a wake the helper asks y2-wincap to take
+  the whole screen again 1 and 3 seconds after the start (the `refresh` command: the duplication is re-created, and its
+  first frame is the whole current screen)
 - The client shows "No picture from the computer: its screen may be off, or the screen cannot be captured" when the
   WebRTC connection has been up for 3 seconds without one decoded frame (all hosts: the client decides it from its own
   statistics, so it also covers a Linux or macOS host that sends no picture; the Linux helper has no display-off
-  handling of its own)
+  handling of its own). When the gateway reports the helper as not connected, it shows "No picture: y2-remote is not
+  running on the computer (its helper is not connected)" instead (also when a picture came before: it is frozen)
 - Locking (Win+L, or the policy to lock after inactivity) is not held off: the lock screen comes as before
 
 ## 4. Input
@@ -153,7 +160,10 @@ Proposal: A (IPC method name `keyevent`, shared with macOS) with B as the fallba
   secure desktop. While the input desktop is not `Default` (or cannot be read), it reports the scene `locked`, drops
   key presses and committed text (key releases still go out, so that nothing stays pressed), and stops clipboard
   sharing. The client shows "Lock screen: input cannot be sent (unlock it at the Windows computer)" when the helper
-  does not declare `secure_desktop`; with it, the usual "Lock screen: sent as keystrokes"
+  does not declare `secure_desktop`; with it, the usual "Lock screen: sent as keystrokes". y2-wincap cannot capture
+  that desktop either (`DuplicateOutput` is denied): such failures do not count towards giving up the capture, and the
+  helper waits for the `Default` desktop and starts y2-wincap again, keeping the connection (the client keeps the last
+  picture)
 - Counting and logging follow SECURE-INPUT.md (no content, no counts of characters or keys)
 
 ## 6. The secure helper's token

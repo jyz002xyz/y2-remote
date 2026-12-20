@@ -50,11 +50,13 @@ var hostLayout string
 // images only, like the Windows helper).
 // inputScene is -input-scene (declare secure_input and report this scene; empty: not declared).
 // inputCounts is -input-counts (declare input_counts and count keys and text).
+// noFrames is -no-frames (screen sharing starts but no video frame is ever sent).
 var (
 	clipboardOn    bool
 	clipboardFiles bool
 	inputScene     string
 	inputCounts    bool
+	noFrames       bool
 )
 
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
@@ -88,6 +90,7 @@ func main() {
 	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
+	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
 	flag.Parse()
 	if inputScene != "" && !ipc.IsScene(inputScene) {
 		fmt.Fprintln(os.Stderr, "-input-scene must be normal, locked, password or unknown")
@@ -234,6 +237,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	var fpsMu sync.Mutex
 	curFPS := params.FPS
 	enc := NewEncoder(ffmpeg, params, log, func(au AccessUnit) error {
+		if noFrames {
+			return nil // as if the host's screen gave no picture (the client's "no picture" notice)
+		}
 		fpsMu.Lock()
 		pts := frameNo * 1_000_000 / uint64(curFPS)
 		frameNo++

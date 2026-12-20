@@ -2,6 +2,7 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -228,6 +229,9 @@ func TestUserHelperOnLockScreen(t *testing.T) {
 
 // The user helper keeps the display awake during screen sharing and wakes it at the start; the secure helper does not
 func TestKeepAwakeAndWake(t *testing.T) {
+	saved := wakeRefresh
+	wakeRefresh = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}
+	t.Cleanup(func() { wakeRefresh = saved })
 	var wakes, running atomic.Int32
 	mod := func(c *Config) {
 		c.WakeDisplay = func() error { wakes.Add(1); return nil }
@@ -240,6 +244,10 @@ func TestKeepAwakeAndWake(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		if wakes.Load() != int32(i) || running.Load() != 1 {
 			t.Fatalf("period %d: wakes %d, keep-awake running %d", i, wakes.Load(), running.Load())
+		}
+		// after the wake, the whole screen is taken again (twice per period)
+		if n := r.rf.Load(); n != int32(2*i) {
+			t.Fatalf("period %d: %d refresh commands", i, n)
 		}
 		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
 		r.counts()
@@ -254,8 +262,16 @@ func TestKeepAwakeAndWake(t *testing.T) {
 	r2.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 	r2.counts()
 	time.Sleep(20 * time.Millisecond)
-	if wakes.Load() != 2 || running.Load() != 0 {
-		t.Fatal("the secure helper woke the display or kept it awake")
+	if wakes.Load() != 2 || running.Load() != 0 || r2.rf.Load() != 0 {
+		t.Fatal("the secure helper woke the display, kept it awake or refreshed")
+	}
+	// a failed wake (access denied) does not refresh
+	r3 := newRig(t, func(c *Config) { mod(c); c.WakeDisplay = func() error { return errors.New("access denied") } })
+	r3.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r3.counts()
+	time.Sleep(30 * time.Millisecond)
+	if r3.rf.Load() != 0 {
+		t.Fatal("refreshed after a failed wake")
 	}
 }
 
