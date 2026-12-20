@@ -7,6 +7,9 @@
 //	gateway enroll [--admin] [--label NAME]   ask the running gateway to issue an enrollment token
 //	gateway check-idle [-idle-timeout DUR]    check the idle disconnect timing
 //	gateway check-config [flags]              print the settings that would take effect, and check them
+//	gateway service-layout                    Windows: create (as an elevated administrator) or check the service layout
+//
+// On Windows the same executable is also the service y2-remote-gateway (service_windows.go).
 //
 // Configuration files (docs/CONFIGURATION.md): /etc/y2-remote/gateway.conf and then ~/.config/y2-remote/gateway.conf
 // are read, and command-line flags override them. With -config <path> only that file is read; with -config none
@@ -19,6 +22,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -43,7 +47,20 @@ import (
 // -ldflags "-X main.defaultWebDir=/usr/share/y2-remote/web" (when running from source, it is the repository's web).
 var defaultWebDir = "web"
 
+// logOutput is where the gateway's log goes: standard error, or the Event Log when it runs as a Windows service.
+var logOutput io.Writer = os.Stderr
+
+// baseContext is the context the gateway runs under (besides Ctrl+C and SIGTERM): the Windows service cancels it on a
+// stop request.
+var baseContext = context.Background
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "service-layout" {
+		os.Exit(runServiceLayout(os.Args[2:]))
+	}
+	if handled, code := runAsService(); handled {
+		os.Exit(code)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "enroll" {
 		os.Exit(runEnroll(os.Args[2:]))
 	}
@@ -120,7 +137,7 @@ func runGateway() int {
 	// The log level is decided after reading the configuration files and flags (the logger is created first so
 	// earlier errors can be logged too)
 	var level slog.LevelVar
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level}))
+	log := slog.New(slog.NewTextHandler(logOutput, &slog.HandlerOptions{Level: &level}))
 
 	// The file settings changes are written to, and the pending-confirmation state (decided before reading the
 	// configuration files, so a pending change can be reverted even if they cannot be read)
@@ -287,7 +304,7 @@ func runGateway() int {
 		return fail(1, "refusing to start", err)
 	}
 	mgr.Attach(s, s)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(baseContext(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
