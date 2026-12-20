@@ -1,0 +1,18 @@
+# y2-remote: the helper of another machine, reached through ssh (user unit; see README.md in this directory).
+# Listens where the gateway looks for its helper. Every connection from the gateway starts one
+# y2-remote-ssh-helper@.service, whose ssh joins the connection to the helper's socket on the other machine.
+# Do not enable it next to y2-remote-helper.service for the same user: both use the same socket.
+[Unit]
+Description=y2-remote helper on another machine (through ssh)
+
+[Socket]
+ListenStream=%t/y2-remote/helper.sock
+SocketMode=0600
+DirectoryMode=0700
+Accept=yes
+# the gateway keeps one connection; the second slot covers a reconnect while the previous ssh is still ending.
+# Further connections are refused rather than starting more ssh processes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

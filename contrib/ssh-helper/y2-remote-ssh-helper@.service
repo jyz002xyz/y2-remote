@@ -1,0 +1,31 @@
+# y2-remote: one gateway connection to the helper of another machine (started by y2-remote-ssh-helper.socket).
+# ssh runs a session without a terminal; the key's command= option on the other machine joins the session to the
+# helper's socket there (README.md). No forwarding is used, so the key can be restricted to that one command.
+# The settings are in ~/.config/y2-remote/ssh-helper.env (ssh-helper.env.example).
+[Unit]
+Description=y2-remote helper on another machine (one connection through ssh)
+
+[Service]
+Type=exec
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+EnvironmentFile=%h/.config/y2-remote/ssh-helper.env
+ExecStart=/usr/bin/ssh -T -p ${Y2_SSH_PORT} -i ${Y2_SSH_KEY} \
+    -o IdentitiesOnly=yes -o BatchMode=yes \
+    -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${Y2_SSH_KNOWN_HOSTS} \
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+    -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no -o Tunnel=no -o ControlMaster=no \
+    -o ClearAllForwardings=yes -o RequestTTY=no \
+    ${Y2_SSH_DESTINATION}
+# the gateway reconnects (with growing waits) when ssh ends; systemd does not restart it
+Restart=no
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
