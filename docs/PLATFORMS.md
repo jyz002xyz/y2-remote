@@ -192,6 +192,8 @@ sent.
 | D19 | CI (third review) | **Also** run the y2-wincap parser checks on Linux (`make -C capture-win check`) and govulncheck for the macOS and Windows builds of the gateway and `ipc` |
 | D20 | Windows: scope of clipboard sharing (2026-12-20) | **Text and PNG images in both directions first**, through the clipboard sharing component shared with Linux (`ipc/clipshare`); files later. Images in other formats only (CF_DIB from Paint or Print Screen) are not offered |
 | D21 | Windows: display off and the lock screen (2026-12-20) | **Keep the display on during sharing and wake it at the start**; the client says when no picture has come for 3 seconds (all hosts). Until the secure helper is in use, the lock screen is reported as `locked` and the client asks to unlock it at the computer, as on macOS (HELPER-WINDOWS.md section 3, "Display off") |
+| D22 | Windows: what the secure desktop helper is used for (2026-12-20) | **Unlocking from the lock screen and answering UAC prompts** (Yes or No, and the credentials a prompt asks for). **Ctrl+Alt+Del is not sent** (no change to the system's settings). Not implemented yet |
+| D23 | Windows: switching between the user and the secure helper (2026-12-20) | For **1 second** after each switch, committed text and key presses are dropped, and the client clears its key-input field when the scene changes, so that text meant for one desktop does not reach the other. While the secure helper cannot be reached, the notice says that input cannot be sent to the lock screen or an administrator prompt. Not implemented yet |
 
 Secure input (typing on the lock screen and into password fields without the input method) is designed in
 [SECURE-INPUT.md](SECURE-INPUT.md).
