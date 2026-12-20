@@ -155,6 +155,12 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
 
 Proposal: A (IPC method name `keyevent`, shared with macOS) with B as the fallback.
 
+With A, each character is sent in its own `SendInput` call, 40 ms apart (both halves of a surrogate pair together).
+The Windows 11 Notepad reads the character of a Unicode key event later than it handles the event: when the events
+of several characters came at once, the ones still waiting all became the last character sent (measured 2026-12-20:
+20 ms apart still lost a character now and then, 30 ms did not). If the input desktop changes while typing (lock
+screen or UAC prompt), the rest is dropped.
+
 ### Secure input ([SECURE-INPUT.md](SECURE-INPUT.md))
 
 - **Secure desktop** (lock screen, sign-in screen, UAC prompt): handled by the secure helper, which never uses Unicode

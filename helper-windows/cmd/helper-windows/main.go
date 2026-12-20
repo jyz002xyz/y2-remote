@@ -118,6 +118,8 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		},
 		DetectLayout: keylayout.Detect,
 		PasteSettle:  300 * time.Millisecond,
+		// measured on Windows 11 Notepad: 20 ms between characters still lost one now and then, 30 ms did not
+		UnicodePace: 40 * time.Millisecond,
 		// TODO: UI Automation (IUIAutomation::GetFocusedElement, UIA_IsPasswordPropertyId) for password fields on the
 		// normal desktop (docs/HELPER-WINDOWS.md section 5). Until then password fields are not detected and the
 		// key-input field of the client is the fallback.

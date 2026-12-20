@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/scancode"
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -257,6 +258,53 @@ func TestTypeSecureKeepsNothing(t *testing.T) {
 		t.Fatalf("secure typing wrote logs: %q", logs.String())
 	}
 	_, _ = io.WriteString(io.Discard, "")
+}
+
+func TestUnicodeOneCharacterPerCall(t *testing.T) {
+	fs := &fakeSender{}
+	in, _ := newTestInjector(fs)
+	var waits []time.Duration
+	in.sleep = func(d time.Duration) { waits = append(waits, d) }
+	if err := in.Unicode("aあ😀\nb", 40*time.Millisecond, nil); err != nil {
+		t.Fatal(err)
+	}
+	// a, あ, the surrogate pair (one call), Enter, b
+	var sizes []int
+	for _, call := range fs.sent {
+		sizes = append(sizes, len(call))
+	}
+	if !slices.Equal(sizes, []int{2, 2, 4, 2, 2}) {
+		t.Fatalf("events per call %v", sizes)
+	}
+	if fs.sent[2][0].Scan != 0xD83D || fs.sent[2][2].Scan != 0xDE00 || fs.sent[2][1].Flags&KeyUp == 0 {
+		t.Fatalf("surrogate pair %+v", fs.sent[2])
+	}
+	if len(waits) != 4 || waits[0] != 40*time.Millisecond {
+		t.Fatalf("waits %v", waits)
+	}
+
+	// a single character is one call without waiting
+	fs.sent, waits = nil, nil
+	_ = in.Unicode("x", 40*time.Millisecond, nil)
+	if len(fs.sent) != 1 || len(waits) != 0 {
+		t.Fatalf("single character: %d calls, %d waits", len(fs.sent), len(waits))
+	}
+
+	// stop drops the rest
+	fs.sent = nil
+	calls := 0
+	if err := in.Unicode("abcd", 0, func() bool { calls++; return calls == 2 }); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.sent) != 2 {
+		t.Fatalf("typed %d characters after stop", len(fs.sent))
+	}
+
+	// a failed call ends typing with the error
+	fs.sent, fs.fail = nil, errors.New("blocked")
+	if err := in.Unicode("ab", 0, nil); err == nil {
+		t.Fatal("no error")
+	}
 }
 
 func TestPasteAndLogName(t *testing.T) {

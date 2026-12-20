@@ -103,6 +103,9 @@ type Config struct {
 	// PasteSettle is how long to wait after pasting before the next input (the target reads the clipboard
 	// asynchronously)
 	PasteSettle time.Duration
+	// UnicodePace is the wait between characters of committed text typed as Unicode key events (the `keyevent`
+	// method; input.Injector.Unicode)
+	UnicodePace time.Duration
 	// EncoderName, FPS and MaxWidth are reported in video_info (the parameters y2-wincap was started with)
 	EncoderName string
 	FPS         int
@@ -405,7 +408,8 @@ func (s *session) text(t *ipc.Text) error {
 		time.Sleep(s.h.cfg.PasteSettle)
 		return nil
 	default:
-		if err := s.cp.in.Unicode(t.Text); err != nil {
+		// typing stops if the input desktop changes on the way (see lockedForUser)
+		if err := s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, s.lockedForUser); err != nil {
 			return err
 		}
 		s.counts.TextKeyEvent++

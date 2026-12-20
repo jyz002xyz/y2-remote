@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
+	"unicode/utf16"
 
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/scancode"
 )
@@ -32,11 +34,13 @@ type Injector struct {
 	keys    map[string]scancode.Key // pressed keys (KeyboardEvent.code -> scan code)
 	buttons uint8                   // pressed buttons (IPC bits)
 	mon     Rect                    // captured monitor (y2-wincap MONITOR); the primary monitor until it is known
+
+	sleep func(time.Duration) // time.Sleep (replaced in tests)
 }
 
 // New creates an Injector.
 func New(s Sender, log *slog.Logger) *Injector {
-	return &Injector{s: s, log: log, keys: map[string]scancode.Key{}}
+	return &Injector{s: s, log: log, keys: map[string]scancode.Key{}, sleep: time.Sleep}
 }
 
 // SetMonitor sets the captured monitor (virtual-desktop pixels) that normalized pointer coordinates refer to.
@@ -127,15 +131,36 @@ func (in *Injector) Key(code string, down bool) error {
 	return nil
 }
 
-// Unicode types text as Unicode key events (the `keyevent` text method).
-func (in *Injector) Unicode(text string) error {
+// Unicode types text as Unicode key events (the `keyevent` text method), one character (its press and release, both
+// halves of a surrogate pair) per SendInput call with pace between characters. Some applications (the Windows 11
+// Notepad) read the character of a Unicode key event later than the event is handled, so when the events come faster
+// than that, the characters still waiting all become the last one sent. Before each character after the first, stop
+// is called; if it returns true, the rest is dropped (the input desktop changed while typing).
+func (in *Injector) Unicode(text string, pace time.Duration, stop func() bool) error {
 	ev := UnicodeEvents(text)
-	if len(ev) == 0 {
-		return nil
+	defer clear(ev)
+	for i, n := 0, 0; i < len(ev); i += n {
+		n = charEvents(ev[i:])
+		if i > 0 {
+			in.sleep(pace)
+			if stop != nil && stop() {
+				return nil
+			}
+		}
+		if err := in.s.Send(ev[i : i+n]); err != nil {
+			return err
+		}
 	}
-	err := in.s.Send(ev)
-	clear(ev)
-	return err
+	return nil
+}
+
+// charEvents returns how many events at the start of ev type one character: a press and a release, or two of each
+// for a surrogate pair.
+func charEvents(ev []Event) int {
+	if len(ev) >= 4 && ev[0].Flags&KeyUnicode != 0 && utf16.IsSurrogate(rune(ev[0].Scan)) {
+		return 4
+	}
+	return min(2, len(ev))
 }
 
 // Paste presses the paste keys (Ctrl+V) after the caller has put the text on the clipboard (the `clipboard` method).
