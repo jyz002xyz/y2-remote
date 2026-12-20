@@ -1,23 +1,26 @@
-// Package clipboard implements the helper's side of clipboard sharing (docs/CLIPBOARD.md): receiving content from the
-// client (text, PNG images, files saved under ~/Downloads/y2-remote) and putting it on the host clipboard, and
-// announcing and sending the host clipboard's content to the client.
+// Package clipshare implements the helper's side of clipboard sharing (docs/CLIPBOARD.md), shared by the Linux and
+// Windows helpers: receiving content from the client (text, PNG images, files saved under ~/Downloads/y2-remote) and
+// putting it on the host clipboard, and announcing and sending the host clipboard's content to the client.
+//
+// The host clipboard is described with MIME types (the Linux names); other hosts translate their formats to these
+// types (Host). Files are supported only on Unix (receiving needs safefile.ReceiveDir); elsewhere file transfers are
+// refused.
 //
 // The helper enforces the effective policy it receives from the gateway again (defence in depth), refuses and aborts
 // everything while the host is locked or the lock state is unknown, and pauses (refuses new transfers, announces
 // nothing) in the other secure input scenes. Nothing about the content (contents, sizes, names, kinds) is logged.
-package clipboard
+package clipshare
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 	"github.com/jyz002xyz/y2-remote/ipc"
-	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 // StallTimeout is how long a transfer may make no progress before it is aborted with "timeout".
@@ -26,12 +29,38 @@ const StallTimeout = 30 * time.Second
 // MinFree is the free space that must remain on the destination file system after receiving files.
 const MinFree = 1 << 30
 
-// Host is the host clipboard (implemented by the backend session).
+// ErrTooLarge means clipboard content was larger than the limit (returned by Host.ReadClipboard).
+var ErrTooLarge = errors.New("clipboard content is larger than the limit")
+
+// Content is content put on the host clipboard: MIME types and their bytes (the same bytes may be shared by several
+// types). Content from clipboard sharing is always marked shared by the host.
+type Content struct {
+	Types map[string][]byte
+}
+
+// Host is the host clipboard.
 type Host interface {
 	ClipboardEnabled() bool
-	SetClipboard(c backend.ClipContent) (<-chan struct{}, error)
+	// SetClipboard puts content from the client on the host clipboard.
+	SetClipboard(c Content) error
+	// ReadClipboard reads the current content of type mime of another clipboard owner. More than limit bytes is
+	// ErrTooLarge.
 	ReadClipboard(ctx context.Context, mime string, limit int64) ([]byte, error)
 }
+
+// ReceiveDir is the folder files from the client are saved in (safefile.ReceiveDir on Unix).
+type ReceiveDir interface {
+	Path() string
+	Close() error
+	CreatePartial() (*os.File, string, error)
+	Commit(tmp, name string) (string, error)
+	Remove(name string) error
+	RemovePartials() error
+	Free() (uint64, error)
+}
+
+// DefaultTextTypes are the types text from the client is offered under when Manager.TextTypes is nil.
+var DefaultTextTypes = []string{"text/plain;charset=utf-8"}
 
 // Manager holds the clipboard sharing state of one screen sharing period. Its methods may be called from several
 // goroutines.
@@ -42,13 +71,15 @@ type Manager struct {
 	// Dir is the directory files from the client are saved in (D14: ~/Downloads/y2-remote).
 	Dir string
 	Log *slog.Logger
+	// TextTypes are the types text from the client is offered under (nil: DefaultTextTypes).
+	TextTypes []string
 	// Now and Sleep are the clock (tests replace them). nil means the real clock.
 	Now   func() time.Time
 	Sleep func(time.Duration)
 	// MinFree overrides MinFree when non-zero (tests).
 	MinFree uint64
 	// Free overrides the free space check when non-nil (tests).
-	Free func(*safefile.ReceiveDir) (uint64, error)
+	Free func(ReceiveDir) (uint64, error)
 
 	mu      sync.Mutex
 	policy  *ipc.ClipPolicy
@@ -141,7 +172,8 @@ func (m *Manager) SetScene(paused, locked bool) {
 	}
 }
 
-// OwnerChanged is called when the host clipboard owner changes (backend.Session.WatchClipboard). Content of another
+// OwnerChanged is called when the host clipboard owner changes (own: y2-remote wrote it; mimes: the types another
+// owner offers). Content of another
 // owner is read and announced; y2-remote's own writes are not announced.
 func (m *Manager) OwnerChanged(own bool, mimes []string) {
 	m.mu.Lock()

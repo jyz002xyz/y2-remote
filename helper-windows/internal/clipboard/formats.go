@@ -3,7 +3,8 @@
 // notifications (AddClipboardFormatListener), the markers y2-remote puts on its own writes, and detection of content
 // that other programs marked as secret.
 //
-// The transfer state machine (offers, chunks, limits, saving files) is shared with the other helpers and is not here.
+// The transfer state machine (offers, chunks, limits, saving files) is shared with the other helpers (ipc/clipshare);
+// Share (share.go) connects it to this layer. Text and PNG images are shared; files are not shared on Windows yet.
 // Clipboard contents, sizes, lengths and file names are never logged by this package.
 //
 // The encoders and decoders of the clipboard formats are pure functions, tested and fuzzed on every operating system;
@@ -15,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"unicode/utf16"
+
+	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 )
 
 // Registered format names.
@@ -56,6 +59,13 @@ func Classify(hasOwn, hasExclude bool, history *uint32) (own, secret bool) {
 // ErrFormat means clipboard data is malformed or exceeds a limit.
 var ErrFormat = errors.New("invalid clipboard data")
 
+// ErrNone means the clipboard has no content of the requested kind.
+var ErrNone = errors.New("no content of this kind on the clipboard")
+
+// ErrTooLarge means clipboard data exceeds a size limit. It is also ErrFormat, and clipshare.ErrTooLarge so that
+// clipboard sharing reports "too large" instead of nothing.
+var ErrTooLarge = fmt.Errorf("%w: %w", ErrFormat, clipshare.ErrTooLarge)
+
 // EncodeText encodes text as CF_UNICODETEXT (UTF-16LE with a terminating NUL).
 func EncodeText(s string) []byte {
 	u := utf16.Encode([]rune(s))
@@ -78,12 +88,12 @@ func DecodeText(b []byte, maxBytes int) (string, error) {
 		}
 		u = append(u, c)
 		if len(u) > 2*maxBytes+2 {
-			return "", fmt.Errorf("%w: text too long", ErrFormat)
+			return "", ErrTooLarge
 		}
 	}
 	s := string(utf16.Decode(u))
 	if len(s) > maxBytes {
-		return "", fmt.Errorf("%w: text too long", ErrFormat)
+		return "", ErrTooLarge
 	}
 	return s, nil
 }

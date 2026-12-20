@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -318,7 +319,7 @@ func TestInputBlockedForwarded(t *testing.T) {
 // helper without them
 func TestHelperStatePushed(t *testing.T) {
 	s := newTestServer(t, base())
-	h := withHelper(t, s, []string{ipc.CapSecureInput, ipc.CapClipboard})
+	h := withHelper(t, s, []string{ipc.CapSecureInput, ipc.CapClipboard, ipc.CapClipboardFiles})
 	if c := h.nextControl(t, ipc.CtrlHostLayout, 3*time.Second); c == nil || c.Layout != ipc.LayoutUS {
 		t.Fatalf("host_layout on connect: %+v", c)
 	}
@@ -353,6 +354,37 @@ func TestHelperStatePushed(t *testing.T) {
 	}
 	if p := s2.clipServerPolicy(); len(p.ToHost) != 0 || len(p.ToClient) != 0 {
 		t.Fatalf("a helper without clipboard: the client must see both lists empty: %+v", p)
+	}
+}
+
+// A helper with clipboard but without clipboard_files (the Windows helper) gets, and its client sees, the policy
+// without files; the configured policy itself is unchanged
+func TestClipPolicyWithoutFiles(t *testing.T) {
+	s := newTestServer(t, base())
+	h := withHelper(t, s, []string{ipc.CapClipboard})
+	l := s.liveNow()
+	l.Clip = DefaultClipPolicy
+	s.ApplyLive(l)
+	deadline := time.After(3 * time.Second)
+	for got := false; !got; {
+		select {
+		case m := <-h.got:
+			if c, ok := m.(*ipc.ClipControl); ok && c.Kind == ipc.ClipPolicyKind {
+				if slices.Contains(c.Policy.ToHost, ipc.ClipFile) || slices.Contains(c.Policy.ToClient, ipc.ClipFile) ||
+					len(c.Policy.ToHost) != 2 || len(c.Policy.ToClient) != 2 {
+					t.Fatalf("clip_policy to a helper without clipboard_files: %+v", c.Policy)
+				}
+				got = true
+			}
+		case <-deadline:
+			t.Fatal("no clip_policy")
+		}
+	}
+	if p := s.clipServerPolicy(); slices.Contains(p.ToHost, ipc.ClipFile) || slices.Contains(p.ToClient, ipc.ClipFile) {
+		t.Fatalf("client policy %+v", p)
+	}
+	if !slices.Contains(s.liveNow().Clip.ToHost, ipc.ClipFile) {
+		t.Fatal("the configured policy was changed")
 	}
 }
 

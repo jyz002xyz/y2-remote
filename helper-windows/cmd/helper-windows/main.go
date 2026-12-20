@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -123,11 +124,15 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 	} else {
 		cfg.Sender = input.SystemSender{}
 		cfg.ForegroundElevated = foreground.Elevated
-		clip, err := clipboard.Open(ctx, nil)
+		share := clipboard.NewShare()
+		clip, err := clipboard.Open(ctx, share.Changed)
 		if err != nil {
-			log.Warn("cannot open the clipboard; the clipboard text method is not available", "err", err)
+			log.Warn("cannot open the clipboard; the clipboard text method and clipboard sharing are not available", "err", err)
 		} else {
 			cfg.Clipboard = clip
+			share.Start(ctx, clip)
+			cfg.ClipShare = share
+			cfg.InputDesktopSecure = inputDesktopSecure
 		}
 	}
 
@@ -182,6 +187,17 @@ func allowedSID(flagValue string) (*windows.SID, error) {
 		return nil, fmt.Errorf("cannot look up %s (is the gateway service installed?): %w", gatewayAccount, err)
 	}
 	return sid, nil
+}
+
+// inputDesktopSecure reports, for the user helper, whether the input desktop is not the user's desktop ("Default"):
+// the lock screen or a UAC prompt (Winlogon), or the screen saver desktop. The user helper usually cannot open the
+// Winlogon desktop at all; that error is "cannot tell" (known false), which clipboard sharing treats as locked.
+func inputDesktopSecure() (secure, known bool) {
+	name, err := desktop.InputDesktopName()
+	if err != nil || name == "" {
+		return false, false
+	}
+	return !strings.EqualFold(name, "Default"), true
 }
 
 // deskSender injects on the desktop thread of the secure helper (only while the secure desktop is the input desktop).

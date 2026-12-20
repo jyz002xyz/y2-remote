@@ -116,13 +116,28 @@ func (s *Server) helperHas(capability string) bool {
 }
 
 // clipServerPolicy is the server's clipboard policy as the client gets it: both lists empty when the helper cannot
-// share the clipboard (not connected, or no clipboard capability).
+// share the clipboard (not connected, or no clipboard capability), and without files when the helper does not
+// exchange files (no clipboard_files).
 func (s *Server) clipServerPolicy() ipc.ClipPolicy {
 	p := copyClipPolicy(s.liveNow().Clip)
-	if !s.helperHas(ipc.CapClipboard) {
+	switch {
+	case !s.helperHas(ipc.CapClipboard):
 		p.ToHost, p.ToClient = []string{}, []string{}
+	case !s.helperHas(ipc.CapClipboardFiles):
+		p.ToHost, p.ToClient = withoutKind(p.ToHost, ipc.ClipFile), withoutKind(p.ToClient, ipc.ClipFile)
 	}
 	return p
+}
+
+// withoutKind returns kinds without k (a new slice, never nil).
+func withoutKind(kinds []string, k string) []string {
+	out := []string{}
+	for _, v := range kinds {
+		if v != k {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // curPeer returns the current client's peer (nil if none).

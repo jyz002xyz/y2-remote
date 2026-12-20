@@ -23,8 +23,16 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/video"
 	"github.com/jyz002xyz/y2-remote/ipc"
+	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 	"github.com/jyz002xyz/y2-remote/ipc/keychars"
 )
+
+// ClipShare is the host clipboard for clipboard sharing (clipboard.Share): the content and its owner changes.
+type ClipShare interface {
+	clipshare.Host
+	// Watch sets the function told about owner changes (nil stops) and reports the current content to it.
+	Watch(fn func(own bool, mimes []string))
+}
 
 // Encoder is a y2-wincap runner (video.Encoder).
 type Encoder interface {
@@ -36,7 +44,8 @@ type Encoder interface {
 // TextClipboard is what the `clipboard` text method needs (clipboard.Win32).
 type TextClipboard interface {
 	WriteText(string) error
-	ClearIfOwned() (bool, error)
+	// ClearIfOwned clears what y2-remote wrote if it is still the current content (all false: committed text only)
+	ClearIfOwned(all bool) (bool, error)
 }
 
 // Config are the parts of one helper.
@@ -64,6 +73,15 @@ type Config struct {
 	ForegroundElevated func() (elevated, known bool)
 	// ForegroundPoll is how often ForegroundElevated is checked while screen sharing runs (default 500 ms)
 	ForegroundPoll time.Duration
+	// ClipShare enables clipboard sharing of text and images (user helper only; nil: the clipboard capability is not
+	// declared). Files are not shared yet (clipboard_files is not declared)
+	ClipShare ClipShare
+	// InputDesktopSecure reports whether the input desktop is not the user's desktop (the lock screen or a UAC
+	// prompt); known is false when it cannot be told. Clipboard sharing is stopped while it is, or might be (the
+	// documented rule "nothing is exchanged while the host is locked"). Checked every ForegroundPoll; nil: never
+	InputDesktopSecure func() (secure, known bool)
+	// ClipTick is how often stalled clipboard transfers are checked (default 1 second)
+	ClipTick time.Duration
 	// PasteSettle is how long to wait after pasting before the next input (the target reads the clipboard
 	// asynchronously)
 	PasteSettle time.Duration
@@ -87,6 +105,12 @@ func New(cfg Config) *Helper {
 	if cfg.ForegroundPoll <= 0 {
 		cfg.ForegroundPoll = 500 * time.Millisecond
 	}
+	if cfg.ClipTick <= 0 {
+		cfg.ClipTick = time.Second
+	}
+	if cfg.Secure {
+		cfg.ClipShare = nil // the SYSTEM helper never touches the clipboard
+	}
 	return &Helper{cfg: cfg}
 }
 
@@ -96,6 +120,9 @@ func (h *Helper) capabilities() []string {
 		ipc.CapSecureInput, ipc.CapInputCounts}
 	if h.cfg.Secure {
 		caps = append(caps, ipc.CapSecureDesktop)
+	}
+	if h.cfg.ClipShare != nil {
+		caps = append(caps, ipc.CapClipboard) // text and images only: no clipboard_files
 	}
 	return caps
 }
@@ -118,9 +145,10 @@ type session struct {
 	layout      string // host layout for secure input (CONTROL host_layout, else the detected one)
 	method      string // current text method
 	counts      ipc.InputCounts
-	scene       string // last scene sent
-	secureTyped bool   // something was typed in the current secure scene (counted once in SecureInputSends)
-	keyField    bool   // key_source: the following KEY messages come from the key-input field (never counted)
+	scene       string          // last scene sent
+	secureTyped bool            // something was typed in the current secure scene (counted once in SecureInputSends)
+	keyField    bool            // key_source: the following KEY messages come from the key-input field (never counted)
+	clipPolicy  *ipc.ClipPolicy // last clip_policy from the gateway (kept across screen sharing periods)
 }
 
 // capture is one screen sharing period.
@@ -129,6 +157,8 @@ type capture struct {
 	enc     Encoder
 	cancel  context.CancelFunc
 	encDone chan struct{}
+	clip    *clipshare.Manager // clipboard sharing (nil without ClipShare)
+	clipped chan struct{}      // closed when watchClip has ended
 
 	moves     cursor.HostMoves
 	cmu       sync.Mutex
@@ -218,8 +248,23 @@ func (s *session) secureDesktopActive() bool {
 }
 
 func (s *session) handle(ctx context.Context, m ipc.Message) {
-	if ctl, ok := m.(*ipc.Control); ok {
-		s.control(ctx, ctl)
+	switch v := m.(type) {
+	case *ipc.Control:
+		s.control(ctx, v)
+		return
+	case *ipc.ClipControl:
+		if v.Kind == ipc.ClipPolicyKind {
+			p := *v.Policy
+			s.clipPolicy = &p
+		}
+		if s.cp != nil && s.cp.clip != nil {
+			s.cp.clip.HandleControl(v)
+		}
+		return
+	case *ipc.ClipData:
+		if s.cp != nil && s.cp.clip != nil {
+			s.cp.clip.HandleData(v)
+		}
 		return
 	}
 	if s.cp == nil {
@@ -387,7 +432,7 @@ func (s *session) setTextMethod(method string) {
 	prev := s.method
 	s.method = method
 	if prev == ipc.TextMethodClipboard && method != prev {
-		s.clearClipboard("switched away from the clipboard method")
+		s.clearClipboard("switched away from the clipboard method", false)
 	}
 	s.log.Info("text input method", "method", method)
 }
@@ -404,17 +449,18 @@ func (s *session) sendCursorMode() {
 	}
 }
 
-// clearClipboard clears what the clipboard text method wrote, if it is still the current content (D12).
-func (s *session) clearClipboard(why string) {
+// clearClipboard clears what y2-remote wrote on the clipboard, if it is still the current content (D12). With all
+// false only committed text (the clipboard text method) is cleared; with all, content from clipboard sharing too.
+func (s *session) clearClipboard(why string, all bool) {
 	if s.h.cfg.Clipboard == nil {
 		return
 	}
-	cleared, err := s.h.cfg.Clipboard.ClearIfOwned()
+	cleared, err := s.h.cfg.Clipboard.ClearIfOwned(all)
 	switch {
 	case err != nil:
-		s.log.Warn("cannot clear the clipboard written for committed text", "when", why, "err", err)
+		s.log.Warn("cannot clear the clipboard content written by y2-remote", "when", why, "err", err)
 	case cleared:
-		s.log.Info("cleared the clipboard written for committed text", "when", why)
+		s.log.Info("cleared the clipboard content written by y2-remote", "when", why)
 	}
 }
 
@@ -444,6 +490,51 @@ func (s *session) startCapture(ctx context.Context) {
 	s.currentScene()
 	if !s.h.cfg.Secure && s.h.cfg.ForegroundElevated != nil {
 		go s.watchForeground(cctx)
+	}
+	if cs := s.h.cfg.ClipShare; cs != nil {
+		cp.clip = &clipshare.Manager{Host: cs, Send: s.c.Send, Log: s.log}
+		cp.clipped = make(chan struct{})
+		locked := s.desktopLocked()
+		cp.clip.SetScene(locked, locked)
+		if s.clipPolicy != nil {
+			cp.clip.SetPolicy(s.clipPolicy)
+		}
+		cs.Watch(cp.clip.OwnerChanged)
+		go s.watchClip(cctx, cp, locked)
+	}
+}
+
+// desktopLocked reports whether clipboard sharing must stop: the input desktop is not the user's desktop, or that
+// cannot be told.
+func (s *session) desktopLocked() bool {
+	if s.h.cfg.InputDesktopSecure == nil {
+		return false
+	}
+	secure, known := s.h.cfg.InputDesktopSecure()
+	return secure || !known
+}
+
+// watchClip checks clipboard transfers for stalls and follows the input desktop for clipboard sharing during one
+// screen sharing period: while the lock screen or a UAC prompt is the input desktop (or that cannot be told), nothing
+// is exchanged and running transfers are aborted (docs/CLIPBOARD.md section 5). Nothing about it is logged.
+func (s *session) watchClip(ctx context.Context, cp *capture, locked bool) {
+	defer close(cp.clipped)
+	poll := time.NewTicker(s.h.cfg.ForegroundPoll)
+	defer poll.Stop()
+	tick := time.NewTicker(s.h.cfg.ClipTick)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			cp.clip.Tick()
+		case <-poll.C:
+			if now := s.desktopLocked(); now != locked {
+				locked = now
+				cp.clip.SetScene(locked, locked)
+			}
+		}
 	}
 }
 
@@ -484,7 +575,12 @@ func (s *session) stopCapture(reason string) {
 	case <-time.After(5 * time.Second):
 		s.log.Warn("timed out waiting for y2-wincap to stop")
 	}
-	s.clearClipboard("stopping screen sharing")
+	if cp.clip != nil {
+		s.h.cfg.ClipShare.Watch(nil)
+		<-cp.clipped
+		cp.clip.Close()
+	}
+	s.clearClipboard("stopping screen sharing", true)
 	s.log.Info("screen sharing stopped")
 }
 

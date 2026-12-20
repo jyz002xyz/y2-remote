@@ -7,9 +7,10 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"os"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 )
 
 // Stream is the screen being captured (a PipeWire node).
@@ -84,8 +85,9 @@ const MarkerMIME = "application/x-y2-remote"
 // TextMIMEs are the MIME types offered for text. X11 types are included for Xwayland applications.
 var TextMIMEs = []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"}
 
-// ErrTooLarge means clipboard content was larger than the limit.
-var ErrTooLarge = errors.New("clipboard content is larger than the limit")
+// ErrTooLarge means clipboard content was larger than the limit (the same error as clipshare.ErrTooLarge, so that
+// clipboard sharing recognizes it).
+var ErrTooLarge = clipshare.ErrTooLarge
 
 // ClipContent is content y2-remote puts on the clipboard.
 type ClipContent struct {

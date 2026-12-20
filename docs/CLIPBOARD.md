@@ -3,8 +3,9 @@
 [日本語版](CLIPBOARD.ja.md)
 
 **Status: decided by the owner (2026-12-19, decisions D11–D15 in [PLATFORMS.md](PLATFORMS.md)); implemented on
-Linux. Not implemented yet on macOS and Windows (planned; their helpers do not declare the `clipboard` capability, so
-the client shows no clipboard controls there).** Text, images and files are exchanged between the client's clipboard and the host's clipboard in both
+Linux. On Windows, text and images are shared; files are planned (the helper does not declare `clipboard_files`, so
+the client offers no file transfers there). Not implemented yet on macOS (planned; the helper does not declare the
+`clipboard` capability, so the client shows no clipboard controls there).** Text, images and files are exchanged between the client's clipboard and the host's clipboard in both
 directions, with the same mechanism on Linux, macOS and Windows.
 
 ## 1. What is exchanged
@@ -133,9 +134,11 @@ Names and sizes are shown only on the screen; they are never logged.
 
 ## 5. Host (helpers)
 
-Status: the Linux column is implemented. The macOS and Windows columns are the design; on Windows only the
-clipboard format layer exists so far (text, PNG and file lists, the markers, and exclusion from history and cloud
-sync), used by the committed-text `clipboard` method.
+Status: the Linux column is implemented. On Windows, text (`CF_UNICODETEXT`) and images (the registered `PNG`
+format only; `CF_DIBV5` conversion is not done yet) are implemented, with the markers, the secret detection and the
+lock rule (nothing is exchanged while the input desktop is not the user's desktop, or that cannot be told); files
+(`CF_HDROP`) are planned. The macOS column is the design. The transfer logic is shared by the helpers
+(`ipc/clipshare`).
 
 | | Linux (Mutter) | macOS | Windows |
 |---|---|---|---|

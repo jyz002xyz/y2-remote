@@ -62,9 +62,6 @@ const (
 // ErrBusy means the clipboard stayed open by another program.
 var ErrBusy = errors.New("the clipboard is in use by another program")
 
-// ErrNone means the clipboard has no content of the requested kind.
-var ErrNone = errors.New("no content of this kind on the clipboard")
-
 // Win32 is the clipboard of the current window station. All clipboard calls run on one locked OS thread that owns a
 // message-only window: the window is the clipboard owner of our writes (SetClipboardData fails without one) and
 // receives WM_CLIPBOARDUPDATE.
@@ -76,8 +73,9 @@ type Win32 struct {
 
 	fmtPNG, fmtOwn, fmtExclude, fmtHistory, fmtCloud uintptr
 
-	mu      sync.Mutex
-	lastSeq uint32 // sequence number after our last write (0: none)
+	mu         sync.Mutex
+	lastSeq    uint32 // sequence number after our last write (0: none)
+	lastShared bool   // the last write was content from clipboard sharing (not committed text)
 }
 
 var wndProcOnce sync.Once
@@ -247,7 +245,7 @@ func sequence() uint32 {
 	return uint32(r)
 }
 
-// readGlobal copies the data of format f (at most max bytes; more is ErrFormat). Call with the clipboard open.
+// readGlobal copies the data of format f (at most max bytes; more is ErrTooLarge). Call with the clipboard open.
 func readGlobal(f uintptr, max int) ([]byte, error) {
 	h, _, _ := procGetClipboardData.Call(f)
 	if h == 0 {
@@ -258,7 +256,7 @@ func readGlobal(f uintptr, max int) ([]byte, error) {
 		return nil, ErrNone
 	}
 	if size > uintptr(max) {
-		return nil, fmt.Errorf("%w: data too large", ErrFormat)
+		return nil, ErrTooLarge
 	}
 	p, _, err := procGlobalLock.Call(h)
 	if p == 0 {
@@ -380,7 +378,8 @@ func (w *Win32) ReadFiles(maxFiles int) ([]string, error) {
 
 // write replaces the clipboard with one format plus the markers: FormatOwn ("1"), FormatExclude (clipboard monitors
 // ignore it), FormatHistory and FormatCloud as DWORD 0 (kept out of the clipboard history and the cloud clipboard).
-func (w *Win32) write(f uintptr, data []byte) error {
+// shared records that the content came from clipboard sharing (ClearIfOwned(false) leaves it).
+func (w *Win32) write(f uintptr, data []byte, shared bool) error {
 	return w.do(func() error {
 		if err := w.open(); err != nil {
 			return err
@@ -404,28 +403,37 @@ func (w *Win32) write(f uintptr, data []byte) error {
 		closeClipboard()
 		w.mu.Lock()
 		w.lastSeq = sequence()
+		w.lastShared = shared
 		w.mu.Unlock()
 		return nil
 	})
 }
 
-// WriteText puts text on the clipboard (CF_UNICODETEXT). The encoded copy is cleared after use.
+// WriteText puts committed text on the clipboard (CF_UNICODETEXT; the clipboard text method). The encoded copy is
+// cleared after use.
 func (w *Win32) WriteText(s string) error {
 	b := EncodeText(s)
 	defer clear(b)
-	return w.write(cfUnicodeText, b)
+	return w.write(cfUnicodeText, b, false)
 }
 
-// WritePNG puts PNG data on the clipboard (the registered "PNG" format; D15).
-func (w *Win32) WritePNG(png []byte) error { return w.write(w.fmtPNG, png) }
+// WriteSharedText puts text from clipboard sharing on the clipboard (CF_UNICODETEXT).
+func (w *Win32) WriteSharedText(s string) error {
+	b := EncodeText(s)
+	defer clear(b)
+	return w.write(cfUnicodeText, b, true)
+}
 
-// WriteFiles puts a file list on the clipboard (CF_HDROP).
+// WriteSharedPNG puts a PNG image from clipboard sharing on the clipboard (the registered "PNG" format; D15).
+func (w *Win32) WriteSharedPNG(png []byte) error { return w.write(w.fmtPNG, png, true) }
+
+// WriteFiles puts a file list on the clipboard (CF_HDROP; for clipboard sharing of files, not used yet).
 func (w *Win32) WriteFiles(paths []string) error {
 	b, err := EncodeHDROP(paths)
 	if err != nil {
 		return err
 	}
-	return w.write(cfHDROP, b)
+	return w.write(cfHDROP, b, true)
 }
 
 // OwnsCurrent reports whether the current content is still the one we wrote last (no other copy since; D12).
@@ -437,11 +445,15 @@ func (w *Win32) OwnsCurrent() bool {
 }
 
 // ClearIfOwned empties the clipboard only if the current content is ours (D12: content copied on the host since is
-// left alone). It reports whether it cleared.
-func (w *Win32) ClearIfOwned() (bool, error) {
+// left alone). With all false, only committed text is cleared (content from clipboard sharing stays, as on Linux). It
+// reports whether it cleared.
+func (w *Win32) ClearIfOwned(all bool) (bool, error) {
 	cleared := false
 	err := w.do(func() error {
-		if !w.OwnsCurrent() {
+		w.mu.Lock()
+		shared := w.lastShared
+		w.mu.Unlock()
+		if !w.OwnsCurrent() || (shared && !all) {
 			return nil
 		}
 		if err := w.open(); err != nil {

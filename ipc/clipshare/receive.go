@@ -1,4 +1,4 @@
-package clipboard
+package clipshare
 
 import (
 	"os"
@@ -6,7 +6,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
@@ -22,7 +21,7 @@ type incoming struct {
 
 	buf []byte // text and image content
 
-	dir   *safefile.ReceiveDir
+	dir   ReceiveDir
 	file  *os.File // partial file of the current item
 	tmps  []string // partial file names, per item (empty until created)
 	saved []string // names already committed (removed again if the transfer fails)
@@ -46,7 +45,7 @@ func (m *Manager) offer(c *ipc.ClipControl) {
 	}
 	in := &incoming{id: c.ID, kind: c.ClipKind, items: append([]ipc.ClipItem(nil), c.Items...), last: m.now()}
 	if c.ClipKind == ipc.ClipFile {
-		d, err := safefile.OpenReceiveDir(m.Dir)
+		d, err := openReceiveDir(m.Dir)
 		if err != nil {
 			m.Log.Warn("cannot use the folder for files from the client", "dir", m.Dir, "err", err)
 			m.reject(c.ID, "disabled")
@@ -74,7 +73,7 @@ func (m *Manager) offer(c *ipc.ClipControl) {
 	m.send(&ipc.ClipControl{Kind: ipc.ClipAccept, ID: c.ID})
 }
 
-func (m *Manager) freeSpace(d *safefile.ReceiveDir) (uint64, error) {
+func (m *Manager) freeSpace(d ReceiveDir) (uint64, error) {
 	if m.Free != nil {
 		return m.Free(d)
 	}
@@ -184,7 +183,7 @@ func (m *Manager) end(id uint32) {
 			return
 		}
 	}
-	var content backend.ClipContent
+	var content Content
 	var names []string
 	switch in.kind {
 	case ipc.ClipText:
@@ -192,13 +191,20 @@ func (m *Manager) end(id uint32) {
 			m.abortInLocked("error", true)
 			return
 		}
-		content = backend.TextContent(string(in.buf), true)
+		types := m.TextTypes
+		if types == nil {
+			types = DefaultTextTypes
+		}
+		content.Types = make(map[string][]byte, len(types))
+		for _, t := range types {
+			content.Types[t] = in.buf
+		}
 	case ipc.ClipImage:
 		if !ValidPNG(in.buf) {
 			m.abortInLocked("error", true)
 			return
 		}
-		content = backend.ClipContent{Types: map[string][]byte{MIMEPNG: in.buf}, Shared: true}
+		content = Content{Types: map[string][]byte{MIMEPNG: in.buf}}
 	case ipc.ClipFile:
 		var paths []string
 		for i, it := range in.items {
@@ -213,9 +219,9 @@ func (m *Manager) end(id uint32) {
 			names = append(names, name)
 			paths = append(paths, filepath.Join(in.dir.Path(), name))
 		}
-		content = backend.ClipContent{Types: FileListContent(paths), Shared: true}
+		content = Content{Types: FileListContent(paths)}
 	}
-	if _, err := m.Host.SetClipboard(content); err != nil {
+	if err := m.Host.SetClipboard(content); err != nil {
 		m.Log.Warn("cannot put content from the client on the host clipboard", "err", err)
 		m.abortInLocked("error", true)
 		return

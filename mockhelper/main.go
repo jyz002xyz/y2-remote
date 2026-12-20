@@ -46,12 +46,15 @@ var naturalScroll bool
 var hostLayout string
 
 // clipboardOn is -clipboard (declare the clipboard capability and share clipboard content in memory).
+// clipboardFiles is -clipboard-files (also declare clipboard_files; off simulates a helper that shares text and
+// images only, like the Windows helper).
 // inputScene is -input-scene (declare secure_input and report this scene; empty: not declared).
 // inputCounts is -input-counts (declare input_counts and count keys and text).
 var (
-	clipboardOn bool
-	inputScene  string
-	inputCounts bool
+	clipboardOn    bool
+	clipboardFiles bool
+	inputScene     string
+	inputCounts    bool
 )
 
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
@@ -82,6 +85,7 @@ func main() {
 	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "interval at which the cursor pretends to move on the host side (0 disables)")
 	flag.StringVar(&hostLayout, "host-layout", "", "host keyboard layout to report in HELLO (us, jp, another xkb name; empty reports none)")
 	flag.BoolVar(&clipboardOn, "clipboard", true, "declare the clipboard capability (content received from the client becomes the mock host clipboard, in memory only)")
+	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.Parse()
@@ -159,6 +163,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 	if clipboardOn {
 		caps = append(caps, ipc.CapClipboard)
+		if clipboardFiles {
+			caps = append(caps, ipc.CapClipboardFiles)
+		}
 	}
 	if inputScene != "" {
 		caps = append(caps, ipc.CapSecureInput)

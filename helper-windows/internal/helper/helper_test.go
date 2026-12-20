@@ -68,15 +68,17 @@ func (f *fakeSender) take() []input.Event {
 }
 
 type fakeClipboard struct {
-	mu      sync.Mutex
-	writes  int
-	cleared int
+	mu       sync.Mutex
+	writes   int
+	cleared  int
+	clearAll []bool // the all argument of every ClearIfOwned call
 }
 
 func (f *fakeClipboard) WriteText(string) error { f.mu.Lock(); f.writes++; f.mu.Unlock(); return nil }
-func (f *fakeClipboard) ClearIfOwned() (bool, error) {
+func (f *fakeClipboard) ClearIfOwned(all bool) (bool, error) {
 	f.mu.Lock()
 	f.cleared++
+	f.clearAll = append(f.clearAll, all)
 	f.mu.Unlock()
 	return true, nil
 }

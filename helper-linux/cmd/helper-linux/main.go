@@ -71,6 +71,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/scene"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/video"
 	"github.com/jyz002xyz/y2-remote/ipc"
+	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 	"github.com/jyz002xyz/y2-remote/ipc/keychars"
 )
@@ -393,7 +394,7 @@ type capture struct {
 	methods   []string
 	committer inject.TextCommitter // destination used by the IBus method
 
-	clip         *clipboard.Manager // clipboard sharing
+	clip         *clipshare.Manager // clipboard sharing
 	scene        *scene.Tracker     // secure input scene
 	securePeriod uint64             // last scene period counted in secure_input_sends
 
@@ -538,7 +539,7 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 // startClipboard starts clipboard sharing and the secure input scene for a capture. The scene is reported to the
 // gateway (input_scene) at once and on every change; clipboard sharing is paused in secure scenes.
 func (h *helper) startClipboard(cp *capture, l *link) {
-	cp.clip = &clipboard.Manager{Host: cp.sess, Send: l.send, Dir: h.downloadDir, Log: h.log}
+	cp.clip = clipboard.NewManager(cp.sess, l.send, h.downloadDir, h.log)
 	if l.policy != nil {
 		cp.clip.SetPolicy(l.policy)
 	}
@@ -709,7 +710,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	defer nc.Close()
 	// clipboard is declared always: if the Mutter clipboard cannot be enabled, transfers are refused with "disabled"
 	caps := []string{ipc.CapTextInput, ipc.CapCaptureOnDemand, ipc.CapTextMethodSelect, ipc.CapClipboard,
-		ipc.CapSecureInput, ipc.CapInputCounts, ipc.CapCaptureRecreate}
+		ipc.CapClipboardFiles, ipc.CapSecureInput, ipc.CapInputCounts, ipc.CapCaptureRecreate}
 	if h.enc.Capture != "" && !h.captureBroken.Load() {
 		// y2-capture is usable (if it becomes unusable the connection is closed, and the next one does not declare it)
 		caps = append(caps, ipc.CapCursorMetadata)

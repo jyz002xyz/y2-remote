@@ -91,7 +91,7 @@ Coordinates (x, y) are float32 BE, normalized relative to the video (top-left is
 | host_layout | string (optional) | Helper only (added 2026-12-19). The host's keyboard layout found by the helper: `us`, `jp`, another xkb name (`gb`, `us+dvorak`, ...) or omitted if unknown. Printable ASCII, up to 64 bytes. The gateway uses it when `host-layout` is not configured (docs/CONFIGURATION.md) |
 | host_layout_from | string (optional) | Helper only. Where `host_layout` was found, for logs (for example `mru-sources ibus:anthy -> sources xkb:jp`). Printable ASCII, up to 200 bytes |
 
-Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (added 2026-12-19; clipboard sharing, section 9.1), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10), `secure_input` and `input_counts` (added 2026-12-19; section 9.2), `capture_recreate` (added 2026-12-19; section 9.3), `secure_desktop` (added 2026-12-19; section 9.4).
+Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (added 2026-12-19; clipboard sharing, section 9.1), `clipboard_files` (added 2026-12-20; files too, section 9.1), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10), `secure_input` and `input_counts` (added 2026-12-19; section 9.2), `capture_recreate` (added 2026-12-19; section 9.3), `secure_desktop` (added 2026-12-19; section 9.4).
 
 `capture_on_demand`: the helper does not start screen capture and input injection merely on connection; it starts on receiving CONTROL `capture_start` and stops on `capture_stop` (or disconnect). The gateway sends `capture_start` when the number of authenticated clients (screen-sharing WebSockets) becomes one or more, and `capture_stop` when it becomes zero. When the helper reconnects, the gateway resends `capture_start` if there are clients. Input the helper receives while not capturing is discarded. These messages are not sent to helpers that do not declare it (such as the mock), which keep receiving video for the whole connection as before.
 
@@ -304,6 +304,11 @@ use the gateway and the helper from the same release, as in section 8).
 
 Design: [CLIPBOARD.md](CLIPBOARD.md). Both types go in both directions; the gateway sends them only to a helper that
 declares `clipboard` and accepts them only from such a helper.
+
+Capability `clipboard_files` (added 2026-12-20): the helper also exchanges files. A helper that declares `clipboard`
+without it shares text and images only; the gateway then leaves `file` out of both lists of the policy it sends to
+the helper (clip_policy) and to the client, so file transfers are never offered (the Windows helper, for now). The
+configured policy is unchanged.
 
 **CLIP_CONTROL** is JSON (strict as in section 4, at most 60 KiB). `type` selects the kind; a field that does not belong
 to the kind makes the message invalid.

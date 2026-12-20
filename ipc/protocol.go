@@ -121,6 +121,10 @@ const (
 	// capture_closed and keeps running; the gateway then sends capture_start again for the next client connection
 	// even if other clients are counted (added 2026-12-19)
 	CapCaptureRecreate = "capture_recreate"
+	// CapClipboardFiles means a helper with CapClipboard also exchanges files. Without it the gateway leaves the file
+	// kind out of the clipboard policy (the client offers no file transfers), and text and images are shared only
+	// (added 2026-12-20; the Windows helper shares text and images first)
+	CapClipboardFiles = "clipboard_files"
 )
 
 // Secure input scenes (CONTROL input_scene)

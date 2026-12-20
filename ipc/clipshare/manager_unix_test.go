@@ -1,4 +1,6 @@
-package clipboard
+//go:build unix
+
+package clipshare
 
 import (
 	"bytes"
@@ -15,28 +17,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 	"github.com/jyz002xyz/y2-remote/ipc"
-	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
+
+// testTextTypes are the types text is offered under in the tests (like the Linux helper's list).
+var testTextTypes = []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING"}
 
 // fakeHost is a host clipboard in memory.
 type fakeHost struct {
 	mu       sync.Mutex
 	disabled bool
-	set      []backend.ClipContent
+	set      []Content
 	foreign  map[string][]byte // content offered by another owner
 	reads    []string
 }
 
 func (h *fakeHost) ClipboardEnabled() bool { return !h.disabled }
-func (h *fakeHost) SetClipboard(c backend.ClipContent) (<-chan struct{}, error) {
+func (h *fakeHost) SetClipboard(c Content) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.set = append(h.set, c)
-	ch := make(chan struct{})
-	close(ch)
-	return ch, nil
+	return nil
 }
 func (h *fakeHost) ReadClipboard(_ context.Context, mime string, limit int64) ([]byte, error) {
 	h.mu.Lock()
@@ -47,15 +48,15 @@ func (h *fakeHost) ReadClipboard(_ context.Context, mime string, limit int64) ([
 		return nil, os.ErrNotExist
 	}
 	if int64(len(b)) > limit {
-		return nil, backend.ErrTooLarge
+		return nil, ErrTooLarge
 	}
 	return slices.Clone(b), nil
 }
-func (h *fakeHost) last() backend.ClipContent {
+func (h *fakeHost) last() Content {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.set) == 0 {
-		return backend.ClipContent{}
+		return Content{}
 	}
 	return h.set[len(h.set)-1]
 }
@@ -148,8 +149,8 @@ func newEnv(t *testing.T) *env {
 		dir: filepath.Join(t.TempDir(), "Downloads", "y2-remote"), logs: &bytes.Buffer{}}
 	var lmu sync.Mutex
 	h := slog.NewTextHandler(lockedWriter{&lmu, e.logs}, &slog.HandlerOptions{Level: slog.LevelDebug})
-	e.m = &Manager{Host: e.host, Send: e.gw.send, Dir: e.dir, Log: slog.New(h), Now: e.clk.now, Sleep: e.clk.sleep,
-		MinFree: 1, Free: func(*safefile.ReceiveDir) (uint64, error) { return 1 << 40, nil }}
+	e.m = &Manager{Host: e.host, Send: e.gw.send, Dir: e.dir, Log: slog.New(h), TextTypes: testTextTypes,
+		Now: e.clk.now, Sleep: e.clk.sleep, MinFree: 1, Free: func(ReceiveDir) (uint64, error) { return 1 << 40, nil }}
 	e.m.SetPolicy(defaultPolicy())
 	t.Cleanup(func() {
 		e.m.Close()
@@ -248,10 +249,10 @@ func TestTextToHost(t *testing.T) {
 	cs, _ := e.gw.take()
 	expect(t, cs, ipc.ClipControl{Kind: ipc.ClipAccept, ID: 7}, ipc.ClipControl{Kind: ipc.ClipDone, ID: 7})
 	c := e.host.last()
-	if !c.Shared {
-		t.Fatal("not marked as shared content")
+	if len(c.Types) != len(testTextTypes) {
+		t.Fatalf("types %v", c.Types)
 	}
-	for _, mt := range backend.TextMIMEs {
+	for _, mt := range testTextTypes {
 		if !bytes.Equal(c.Types[mt], text) {
 			t.Fatalf("%s: %q", mt, c.Types[mt])
 		}
@@ -400,7 +401,7 @@ func TestOfferRejections(t *testing.T) {
 		many = append(many, ipc.ClipItem{Size: 1, Name: "f" + string(rune('a'+i))})
 	}
 	e.ctl(&ipc.ClipControl{Kind: ipc.ClipOffer, ID: 6, ClipKind: "file", Items: many})
-	e.m.Free = func(*safefile.ReceiveDir) (uint64, error) { return 100 << 20, nil }
+	e.m.Free = func(ReceiveDir) (uint64, error) { return 100 << 20, nil }
 	e.m.MinFree = 64 << 20
 	e.ctl(&ipc.ClipControl{Kind: ipc.ClipOffer, ID: 7, ClipKind: "file", Items: []ipc.ClipItem{{Size: 40 << 20, Name: "a"}}})
 	cs, _ = e.gw.take()

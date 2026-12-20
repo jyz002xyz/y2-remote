@@ -1,4 +1,4 @@
-package clipboard
+package clipshare
 
 import (
 	"context"
@@ -11,9 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/sys/unix"
-
-	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
@@ -104,7 +101,7 @@ func (m *Manager) takeSnapshot(pol *ipc.ClipPolicy, mimes []string) *snapshot {
 				continue
 			}
 			b, err := m.Host.ReadClipboard(ctx, t, limit)
-			if errors.Is(err, backend.ErrTooLarge) {
+			if errors.Is(err, ErrTooLarge) {
 				return nil, true, false
 			}
 			if err != nil {
@@ -157,7 +154,7 @@ func openFiles(paths []string, pol *ipc.ClipPolicy) *snapshot {
 		if len(s.files) >= pol.MaxFiles {
 			break
 		}
-		f, fi, err := safefile.OpenRegular(p)
+		f, fi, err := openRegular(p)
 		if err != nil {
 			continue
 		}
@@ -240,14 +237,6 @@ func (m *Manager) fetch(c *ipc.ClipControl) {
 	out.progress.Store(m.now().UnixNano())
 	m.out = out
 	m.send(&ipc.ClipControl{Kind: ipc.ClipOffer, ID: c.ID, ClipKind: out.kind, Items: slices.Clone(out.items)})
-}
-
-func dupFile(f *os.File) (*os.File, error) {
-	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
 // accepted handles clip_accept: starts sending the chunks.
