@@ -143,3 +143,51 @@ func TestDefaultUserDirs(t *testing.T) {
 		t.Error("a relative home directory was accepted")
 	}
 }
+
+func TestCheckConsoleSession(t *testing.T) {
+	if err := checkConsoleSession(3, 3); err != nil {
+		t.Errorf("the console session was refused: %v", err)
+	}
+	for _, c := range [][2]uint32{
+		{3, 2},                // another session, e.g. a Remote Desktop session
+		{3, noConsoleSession}, // during a session switch
+		{noConsoleSession, noConsoleSession},
+		{maxSessionID + 1, maxSessionID + 1},
+	} {
+		if err := checkConsoleSession(c[0], c[1]); err == nil {
+			t.Errorf("session %d with console %d was accepted", c[0], c[1])
+		}
+	}
+}
+
+func TestIsPersonalAccountSID(t *testing.T) {
+	for _, s := range []string{
+		testSID,
+		"S-1-5-21-1-2-3-500",  // the built-in Administrator
+		"S-1-5-21-1-2-3-1002", // a domain or another local user
+		"S-1-12-1-1234567890-1234567890-1234567890-1234567890", // Microsoft Entra ID
+	} {
+		if !isPersonalAccountSID(s) {
+			t.Errorf("%s refused", s)
+		}
+	}
+	for _, s := range []string{
+		"", "S-1-5-18", "S-1-5-19", "S-1-5-20", "S-1-5-32-544", "S-1-5-4", "S-1-5-14",
+		"S-1-5-80-1-2-3-4-5",         // a virtual service account
+		"S-1-5-90-0-1",               // Window Manager
+		"S-1-5-96-0-1",               // Font Driver Host
+		"S-1-5-21-1-2-3-501",         // Guest
+		"S-1-5-21-1-2-3-503",         // DefaultAccount
+		"S-1-5-21-1-2-3-504",         // WDAGUtilityAccount
+		"S-1-5-21-1-2-1001",          // too few sub-authorities
+		"S-1-5-21-1-2-3-4-1001",      // too many
+		"S-1-12-1-1-2-3",             // too few
+		"S-1-5-21-1-2-3-1001-",       // malformed
+		"S-1-5-21-1-2-3-99999999999", // out of range
+		"S-1-15-2-1-2-3-4",           // an app container
+	} {
+		if isPersonalAccountSID(s) {
+			t.Errorf("%s accepted", s)
+		}
+	}
+}

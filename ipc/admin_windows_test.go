@@ -8,31 +8,38 @@ import (
 	"testing"
 
 	"github.com/jyz002xyz/y2-remote/ipc/internal/winacl"
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 	"golang.org/x/sys/windows"
 )
 
 func TestAdminClientAllowed(t *testing.T) {
-	console, _ := windows.StringToSid("S-1-5-21-1-2-3-1001")
-	other, _ := windows.StringToSid("S-1-5-21-1-2-3-1002")
+	person, _ := windows.StringToSid("S-1-5-21-1-2-3-1001")
+	system, _ := windows.StringToSid("S-1-5-18")
+	service, _ := winacl.ServiceSID("other-service")
 	cases := []struct {
-		name     string
-		admin    bool
-		user     *windows.SID
-		session  uint32
-		cs       uint32
-		console  *windows.SID
-		allowed  bool
-		contains string
+		name        string
+		admin       bool
+		user        *windows.SID
+		session     uint32
+		interactive bool
+		remote      bool
+		cs          uint32
+		allowed     bool
+		contains    string
 	}{
-		{"elevated administrator", true, other, 5, 1, console, true, ""},
-		{"elevated administrator, nobody at the console", true, other, 5, noConsoleSession, nil, true, ""},
-		{"console user in the console session", false, console, 1, 1, console, true, ""},
-		{"console user from another session", false, console, 2, 1, console, false, "session 2"},
-		{"another standard user", false, other, 1, 1, console, false, "neither"},
-		{"nobody at the console", false, console, 1, noConsoleSession, nil, false, "nobody"},
+		{"elevated administrator", true, person, 5, false, false, 1, true, ""},
+		{"elevated administrator, no console session", true, person, 5, true, true, noConsoleSession, true, ""},
+		{"console user in the console session", false, person, 1, true, false, 1, true, ""},
+		{"user of another session", false, person, 2, true, false, 1, false, "session 2"},
+		{"during a session switch", false, person, 1, true, false, noConsoleSession, false, "no session"},
+		{"Remote Desktop logon", false, person, 1, true, true, 1, false, "interactive"},
+		{"not an interactive logon", false, person, 1, false, false, 1, false, "interactive"},
+		{"SYSTEM in the console session", false, system, 1, true, false, 1, false, "personal"},
+		{"a service account in the console session", false, service, 1, true, false, 1, false, "personal"},
+		{"no user", false, nil, 1, true, false, 1, false, "personal"},
 	}
 	for _, c := range cases {
-		err := adminClientAllowed(c.admin, c.user, c.session, c.cs, c.console)
+		err := adminClientAllowed(c.admin, c.user, c.session, c.interactive, c.remote, c.cs)
 		if c.allowed != (err == nil) || (err != nil && (!errors.Is(err, ErrPipePeer) || !strings.Contains(err.Error(), c.contains))) {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -41,19 +48,14 @@ func TestAdminClientAllowed(t *testing.T) {
 
 func TestServiceAdminSDDL(t *testing.T) {
 	self, _ := winacl.ServiceSID("y2-remote-gateway")
-	console, _ := windows.StringToSid("S-1-5-21-1-2-3-1001")
-	for _, c := range []*windows.SID{nil, console} {
-		s := serviceAdminSDDL(self, c)
-		if _, err := windows.SecurityDescriptorFromString(s); err != nil {
-			t.Fatalf("%s: %v", s, err)
-		}
-		if !strings.HasPrefix(s, "D:P(D;;GA;;;NU)") || strings.Contains(s, ";;;IU)") || strings.Contains(s, ";;;WD)") ||
-			strings.Contains(s, ";;;AU)") || strings.Contains(s, ";;;BU)") {
-			t.Fatalf("unexpected DACL %s", s)
-		}
-		if (c != nil) != strings.Contains(s, "S-1-5-21-1-2-3-1001") {
-			t.Fatalf("console user entry: %s", s)
-		}
+	s := serviceAdminSDDL(self)
+	if _, err := windows.SecurityDescriptorFromString(s); err != nil {
+		t.Fatalf("%s: %v", s, err)
+	}
+	// INTERACTIVE may open the pipe (Accept decides); network logons, everyone, authenticated users and Users may not
+	if !strings.HasPrefix(s, "D:P(D;;GA;;;NU)") || !strings.HasSuffix(s, "(A;;GRGW;;;IU)") || strings.Contains(s, ";;;WD)") ||
+		strings.Contains(s, ";;;AU)") || strings.Contains(s, ";;;BU)") || !strings.Contains(s, self.String()) {
+		t.Fatalf("unexpected DACL %s", s)
 	}
 }
 
@@ -63,6 +65,9 @@ func TestServiceAdminPipe(t *testing.T) {
 	saved := serviceAdminOwner
 	defer func() { serviceAdminOwner = saved }()
 	serviceAdminOwner = func() (*windows.SID, error) { return winacl.DefaultOwner() }
+	if serviceInstalled(safefile.GatewayServiceName) {
+		t.Skip("the gateway service is installed on this machine and owns the service admin pipe")
+	}
 
 	l, err := ListenSameUser(ServiceAdminPipe)
 	if err != nil {

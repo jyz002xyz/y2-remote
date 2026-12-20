@@ -99,6 +99,49 @@ func localPipeName(sid, p string) (string, error) {
 // noConsoleSession is what WTSGetActiveConsoleSessionId returns while no session is attached to the console.
 const noConsoleSession = 0xFFFFFFFF
 
+// checkConsoleSession accepts session only if it is the active console session (active, from
+// WTSGetActiveConsoleSessionId). While no session is attached to the console (during a session switch) nothing is
+// accepted.
+func checkConsoleSession(session, active uint32) error {
+	if active == noConsoleSession || active > maxSessionID {
+		return errors.New("no session is attached to the console")
+	}
+	if session != active {
+		return fmt.Errorf("session %d is not the active console session %d", session, active)
+	}
+	return nil
+}
+
+// isPersonalAccountSID reports whether sid (string form) is the account of a person: a local or domain user account
+// (S-1-5-21-<three sub-authorities>-<RID>, except Guest 501, DefaultAccount 503 and WDAGUtilityAccount 504) or a
+// Microsoft Entra ID user (S-1-12-1-<four sub-authorities>). SYSTEM, LOCAL SERVICE, NETWORK SERVICE, virtual service
+// accounts (S-1-5-80-…) and other well-known accounts are not.
+func isPersonalAccountSID(sid string) bool {
+	if !ValidSIDString(sid) {
+		return false
+	}
+	p := strings.Split(sid, "-")
+	if len(p) != 8 {
+		return false
+	}
+	for _, s := range p[1:] {
+		if s == "" || strings.Trim(s, "0123456789") != "" || len(s) > 10 {
+			return false
+		}
+	}
+	switch {
+	case p[2] == "5" && p[3] == "21":
+		switch p[7] {
+		case "501", "503", "504":
+			return false
+		}
+		return true
+	case p[2] == "12" && p[3] == "1":
+		return true
+	}
+	return false
+}
+
 // resolveHelperAddr turns the gateway's helper address into a helper pipe: HelperAuto (or empty) means the user
 // helper of the active console session (activeSession); a helper pipe name (PipeName) gives its session and role.
 // ok is false for anything else (a same-user endpoint; see DialHelper).

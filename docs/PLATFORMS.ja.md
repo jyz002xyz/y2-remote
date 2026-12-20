@@ -42,8 +42,8 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 |---|---|---|---|
 | IPC のトランスポート | Unix ソケット `$XDG_RUNTIME_DIR/y2-remote/helper.sock`（0600、ディレクトリは 0700） | 利用者ごとの一時ディレクトリ（`confstr(_CS_DARWIN_USER_TEMP_DIR)`、0700）の Unix ソケット：`…/T/y2-remote/helper.sock`。`sun_path` は 104 バイトまでなので、起動時にパスを確かめる | 名前付きパイプ `\\.\pipe\y2-remote-<session>-<role>`。明示的な DACL、`PIPE_REJECT_REMOTE_CLIENTS`、`FILE_FLAG_FIRST_PIPE_INSTANCE` を付ける |
 | 待ち受ける側 | ヘルパー | ヘルパー（Linux と同じ） | ヘルパーがパイプを作り、ゲートウェイが接続する |
-| ピアの確認 | `SO_PEERCRED`（UID） | `LOCAL_PEERCRED` / `getpeereid`（UID）。任意で相手のコード署名も確かめる（audit token → `SecCode`） | ヘルパーは相手のトークンを偽装（識別のレベル）で読み、ゲートウェイのサービス SID だけを受け付け、ゲートウェイは想定したアカウント（そのセッションの利用者か SYSTEM）**かつ**インストール先のディレクトリの中にあるヘルパーの実行ファイルだけを受け付ける |
-| 管理用ソケット | Unix ソケット、同じ規則 | Unix ソケット、同じ規則 | 名前付きパイプ。DACL：Administrators とコンソールセッションの対話ユーザー |
+| ピアの確認 | `SO_PEERCRED`（UID） | `LOCAL_PEERCRED` / `getpeereid`（UID）。任意で相手のコード署名も確かめる（audit token → `SecCode`） | ヘルパーは相手のトークンを偽装（識別のレベル）で読み、ゲートウェイのサービス SID だけを受け付け、ゲートウェイはアクティブなコンソールのセッションの想定した種類のアカウント（人のアカウントか SYSTEM）**かつ**インストール先のディレクトリの中にあるヘルパーの実行ファイルだけを受け付ける |
+| 管理用ソケット | Unix ソケット、同じ規則 | Unix ソケット、同じ規則 | 名前付きパイプ。昇格した管理者と、コンソールのセッションの前の人 |
 | 設定、パスキー | `~/.config/y2-remote`（0700） | `~/Library/Application Support/y2-remote`（0700） | `%ProgramData%\y2-remote\gateway`（DACL：SYSTEM、Administrators、ゲートウェイのサービス SID。継承なし） |
 | 状態、監査ログ | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%ProgramData%\y2-remote\gateway\state` |
 | ログ | journal（stderr） | LaunchAgent で指定したファイルへの stderr（`~/Library/Logs/y2-remote/`） | Windows のイベントログ（Application、ソース `y2-remote`） |
@@ -67,23 +67,27 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
   Linux は 108 バイトまで）は、分かる文言で断る
 - **ヘルパーへの接続（Windows）**：`-socket auto`（既定）は、アクティブなコンソールセッションの利用者用ヘルパーを
   意味し、接続を試みるたびに調べ直す。ゲートウェイは `\\.\pipe\y2-remote-<session>-user` を
-  `SECURITY_IDENTIFICATION` で開き、サーバーのプロセスが、そのセッションにサインインしている利用者
-  （`WTSQuerySessionInformation` と `LookupAccountName`）として、そのセッションで、ゲートウェイ自身の実行ファイルと
-  同じディレクトリ（インストール先）の実行ファイルから動いているときだけ受け入れる。ヘルパーのパイプの名前を明示
-  してもよく、`…-secure` のパイプではサーバーが SYSTEM でなければならない。入力デスクトップに応じて利用者用と
+  `SECURITY_IDENTIFICATION` で開き、パイプの所有者が人の利用者のアカウントで、サーバーがそのセッションで動き、
+  その実行ファイルがゲートウェイ自身の実行ファイルと同じディレクトリ（インストール先）にあるときだけ受け入れる。
+  ゲートウェイのサービスは、セッションにサインインしている利用者を問い合わせられないため、利用者用のヘルパーは
+  セッションと実行ファイルで見分ける（詳しくは [HELPER-WINDOWS.md](HELPER-WINDOWS.ja.md) の 2 節）。アクティブな
+  コンソールのセッションのヘルパーのパイプの名前を明示してもよく、`…-secure` のパイプでは所有者が SYSTEM で
+  なければならない。セッションの切り替えの間と、コンソールでないセッションは通さない。入力デスクトップに応じて利用者用と
   セキュアデスクトップ用のヘルパーを切り替える処理は、まだない
 - **管理用の窓口（Windows、ゲートウェイのサービス）**（2026-12-19 決定）：ゲートウェイが
   `NT SERVICE\y2-remote-gateway` で動くとき、またはそのサービスが登録されているとき（`y2-remotectl` の側）、管理用の
   窓口は `\\.\pipe\y2-remote-admin`
   - `FILE_FLAG_FIRST_PIPE_INSTANCE`（名前がすでにあればゲートウェイは起動しない）と `PIPE_REJECT_REMOTE_CLIENTS` で
     作る。ゲートウェイは次の接続を待つインスタンスを常に 1 つ持ち、動いている間は名前を空けない
-  - 明示した保護された DACL を、インスタンスごとに作り直す：ネットワークログオンは拒否、SYSTEM とサービスの
-    アカウントはフルアクセス、Administrators とコンソールのセッションにサインインしている利用者は読み書き。
-    `INTERACTIVE`（ほかの利用者のリモートデスクトップのセッションを含む、すべての対話のログオン）は使わない
+  - 明示した保護された DACL：ネットワークログオンは拒否、SYSTEM とサービスのアカウントはフルアクセス、
+    Administrators と `INTERACTIVE` は読み書き。`INTERACTIVE` はパイプを開けるようにするだけで、通すかどうかは次の
+    点で決める（サービスのアカウントはコンソールにサインインしている利用者を問い合わせられないため、DACL にその
+    利用者を書けない）
   - ゲートウェイは、接続してきた相手を識別のレベルで偽装して（相手は `SECURITY_IDENTIFICATION` でパイプを開く）
-    トークンを読み、Administrators グループが有効（昇格した管理者）か、利用者がアクティブなコンソールのセッションの
-    利用者（`WTSGetActiveConsoleSessionId`・`WTSQuerySessionInformation`）で、トークンがそのセッションのものの
-    ときだけ通す
+    トークンを読み、Administrators グループが有効（昇格した管理者）か、トークンがアクティブなコンソールのセッション
+    のもので（`WTSGetActiveConsoleSessionId`。セッションの切り替えの間は誰も通さない）、リモートデスクトップでない
+    対話のログオンで、利用者が人のアカウントのときだけ通す。コンソールの前の人はセッションで見分けるため、その人が
+    コンソールのセッションで別のアカウントとしてクライアントを起こした場合は区別できない（受け入れた限界）
   - `y2-remotectl` は、パイプの所有者が `NT SERVICE\y2-remote-gateway` のときだけ使う（SID はサービスの名前から
     決まるので、サービスが一度も動いていなくても分かる）。ほかのアカウントが先に作ったパイプは断る
   - 持ち主が受け入れた結果：**コンソールにサインインしている標準の利用者も、登録のトークン（管理者用を含む）を
@@ -133,8 +137,11 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
   Linux と macOS は変えていない（Go が付ける `SO_REUSEADDR` は、そこでは `TIME_WAIT` のポートの再利用だけを許す）
 - **`y2-remotectl` の端末の確認**：Linux は `TCGETS`、macOS は `TIOCGETA`、Windows は `GetConsoleMode`
 
-まだないもの：Windows のサービスとしての動作そのもの（サービスコントロールマネージャーへの登録、イベントログ。
-`%ProgramData%` の配置と、上のサービスの管理用パイプはできている）、セキュアデスクトップ用ヘルパーのパイプへの切り替え、macOS でのコード署名の確認、
+Windows のサービスとしての動作：gateway.exe はサービス `y2-remote-gateway` として動く（停止の求めで止まり、ログは
+イベントログ（ソース `y2-remote-gateway`）に出す）。`gateway service-layout` は、昇格した管理者として `%ProgramData%` の
+配置を作る。MSI ができるまでは、`scripts/windows/install-services.ps1` で試験用の機械に二つのサービスを登録する。
+
+まだないもの：MSI、セキュアデスクトップ用ヘルパーのパイプへの切り替え、macOS でのコード署名の確認、
 CLI を使わない Tailscale のアドレスの取得、macOS と Windows の TLS の既定のパス（どの OS でも `/etc/y2-remote/tls`
 を使うので、`-tls-cert` と `-tls-key` を指定する）。設定の変更の後の再起動は、Linux と macOS では自分を実行し直し、
 Windows では終了コード 75 で終わり、サービスの管理の側に起動し直してもらう。
@@ -169,7 +176,7 @@ Windows では終了コード 75 で終わり、サービスの管理の側に�
 | D14 | 受け取ったファイルのフォルダー | **`~/Downloads/y2-remote`**（ディレクトリは 0700、ファイルは 0600） |
 | D15 | 画像 | **PNG をそのまま渡す** |
 | D16 | Windows：ゲートウェイの設定と状態の置き場所（3 回目の確認） | **`%ProgramData%\y2-remote\gateway`**。インストーラーが明示した DACL で作る。所有者が違うか DACL が広い既存のディレクトリは、直さずに断る（3.1 節） |
-| D17 | Windows：管理用パイプを使えるもの（3 回目の確認） | **昇格した管理者と、コンソールのセッションにサインインしている利用者**（`INTERACTIVE` ではない）。そのため、コンソールの標準の利用者も登録のトークンを作れる（3.1 節） |
+| D17 | Windows：管理用パイプを使えるもの（3 回目の確認） | **昇格した管理者と、コンソールの前の人**（アクティブなコンソールのセッションでの、リモートデスクトップでない対話のログオン。サービスはコンソールの利用者を問い合わせられないため、セッションで見分ける）。そのため、コンソールの標準の利用者も登録のトークンを作れる（3.1 節） |
 | D18 | macOS と Windows：外から画面共有を止められたとき（3 回目の確認） | **Linux と同じ**（ヘルパーは終わらず、クライアントに知らせ、次の接続で作り直す。5 分に 3 回まで）。実機での確認の後に実装する。macOS で画面収録の許可を取り消されたときは別の知らせにする。まだ実装していない |
 | D19 | CI（3 回目の確認） | **足す**：y2-wincap の解析部の Linux での確認（`make -C capture-win check`）と、ゲートウェイと `ipc` の macOS・Windows 向けの build の govulncheck |
 | D20 | Windows：クリップボードの共有の範囲（2026-12-20） | **まず文字と PNG の画像を両方向**、Linux と共通のクリップボードの共有の部品（`ipc/clipshare`）で。ファイルは後で。ほかの形式だけの画像（ペイントや Print Screen の CF_DIB）は申し出ない |

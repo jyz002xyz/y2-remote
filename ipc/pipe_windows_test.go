@@ -239,6 +239,31 @@ func TestPipeServerChecks(t *testing.T) {
 		}
 		time.Sleep(300 * time.Millisecond) // let the listener create the next instance
 	}
+
+	// Any personal account as the owner (the user helper): accepted if this process runs as one
+	want := selfCheck(t)
+	want.User, want.AnyPerson = nil, true
+	c, err := DialPipe(name, want, 2*time.Second)
+	if isPersonalAccountSID(selfUser(t).String()) {
+		if err != nil {
+			t.Errorf("any personal account: %v", err)
+		} else {
+			c.Close()
+		}
+	} else if err == nil || !errors.Is(err, ErrPipePeer) {
+		t.Errorf("any personal account, run as %s: %v (want ErrPipePeer)", selfUser(t).String(), err)
+	}
+
+	// An incomplete check is refused before connecting
+	for _, w := range []PipeServerCheck{
+		{Session: want.Session, InstallDir: want.InstallDir},
+		{User: system, AnyPerson: true, Session: want.Session, InstallDir: want.InstallDir},
+	} {
+		if c, err := DialPipe(name, w, time.Second); err == nil {
+			c.Close()
+			t.Errorf("incomplete check %+v accepted", w)
+		}
+	}
 }
 
 func TestPipeDACLRejectsOtherAccounts(t *testing.T) {

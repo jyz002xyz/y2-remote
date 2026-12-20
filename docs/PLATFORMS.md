@@ -43,8 +43,8 @@ the macOS and Windows CI runners. The table is the design; what is implemented s
 |---|---|---|---|
 | IPC transport | Unix socket `$XDG_RUNTIME_DIR/y2-remote/helper.sock` (0600, directory 0700) | Unix socket in the per-user temporary directory (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, 0700): `…/T/y2-remote/helper.sock`. `sun_path` is limited to 104 bytes, so the path is checked at startup | Named pipe `\\.\pipe\y2-remote-<session>-<role>` with an explicit DACL, `PIPE_REJECT_REMOTE_CLIENTS` and `FILE_FLAG_FIRST_PIPE_INSTANCE` |
 | Who listens | The helper | The helper (as on Linux) | The helper creates the pipe; the gateway connects |
-| Peer check | `SO_PEERCRED` (UID) | `LOCAL_PEERCRED` / `getpeereid` (UID). Optionally also the peer's code signature (audit token → `SecCode`) | The helper reads the client's token by impersonating it (identification level) and accepts only the gateway service SID; the gateway accepts only the expected account (the session's user or SYSTEM) **and** a helper executable inside the installation directory |
-| Admin socket | Unix socket, same rules | Unix socket, same rules | Named pipe; DACL: Administrators and the interactive user of the console session |
+| Peer check | `SO_PEERCRED` (UID) | `LOCAL_PEERCRED` / `getpeereid` (UID). Optionally also the peer's code signature (audit token → `SecCode`) | The helper reads the client's token by impersonating it (identification level) and accepts only the gateway service SID; the gateway accepts only the expected kind of account (a person's account or SYSTEM) in the active console session **and** a helper executable inside the installation directory |
+| Admin socket | Unix socket, same rules | Unix socket, same rules | Named pipe; elevated administrators and the person at the console session |
 | Settings, passkeys | `~/.config/y2-remote` (0700) | `~/Library/Application Support/y2-remote` (0700) | `%ProgramData%\y2-remote\gateway` (DACL: SYSTEM, Administrators, the gateway service SID; inheritance off) |
 | State, audit log | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%ProgramData%\y2-remote\gateway\state` |
 | Logs | journal (stderr) | stderr to a file given by the LaunchAgent (`~/Library/Logs/y2-remote/`) | Windows Event Log (Application, source `y2-remote`) |
@@ -68,23 +68,28 @@ Implemented in the gateway and the `ipc` module (unit tests on Linux, macOS and 
   that does not fit in `sun_path` (103 bytes on macOS, 108 on Linux) is refused with a clear message
 - **Helper connection, Windows**: `-socket auto` (the default) means the user helper of the active console session,
   looked up again on every connection attempt. The gateway opens `\\.\pipe\y2-remote-<session>-user` with
-  `SECURITY_IDENTIFICATION` and accepts the server only if it runs as the user signed in to that session
-  (`WTSQuerySessionInformation` and `LookupAccountName`), in that session, from an executable in the directory of the
-  gateway's own executable (the installation directory). An explicit helper pipe name may be given; for a `…-secure`
-  pipe the server must be SYSTEM. Choosing between the user and the secure helper by the input desktop is not implemented yet
+  `SECURITY_IDENTIFICATION` and accepts the server only if the pipe is owned by a person's user account, the server
+  runs in that session, and its executable is in the directory of the gateway's own executable (the installation
+  directory). The gateway service may not ask which user is signed in to a session, so the user helper is recognised
+  by its session and executable (details in [HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 2). An explicit helper pipe
+  name of the active console session may be given; for a `…-secure` pipe the owner must be SYSTEM. Nothing is accepted
+  during a session switch or from a session other than the console's. Choosing between the user and the secure helper
+  by the input desktop is not implemented yet
 - **Admin endpoint, Windows, gateway service** (decided 2026-12-19): when the gateway runs as
   `NT SERVICE\y2-remote-gateway`, or when that service is installed (for `y2-remotectl`), the admin endpoint is
   `\\.\pipe\y2-remote-admin`:
   - created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (the gateway does not start if the name exists) and
     `PIPE_REJECT_REMOTE_CLIENTS`; the gateway keeps one instance waiting at all times, so the name is never free while
     it runs
-  - explicit, protected DACL, built again for every instance: network logons denied; SYSTEM and the service account
-    full access; Administrators and the user signed in to the console session read and write. `INTERACTIVE` is not
-    used (it would include every interactive logon, such as other users' Remote Desktop sessions)
+  - explicit, protected DACL: network logons denied; SYSTEM and the service account full access; Administrators and
+    `INTERACTIVE` read and write. `INTERACTIVE` only lets a client open the pipe; the next point decides (the service
+    account may not ask which user is signed in to the console, so the DACL cannot name that user)
   - the gateway identifies each client by impersonating it at the identification level (the client opens the pipe
     with `SECURITY_IDENTIFICATION`) and accepts it only if its token has the Administrators group enabled (an elevated
-    administrator), or if its user is the user of the active console session (`WTSGetActiveConsoleSessionId`,
-    `WTSQuerySessionInformation`) and the token belongs to that session
+    administrator), or if the token belongs to the active console session (`WTSGetActiveConsoleSessionId`; nobody
+    during a session switch), is an interactive logon that is not a Remote Desktop logon, and its user is a person's
+    account. The person at the console is recognised by the session: one who starts a client as another account in
+    the console session is not told apart (an accepted limit)
   - `y2-remotectl` accepts the pipe only if the pipe object is owned by `NT SERVICE\y2-remote-gateway` (its SID is
     derived from the service name, so it is known even before the service has run); a pipe created first by another
     account is refused
@@ -137,8 +142,11 @@ Implemented in the gateway and the `ipc` module (unit tests on Linux, macOS and 
   `SO_REUSEADDR`, which there only allows reuse of ports in `TIME_WAIT`)
 - **`y2-remotectl` terminal check**: `TCGETS` on Linux, `TIOCGETA` on macOS, `GetConsoleMode` on Windows
 
-Not implemented yet: the Windows service mode itself (registration with the Service Control Manager, Event Log;
-the `%ProgramData%` layout and the service admin pipe above are in place), the switch to the secure helper's pipe, the code-signature check on macOS, the
+The Windows service mode: gateway.exe runs as the service `y2-remote-gateway` (a stop request stops it, logs go to the
+Event Log, source `y2-remote-gateway`), and `gateway service-layout` creates the `%ProgramData%` layout as an elevated
+administrator. Until the MSI exists, `scripts/windows/install-services.ps1` registers both services on a test machine.
+
+Not implemented yet: the MSI, the switch to the secure helper's pipe, the code-signature check on macOS, the
 Tailscale address without the CLI, and TLS default paths for macOS and Windows (`/etc/y2-remote/tls` is used
 everywhere; give `-tls-cert` and `-tls-key`). Restarting after a settings change re-executes the gateway on Linux and
 macOS; on Windows it exits with code 75 so that the service manager starts it again.
@@ -173,7 +181,7 @@ macOS; on Windows it exits with code 75 so that the service manager starts it ag
 | D14 | Folder for received files | **`~/Downloads/y2-remote`** (directory 0700, files 0600) |
 | D15 | Images | **PNG passed through** |
 | D16 | Windows: where the gateway keeps its configuration and state (third review) | **`%ProgramData%\y2-remote\gateway`**, created by the installer with an explicit DACL; an existing directory with another owner or a looser DACL is refused, not repaired (section 3.1) |
-| D17 | Windows: who may use the admin pipe (third review) | **Elevated administrators and the user signed in to the console session** (not `INTERACTIVE`); a standard user at the console can therefore create enrollment tokens (section 3.1) |
+| D17 | Windows: who may use the admin pipe (third review) | **Elevated administrators and the person at the console** (an interactive, non-Remote-Desktop logon in the active console session; recognised by the session, since the service may not ask for the console user); a standard user at the console can therefore create enrollment tokens (section 3.1) |
 | D18 | macOS and Windows: screen sharing stopped from outside (third review) | **As on Linux** (the helper keeps running, tells the client, and starts again on the next connection; at most 3 times in 5 minutes), implemented after the devices have been tested. On macOS a withdrawn Screen Recording permission gets its own message. Not implemented yet |
 | D19 | CI (third review) | **Also** run the y2-wincap parser checks on Linux (`make -C capture-win check`) and govulncheck for the macOS and Windows builds of the gateway and `ipc` |
 | D20 | Windows: scope of clipboard sharing (2026-12-20) | **Text and PNG images in both directions first**, through the clipboard sharing component shared with Linux (`ipc/clipshare`); files later. Images in other formats only (CF_DIB from Paint or Print Screen) are not offered |

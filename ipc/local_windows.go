@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -17,8 +16,8 @@ import (
 // The gateway's local endpoints on Windows (docs/PLATFORMS.md section 3):
 //
 //   - helper: the gateway connects to the helper's named pipe (DialPipe) and checks the server process: the expected
-//     account (the console user for the user helper, SYSTEM for the secure helper), the expected session, and an
-//     executable inside the gateway's own installation directory
+//     account (a personal account for the user helper, SYSTEM for the secure helper), the active console session,
+//     and an executable inside the gateway's own installation directory
 //   - admin: the gateway creates its admin pipe (AdminPipeName) with a DACL for its own user only; both ends check that
 //     the other end runs as the same user (the rule of the Unix admin socket)
 //
@@ -160,11 +159,17 @@ func IsPeerRejected(err error) bool { return errors.Is(err, ErrPipePeer) || erro
 // DialHelper connects the gateway to a helper. addr is one of:
 //
 //   - HelperAuto: the user helper of the active console session
-//   - a helper pipe name (PipeName): the server process must run as the console session's user (role user) or SYSTEM
-//     (role secure), in that session, from an executable in the directory of the gateway's own executable (the
-//     installation directory, writable only by administrators)
+//   - a helper pipe name (PipeName) of the active console session: the pipe must be owned by a personal account (role
+//     user; isPersonalAccountSID) or SYSTEM (role secure), and the server process must run in that session from an
+//     executable in the directory of the gateway's own executable (the installation directory, writable only by
+//     administrators). The gateway service may not ask which user is signed in to the session, so the user helper is
+//     recognised by its session and executable; a person at the console who starts the helper's executable as another
+//     account in the console session is not told apart (an accepted limit)
 //   - anything else is a same-user endpoint (Dial): a helper started by hand as the same user as the gateway, as on
 //     Unix (development and tests)
+//
+// While no session is attached to the console (a session switch), and for any session other than the console's (for
+// example a Remote Desktop session), nothing is accepted.
 func DialHelper(addr string) (net.Conn, error) {
 	session, role, ok, err := resolveHelperAddr(addr, windows.WTSGetActiveConsoleSessionId)
 	if err != nil {
@@ -173,76 +178,35 @@ func DialHelper(addr string) (net.Conn, error) {
 	if !ok {
 		return Dial(addr)
 	}
+	if err := checkConsoleSession(session, windows.WTSGetActiveConsoleSessionId()); err != nil {
+		return nil, err
+	}
 	name, err := PipeName(session, role)
 	if err != nil {
 		return nil, err
 	}
-	var user *windows.SID
+	want := PipeServerCheck{Session: session}
 	if role == PipeRoleSecure {
-		user, err = windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+		want.User, err = windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+		if err != nil {
+			return nil, err
+		}
 	} else {
-		user, err = sessionUserSID(session)
-	}
-	if err != nil {
-		return nil, err
+		want.AnyPerson = true
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("cannot determine the installation directory: %w", err)
 	}
-	return DialPipe(name, PipeServerCheck{User: user, Session: session, InstallDir: filepath.Dir(exe)}, helperDialTimeout)
-}
-
-// WTS_INFO_CLASS values (wtsapi32.h).
-const (
-	wtsUserName   = 5
-	wtsDomainName = 7
-)
-
-var procWTSQuerySessionInformationW = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSQuerySessionInformationW")
-
-// sessionUserSID returns the SID of the user signed in to session (an error if nobody is signed in).
-func sessionUserSID(session uint32) (*windows.SID, error) {
-	user, err := wtsSessionString(session, wtsUserName)
+	want.InstallDir = filepath.Dir(exe)
+	c, err := DialPipe(name, want, helperDialTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("cannot get the user of session %d: %w", session, err)
+		return nil, err
 	}
-	if user == "" {
-		return nil, fmt.Errorf("nobody is signed in to session %d", session)
+	// The console may have switched to another session while connecting
+	if err := checkConsoleSession(session, windows.WTSGetActiveConsoleSessionId()); err != nil {
+		c.Close()
+		return nil, err
 	}
-	domain, err := wtsSessionString(session, wtsDomainName)
-	if err != nil {
-		return nil, fmt.Errorf("cannot get the domain of session %d: %w", session, err)
-	}
-	account := user
-	if domain != "" {
-		account = domain + `\` + user
-	}
-	sid, _, accType, err := windows.LookupSID("", account)
-	if err != nil {
-		return nil, fmt.Errorf("cannot look up the user of session %d: %w", session, err)
-	}
-	if accType != windows.SidTypeUser {
-		return nil, fmt.Errorf("the account of session %d is not a user account (type %d)", session, accType)
-	}
-	return sid, nil
-}
-
-// wtsSessionString calls WTSQuerySessionInformationW on the local server for a string class.
-func wtsSessionString(session, class uint32) (string, error) {
-	if err := procWTSQuerySessionInformationW.Find(); err != nil {
-		return "", err
-	}
-	var buf *uint16
-	var n uint32
-	r, _, e := procWTSQuerySessionInformationW.Call(0, uintptr(session), uintptr(class),
-		uintptr(unsafe.Pointer(&buf)), uintptr(unsafe.Pointer(&n)))
-	if r == 0 {
-		if e == nil || errors.Is(e, windows.ERROR_SUCCESS) {
-			e = errors.New("WTSQuerySessionInformationW failed")
-		}
-		return "", e
-	}
-	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(buf)))
-	return windows.UTF16PtrToString(buf), nil
+	return c, nil
 }

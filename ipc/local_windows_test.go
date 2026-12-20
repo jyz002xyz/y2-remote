@@ -3,12 +3,12 @@
 package ipc
 
 import (
-	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
@@ -32,7 +32,12 @@ func TestDefaultPathsWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sid, name, err := ParseUserPipeName(p); err != nil || sid != selfUser(t).String() || name != "admin" {
+	if useServiceAdminPipe() {
+		// a machine where the gateway service is installed: clients use the service's admin pipe
+		if p != ServiceAdminPipe {
+			t.Fatalf("admin with the gateway service installed: %q", p)
+		}
+	} else if sid, name, err := ParseUserPipeName(p); err != nil || sid != selfUser(t).String() || name != "admin" {
 		t.Fatalf("admin: %q %q %q %v", p, sid, name, err)
 	}
 	// The defaults are the service layout; the path built here must be the one safefile treats as the service root
@@ -122,25 +127,23 @@ func TestSameUserRefusesOtherPipes(t *testing.T) {
 	}
 }
 
-// DialHelper checks the server process: a secure-role pipe served by this (non-SYSTEM) test process is refused.
-func TestDialHelperChecksTheServer(t *testing.T) {
-	name := testPipeName(t, PipeRoleSecure)
-	l, err := ListenPipe(name, selfUser(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	go func() {
-		if c, err := l.Accept(); err == nil {
-			c.Close()
+// DialHelper refuses a helper pipe of a session other than the active console session before connecting (the test
+// pipes use a random session; the server checks themselves are TestPipeServerChecks).
+func TestDialHelperRefusesOtherSessions(t *testing.T) {
+	for _, role := range []string{PipeRoleUser, PipeRoleSecure} {
+		name := testPipeName(t, role)
+		l, err := ListenPipe(name, selfUser(t))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
-	c, err := DialHelper(name)
-	if err == nil {
-		c.Close()
-		t.Fatal("a helper pipe served by a non-SYSTEM process was accepted for the secure role")
-	}
-	if !errors.Is(err, ErrPipePeer) {
-		t.Fatalf("unexpected error: %v", err)
+		c, err := DialHelper(name)
+		l.Close()
+		if err == nil {
+			c.Close()
+			t.Fatalf("%s: a helper pipe outside the console session was accepted", role)
+		}
+		if !strings.Contains(err.Error(), "console session") && !strings.Contains(err.Error(), "attached to the console") {
+			t.Fatalf("%s: unexpected error: %v", role, err)
+		}
 	}
 }

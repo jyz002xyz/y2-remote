@@ -23,7 +23,8 @@ import (
 // accepts a client only if the client runs as the allowed SID (read from the client's token by impersonation,
 // checkClientUser).
 // The gateway connects (DialPipe) with SECURITY_IDENTIFICATION (the helper cannot impersonate it) and accepts the
-// server only if the pipe is owned by the expected account and the server process runs in the expected session from an
+// server only if the pipe is owned by the expected account (SYSTEM, or for the user helper any personal account) and
+// the server process runs in the expected session (the active console session) from an
 // executable inside the installation directory (checkPipeServer; none of it needs a handle to the server process,
 // which the gateway service cannot open). This defeats pipe-name squatting by another local account.
 //
@@ -48,9 +49,6 @@ type PipeListener struct {
 	allow *windows.SID
 	sa    *windows.SecurityAttributes
 
-	// sddl, if set, builds the security descriptor again for every instance (the service admin pipe: the console user
-	// it admits changes with sign-ins); sa is then ignored
-	sddl func() (string, error)
 	// check, if set, decides about a connected client instead of the token user test against allow
 	check func(h windows.Handle) error
 
@@ -124,21 +122,9 @@ func (l *PipeListener) create(first bool) (windows.Handle, error) {
 	if first {
 		mode |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
 	}
-	sa := l.sa
-	if l.sddl != nil {
-		s, err := l.sddl()
-		if err != nil {
-			return windows.InvalidHandle, err
-		}
-		sd, err := windows.SecurityDescriptorFromString(s)
-		if err != nil {
-			return windows.InvalidHandle, fmt.Errorf("ipc: pipe security descriptor: %w", err)
-		}
-		sa = &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
-	}
 	h, err := windows.CreateNamedPipe(name, mode,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
-		pipeMaxInstances, pipeBufferSize, pipeBufferSize, 0, sa)
+		pipeMaxInstances, pipeBufferSize, pipeBufferSize, 0, l.sa)
 	if err != nil {
 		return windows.InvalidHandle, fmt.Errorf("ipc: cannot create pipe %s (another process may own the name): %w", l.name, err)
 	}
@@ -290,8 +276,12 @@ func (l *PipeListener) Close() error {
 }
 
 // PipeServerCheck is what the gateway expects of the process that serves a helper pipe.
+// The owner is either one account (User; SYSTEM for -secure) or, with AnyPerson, any account of a person
+// (isPersonalAccountSID; the user helper): the gateway service cannot ask which user is signed in to a session
+// (WTSQuerySessionInformation is denied to it), so for -user it relies on the session and the installation directory.
 type PipeServerCheck struct {
-	User       *windows.SID // token user (the console session's user for -user, SYSTEM for -secure)
+	User       *windows.SID // owner of the pipe object (the account the helper runs as), or nil with AnyPerson
+	AnyPerson  bool         // accept any personal account as the owner (only if User is nil)
 	Session    uint32       // Windows session id of the process
 	InstallDir string       // the executable must be inside this directory (PathInsideDir)
 }
@@ -301,7 +291,7 @@ func DialPipe(name string, want PipeServerCheck, timeout time.Duration) (net.Con
 	if _, _, err := ParsePipeName(name); err != nil {
 		return nil, err
 	}
-	if want.User == nil || !want.User.IsValid() || want.InstallDir == "" {
+	if (want.User == nil) != want.AnyPerson || (want.User != nil && !want.User.IsValid()) || want.InstallDir == "" {
 		return nil, errors.New("ipc: incomplete pipe server check")
 	}
 	return dialPipeChecked(name, timeout, timeout, func(h windows.Handle) error { return checkPipeServer(h, want) })
@@ -377,8 +367,17 @@ func checkPipeServer(h windows.Handle, want PipeServerCheck) error {
 	if err != nil {
 		return err
 	}
-	if !owner.Equals(want.User) {
-		return fmt.Errorf("%w: the pipe is owned by %s, expected %s", ErrPipePeer, owner.String(), want.User.String())
+	switch {
+	case want.User != nil:
+		if !owner.Equals(want.User) {
+			return fmt.Errorf("%w: the pipe is owned by %s, expected %s", ErrPipePeer, owner.String(), want.User.String())
+		}
+	case want.AnyPerson:
+		if !isPersonalAccountSID(owner.String()) {
+			return fmt.Errorf("%w: the pipe is owned by %s, not by a personal account", ErrPipePeer, owner.String())
+		}
+	default:
+		return errors.New("ipc: incomplete pipe server check")
 	}
 	var sess uint32
 	if err := getNamedPipeServerSessionID(h, &sess); err != nil {

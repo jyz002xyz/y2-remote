@@ -55,19 +55,24 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
 - **The helper checks the gateway**: `GetNamedPipeClientProcessId` → `OpenProcessToken` → the token user must be the
   gateway service SID; otherwise disconnect
 - **The gateway checks the helper** without opening the helper's process (the gateway service's account has no access
-  to the processes of the signed-in user): the owner of the pipe object must be the expected account (the console
-  session's user for `-user`, SYSTEM for `-secure`; the helper sets the owner to its own user explicitly, and no other
-  non-administrator account can create an object owned by that user), `GetNamedPipeServerSessionId` must be the
-  expected session, and the image path of `GetNamedPipeServerProcessId` (read with `SystemProcessIdInformation`, which
-  needs no process handle) must be inside the installation directory. This defeats pipe-name squatting by another
-  local user, who could otherwise receive the owner's keystrokes. The gateway logs a refused helper endpoint as a
-  warning
+  to the processes of the signed-in user, and may not ask which user is signed in to a session): the session must be
+  the active console session (nothing is accepted during a session switch or from other sessions, such as Remote
+  Desktop sessions), the owner of the pipe object must be the expected kind of account (a person's user account for
+  `-user`, SYSTEM for `-secure`; the helper sets the owner to its own user explicitly),
+  `GetNamedPipeServerSessionId` must be that session, and the image path of `GetNamedPipeServerProcessId` (read with
+  `SystemProcessIdInformation`, which needs no process handle) must be inside the installation directory. This
+  defeats pipe-name squatting by another local user, who could otherwise receive the owner's keystrokes: such a
+  process runs outside the console session or from outside the installation directory. Accepted limit: the user helper
+  is recognised by its session and executable, not by its account, so a person at the console who starts the helper's
+  executable as another account in their own session is not told apart. The gateway logs a refused helper endpoint as
+  a warning
 - Framing, HELLO, limits and strict parsing are exactly IPC v1. The IPC parser in the secure helper is the main attack
   surface that runs as SYSTEM, so it gets fuzz tests (`go test -fuzz`) in CI
-- The admin pipe of the gateway (enrollment, settings), `\\.\pipe\y2-remote-admin`: DACL Administrators and the user
-  signed in to the console session (not `INTERACTIVE`); the gateway checks the client token in the same way (an
-  elevated administrator, or the console user from the console session), and `y2-remotectl` checks that the pipe is
-  owned by the gateway service. Details in [PLATFORMS.md](PLATFORMS.md) section 3.1 (D17)
+- The admin pipe of the gateway (enrollment, settings), `\\.\pipe\y2-remote-admin`: only an elevated administrator or
+  the person at the console may use it. The DACL lets Administrators and interactive logons open it, and the gateway
+  decides on the client token (an elevated administrator, or an interactive, non-Remote-Desktop logon of a personal
+  account in the active console session); `y2-remotectl` checks that the pipe is owned by the gateway service.
+  Details in [PLATFORMS.md](PLATFORMS.md) section 3.1 (D17)
 
 ## 3. Capture and encoding
 
