@@ -20,6 +20,7 @@ systems) in [CLIPBOARD.md](CLIPBOARD.md). The open questions were decided as lis
 - Clipboard: text, images and files are exchanged in both directions (client to host, host to client). Both directions
   are on by default. The exchange is automatic as far as the browser allows; where automation is restricted (Safari on
   iPhone and iPad, etc.) buttons in the HUD fill the gap. Linux, macOS and Windows use the same mechanism
+  (implemented on Linux; not implemented yet on macOS and Windows, see [CLIPBOARD.md](CLIPBOARD.md))
 
 ## 2. What stays the same on every operating system
 
