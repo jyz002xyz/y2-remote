@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -772,6 +773,15 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 		return fmt.Errorf("the input send count is not %d (sent twice or lost): %s", expectedInputs, sent)
 	}
 	fmt.Printf("  ✔ [text] the input send count is %d (nothing sent twice)\n", expectedInputs)
+	// M-15 C (2026-12-22): the Keys row shows the last three keyboard events, oldest first
+	keys, err := evaluate(ctx, cdp, `document.getElementById('st-kbd').textContent`)
+	if err != nil {
+		return err
+	}
+	if parts := strings.Split(keys, " → "); len(parts) != 3 || slices.Contains(parts, "") {
+		return fmt.Errorf("[Keys] the row does not show the last three keyboard events: %q", keys)
+	}
+	fmt.Printf("  ✔ [Keys] the row shows the last three keyboard events: %s\n", keys)
 	// After checking the send count, check the key-input field, page visibility, finger tracking and reconnecting
 	// (not included in the send count)
 	if err := runKeyField(ctx, cdp, lines); err != nil {

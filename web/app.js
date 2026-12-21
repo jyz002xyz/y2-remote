@@ -1711,12 +1711,21 @@
   }
   sink.addEventListener('focus', resetSink);
 
-  // Show the kind of the last keyboard event in the HUD (for troubleshooting on real devices; never the typed characters).
+  // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real
+  // devices, e.g. "keydown Digit2 (composing) → beforeinput insertText" in a nested client; never the typed characters).
   // desc is a message or a plain string; the selftest log is English
+  const KEY_EVENTS_SHOWN = 3;
+  let keyEvents = [];
+  function showKeyEvents() {
+    ui.kbd.textContent = keyEvents.length ? keyEvents.map((d) => I.text(d)).join(' → ') : '–';
+  }
   function noteKeyEvent(desc) {
-    I.setText(ui.kbd, desc);
+    keyEvents.push(desc);
+    if (keyEvents.length > KEY_EVENTS_SHOWN) keyEvents = keyEvents.slice(-KEY_EVENTS_SHOWN);
+    showKeyEvents();
     if (selftest) console.log('SELFTEST kbd ' + I.text(desc, true));
   }
+  I.onChange(showKeyEvents);
 
   // ---- Physical keys (those with event.code) ----
   function onKey(ev, down) {
@@ -2161,6 +2170,7 @@
     ui.alert.hidden = true;
     I.setText(ui.size, '');
     I.setText(ui.echo, '');
+    keyEvents = [];
     I.setText(ui.kbd, '–');
     setStatus(kf.status, '', '');
     connect('reconnect');
