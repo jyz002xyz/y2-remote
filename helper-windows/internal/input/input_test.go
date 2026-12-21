@@ -65,6 +65,31 @@ func TestButtonAndWheelEvents(t *testing.T) {
 	}
 }
 
+// TestHasUnicode: only keyboard events count as Unicode. A left button release has the value of KEYEVENTF_UNICODE in
+// the same Flags field; counting it kept the secure helper from finishing clicks on the secure desktop (D25 regression).
+func TestHasUnicode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ev   []Event
+		want bool
+	}{
+		{"left release", buttonEvents(ipc.ButtonLeft, 0), false},
+		{"every button press and release", append(buttonEvents(0, 0x1f), buttonEvents(0x1f, 0)...), false},
+		{"wheel", wheelEvents(-120, 120), false},
+		{"absolute move", []Event{{Mouse: true, Flags: MouseMove | MouseAbsolute | MouseVirtualDsk}}, false},
+		{"scan-code key", []Event{{Scan: 0x1e, Flags: KeyScanCode}, {Scan: 0x1e, Flags: KeyScanCode | KeyUp}}, false},
+		{"unicode text", UnicodeEvents("a"), true},
+		{"click then text", append(buttonEvents(ipc.ButtonLeft, 0), UnicodeEvents("a")...), true},
+	} {
+		if got := HasUnicode(tc.ev); got != tc.want {
+			t.Errorf("%s: HasUnicode(%+v) = %v, want %v", tc.name, tc.ev, got, tc.want)
+		}
+	}
+	if !buttonEvents(ipc.ButtonLeft, 0)[0].Mouse || buttonEvents(ipc.ButtonLeft, 0)[0].Flags&KeyUnicode == 0 {
+		t.Fatal("the test no longer covers a mouse event whose flags overlap KEYEVENTF_UNICODE")
+	}
+}
+
 func TestUnicodeEvents(t *testing.T) {
 	ev := UnicodeEvents("aあ😀\n\x01")
 	var units []uint16

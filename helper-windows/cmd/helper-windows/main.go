@@ -24,7 +24,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -238,7 +237,9 @@ type deskSender struct {
 func (d *deskSender) Send(ev []input.Event) error {
 	var err error
 	do := d.t.Do
-	if slices.ContainsFunc(ev, func(e input.Event) bool { return e.Flags&input.KeyUnicode != 0 }) {
+	// Only keyboard events count: a left button release has the flag value of KEYEVENTF_UNICODE, and routing it here
+	// made clicks on the secure desktop (UAC prompts, the lock screen) never end
+	if input.HasUnicode(ev) {
 		do = d.t.DoOther
 	}
 	if derr := do(d.ctx, func() { err = input.SystemSender{}.Send(ev) }); derr != nil {

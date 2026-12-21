@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -52,6 +53,8 @@ func newTwoWayHelper(t *testing.T, path string, caps []string) *twoWayHelper {
 				h.got <- "text"
 			case *proto.Motion:
 				h.got <- "motion"
+			case *proto.Button:
+				h.got <- fmt.Sprintf("button:%d", v.Buttons)
 			case *proto.ClipControl:
 				h.got <- "clip"
 			case *proto.Control:
@@ -390,6 +393,79 @@ func TestPairElevatedFront(t *testing.T) {
 		if c == proto.CtrlElevatedFront {
 			t.Fatal("CONTROL elevated_front was passed on to the server")
 		}
+	}
+}
+
+// sendClick sends a left click (press, then release) through the Pair.
+func sendClick(t *testing.T, p *Pair) {
+	t.Helper()
+	for _, b := range []uint8{proto.ButtonLeft, 0} {
+		if err := p.Send(&proto.Button{X: 0.5, Y: 0.5, Buttons: b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestPairInputDuringUAC: while a UAC prompt is up (the secure helper's desktop is the input desktop), every kind of
+// input reaches the secure helper once the switch drop is over, the button release included, and nothing reaches the
+// user helper; also when the prompt appears while an elevated window is in front, and when the secure helper then
+// reports that nothing elevated is in front (it reports false while its own desktop is the input desktop).
+func TestPairInputDuringUAC(t *testing.T) {
+	setSwitchDrop(t, 300*time.Millisecond)
+	for _, tc := range []struct {
+		name     string
+		elevated bool
+	}{{"plain UAC prompt", false}, {"UAC prompt over an elevated window", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			pt := startPair(t)
+			pt.p.SetCapture(true)
+			expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+			if tc.elevated {
+				pt.secure.send(t, &proto.Control{Kind: proto.CtrlElevatedFront, Active: ptr(true)})
+				expectSeq(t, pt.user.got, proto.CtrlReleaseAll)
+				expectSeq(t, pt.secure.got, proto.CtrlCaptureStart)
+			}
+			pt.secure.send(t, &proto.Control{Kind: proto.CtrlDesktop, Active: ptr(true)})
+			if tc.elevated {
+				expectSeq(t, pt.user.got, proto.CtrlCaptureStop)
+				// already capturing as the input side; the input side does not change
+				expectSeq(t, pt.secure.got, proto.CtrlReleaseAll, proto.CtrlKeyframeRequest)
+				pt.secure.send(t, &proto.Control{Kind: proto.CtrlElevatedFront, Active: ptr(false)})
+				none(t, pt.secure.got)
+				none(t, pt.user.got)
+			} else {
+				expectSeq(t, pt.user.got, proto.CtrlReleaseAll, proto.CtrlCaptureStop)
+				expectSeq(t, pt.secure.got, proto.CtrlCaptureStart, proto.CtrlKeyframeRequest)
+			}
+			pt.rec.waitFor(t, "the locked scene", func() bool { return pt.rec.lastCtl() == "input_scene:locked" })
+			if !pt.p.isActive(sideSecure) {
+				t.Fatal("the video side is not the secure helper")
+			}
+			time.Sleep(350 * time.Millisecond) // after the switch drop
+			if err := pt.p.Send(&proto.Motion{X: 0.4, Y: 0.6}); err != nil {
+				t.Fatal(err)
+			}
+			sendClick(t, pt.p)
+			for _, k := range []bool{true, false} {
+				if err := pt.p.SendKey(&proto.Key{Code: "Enter", Down: k}, proto.KeySourceDirect); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := pt.p.Send(&proto.Text{Text: "pw"}); err != nil {
+				t.Fatal(err)
+			}
+			expectSeq(t, pt.secure.got, "motion", fmt.Sprintf("button:%d", proto.ButtonLeft), "button:0", "key:down", "key:up", "text")
+			none(t, pt.user.got)
+
+			// The prompt is answered: back to the user helper (no elevated window in front any more)
+			pt.secure.send(t, &proto.Control{Kind: proto.CtrlDesktop, Active: ptr(false)})
+			expectSeq(t, pt.secure.got, proto.CtrlReleaseAll, proto.CtrlCaptureStop)
+			expectSeq(t, pt.user.got, proto.CtrlCaptureStart, proto.CtrlKeyframeRequest)
+			time.Sleep(350 * time.Millisecond)
+			sendClick(t, pt.p)
+			expectSeq(t, pt.user.got, fmt.Sprintf("button:%d", proto.ButtonLeft), "button:0")
+			none(t, pt.secure.got)
+		})
 	}
 }
 

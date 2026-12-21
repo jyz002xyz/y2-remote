@@ -49,6 +49,21 @@ type Event struct {
 	Flags  uint32
 }
 
+// Unicode reports whether e is a keyboard event that types a UTF-16 code unit (KEYEVENTF_UNICODE). Mouse events use
+// the same Flags field with other meanings (MOUSEEVENTF_LEFTUP has the value of KEYEVENTF_UNICODE), so Mouse is
+// checked first.
+func (e Event) Unicode() bool { return !e.Mouse && e.Flags&KeyUnicode != 0 }
+
+// HasUnicode reports whether any event in ev is a Unicode keyboard event (see Event.Unicode).
+func HasUnicode(ev []Event) bool {
+	for _, e := range ev {
+		if e.Unicode() {
+			return true
+		}
+	}
+	return false
+}
+
 // Rect is a rectangle in virtual-desktop pixels.
 type Rect struct {
 	Left, Top     int
