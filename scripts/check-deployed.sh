@@ -28,7 +28,21 @@ cd "$repo"
 target=$(git rev-parse --verify --quiet "$rev^{commit}") || { echo "unknown revision: $rev" >&2; exit 2; }
 
 status=0
-# check NAME PATHS...: the executable bin/NAME and the source paths it is built from
+# sources MAINPKG: the source files the executable of the main package MAINPKG (relative to the repository) is built
+# from, as git pathspecs: the files (not the subdirectories, not the tests) of every package of this repository it
+# depends on, and the module files. Taken from the working tree's package graph (a package added since the build is
+# still found: its importer changed too)
+sources() {
+  local d
+  go list -deps -f '{{if not .Standard}}{{.Dir}}{{end}}' "./$1" | while read -r d; do
+    [[ $d == "$repo"/* ]] || continue
+    d=${d#"$repo"/}
+    printf ':(glob)%s/*.go\n:(glob)%s/*.c\n:(glob)%s/*.h\n' "$d" "$d" "$d"
+  done
+  printf '%s\n' go.work go.work.sum ':(glob)*/go.mod' ':(glob)*/go.sum' ':(exclude,glob)**/*_test.go'
+}
+
+# check NAME PATHSPECS...: the executable bin/NAME and the source paths it is built from
 check() {
   local name=$1
   shift
@@ -57,9 +71,10 @@ check() {
   fi
 }
 
-# The Go workspace: the gateway and the Linux helper use the ipc module too
-check gateway gateway ipc go.work go.work.sum
-check helper-linux helper-linux ipc go.work go.work.sum
+mapfile -t gw < <(sources gateway/cmd/gateway)
+mapfile -t hl < <(sources helper-linux/cmd/helper-linux)
+check gateway "${gw[@]}"
+check helper-linux "${hl[@]}"
 # y2-capture (C) carries no build information: compare its time with the last change of its sources
 if [[ -x bin/y2-capture ]]; then
   last=$(git log -1 --format=%ct "$target" -- capture)
