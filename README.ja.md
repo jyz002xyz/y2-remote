@@ -97,7 +97,12 @@ sudo apt install golang-go gcc make pkg-config libpipewire-0.3-dev libspa-0.2-de
 make                    # bin/ に作る
 ./scripts/run-dev.sh    # モックヘルパーで試す（http://localhost:8443/）
 ./scripts/install-user-units.sh   # 常駐させる（ユーザーユニット）
+./scripts/check-deployed.sh       # ソースを更新した後に、bin/ の作り直しが要るかを見る（読み取りだけ）
 ```
+
+常駐のゲートウェイは `web/` をそのまま配りますが、配るのは自分の知っているファイルだけです。ソースを更新したら
+`check-deployed.sh` を実行し、作り直しが要ると出たら `install-user-units.sh` で作り直してください。web ページより
+古いゲートウェイでは、画面の代わりに知らせが出ます。
 
 試験：
 

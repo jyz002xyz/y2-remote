@@ -98,7 +98,12 @@ sudo apt install golang-go gcc make pkg-config libpipewire-0.3-dev libspa-0.2-de
 make                    # builds into bin/
 ./scripts/run-dev.sh    # try it with the mock helper (http://localhost:8443/)
 ./scripts/install-user-units.sh   # run it as resident user units
+./scripts/check-deployed.sh       # after updating the sources: whether bin/ needs a rebuild (read only)
 ```
+
+The resident gateway serves `web/` as it is, but serves only the files it knows: after updating the sources, run
+`check-deployed.sh`, and rebuild with `install-user-units.sh` when it says so. A gateway older than the web page shows
+a notice instead of the screen.
 
 Tests:
 

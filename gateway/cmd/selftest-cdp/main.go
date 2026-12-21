@@ -568,6 +568,10 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	if touchURL == "" {
 		return nil
 	}
+	// Before the touch run (it opens the page again and reconnects): a page with one of its files missing
+	if err := runPartsMissing(ctx, cdp); err != nil {
+		return err
+	}
 	if err := runTouch(ctx, cdp, lines, touchURL, ""); err != nil {
 		return err
 	}
@@ -580,6 +584,46 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 			return fmt.Errorf("fault %s: %w", f, err)
 		}
 	}
+	return nil
+}
+
+// runPartsMissing reopens the page with /layout.js blocked, as a gateway older than the web page leaves it out (it
+// serves only the files on its own list; 2026-12-22, the page stayed black): the page must say that its files are
+// missing and that the gateway is probably older, instead of staying black. The page is left as it is (the caller
+// opens it again).
+func runPartsMissing(ctx context.Context, cdp *client) error {
+	fmt.Println("--- a page with one of its files missing (/layout.js blocked, as an older gateway leaves it out)")
+	if _, err := cdp.call(ctx, "Network.enable", nil); err != nil {
+		return err
+	}
+	if _, err := cdp.call(ctx, "Network.setBlockedURLs", map[string]any{"urls": []string{"*/layout.js"}}); err != nil {
+		return err
+	}
+	defer func() {
+		_, _ = cdp.call(ctx, "Network.setBlockedURLs", map[string]any{"urls": []string{}})
+		_, _ = cdp.call(ctx, "Network.disable", nil)
+	}()
+	if _, err := cdp.call(ctx, "Page.reload", map[string]any{"ignoreCache": true}); err != nil {
+		return err
+	}
+	var got string
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		v, err := evaluate(ctx, cdp, `(() => { const e = document.getElementById('parts-missing');
+		  return JSON.stringify(e ? {text: e.textContent, shown: e.getClientRects().length > 0} : null); })()`)
+		if err == nil && v != "null" && v != "" {
+			got = v
+			break
+		}
+	}
+	var p struct {
+		Text  string `json:"text"`
+		Shown bool   `json:"shown"`
+	}
+	if got == "" || json.Unmarshal([]byte(got), &p) != nil || !p.Shown || !strings.Contains(p.Text, "Y2Layout") ||
+		!(strings.Contains(p.Text, "The gateway is probably older") || strings.Contains(p.Text, "ゲートウェイがこの web ページより古い")) {
+		return fmt.Errorf("[parts missing] the page did not say that its files are missing (got %s)", got)
+	}
+	fmt.Println("  ✔ [parts missing] with /layout.js missing, the page says so (not a black page): " + p.Text)
 	return nil
 }
 

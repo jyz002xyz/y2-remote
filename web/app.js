@@ -3,6 +3,22 @@
 'use strict';
 
 (() => {
+  // The files index.html loads before this one. A gateway older than this web page serves only the files it knows
+  // (a fixed list), so a file added later is missing and the page would stay black without a word (2026-12-22): say so
+  // and stop. Kept in the order of index.html
+  const missing = ['Y2I18n', 'Y2Session', 'Y2KeyChars', 'Y2KeyInput', 'Y2SoftKeys', 'Y2Layout', 'Y2Clipboard', 'Y2Touch',
+    'Y2Cursor', 'Y2Sdp'].filter((k) => !window[k]);
+  if (missing.length > 0) {
+    const ti = window.Y2I18n || { msg: (key, vars) => ({ key, vars }), text: (m) => m.key.replace('{missing}', m.vars.missing) };
+    const m = ti.text(ti.msg('This page could not load all of its files (missing: {missing}). The gateway is probably older than this web page: rebuild the gateway and restart it.', { missing: missing.join(', ') }));
+    console.error(`y2-remote: missing parts of the web page (${missing.join(', ')}): the gateway is probably older than the web page`);
+    const box = document.createElement('div');
+    box.id = 'parts-missing';
+    box.setAttribute('role', 'alert');
+    box.textContent = m;
+    document.body.appendChild(box);
+    return;
+  }
   const I = window.Y2I18n;
   const msg = I.msg;
   const $ = (id) => document.getElementById(id);

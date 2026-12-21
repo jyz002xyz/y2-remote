@@ -424,6 +424,11 @@ html:has(#stage), html:has(#stage) body {
   text-align: center;
 }
 #toast { background: rgba(30, 60, 110, 0.95); }
+/* Shown by app.js instead of a black page when the gateway did not serve some of the page's files (2026-12-22) */
+#parts-missing {
+  position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 100; max-width: min(90vw, 560px);
+  padding: 14px 18px; border-radius: 8px; background: rgba(120, 30, 30, 0.95); color: #fff; font: 15px/1.5 system-ui, sans-serif;
+}
 /* The same notice again while it is shown: its count after the text */
 #toast[data-count]::after { content: " (" attr(data-count) ")"; opacity: 0.8; }
 #idle-warn { background: rgba(140, 70, 0, 0.95); top: calc(60px + env(safe-area-inset-top)); } /* so that it does not overlap the notice */
