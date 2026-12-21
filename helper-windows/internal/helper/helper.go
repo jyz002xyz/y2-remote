@@ -58,8 +58,9 @@ type TextClipboard interface {
 
 // Config are the parts of one helper.
 type Config struct {
-	// Secure is the helper of the secure desktop (SYSTEM, Winlogon): every TEXT is typed as keystrokes, the clipboard
-	// is never used, and input is accepted only while the secure desktop is the input desktop
+	// Secure is the helper of the secure desktop (SYSTEM, Winlogon): the clipboard is never used, and input is accepted
+	// only while the secure desktop is the input desktop (every TEXT typed as keystrokes there), or while ElevatedFront
+	// reports an elevated window in front of the normal desktop (D25; TEXT as Unicode key events there)
 	Secure bool
 	Log    *slog.Logger
 	// NewEncoder creates the y2-wincap runner for one screen sharing period; onMeta receives its metadata messages
@@ -81,6 +82,13 @@ type Config struct {
 	ForegroundElevated func() (elevated, known bool)
 	// ForegroundPoll is how often ForegroundElevated is checked while screen sharing runs (default 500 ms)
 	ForegroundPoll time.Duration
+	// ElevatedFront reports whether an elevated program's window (integrity above medium) is in front of the normal
+	// desktop; false while the secure desktop is the input desktop. known is false when it cannot be told (counted as
+	// not elevated). Secure helper only (decision D25): while it is true, the secure helper also injects into the
+	// normal desktop, which the user helper's input cannot reach then (UIPI). nil disables it
+	ElevatedFront func() (elevated, known bool)
+	// ElevatedPoll is how often ElevatedFront is checked while the gateway is connected (default 100 ms)
+	ElevatedPoll time.Duration
 	// ClipShare enables clipboard sharing of text and images (user helper only; nil: the clipboard capability is not
 	// declared). Files are not shared yet (clipboard_files is not declared)
 	ClipShare ClipShare
@@ -126,6 +134,12 @@ func New(cfg Config) *Helper {
 	if cfg.ForegroundPoll <= 0 {
 		cfg.ForegroundPoll = 500 * time.Millisecond
 	}
+	if cfg.ElevatedPoll <= 0 {
+		cfg.ElevatedPoll = 100 * time.Millisecond
+	}
+	if !cfg.Secure {
+		cfg.ElevatedFront = nil
+	}
 	if cfg.ClipTick <= 0 {
 		cfg.ClipTick = time.Second
 	}
@@ -170,6 +184,7 @@ type session struct {
 	scene       string          // last scene sent
 	secureTyped bool            // something was typed in the current secure scene (counted once in SecureInputSends)
 	deskLocked  atomic.Bool     // user helper: the input desktop is not the user's desktop, or cannot be read
+	elevated    atomic.Bool     // secure helper: an elevated program's window is in front of the normal desktop (D25)
 	keyField    bool            // key_source: the following KEY messages come from the key-input field (never counted)
 	clipPolicy  *ipc.ClipPolicy // last clip_policy from the gateway (kept across screen sharing periods)
 }
@@ -220,6 +235,10 @@ func (h *Helper) Serve(ctx context.Context, nc net.Conn) error {
 		wg.Add(1)
 		go func() { defer wg.Done(); s.reportDesktop(dctx) }()
 	}
+	if h.cfg.ElevatedFront != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.reportElevated(dctx) }()
+	}
 	defer func() {
 		if s.cp != nil {
 			s.stopCapture("ipc_disconnect")
@@ -261,7 +280,30 @@ func (s *session) sendDesktop(active bool) {
 	}
 }
 
-// secureDesktopActive reports whether the secure helper may inject (its desktop is the input desktop).
+// reportElevated sends CONTROL elevated_front after every change of ElevatedFront (secure helper, decision D25), while
+// the gateway is connected: the gateway sends input here while it is true. Polling, like watchForeground: one
+// foreground query costs microseconds. Nothing about the window or the program is sent, and the changes are not
+// logged (like the desktop switches, D23). "Not elevated" is assumed at the start.
+func (s *session) reportElevated(ctx context.Context) {
+	t := time.NewTicker(s.h.cfg.ElevatedPoll)
+	defer t.Stop()
+	for {
+		elevated, known := s.h.cfg.ElevatedFront()
+		if now := elevated && known; now != s.elevated.Load() && ctx.Err() == nil {
+			s.elevated.Store(now)
+			if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlElevatedFront, Active: &now}); err != nil {
+				s.log.Debug("cannot send elevated_front", "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// secureDesktopActive reports whether the secure helper's desktop is the input desktop.
 func (s *session) secureDesktopActive() bool {
 	if s.h.cfg.Desktop == nil {
 		return false
@@ -294,8 +336,9 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 		s.log.Debug("dropped input because the screen is not shared", "type", fmt.Sprintf("%T", m))
 		return
 	}
-	if s.h.cfg.Secure && !s.secureDesktopActive() {
-		// The SYSTEM helper never injects into the normal desktop (docs/HELPER-WINDOWS.md D6)
+	if s.h.cfg.Secure && !s.secureDesktopActive() && !s.elevated.Load() {
+		// The SYSTEM helper injects into the normal desktop only while an elevated program's window is in front
+		// (docs/HELPER-WINDOWS.md D6, D25); its sender checks that again right before each injection
 		return
 	}
 	in := s.cp.in
@@ -350,8 +393,11 @@ func (s *session) currentScene() string {
 func (s *session) currentSceneLocked() string {
 	scene := ipc.SceneNormal
 	switch {
-	case s.h.cfg.Secure:
+	case s.h.cfg.Secure && (s.secureDesktopActive() || !s.elevated.Load()):
 		scene = ipc.SceneLocked
+	case s.h.cfg.Secure:
+		// an elevated window on the normal desktop (D25): committed text is typed as Unicode key events, as the user
+		// helper does (decision E2 of 2026-12-21); password fields there are not detected (no UI Automation here)
 	case s.deskLocked.Load():
 		// the user helper sees the lock screen only as "another desktop" (a UAC prompt looks the same); the client
 		// says that input cannot be sent there (no secure_desktop capability)
@@ -408,8 +454,10 @@ func (s *session) text(t *ipc.Text) error {
 		time.Sleep(s.h.cfg.PasteSettle)
 		return nil
 	default:
-		// typing stops if the input desktop changes on the way (see lockedForUser)
-		if err := s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, s.lockedForUser); err != nil {
+		// typing stops if the input desktop changes on the way (see lockedForUser; the secure helper never types
+		// Unicode on the secure desktop, and its sender refuses it there too)
+		stop := func() bool { return s.lockedForUser() || (s.h.cfg.Secure && s.secureDesktopActive()) }
+		if err := s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, stop); err != nil {
 			return err
 		}
 		s.counts.TextKeyEvent++
@@ -532,6 +580,9 @@ func refreshLater(ctx context.Context, enc Encoder, waits []time.Duration) {
 
 func (s *session) startCapture(ctx context.Context) {
 	cp := &capture{in: input.New(s.h.cfg.Sender, s.log), encDone: make(chan struct{}), badShapes: map[uint32]bool{}}
+	if s.h.cfg.Secure {
+		cp.in.SetReleaseUnheld(true) // see Injector.SetReleaseUnheld (D25)
+	}
 	cp.enc = s.h.cfg.NewEncoder(func(ev cursor.Event) { s.onMeta(cp, ev) })
 	cctx, cancel := context.WithCancel(ctx)
 	cp.cancel = cancel

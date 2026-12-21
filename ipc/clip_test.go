@@ -123,6 +123,8 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &Control{Kind: CtrlDesktop, Active: new(bool)}, false},
 		{RoleHelper, &Control{Kind: CtrlInputBlocked, Active: new(bool)}, true},
 		{RoleGateway, &Control{Kind: CtrlInputBlocked, Active: new(bool)}, false},
+		{RoleHelper, &Control{Kind: CtrlElevatedFront, Active: new(true)}, true},
+		{RoleGateway, &Control{Kind: CtrlElevatedFront, Active: new(true)}, false},
 		{RoleHelper, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, true},
 		{RoleGateway, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, false},
 		{RoleGateway, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, true},
@@ -147,7 +149,9 @@ func TestSecureInputControls(t *testing.T) {
 		{Kind: CtrlInputScene, Scene: SceneLocked, Layout: LayoutUS}, // extra field
 		{Kind: CtrlInputBlocked},                                     // no active
 		{Kind: CtrlInputBlocked, Active: new(true), Text: "x"},       // never names the window or the program
-		{Kind: CtrlReleaseAll, Active: new(true)},                    // active only in desktop and input_blocked
+		{Kind: CtrlElevatedFront},                                    // no active
+		{Kind: CtrlElevatedFront, Active: new(true), Text: "x"},      // never names the window or the program
+		{Kind: CtrlReleaseAll, Active: new(true)},                    // active only in desktop, input_blocked and elevated_front
 	}
 	for i, c := range bad {
 		if err := c.Validate(); err == nil {

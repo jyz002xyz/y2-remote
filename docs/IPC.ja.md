@@ -400,7 +400,13 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
   3 つまで。ゲートウェイの設定 `client-text-method` の値にはしない
 - CONTROL `desktop`（helper → gateway、capability `secure_desktop`、フィールド `active`：真偽、必須）：ヘルパーのデスクトップ
   （Windows のロック画面と UAC の Winlogon のセキュアデスクトップ）が入力のデスクトップかどうか
-  （[HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 1 章）。ゲートウェイはまだ使わず、受け取っても無視する
+  （[HELPER-WINDOWS.ja.md](HELPER-WINDOWS.ja.md) 1 章）。Windows のゲートウェイのサービスは、真の間、映像と入力をセキュア
+  デスクトップのヘルパーとやりとりする（決定 D22・D23、HELPER-WINDOWS.ja.md 5 章）。クライアントには渡さない
+- CONTROL `elevated_front`（helper → gateway、capability `secure_desktop`、フィールド `active`：真偽、必須。2026-12-21 追加、
+  決定 D25）：セキュアデスクトップのヘルパーから見て、通常のデスクトップの前面に、昇格したプログラム（整合性レベルが medium
+  より上）の窓があること。ゲートウェイは、その間、入力をセキュアデスクトップのヘルパー（UIPI に止められない）へ送り、映像は
+  ヘルパー（user）のものを使い、ヘルパー（user）の `input_blocked` を出さないでおく。ゲートウェイにつながっている間、変わった
+  ときに送る。始めは「昇格していない」とみなす。窓やプログラムの名前は決して含めない。ログにも書かず、クライアントにも渡さない
 - CONTROL `input_blocked`（helper → gateway、capability なし、フィールド `active`：真偽、必須。2026-12-20 追加）：ヘルパーが
   入れる入力を、いまホストが捨てていること。Windows：ヘルパー（user）より整合性レベルの高いプロセス（管理者として動いている
   プログラム）の窓が前面にあり、UIPI によって、注入したマウスとキーの入力が、どこに向けたものでも捨てられる

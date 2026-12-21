@@ -476,6 +476,12 @@ const (
 	// only when the state changes during screen sharing (false is assumed when sharing starts). It never names the
 	// window or the program
 	CtrlInputBlocked = "input_blocked"
+	// CtrlElevatedFront reports whether a window of an elevated program (integrity level above medium) is in the
+	// foreground of the user's desktop, as seen by the secure desktop helper (helper -> gateway, secure_desktop;
+	// Windows; added 2026-12-21, decision D25): active. While it is, the gateway sends input to the secure helper, which
+	// is not subject to UIPI. Sent when the state changes (false is assumed when the connection starts). It never names
+	// the window or the program
+	CtrlElevatedFront = "elevated_front"
 	// CtrlCaptureClosed reports that the screen sharing session was closed from outside (e.g. the stop button in
 	// GNOME's top bar) and the capture has ended; the helper keeps running and creates a new session on the next
 	// capture_start (helper -> gateway, capture_recreate; added 2026-12-19): reason
@@ -540,13 +546,13 @@ func (*Control) Type() MsgType { return TypeControl }
 func (c *Control) Validate() error {
 	if (c.Kind == CtrlInputScene) != (c.Scene != "") || (c.Kind == CtrlHostLayout) != (c.Layout != "") ||
 		(c.Kind == CtrlInputCounts) != (c.Counts != nil) ||
-		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked) != (c.Active != nil) ||
+		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked || c.Kind == CtrlElevatedFront) != (c.Active != nil) ||
 		(c.Kind == CtrlCaptureClosed) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
 		return invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (%s)", c.Kind)
 	}
 	switch c.Kind {
 	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest, CtrlDesktop,
-		CtrlInputBlocked, CtrlCaptureClosed, CtrlKeySource:
+		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
 			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
 			return invalid("%s has extra fields", c.Kind)

@@ -50,6 +50,8 @@ func newTwoWayHelper(t *testing.T, path string, caps []string) *twoWayHelper {
 				h.got <- map[bool]string{true: "key:down", false: "key:up"}[v.Down]
 			case *proto.Text:
 				h.got <- "text"
+			case *proto.Motion:
+				h.got <- "motion"
 			case *proto.ClipControl:
 				h.got <- "clip"
 			case *proto.Control:
@@ -110,6 +112,9 @@ func (r *pairRecorder) handlers() Handlers {
 			s := c.Kind
 			if c.Kind == proto.CtrlInputScene {
 				s += ":" + c.Scene
+			}
+			if c.Kind == proto.CtrlInputBlocked {
+				s += map[bool]string{true: ":true", false: ":false"}[*c.Active]
 			}
 			r.ctl = append(r.ctl, s)
 			r.mu.Unlock()
@@ -300,6 +305,91 @@ func TestPairHostLayoutToBoth(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if !pt.p.isActive(sideUser) {
 		t.Fatal("switched without the secure helper's desktop")
+	}
+}
+
+func (r *pairRecorder) lastCtl() string {
+	if len(r.ctl) == 0 {
+		return ""
+	}
+	return r.ctl[len(r.ctl)-1]
+}
+
+// Decision D25: while the secure helper reports an elevated window in front of the normal desktop, input goes to it
+// (no drop: the same desktop), keys pressed through the user helper are released through it, the secure helper
+// captures too but only the user helper's video is passed on, and the user helper's input_blocked notice is held back
+func TestPairElevatedFront(t *testing.T) {
+	// long enough for the checks after the switch (each waits 200 ms for nothing more) to end within it
+	setSwitchDrop(t, 1500*time.Millisecond)
+	pt := startPair(t)
+	pt.p.SetCapture(true)
+	expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+	pt.user.send(t, &proto.Control{Kind: proto.CtrlInputBlocked, Active: ptr(true)})
+	pt.rec.waitFor(t, "the blocked notice", func() bool { return pt.rec.lastCtl() == "input_blocked:true" })
+	if err := pt.p.SendKey(&proto.Key{Code: "ShiftLeft", Down: true}, proto.KeySourceDirect); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, pt.user.got, "key:down")
+
+	pt.secure.send(t, &proto.Control{Kind: proto.CtrlElevatedFront, Active: ptr(true)})
+	expectSeq(t, pt.user.got, proto.CtrlReleaseAll)
+	expectSeq(t, pt.secure.got, "key:up", proto.CtrlCaptureStart)
+	pt.rec.waitFor(t, "the notice held back", func() bool { return pt.rec.lastCtl() == "input_blocked:false" })
+	if !pt.p.isActive(sideUser) {
+		t.Fatal("the video side moved to the secure helper")
+	}
+	if err := pt.p.Send(&proto.Text{Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pt.p.Send(&proto.Motion{X: 0.5, Y: 0.5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pt.p.SendKey(&proto.Key{Code: "KeyA", Down: true}, proto.KeySourceDirect); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, pt.secure.got, "text", "motion", "key:down")
+	none(t, pt.user.got)
+	pt.secure.send(t, frame(8)) // not passed on: the user helper's video is shown
+	pt.user.send(t, frame(9))
+	pt.rec.waitFor(t, "the user helper's frame", func() bool { return len(pt.rec.video) == 1 })
+	if pt.rec.video[0] != 9 {
+		t.Fatalf("frames passed on: %v", pt.rec.video)
+	}
+
+	// A UAC prompt over the elevated window: a desktop switch (video too, with the drop)
+	pt.secure.send(t, &proto.Control{Kind: proto.CtrlDesktop, Active: ptr(true)})
+	expectSeq(t, pt.user.got, proto.CtrlCaptureStop)
+	expectSeq(t, pt.secure.got, proto.CtrlReleaseAll, proto.CtrlKeyframeRequest)
+	pt.rec.waitFor(t, "the locked scene", func() bool { return pt.rec.lastCtl() == "input_scene:locked" })
+	// Back to the elevated window: video from the user helper, input still to the secure helper, after the drop
+	pt.secure.send(t, &proto.Control{Kind: proto.CtrlDesktop, Active: ptr(false)})
+	expectSeq(t, pt.secure.got, proto.CtrlReleaseAll)
+	expectSeq(t, pt.user.got, proto.CtrlCaptureStart, proto.CtrlKeyframeRequest)
+	if err := pt.p.Send(&proto.Text{Text: "typed for the UAC prompt"}); err != nil {
+		t.Fatal(err)
+	}
+	none(t, pt.secure.got)
+	time.Sleep(1500 * time.Millisecond)
+	if err := pt.p.Send(&proto.Text{Text: "y"}); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, pt.secure.got, "text")
+
+	// The elevated window goes away: input back to the user helper, the secure helper stops capturing, and the user
+	// helper's own notice state counts again
+	pt.secure.send(t, &proto.Control{Kind: proto.CtrlElevatedFront, Active: ptr(false)})
+	expectSeq(t, pt.secure.got, proto.CtrlReleaseAll, proto.CtrlCaptureStop)
+	pt.rec.waitFor(t, "the notice again", func() bool { return pt.rec.lastCtl() == "input_blocked:true" })
+	pt.user.send(t, &proto.Control{Kind: proto.CtrlInputBlocked, Active: ptr(false)})
+	pt.rec.waitFor(t, "the notice cleared", func() bool { return pt.rec.lastCtl() == "input_blocked:false" })
+	if err := pt.p.Send(&proto.Text{Text: "z"}); err != nil {
+		t.Fatal(err)
+	}
+	expectSeq(t, pt.user.got, "text")
+	for _, c := range pt.rec.ctl {
+		if c == proto.CtrlElevatedFront {
+			t.Fatal("CONTROL elevated_front was passed on to the server")
+		}
 	}
 }
 

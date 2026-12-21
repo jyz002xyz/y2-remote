@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -129,7 +130,22 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		st := &desktop.State{}
 		go desktop.Poll(ctx, st, 100*time.Millisecond, log)
 		cfg.Desktop = st
-		cfg.Sender = &deskSender{ctx: ctx, t: desktop.NewThread(ctx, log, true)}
+		// On the normal desktop the secure helper injects only while an elevated program's window is in front, checked
+		// on the injection thread right before each injection (decision D25)
+		t := desktop.NewThread(ctx, log, true, func() bool { e, known := foreground.AboveMedium(); return e && known })
+		cfg.Sender = &deskSender{ctx: ctx, t: t}
+		cfg.ElevatedFront = func() (elevated, known bool) {
+			if err := t.Probe(ctx, func(secure bool) {
+				if secure {
+					elevated, known = false, true
+					return
+				}
+				elevated, known = foreground.AboveMedium()
+			}); err != nil {
+				return false, false
+			}
+			return elevated, known
+		}
 	} else {
 		cfg.Sender = input.SystemSender{}
 		cfg.ForegroundElevated = foreground.Elevated
@@ -211,7 +227,9 @@ func inputDesktopSecure() (secure, known bool) {
 	return !strings.EqualFold(name, "Default"), true
 }
 
-// deskSender injects on the desktop thread of the secure helper (only while the secure desktop is the input desktop).
+// deskSender injects on the desktop thread of the secure helper: while the secure desktop is the input desktop, or
+// while an elevated program's window is in front of the normal desktop (decision D25). Unicode key events (committed
+// text) are injected only in the second case: never on the secure desktop (docs/SECURE-INPUT.md).
 type deskSender struct {
 	ctx context.Context
 	t   *desktop.Thread
@@ -219,7 +237,11 @@ type deskSender struct {
 
 func (d *deskSender) Send(ev []input.Event) error {
 	var err error
-	if derr := d.t.Do(d.ctx, func() { err = input.SystemSender{}.Send(ev) }); derr != nil {
+	do := d.t.Do
+	if slices.ContainsFunc(ev, func(e input.Event) bool { return e.Flags&input.KeyUnicode != 0 }) {
+		do = d.t.DoOther
+	}
+	if derr := do(d.ctx, func() { err = input.SystemSender{}.Send(ev) }); derr != nil {
 		return derr
 	}
 	return err

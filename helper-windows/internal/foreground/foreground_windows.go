@@ -27,30 +27,51 @@ func Elevated() (elevated, known bool) {
 	if !selfOK {
 		return false, false
 	}
-	hwnd := windows.GetForegroundWindow()
-	if hwnd == 0 {
-		return false, false
-	}
-	var pid uint32
-	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil || pid == 0 {
-		return false, false
-	}
-	// PROCESS_QUERY_LIMITED_INFORMATION is granted for elevated processes of the same user
-	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return false, false
-	}
-	defer windows.CloseHandle(p)
-	var tok windows.Token
-	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &tok); err != nil {
-		return false, false
-	}
-	defer tok.Close()
-	level, ok := tokenLevel(tok)
+	level, ok := foregroundLevel()
 	if !ok {
 		return false, false
 	}
 	return level > selfLevel, true
+}
+
+// mediumLevel is the medium integrity level (SECURITY_MANDATORY_MEDIUM_RID): the level of the signed-in user's
+// ordinary programs, and of the user helper.
+const mediumLevel = 0x2000
+
+// AboveMedium reports whether the foreground window's process has an integrity level above medium: an elevated
+// program, whose windows UIPI protects from the user helper's input (decision D25). The secure desktop helper (System
+// integrity) calls it on its injection thread, attached to the input desktop. known is false when it cannot be told
+// (no foreground window, or the process or its token cannot be queried); callers treat that as not elevated.
+func AboveMedium() (elevated, known bool) {
+	level, ok := foregroundLevel()
+	if !ok {
+		return false, false
+	}
+	return level > mediumLevel, true
+}
+
+// foregroundLevel returns the integrity level of the foreground window's process.
+func foregroundLevel() (uint32, bool) {
+	hwnd := windows.GetForegroundWindow()
+	if hwnd == 0 {
+		return 0, false
+	}
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil || pid == 0 {
+		return 0, false
+	}
+	// PROCESS_QUERY_LIMITED_INFORMATION is granted for elevated processes of the same user (and to SYSTEM)
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, false
+	}
+	defer windows.CloseHandle(p)
+	var tok windows.Token
+	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &tok); err != nil {
+		return 0, false
+	}
+	defer tok.Close()
+	return tokenLevel(tok)
 }
 
 // tokenLevel returns the integrity level of a token (the last sub-authority of its mandatory label, e.g. 0x2000

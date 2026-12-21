@@ -407,7 +407,14 @@ as not running: the next client connection sends `capture_start` again, even whe
   have up to 3 entries. It is not a value of the gateway's `client-text-method` setting
 - CONTROL `desktop` (helper → gateway, capability `secure_desktop`, field `active`: boolean, required): whether the
   helper's desktop (Windows: the Winlogon secure desktop with the lock screen and UAC prompts) is the input desktop
-  ([HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 1). The gateway does not use it yet and ignores it
+  ([HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 1). The Windows gateway service sends video and input to the
+  secure helper while it is true (decisions D22 and D23, HELPER-WINDOWS.md section 5); it is not passed to the client
+- CONTROL `elevated_front` (helper → gateway, capability `secure_desktop`, field `active`: boolean, required; added
+  2026-12-21, decision D25): the secure helper sees a window of an elevated program (integrity level above medium) in
+  front of the normal desktop. The gateway then sends input to the secure helper (which UIPI does not stop), keeps the
+  user helper's video, and holds back the user helper's `input_blocked`. Sent on changes while the gateway is
+  connected; "not elevated" is assumed at the start. It never names the window or the program; it is neither logged
+  nor passed to the client
 - CONTROL `input_blocked` (helper → gateway, no capability, field `active`: boolean, required; added 2026-12-20): the
   host currently drops the helper's injected input. Windows: a window of a process with a higher integrity level than
   the user helper (a program running as administrator) is in the foreground, and UIPI then drops all injected mouse

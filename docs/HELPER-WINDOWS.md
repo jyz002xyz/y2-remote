@@ -24,7 +24,7 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
 | **gateway** (service `y2-remote-gateway`) | Virtual account `NT SERVICE\y2-remote-gateway` (not an administrator, not SYSTEM) | WebRTC, WebAuthn, sessions, audit log; the same Go code as on Linux | Browsers (network), helpers (connects to their pipes) |
 | **launcher** (service `y2-remote-launcher`) | LocalSystem | Only: follow the console session (`SERVICE_CONTROL_SESSIONCHANGE`, `WTSGetActiveConsoleSessionId`) and start/stop the two helpers of that session with fixed command lines from the installation directory; restart them if they exit | Nobody. It has no pipe, no socket, no configuration it reads from the gateway |
 | **helper (user)** | The interactive user of the console session (`WTSQueryUserToken`) | Capture and input on `winsta0\Default`, committed text, clipboard, cursor | The gateway (it creates its pipe) |
-| **helper (secure)** | SYSTEM in the console session (the launcher's token duplicated, `TokenSessionId` set), privileges reduced (section 6) | Capture and input on `winsta0\Winlogon` only while it is the input desktop: lock screen, sign-in screen, UAC prompt, Ctrl+Alt+Del screen | The gateway (it creates its pipe) |
+| **helper (secure)** | SYSTEM in the console session (the launcher's token duplicated, `TokenSessionId` set), privileges reduced (section 6) | Capture and input on `winsta0\Winlogon` only while it is the input desktop: lock screen, sign-in screen, UAC prompt, Ctrl+Alt+Del screen. Input on the normal desktop only while an elevated program's window is in front (D25, section 4) | The gateway (it creates its pipe) |
 
 - Why two helpers: the secure desktop is accessible only to SYSTEM (and Winlogon), but most of the work (encoding,
   clipboard, text input, the user's applications) does not need SYSTEM. Splitting keeps SYSTEM code small and lets the
@@ -140,8 +140,37 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
     it lasts. Neither the window nor the program is named, in the client or in any log. Polling was chosen over a
     foreground event hook: it costs microseconds, needs no message loop thread, and also sees changes no window event
     reports (such as returning from the secure desktop)
-  - For users: "While a program running as administrator is in front, the mouse and keys do not reach the computer
-    at all; close it or move it to the back at the computer. UAC prompts themselves work (secure desktop)"
+  - For users (only while the secure helper is not running, see below): "While a program running as administrator is
+    in front, the mouse and keys do not reach the computer at all; close it or move it to the back at the computer.
+    UAC prompts themselves work (secure desktop)"
+  - **Decision (D25, 2026-12-21): (c), the secure helper also injects into the normal desktop while an elevated
+    program's window is in front**
+    - The secure helper (System integrity, which UIPI does not stop) checks every 100 ms on its injection thread,
+      attached to the input desktop, whether the input desktop is not the secure one and the foreground window's
+      process has an integrity level above medium (`foreground.AboveMedium`), and reports changes with CONTROL
+      `elevated_front` ([IPC.md](IPC.md) section 9.4). It accepts input on the normal desktop only while that holds,
+      and its injection thread checks it again right before every `SendInput`; a foreground it cannot query counts as
+      not elevated
+    - The gateway (Pair) then sends pointer, keys, committed text and `release_all` to the secure helper, keeps the
+      user helper's video, cursor and scenes, and holds back the user helper's `input_blocked` notice. The secure helper
+      captures as well meanwhile (its injection maps coordinates to the monitor its y2-wincap reports); that video is
+      not used. There is no 1-second drop (both are the user's windows on the same desktop); the drop of D23 still
+      applies to switches of the desktop (for example a UAC prompt over the elevated window)
+    - Held keys: once the elevated window is in front, UIPI also drops the user helper's key releases. The gateway
+      remembers the keys pressed through the user helper and releases them through the secure helper, which injects
+      releases even of keys it did not press
+    - Committed text is typed as Unicode key events, as the user helper does (decision of 2026-12-21). The secure
+      helper's sender refuses Unicode key events on the secure desktop, and typing stops if that desktop comes to the
+      front. The scene is `normal`; password fields in elevated windows are not detected (no UI Automation in the
+      secure helper)
+    - The clipboard stays with the user helper: text sent to the host can be pasted into the elevated window with
+      Ctrl+V **(verify)**; whether the user helper can read what an elevated window copies is **(verify)**
+    - Nothing is logged about it (like the desktop switches, D23), and nothing names the window or the program
+    - Considered and not chosen: `uiAccess`, either through the manifest (a trusted signature and `%ProgramFiles%`)
+      or by the launcher setting `TokenUIAccess` on the user helper's token (needs `SeTcbPrivilege`, which the
+      launcher has; not documented by Microsoft for this). It would avoid the switch, but makes the user helper a way
+      for other programs of the same user to drive elevated windows (around UAC). Whether the launcher can set the
+      flag is to be tried on the test machine when D8 is decided
 - Keyboard layout: the user helper reports `host_layout` from the foreground thread's layout (`GetKeyboardLayout`,
   language 0x0411 with the Japanese keyboard type → `jp`, otherwise `us` or the layout name). A layout named neither
   way is checked by what its keys type (`ToUnicodeEx`, without changing the keyboard state): if every letter, digit
@@ -187,7 +216,9 @@ Japanese glyphs in that application (for example Yu Gothic UI or MS Gothic).
   the gateway releases what is held on the old helper, moves screen capture and asks for a keyframe, and for 1 second
   drops key presses and committed text, so that text typed for one desktop does not reach the other; the client
   empties its key-input field when the scene changes. Switches are not logged (they would tell when the host was
-  locked). A gateway run by hand with an explicit `-socket` keeps a single connection
+  locked). A gateway run by hand with an explicit `-socket` keeps a single connection. While an elevated program's
+  window is in front of the normal desktop, input goes to the secure helper and video stays with the user helper
+  (decision D25, section 4)
 - **While the secure helper is not connected** (it is not running): the user helper cannot reach the
   secure desktop. While the input desktop is not `Default` (or cannot be read), it reports the scene `locked`, drops
   key presses and committed text (key releases still go out, so that nothing stays pressed), and stops clipboard
@@ -221,12 +252,13 @@ The secure helper is the only code that runs as SYSTEM besides the launcher. To 
 | W2: another local account (not an administrator) | Squat the pipe names, connect to the pipes, bind the gateway's ports, read the gateway's files | `FILE_FLAG_FIRST_PIPE_INSTANCE` and the gateway's server-process check; pipe DACLs; `SO_EXCLUSIVEADDRUSE`; `%ProgramData%\y2-remote` DACLs |
 | W3: another process of the same user | As on Linux, out of scope: it can already read the screen and send input as that user. The secure helper and the launcher are not reachable from it | Not weakening the boundary: the user helper has only the user's rights |
 | W4: an attacker who can start or replace files in the installation directory | Already an administrator | Out of scope |
-| W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser |
+| W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser. On the normal desktop it injects only while an elevated program's window is in front, checked on its injection thread before every injection, and it never types Unicode on the secure desktop (D25) |
 
 **Intended behaviour (explicit):** a person who has passed passkey authentication controls the console session,
 including the secure desktop. If the signed-in user is an administrator, they can press **Yes** on UAC prompts and so
 obtain administrator rights; if the user is a standard user, they can type an administrator's credentials into the UAC
-prompt if they know them. They can also sign in at the sign-in screen with credentials they know. This is the purpose of
+prompt if they know them. They can also sign in at the sign-in screen with credentials they know, and use the windows
+of programs that were elevated (D25), as the person at the computer could. This is the purpose of
 the secure desktop support, not a vulnerability. The owner should treat passkeys for a Windows host as administrator
 credentials when the account is an administrator.
 

@@ -482,3 +482,86 @@ func TestSecureDesktopHelper(t *testing.T) {
 		t.Fatalf("secure input logged:\n%s", r.logs.String())
 	}
 }
+
+// TestSecureHelperElevatedFront checks decision D25: on the normal desktop the secure helper injects only while an
+// elevated window is in front, tells the gateway with elevated_front, types committed text as Unicode key events
+// there (never on the secure desktop), releases keys it did not press, and logs nothing about it.
+func TestSecureHelperElevatedFront(t *testing.T) {
+	st := &desktop.State{}
+	st.Set(false)
+	var elevated atomic.Bool
+	r := newRig(t, func(c *Config) {
+		c.Secure, c.Desktop, c.Clipboard = true, st, nil
+		c.ElevatedPoll = 5 * time.Millisecond
+		c.ElevatedFront = func() (bool, bool) { return elevated.Load(), true }
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneLocked {
+		t.Fatalf("scene before an elevated window %+v", sc)
+	}
+	r.send(&ipc.Motion{X: 0.5, Y: 0.5})
+	r.counts()
+	if ev := r.sender.take(); len(ev) != 0 {
+		t.Fatalf("injected into the normal desktop without an elevated window: %+v", ev)
+	}
+
+	elevated.Store(true)
+	if e := r.expect(ipc.CtrlElevatedFront); e.Active == nil || !*e.Active {
+		t.Fatalf("elevated_front %+v", e)
+	}
+	r.send(&ipc.Motion{X: 0.5, Y: 0.5})
+	r.send(&ipc.Key{Code: "ShiftLeft", Down: false}) // pressed through the user helper before the window came up
+	r.send(&ipc.Text{Text: "管理"})
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("scene with an elevated window %+v", sc)
+	}
+	c := r.counts()
+	if c.TextKeyEvent != 1 || c.SecureInputSends != 0 {
+		t.Fatalf("counts with an elevated window: %+v", c)
+	}
+	var unicode, release, moves int
+	for _, e := range r.sender.take() {
+		switch {
+		case e.Flags&input.KeyUnicode != 0:
+			unicode++
+		case e.Flags&input.KeyUp != 0:
+			release++
+		default:
+			moves++
+		}
+	}
+	if unicode != 4 || release != 1 || moves != 1 {
+		t.Fatalf("injected unicode=%d release=%d other=%d, want 4, 1, 1", unicode, release, moves)
+	}
+
+	// the secure desktop comes back (a UAC prompt over the elevated window): never Unicode there
+	elevated.Store(false)
+	if e := r.expect(ipc.CtrlElevatedFront); e.Active == nil || *e.Active {
+		t.Fatalf("elevated_front %+v", e)
+	}
+	st.Set(true)
+	r.expect(ipc.CtrlDesktop)
+	r.send(&ipc.Text{Text: "abc"})
+	r.counts()
+	for _, e := range r.sender.take() {
+		if e.Flags&input.KeyUnicode != 0 {
+			t.Fatal("Unicode key events used on the secure desktop")
+		}
+	}
+	if strings.Contains(r.logs.String(), "elevated") || strings.Contains(r.logs.String(), "管理") {
+		t.Fatalf("the elevated window or the text was logged:\n%s", r.logs.String())
+	}
+}
+
+func TestElevatedFrontOnlyInSecureHelper(t *testing.T) {
+	var calls atomic.Int32
+	r := newRig(t, func(c *Config) {
+		c.ElevatedPoll = 5 * time.Millisecond
+		c.ElevatedFront = func() (bool, bool) { calls.Add(1); return true, true }
+	})
+	r.counts()
+	time.Sleep(30 * time.Millisecond)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("the user helper checked for elevated windows %d times", n)
+	}
+}

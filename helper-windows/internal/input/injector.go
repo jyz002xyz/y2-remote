@@ -35,7 +35,18 @@ type Injector struct {
 	buttons uint8                   // pressed buttons (IPC bits)
 	mon     Rect                    // captured monitor (y2-wincap MONITOR); the primary monitor until it is known
 
+	releaseUnheld bool // key releases are injected even for keys this Injector did not press (SetReleaseUnheld)
+
 	sleep func(time.Duration) // time.Sleep (replaced in tests)
+}
+
+// SetReleaseUnheld makes Key inject releases of keys this Injector did not press (the secure helper, decision D25).
+// When an elevated window comes to the front, the user helper's releases are dropped by UIPI, so keys it pressed would
+// stay down; the gateway then sends their releases here, through the helper that is not subject to UIPI.
+func (in *Injector) SetReleaseUnheld(on bool) {
+	in.mu.Lock()
+	in.releaseUnheld = on
+	in.mu.Unlock()
 }
 
 // New creates an Injector.
@@ -114,8 +125,9 @@ func (in *Injector) Key(code string, down bool) error {
 	}
 	in.mu.Lock()
 	_, held := in.keys[code]
+	unheld := in.releaseUnheld
 	in.mu.Unlock()
-	if !down && !held {
+	if !down && !held && !unheld {
 		return nil
 	}
 	if err := in.s.Send([]Event{keyEvent(k, down)}); err != nil {

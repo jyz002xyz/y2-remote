@@ -67,6 +67,8 @@ func validMessages() []Message {
 		&Control{Kind: CtrlDesktop, Active: new(bool)},
 		&Control{Kind: CtrlInputBlocked, Active: new(true)},
 		&Control{Kind: CtrlInputBlocked, Active: new(bool)},
+		&Control{Kind: CtrlElevatedFront, Active: new(true)},
+		&Control{Kind: CtrlElevatedFront, Active: new(bool)},
 		&Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal},
 		&Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedRepeated},
 		&Control{Kind: CtrlKeySource, Source: KeySourceKeyField},

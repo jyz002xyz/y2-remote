@@ -88,24 +88,43 @@ func Poll(ctx context.Context, st *State, interval time.Duration, log *slog.Logg
 type Thread struct {
 	work       chan job
 	onlySecure bool
+	other      func() bool
 }
 
+// jobMode says on which input desktops a job runs.
+type jobMode int
+
+const (
+	modeAllowed   jobMode = iota // the secure desktop, or another one while other() is true (all of them without onlySecure)
+	modeOtherOnly                // only a desktop other than the secure one, and only while other() is true
+	modeAny                      // any input desktop (a probe that injects nothing)
+)
+
 type job struct {
-	f    func()
+	f    func(secure bool)
+	mode jobMode
 	errc chan error
 }
 
 // ErrNotSecure means the input desktop is not the secure desktop, so a thread created with onlySecure did not run the
-// function (the SYSTEM helper never injects into the normal desktop).
+// function (the SYSTEM helper injects into the normal desktop only while an elevated window is in front, D25).
 var ErrNotSecure = errors.New("the input desktop is not the secure desktop")
 
+// ErrNotOther means a function meant only for the normal desktop with an elevated window in front was not run.
+var ErrNotOther = errors.New("the input desktop is not the normal desktop with an elevated window in front")
+
 // NewThread starts the thread. It runs until ctx ends. With onlySecure, functions run only while the input desktop is
-// the secure desktop (the secure helper).
-func NewThread(ctx context.Context, log *slog.Logger, onlySecure bool) *Thread {
-	t := &Thread{work: make(chan job), onlySecure: onlySecure}
+// the secure desktop (the secure helper), or, if other is not nil, while another desktop is the input desktop and
+// other returns true. other is called on the thread after it attached to the input desktop, right before each
+// function (decision D25: whether the foreground window is an elevated program's).
+func NewThread(ctx context.Context, log *slog.Logger, onlySecure bool, other func() bool) *Thread {
+	t := &Thread{work: make(chan job), onlySecure: onlySecure, other: other}
 	go t.loop(ctx, log)
 	return t
 }
+
+// otherAllowed reports whether a function may run on a desktop that is not the secure one (called on the thread).
+func (t *Thread) otherAllowed() bool { return t.other != nil && t.other() }
 
 func (t *Thread) loop(ctx context.Context, log *slog.Logger) {
 	runtime.LockOSThread()
@@ -132,11 +151,21 @@ func (t *Thread) loop(ctx context.Context, log *slog.Logger) {
 				}
 				cur, curName = h, name
 			}
-			if t.onlySecure && !IsSecure(curName) {
-				j.errc <- ErrNotSecure
-				continue
+			secure := IsSecure(curName)
+			switch j.mode {
+			case modeAny:
+			case modeOtherOnly:
+				if secure || !t.otherAllowed() {
+					j.errc <- ErrNotOther
+					continue
+				}
+			default:
+				if t.onlySecure && !secure && !t.otherAllowed() {
+					j.errc <- ErrNotSecure
+					continue
+				}
 			}
-			j.f()
+			j.f(secure)
 			j.errc <- nil
 		}
 	}
@@ -169,9 +198,25 @@ var ErrStopped = errors.New("desktop thread stopped")
 
 // Do runs f on the thread, after attaching it to the current input desktop, and waits for it. It returns an error
 // (and does not run f) if the thread cannot attach to the input desktop, or with onlySecure if the input desktop is
-// not the secure desktop.
+// not the secure desktop and other (NewThread) does not allow it.
 func (t *Thread) Do(ctx context.Context, f func()) error {
-	j := job{f: f, errc: make(chan error, 1)}
+	return t.run(ctx, modeAllowed, func(bool) { f() })
+}
+
+// DoOther runs f like Do, but only while the input desktop is not the secure desktop and other (NewThread) returns
+// true; otherwise it returns ErrNotOther. Used for what must never reach the secure desktop (Unicode key events).
+func (t *Thread) DoOther(ctx context.Context, f func()) error {
+	return t.run(ctx, modeOtherOnly, func(bool) { f() })
+}
+
+// Probe runs f on the thread attached to the current input desktop, whatever it is, and tells f whether it is the
+// secure desktop. f must not inject anything.
+func (t *Thread) Probe(ctx context.Context, f func(secure bool)) error {
+	return t.run(ctx, modeAny, f)
+}
+
+func (t *Thread) run(ctx context.Context, mode jobMode, f func(secure bool)) error {
+	j := job{f: f, mode: mode, errc: make(chan error, 1)}
 	select {
 	case t.work <- j:
 	case <-ctx.Done():
