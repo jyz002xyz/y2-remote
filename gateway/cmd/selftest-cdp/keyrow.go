@@ -42,6 +42,52 @@ func keyboardGeom(ctx context.Context, cdp *client, kbH int) (kbGeom, error) {
 	return g, nil
 }
 
+// checkToastPlace checks where the shown notice is (M-11, 2026-12-22): inside the visible area, clear of the HUD (its
+// bar and the details) and the key row; with the keyboard open (kb), right above the HUD, so that it is next to the
+// key row being pressed.
+func checkToastPlace(ctx context.Context, cdp *client, name string, kb bool) error {
+	v, err := evaluate(ctx, cdp, `window.__y2SelftestToast()`)
+	if err != nil {
+		return err
+	}
+	var p struct {
+		Toast, Hud, Details, Row *rect
+		Vtop, Vbottom            float64
+		Layout                   string
+	}
+	if err := json.Unmarshal([]byte(v), &p); err != nil {
+		return fmt.Errorf("cannot measure the notice: %s", v)
+	}
+	if p.Toast == nil {
+		return fmt.Errorf("[notice] %s: the notice is not shown", name)
+	}
+	const tol = 1.0
+	t := *p.Toast
+	if t.T < p.Vtop-tol || t.B > p.Vbottom+tol {
+		return fmt.Errorf("[notice] %s: the notice %s is outside the visible area (%.0f to %.0f)", name, t, p.Vtop, p.Vbottom)
+	}
+	overlaps := func(r *rect) bool { return r != nil && r.L < t.R && t.L < r.R && r.T < t.B-tol && t.T+tol < r.B }
+	for _, o := range []struct {
+		what string
+		r    *rect
+	}{{"the HUD", p.Hud}, {"the details", p.Details}, {"the key row", p.Row}} {
+		if overlaps(o.r) {
+			return fmt.Errorf("[notice] %s: the notice %s overlaps %s %s", name, t, o.what, o.r)
+		}
+	}
+	if kb {
+		top := p.Hud.T
+		if p.Details != nil && p.Details.T < top {
+			top = p.Details.T
+		}
+		if p.Layout != "kbd" || t.B > top+tol || top-t.B > 16 {
+			return fmt.Errorf("[notice] %s: with the keyboard open the notice %s is not right above the HUD %s (layout %s)", name, t, p.Hud, p.Layout)
+		}
+	}
+	fmt.Printf("  ✔ [notice] %s: %s, inside the visible area (%.0f to %.0f), clear of the HUD and the key row\n", name, t, p.Vtop, p.Vbottom)
+	return nil
+}
+
 // tapRowButton taps the key row's button with data-id id (hold: how long the finger stays down).
 func tapRowButton(ctx context.Context, cdp *client, id string, hold time.Duration) error {
 	// the row scrolls sideways: bring the button into view first (F5 is beyond the screen's width)
@@ -101,6 +147,57 @@ func runKeyrow(ctx context.Context, cdp *client, lines <-chan string) error {
 		return fmt.Errorf("[F1] the video %s is not above the HUD %s with at least a quarter of the visible height", g.Stage, g.Hud)
 	}
 	fmt.Println("  ✔ [F1] key row above the keyboard, HUD above it, video in the rest of the visible area")
+
+	// 1b. M-11 (2026-12-22): Ctrl tapped while the IME is composing. The notice is shown at once (it used to wait for the
+	//     next composition, and Ctrl stayed on for the next key), right above the HUD, also when Safari has scrolled
+	//     the visible area down; the committed text arrives as text, without Ctrl
+	if _, err := cdp.call(ctx, "Input.imeSetComposition", map[string]any{"text": "にほん", "selectionStart": 3, "selectionEnd": 3}); err != nil {
+		return err
+	}
+	if err := tapRowButton(ctx, cdp, "ctrl", 60*time.Millisecond); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[key row] Ctrl tapped while composing", regexp.MustCompile(`^SELFTEST keyrow ctrl once$`)},
+		{"[key row] the notice at once, Ctrl turned off", regexp.MustCompile(`^SELFTEST keyrow composing notice$`)},
+	}); err != nil {
+		return err
+	}
+	if err := checkToastPlace(ctx, cdp, "keyboard open", true); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestKeyboard(320, 120)`); err != nil {
+		return err
+	}
+	if err := checkToastPlace(ctx, cdp, "keyboard open, visible area scrolled down 120 px", true); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestKeyboard(320, 0)`); err != nil {
+		return err
+	}
+	if _, err := cdp.call(ctx, "Input.insertText", map[string]any{"text": "日本"}); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[key row] the committed text arrived as text", regexp.MustCompile(`^SELFTEST echo TEXT #\d+ "日本"`)}}); err != nil {
+		return err
+	}
+	ctrlKey := regexp.MustCompile(`^SELFTEST echo KEY ControlLeft `)
+	for wait := time.After(400 * time.Millisecond); ; {
+		var l string
+		select {
+		case l = <-lines:
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if l == "" {
+			break
+		}
+		if ctrlKey.MatchString(l) {
+			return errors.New("[key row] Ctrl reached the host after it was turned off while composing")
+		}
+	}
+	fmt.Println("  ✔ [key row] Ctrl tapped while composing: notice at once, Ctrl off, the text committed as text")
 
 	// 2. Ctrl once, then a character from the keyboard: Ctrl+C reaches the host as keys, and the next character is text
 	if err := tapRowButton(ctx, cdp, "ctrl", 60*time.Millisecond); err != nil {
@@ -261,7 +358,11 @@ func runKeyrow(ctx context.Context, cdp *client, lines <-chan string) error {
 	if _, err := evaluate(ctx, cdp, `window.__y2SelftestControl({type: 'text_undelivered'})`); err != nil {
 		return err
 	}
-	return expect(ctx, lines, []check{{"[T-1] showed the notice that the text was not typed on the host", regexp.MustCompile(`^SELFTEST text_undelivered shown$`)}})
+	if err := expect(ctx, lines, []check{{"[T-1] showed the notice that the text was not typed on the host", regexp.MustCompile(`^SELFTEST text_undelivered shown$`)}}); err != nil {
+		return err
+	}
+	// The notice without the keyboard: at the top of the visible area, clear of the HUD (M-11)
+	return checkToastPlace(ctx, cdp, "keyboard closed", false)
 }
 
 // tapMore taps the key row's "more" button.

@@ -1433,6 +1433,7 @@
       layoutQueued = false;
       syncTabs();
       layoutHud();
+      placeToast(); // the keyboard opened or closed, the HUD moved
       markMore();
       queueImePlace(); // when the HUD moves or resizes, move the input field to a place that does not overlap it
     });
@@ -1995,11 +1996,36 @@
   const TOAST_MS = 6000;
   let toastTimer = 0;
   let toastText = '', toastCount = 0;
-  // Notices are outside the HUD, at the top edge of the visible area (above the video; the key row and the software
-  // keyboard are at the bottom). The same notice again while it is shown is counted (×2) instead of stacked
+  // Notices are outside the HUD (placeToast). The same notice again while it is shown is counted (×2) instead of stacked.
+  // Where the notice goes (2026-12-22, M-11: with the iOS keyboard open it was at the top of the video, far from the key
+  // row being pressed, and was not noticed). Inside the visible area, never over the HUD or the key row:
+  //   - keyboard open (F1 layout): right above the HUD bar, at the bottom of the video, next to what is being pressed
+  //   - otherwise: at the top edge of the visible area (below the safe area); under the HUD if the HUD is up there
+  const NOTICE_GAP = 8;
   function placeToast() {
+    if (toast.hidden) return;
     const v = visibleArea();
-    toast.style.top = v ? `calc(${Math.round(v.offsetTop) + 8}px + env(safe-area-inset-top))` : '';
+    const vTop = v ? Math.round(v.offsetTop) : 0;
+    const vBottom = v ? vTop + Math.round(v.height) : window.innerHeight;
+    const h = toast.offsetHeight;
+    if (hud.dataset.layout === 'kbd') {
+      // above the floating details too, when they are open
+      const barTop = Math.min(...[hud, hudDetails].filter((e) => !e.hidden && e.getClientRects().length > 0)
+        .map((e) => e.getBoundingClientRect().top));
+      toast.style.top = Math.max(vTop + NOTICE_GAP, Math.round(barTop) - h - NOTICE_GAP) + 'px';
+      return;
+    }
+    toast.style.top = `calc(${vTop + NOTICE_GAP}px + env(safe-area-inset-top))`;
+    const t = toast.getBoundingClientRect();
+    const avoid = [hud, keyrow].filter((e) => !e.hidden && e.getClientRects().length > 0).map((e) => e.getBoundingClientRect());
+    for (const r of avoid) {
+      if (r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom) {
+        // Under it when there is room, else above it
+        const below = Math.round(r.bottom) + NOTICE_GAP;
+        toast.style.top = (below + h <= vBottom ? below : Math.max(vTop, Math.round(r.top) - h - NOTICE_GAP)) + 'px';
+        break;
+      }
+    }
   }
   function showToast(m, ms, tag) {
     const text = I.text(m);
@@ -2008,8 +2034,8 @@
     I.setText(toast, m); // keeps a message bound (translated again when the language changes)
     if (toastCount > 1) toast.dataset.count = '×' + toastCount; // drawn after the text (style.css)
     else delete toast.dataset.count;
-    placeToast();
     toast.hidden = false;
+    placeToast(); // measured while shown (in the same frame, so it is not drawn elsewhere first)
     if (selftest && toastCount > 1) console.log(`SELFTEST notice repeated ${tag} count=${toastCount}`);
     // The self-test measures how long it is shown with the page's clock (not affected by the test side's waits)
     if (selftest) toast.dataset.shownAt = String(performance.now());
@@ -2226,6 +2252,16 @@
     return b;
   }
 
+  // A modifier tapped while the IME is composing: the composed text is committed as text, which takes no modifiers, so
+  // the modifier would only stay on for the next key (2026-12-22, M-11: nothing was shown then). Turn the "once"
+  // modifiers off and say so at once, as when composing starts with a modifier on
+  function modDuringComposition() {
+    if (!composing || !softMods.dropOnce()) return;
+    showModStates();
+    showToast(window.Y2SoftKeys.notices.composing(), TOAST_MS, 'softkey');
+    if (selftest) console.log('SELFTEST keyrow composing notice');
+  }
+
   function modButton(m) {
     const b = rowButton(m.label, 'mod');
     b.dataset.id = m.id;
@@ -2252,6 +2288,7 @@
       sendSoft(softMods.tap(m.id), 'softkey');
       showModStates();
       if (selftest) console.log(`SELFTEST keyrow ${m.id} ${softMods.state(m.id)}`);
+      modDuringComposition();
     });
     b.addEventListener('pointercancel', endPress);
     b.addEventListener('contextmenu', (ev) => ev.preventDefault()); // a long press must not open a menu
@@ -2261,6 +2298,7 @@
       if (ev.detail !== 0) return;
       sendSoft(softMods.tap(m.id), 'softkey');
       showModStates();
+      modDuringComposition();
     });
     modButtons.set(m.id, b);
     return b;
@@ -2461,12 +2499,24 @@
     };
     // F1 and key row check: kbH > 0 makes the visible area kbH pixels shorter (a software keyboard at the bottom), 0
     // restores it. Returns the rectangles of the video, the HUD and the key row
-    window.__y2SelftestKeyboard = (kbH) => {
-      fakeViewport = kbH > 0 ? { offsetLeft: 0, offsetTop: 0, width: window.innerWidth, height: window.innerHeight - kbH, scale: 1 } : null;
+    // kbH: the keyboard's height (0: none). shift: how far the visible area is scrolled down in the page, as Safari
+    // does while the keyboard is open (2026-12-22)
+    window.__y2SelftestKeyboard = (kbH, shift) => {
+      const s = Math.max(0, shift || 0);
+      fakeViewport = kbH > 0 ? { offsetLeft: 0, offsetTop: s, width: window.innerWidth, height: window.innerHeight - kbH - s, scale: 1 } : null;
       layoutHud();
+      placeToast();
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
       return JSON.stringify({ stage: r(stage), hud: r(hud), row: keyrow.hidden ? null : r(keyrow), visible: window.innerHeight - Math.max(0, kbH),
         layout: hud.dataset.layout || '', docked: keyrow.classList.contains('docked') });
+    };
+    // Where the notice is, with what it must stay clear of (M-11, 2026-12-22)
+    window.__y2SelftestToast = () => {
+      placeToast();
+      const r = (el) => { if (el.hidden || el.getClientRects().length === 0) return null; const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+      const v = visibleArea();
+      return JSON.stringify({ toast: r(toast), hud: r(hud), details: r(hudDetails), row: r(keyrow),
+        vtop: v ? v.offsetTop : 0, vbottom: v ? v.offsetTop + v.height : window.innerHeight, layout: hud.dataset.layout || '' });
     };
     window.__y2SelftestIme = () => {
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
