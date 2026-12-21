@@ -26,7 +26,8 @@ if (!enrollURL) { console.error('the file has no enrollment URL'); process.exit(
 const origin = new URL(enrollURL).origin;
 if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) { console.error('only a gateway on a loopback address (a tunnel) is supported'); process.exit(2); }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MAX_SLEEP_MS = 10000; // a command's wait is capped
+const sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(Math.max(Number(ms) || 0, 0), MAX_SLEEP_MS)));
 const log = (s) => console.log(new Date().toISOString().slice(11, 23) + ' ' + s);
 const prof = mkdtempSync(join(tmpdir(), 'y2-e2e-chrome-'));
 const chrome = spawn(args.chrome || 'google-chrome', [
@@ -46,6 +47,16 @@ function call(method, params = {}, sid = session) {
 async function evaluate(expr) {
   const r = await call('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error('evaluate: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+  return r.result.value;
+}
+// callIn runs fn in the page with args passed as values (never spliced into the code).
+async function callIn(fn, ...args) {
+  const g = await call('Runtime.evaluate', { expression: 'globalThis' });
+  const r = await call('Runtime.callFunctionOn', {
+    objectId: g.result.objectId, functionDeclaration: fn.toString(), arguments: args.map((value) => ({ value })),
+    awaitPromise: true, returnByValue: true,
+  });
+  if (r.exceptionDetails) throw new Error('callIn: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
   return r.result.value;
 }
 async function waitFor(expr, ms, what) {
@@ -102,10 +113,12 @@ async function focusSink() {
 
 // Host pixel -> page coordinates over the video (object-fit: contain)
 async function pagePoint(x, y) {
-  return JSON.parse(await evaluate(`(() => { const v = document.getElementById('video'); const r = v.getBoundingClientRect();
-    const vw = v.videoWidth, vh = v.videoHeight; if (!vw || !vh) return 'null';
+  return callIn(function (x, y) {
+    const v = document.getElementById('video'); const r = v.getBoundingClientRect();
+    const vw = v.videoWidth, vh = v.videoHeight; if (!vw || !vh) return null;
     const s = Math.min(r.width / vw, r.height / vh), ox = r.left + (r.width - vw * s) / 2, oy = r.top + (r.height - vh * s) / 2;
-    return JSON.stringify({ x: ox + (${x} + 0.5) * s, y: oy + (${y} + 0.5) * s }); })()`));
+    return { x: ox + (x + 0.5) * s, y: oy + (y + 0.5) * s };
+  }, Number(x), Number(y));
 }
 async function mouse(type, x, y, button = 'left', buttons = 0) {
   const p = await pagePoint(x, y);
@@ -183,20 +196,29 @@ async function run(cmd) {
         return JSON.stringify([...document.querySelectorAll('#keyrow button[data-id]')].map((b) => b.dataset.id + '=' + b.textContent.trim())); })()`)) };
     }
     case 'row': { // press a key row button (data-id) for "hold" ms, with the pointer: {"op":"row","id":"meta","hold":700}
-      const p = JSON.parse(await evaluate(`(() => { const b = document.querySelector('#keyrow button[data-id=${JSON.stringify(cmd.id)}]');
-        if (!b || b.offsetParent === null) return 'null'; b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const r = b.getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()`));
+      const p = await callIn(function (id) {
+        const b = [...document.querySelectorAll('#keyrow button[data-id]')].find((e) => e.dataset.id === id);
+        if (!b || b.offsetParent === null) return null;
+        b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }, String(cmd.id));
       if (!p) throw new Error('no key row button ' + cmd.id);
       await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'none' });
       await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
       await sleep(cmd.hold || 60);
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
-      return { ok: true, state: await evaluate(`(() => { const b = document.querySelector('#keyrow button[data-id=${JSON.stringify(cmd.id)}]'); return b ? (b.dataset.state || '') : ''; })()`) };
+      return { ok: true, state: await callIn(function (id) {
+        const b = [...document.querySelectorAll('#keyrow button[data-id]')].find((e) => e.dataset.id === id);
+        return b ? (b.dataset.state || '') : '';
+      }, String(cmd.id)) };
     }
     case 'paste': // the paste event of Ctrl+V on the remote screen, with text on this device's clipboard
       await focusSink();
-      await evaluate(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(cmd.text)});
-        document.getElementById('sink').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+      await callIn(function (text) {
+        const dt = new DataTransfer(); dt.setData('text/plain', text);
+        document.getElementById('sink').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        return true;
+      }, String(cmd.text ?? ''));
       return { ok: true };
     case 'clipread': { // this device's clipboard (what the host sent): its length and code points
       await call('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }, null);
@@ -231,13 +253,14 @@ async function cleanup() {
     await sleep(2500);
     // admin operations need an authentication of the last 5 minutes: authenticate again with the virtual authenticator.
     // Every passkey with the label goes, also ones left by a client that ended without this cleanup
-    return await evaluate(`(async () => {
+    return await callIn(async function (label) {
+      /* global Y2Auth */
       await Y2Auth.login();
       const l = await Y2Auth.api('GET', '/api/credentials');
-      const mine = l.credentials.filter((c) => c.label === ${JSON.stringify(label)});
+      const mine = l.credentials.filter((c) => c.label === label);
       for (const c of mine) await Y2Auth.api('POST', '/api/credentials/delete', { id: c.id });
-      return 'deleted ' + mine.length + ' passkey(s) labeled ${label}';
-    })()`);
+      return 'deleted ' + mine.length + ' passkey(s) labeled ' + label;
+    }, label);
   } catch (e) {
     return 'cleanup failed: ' + e.message;
   }
@@ -290,8 +313,10 @@ try {
 }
 
 server = createServer((req, res) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8'); // replies are JSON, never HTML
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   let body = '';
-  req.on('data', (d) => { body += d; });
+  req.on('data', (d) => { body += d; if (body.length > 1 << 20) req.destroy(); }); // commands are small
   req.on('end', async () => {
     let out;
     try {
