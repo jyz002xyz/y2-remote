@@ -136,7 +136,8 @@ async function status() {
     const shown = (id) => { const e = document.getElementById(id); return !!e && !e.hidden; };
     const v = document.getElementById('video');
     return { conn: t('st-conn'), platform: t('st-platform'), size: v ? v.videoWidth + 'x' + v.videoHeight : null, frames: v && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : null,
-      sent: t('st-sent'), lastKey: t('st-kbd'), toast: shown('toast') ? t('toast') : null, inputBlocked: shown('input-blocked'), alert: shown('alert') ? t('alert') : null }; })())`));
+      sent: t('st-sent'), lastKey: t('st-kbd'), toast: shown('toast') ? t('toast') : null,
+      toastCount: shown('toast') ? (document.getElementById('toast').dataset.count || '') : null, inputBlocked: shown('input-blocked'), alert: shown('alert') ? t('alert') : null }; })())`));
 }
 
 async function run(cmd) {
