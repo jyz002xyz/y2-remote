@@ -400,6 +400,7 @@
       ui.alert.hidden = false;
     }
     if (selftest) console.log(`SELFTEST layout ${info.layout} source=${info.source} mismatch=${!!info.mismatch}`);
+    if (keyrowReady) buildKeyrow(); // the input source key differs by layout (Windows)
   }
 
   function onControl(m) {
@@ -412,6 +413,7 @@
         setStatus(ui.platform, m.platform + caps, 'ok');
         ui.alert.hidden = !captureClosed; // the capture_closed notice stays until "Reconnect"
         applyHostLayout(m.host_layout_info);
+        if (keyrowReady) buildKeyrow(); // labels for the host's OS (also when no layout came)
       } else {
         // The gateway runs permanently (decided 2026-12-15), so a missing helper usually means that no headless session
         // is running on the host (for example, someone is logged in locally)
@@ -446,6 +448,11 @@
       // Text that cannot be typed on the host's layout in a secure input scene: nothing of it was typed
       showToast(window.Y2KeyInput.refusedNotice(), REFUSED_NOTICE_MS, 'refused');
       if (selftest) console.log('SELFTEST secure_input_refused shown');
+    } else if (m.type === 'text_undelivered') {
+      // Committed text was dropped on the host: no text input has the focus there (the helper sends at most one per
+      // second; nothing about the text)
+      showToast(msg('No text input field is selected on the host, so the text could not be sent'), TOAST_MS, 'undelivered');
+      if (selftest) console.log('SELFTEST text_undelivered shown');
     } else if (m.type === 'input_blocked') {
       showInputBlocked(m.active === true);
     } else if (m.type === 'capture_closed') {
@@ -755,6 +762,11 @@
   // Also resets the touch recognizer (touch.js) (keepTouch when called from the recognizer's own reset notice)
   function releaseAll(reason, keepTouch) {
     pressed.clear();
+    // The key row's modifiers turn off as well (release_all releases the locked ones on the host)
+    if (softMods && softMods.clear()) {
+      showModStates();
+      if (selftest) console.log('SELFTEST keyrow modifiers cleared reason=' + reason);
+    }
     ptr.b = 0;
     activePointer = null;
     if (!keepTouch && touchRec) touchRec.reset();
@@ -1072,6 +1084,13 @@
   const moreBtn = $('hud-more');
   const HUD_KEY = 'y2-remote.hud.details';
   let hudState = '';
+  // Key row (web/softkeys.js; built and handled in "Key row" below). Declared here because layoutHud places it
+  const keyrow = $('keyrow');
+  const keyrowBox = $('keyrow-on');
+  const KEYROW_KEY = 'y2.keyrow';
+  let keyrowOn = false;   // "Key row: also without the keyboard" (saved on the device)
+  let softMods = null;    // modifier state machine of the current row (Y2SoftKeys.createMods)
+  let keyrowReady = false; // the "Key row" section below has run (buildKeyrow can be called)
 
   function savedDetailsOpen() {
     try { return localStorage.getItem(HUD_KEY) === '1'; } catch (_) { return false; }
@@ -1143,7 +1162,80 @@
     return { x0, y0, x1, y1 };
   }
 
+  // F1: whether the software keyboard is open (input field focused and the visible area clearly shorter; web/layout.js)
+  // The visible area. Self-test only: __y2SelftestKeyboard replaces it with a shorter one, as an iOS keyboard does
+  // (headless Chrome has no software keyboard)
+  let fakeViewport = null;
+  function visibleArea() { return fakeViewport || window.visualViewport; }
+
+  function keyboardOpen() {
+    return window.Y2Layout.keyboardOpen(document.activeElement === sink, window.innerHeight, visibleArea());
+  }
+
+  // Where the key row goes: right above the software keyboard (outside the HUD) while it is open; under the HUD bar
+  // when "also without the keyboard" is on; hidden while the key-input field has the focus
+  function placeKeyrow(kb) {
+    const show = !!softMods && document.activeElement !== kf.input && (kb || keyrowOn);
+    if (kb) {
+      if (keyrow.parentNode !== document.body) document.body.appendChild(keyrow);
+      keyrow.classList.add('docked');
+    } else {
+      if (keyrow.previousElementSibling !== hudBar) hudBar.after(keyrow);
+      keyrow.classList.remove('docked');
+      for (const p of ['left', 'top', 'width']) keyrow.style[p] = '';
+    }
+    keyrow.hidden = !show;
+  }
+
+  // F1 layout: the video, the HUD bar and the key row inside the visible area (window.visualViewport)
+  function layoutKeyboard() {
+    const open = !hudDetails.hidden;
+    hud.dataset.layout = 'kbd';
+    hud.classList.toggle('details-float', open); // Details float above the bar (they do not count in its height)
+    hud.style.maxHeight = '';
+    hudDetails.style.maxHeight = '';
+    const rowH = keyrow.hidden ? 0 : keyrow.offsetHeight;
+    const p = window.Y2Layout.keyboardLayout(visibleArea(), rowH, hud.offsetHeight);
+    stage.style.left = p.stage.left + 'px';
+    stage.style.top = p.stage.top + 'px';
+    stage.style.width = p.stage.width + 'px';
+    stage.style.height = p.stage.height + 'px';
+    stage.style.right = 'auto';
+    stage.style.bottom = 'auto';
+    hud.style.left = p.bar.left + 'px';
+    hud.style.top = p.bar.top + 'px';
+    hud.style.width = p.bar.width + 'px';
+    hud.style.maxHeight = p.bar.height + 'px';
+    hudDetails.style.maxHeight = p.stage.height + 'px';
+    if (!keyrow.hidden) {
+      keyrow.style.left = p.row.left + 'px';
+      keyrow.style.top = p.row.top + 'px';
+      keyrow.style.width = p.row.width + 'px';
+    }
+    const state = `layout=kbd details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} row=${p.row.height}`;
+    if (state !== hudState) {
+      hudState = state;
+      if (view.s !== 1) applyView();
+      if (selftest) console.log('SELFTEST hud ' + state);
+    }
+  }
+
+  // Undo what layoutKeyboard set (the other layouts use only bottom and right of #stage and left and top of the HUD)
+  function leaveKeyboardLayout() {
+    for (const p of ['left', 'top', 'width', 'height', 'right', 'bottom']) stage.style[p] = '';
+    hud.style.width = '';
+    hud.style.maxHeight = '';
+    hudDetails.style.maxHeight = '';
+  }
+
   function layoutHud() {
+    const kb = keyboardOpen();
+    placeKeyrow(kb);
+    if (kb) {
+      layoutKeyboard();
+      return;
+    }
+    if (hud.dataset.layout === 'kbd') leaveKeyboardLayout();
     const W = window.innerWidth, H = window.innerHeight, a = videoAspect();
     const open = !hudDetails.hidden;
     const pos = loadHudPos(hudOrient());
@@ -1229,6 +1321,17 @@
     // The rows too: when Details float, their box keeps its maximum height while a row appears inside (the clipboard
     // row after the server policy), and only the rows' sizes change
     for (const row of hudDetails.children) ro.observe(row);
+    ro.observe(keyrow);
+  }
+  // F1: the software keyboard opening or closing changes the visual viewport (and the focus of the input field); the
+  // key row also hides while the key-input field has the focus
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', queueLayout);
+    window.visualViewport.addEventListener('scroll', queueLayout);
+  }
+  for (const el of [sink, kf.input]) {
+    el.addEventListener('focus', queueLayout);
+    el.addEventListener('blur', queueLayout);
   }
   window.addEventListener('resize', queueLayout);
   window.addEventListener('orientationchange', queueLayout);
@@ -1261,6 +1364,7 @@
     ev.preventDefault(); // do not move the focus (keep the software keyboard open) or start a selection
     ev.stopPropagation();
     if (drag) return; // ignore a second finger
+    if (hud.dataset.layout === 'kbd') return; // while the software keyboard is open the bar stays above it (F1)
     const r = hud.getBoundingClientRect();
     // Start moving only after the finger moved DRAG_START_PX or more (just touching the grip keeps automatic placement)
     drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, dx: ev.clientX - r.left, dy: ev.clientY - r.top, moving: false };
@@ -1493,6 +1597,14 @@
       return;
     }
     ev.preventDefault(); // stop the default text input (no beforeinput follows), so nothing is sent twice
+    // Modifiers of the key row that are on (or a key pressed with them, not released yet): the key goes as it is, with
+    // them around it (not as a character)
+    if (softMods && !(ev.code in window.Y2SoftKeys.MOD_BITS) &&
+        ((down && softMods.active()) || softMods.pendingCode() === ev.code)) {
+      noteKeyEvent(msg('{type} {code} (with the key row modifiers)', { type: ev.type, code: ev.code }));
+      sendSoft(down ? softMods.keyDown(ev.code) : softMods.keyUp(ev.code), down ? 'keydown' : 'keyup');
+      return;
+    }
     // A key whose position does not type the same character on the host's layout (the iPhone software keyboard sends
     // "@" as Digit2 without Shift; a physical keyboard with another layout) is sent as the character itself
     // (Y2KeyInput.keyAsText; docs/ARCHITECTURE.md "Keys or characters"). Its release is not sent (the press was not)
@@ -1535,6 +1647,13 @@
   sink.addEventListener('compositionstart', () => {
     composing = true;
     noteKeyEvent('compositionstart');
+    // The key row's modifiers do not apply to text being composed (it is committed as text)
+    if (softMods && softMods.active()) {
+      softMods.dropOnce();
+      showModStates();
+      showToast(window.Y2SoftKeys.notices.composing(), TOAST_MS, 'softkey');
+      if (selftest) console.log('SELFTEST keyrow composing notice');
+    }
   });
   // Show the text being composed in the box at the input field (plan A; the content is neither sent to the gateway nor logged)
   sink.addEventListener('compositionupdate', (ev) => attempt('preedit', () => showPreedit(ev.data || '')));
@@ -1549,8 +1668,27 @@
 
   // ---- Input without a code (software keyboards, dictation, predictive candidates and so on) ----
   function tapKey(code, src) {
+    if (softMods && softMods.active()) { // with the key row's modifiers (Option+Backspace and the like)
+      sendSoft(softMods.press(code, false), src);
+      return;
+    }
     sendKey(code, true, 0, src);
     sendKey(code, false, 0, src);
+  }
+
+  // A character from the iOS keyboard while the key row's modifiers are on: the key at its position on the host's
+  // layout, with them (Ctrl + "c"). One that has no key there (kana and the like, several characters) is not sent
+  function softChar(text, src) {
+    const SK = window.Y2SoftKeys;
+    const k = SK.charKey(text, window.Y2KeyInput.hostLayout(), window.Y2KeyInput.charToKey);
+    if (!k) {
+      softMods.dropOnce();
+      showModStates();
+      showToast(SK.notices.notCombinable(), TOAST_MS, 'softkey');
+      if (selftest) console.log('SELFTEST keyrow not combinable');
+      return;
+    }
+    sendSoft(softMods.press(k.code, k.shift), src);
   }
 
   // Whether the target range of the replacement is empty (an insertion at the caret)
@@ -1568,7 +1706,8 @@
     switch (it) {
       case 'insertText':
         ev.preventDefault();
-        if (text) sendText(text, src);
+        if (text && softMods && softMods.active()) softChar(text, src);
+        else if (text) sendText(text, src);
         break;
       case 'insertReplacementText':
         // Replacement by predictive candidates or autocorrect. Sent as an insertion only when the replaced range is
@@ -1857,6 +1996,11 @@
       kf.input.value = '';
       if (selftest) console.log('SELFTEST keyfield cleared on scene change');
     }
+    // Nor do the key row's modifiers carry over (locked ones are released on the host)
+    if (scene !== prev && softMods && softMods.active()) {
+      if (softMods.heldBits()) releaseAll('scene change');
+      else { softMods.clear(); showModStates(); }
+    }
     const n = K.sceneNotice(scene, hostPlatform, hostSecureDesktop);
     I.setText(sceneEl, n || '');
     sceneEl.hidden = !n;
@@ -1877,6 +2021,146 @@
     showToast(n, CAPTURE_NOTICE_MS, 'capture');
     if (selftest) console.log('SELFTEST capture_closed ' + reason);
   }
+
+  // ---------------- Key row (web/softkeys.js; placed by layoutHud) ----------------
+  // Built for the host's OS (the helper's platform) and keyboard layout, again when either changes. Its buttons take
+  // no focus (pointerdown's default action is stopped), so the software keyboard stays open. Modifier buttons: a tap
+  // is "once" (two taps lock), a long press sends the modifier alone. Other keys: a tap sends the key with the
+  // modifiers that are on. Everything is sent as KEY (src softkey)
+  let keyset = null;
+  let keyPage = 0;
+  let keyrowSig = '';
+  const modButtons = new Map(); // modifier id -> button
+
+  function sendSoft(evs, src) {
+    for (const e of evs) sendKey(e.code, e.down, e.mods, src);
+    if (selftest && evs.length) console.log('SELFTEST keyrow sent ' + evs.map((e) => `${e.code}:${e.down ? 'down' : 'up'}`).join(' '));
+  }
+
+  function showModStates() {
+    for (const [id, b] of modButtons) {
+      const st = softMods ? softMods.state(id) : 'off';
+      b.dataset.state = st;
+      b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
+    }
+  }
+
+  function buildKeyrow() {
+    const layout = window.Y2KeyInput.hostLayout();
+    const sig = `${window.Y2SoftKeys.osOf(hostPlatform)}/${layout}`;
+    if (sig === keyrowSig) return;
+    keyrowSig = sig;
+    if (softMods && softMods.heldBits()) releaseAll('key row rebuilt');
+    keyset = window.Y2SoftKeys.keySet(hostPlatform, layout);
+    softMods = window.Y2SoftKeys.createMods(keyset.mods, () => performance.now());
+    renderKeyrow();
+    queueLayout();
+    if (selftest) console.log(`SELFTEST keyrow built os=${keyset.os} layout=${layout} mods=${keyset.mods.map((m) => m.code).join(',')}`);
+  }
+
+  function rowButton(label, cls) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    if (cls) b.className = cls;
+    b.textContent = I.text(label); // the row is built again on a language change (setText would keep old buttons)
+    // Do not take the focus (the software keyboard would close) and do not reach the video or the window's handlers
+    b.addEventListener('mousedown', (ev) => ev.preventDefault());
+    for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, (ev) => ev.stopPropagation());
+    return b;
+  }
+
+  function modButton(m) {
+    const b = rowButton(m.label, 'mod');
+    b.dataset.id = m.id;
+    let press = null; // { id, timer, long }
+    const endPress = () => { if (press) clearTimeout(press.timer); press = null; };
+    b.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (press) return;
+      const p = { id: ev.pointerId, long: false, timer: 0 };
+      p.timer = setTimeout(() => {
+        p.long = true;
+        sendSoft(softMods.alone(m.id), 'softkey');
+        showModStates();
+        if (selftest) console.log(`SELFTEST keyrow ${m.id} alone`);
+      }, window.Y2SoftKeys.LONG_MS);
+      press = p;
+    });
+    b.addEventListener('pointerup', (ev) => {
+      if (!press || ev.pointerId !== press.id) return;
+      const long = press.long;
+      endPress();
+      if (long) return;
+      sendSoft(softMods.tap(m.id), 'softkey');
+      showModStates();
+      if (selftest) console.log(`SELFTEST keyrow ${m.id} ${softMods.state(m.id)}`);
+    });
+    b.addEventListener('pointercancel', endPress);
+    b.addEventListener('contextmenu', (ev) => ev.preventDefault()); // a long press must not open a menu
+    // From a keyboard (Enter or Space on the focused button; pointer taps are handled above)
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.detail !== 0) return;
+      sendSoft(softMods.tap(m.id), 'softkey');
+      showModStates();
+    });
+    modButtons.set(m.id, b);
+    return b;
+  }
+
+  function keyButton(k) {
+    const b = rowButton(k.label);
+    b.dataset.id = k.id;
+    b.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      sendSoft(k.combo ? softMods.combo(k.combo) : softMods.press(k.code, false), 'softkey');
+      showModStates();
+    });
+    return b;
+  }
+
+  function renderKeyrow() {
+    keyrow.textContent = '';
+    modButtons.clear();
+    for (const m of keyset.mods) keyrow.appendChild(modButton(m));
+    // The other page (Home, End, PgUp, PgDn, Del, F1 to F12 / back to Esc, Tab and the arrows). Right after the
+    // modifiers, so that it is on screen even when the row is wider than the screen
+    const more = rowButton(keyPage === 0 ? '\u2026' : '\u2190\u2026', 'more');
+    const moreLabel = keyPage === 0 ? msg('More keys') : msg('Back to the first keys');
+    more.setAttribute('aria-label', I.t(moreLabel.key));
+    more.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+    more.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      keyPage = 1 - keyPage;
+      renderKeyrow();
+      if (selftest) console.log('SELFTEST keyrow page ' + keyPage);
+    });
+    keyrow.appendChild(more);
+    for (const k of keyset.pages[keyPage]) keyrow.appendChild(keyButton(k));
+    keyrow.scrollLeft = 0;
+    showModStates();
+  }
+
+  // "Once" modifiers end when something outside the row is touched (a tap on the video is not meant to be Ctrl+tap)
+  document.addEventListener('pointerdown', (ev) => {
+    if (!softMods || keyrow.contains(ev.target)) return;
+    if (softMods.dropOnce()) showModStates();
+  }, true);
+
+  // "Key row: also without the keyboard"
+  keyrowOn = storedBool(KEYROW_KEY) ?? false;
+  keyrowBox.checked = keyrowOn;
+  keyrowBox.addEventListener('change', () => {
+    keyrowOn = keyrowBox.checked;
+    try { localStorage.setItem(KEYROW_KEY, keyrowOn ? '1' : '0'); } catch (_) { /* kept in memory only */ }
+    queueLayout();
+    if (selftest) console.log('SELFTEST keyrow shown without keyboard=' + keyrowOn);
+  });
+  I.onChange(() => { if (keyset) renderKeyrow(); }); // labels that are messages
+  keyrowReady = true;
+  buildKeyrow();
 
   // The paste shortcuts that go to the paste event when clipboard sharing to the host is on:
   //   'normal'   Ctrl+V / Cmd+V (without other modifiers): the host gets Ctrl+V (Cmd+V on macOS)
@@ -2017,6 +2301,15 @@
       Object.assign(view, { s, tx, ty });
       applyView();
       return `${view.s},${view.tx},${view.ty}`;
+    };
+    // F1 and key row check: kbH > 0 makes the visible area kbH pixels shorter (a software keyboard at the bottom), 0
+    // restores it. Returns the rectangles of the video, the HUD and the key row
+    window.__y2SelftestKeyboard = (kbH) => {
+      fakeViewport = kbH > 0 ? { offsetLeft: 0, offsetTop: 0, width: window.innerWidth, height: window.innerHeight - kbH, scale: 1 } : null;
+      layoutHud();
+      const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+      return JSON.stringify({ stage: r(stage), hud: r(hud), row: keyrow.hidden ? null : r(keyrow), visible: window.innerHeight - Math.max(0, kbH),
+        layout: hud.dataset.layout || '', docked: keyrow.classList.contains('docked') });
     };
     window.__y2SelftestIme = () => {
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };

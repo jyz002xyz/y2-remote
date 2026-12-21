@@ -62,6 +62,7 @@ func validMessages() []Message {
 		&Control{Kind: CtrlInputScene, Scene: ScenePassword},
 		&Control{Kind: CtrlInputScene, Scene: SceneUnknown},
 		&Control{Kind: CtrlSecureInputRefused},
+		&Control{Kind: CtrlTextUndelivered},
 		&Control{Kind: CtrlHostLayout, Layout: LayoutJP},
 		&Control{Kind: CtrlInputCountsRequest},
 		&Control{Kind: CtrlDesktop, Active: new(bool)},

@@ -35,6 +35,13 @@ var textMethods []string
 // 2026-12-19)
 var imeReverted bool
 
+// textUndelivered is -text-undelivered (each time committed text is received, pretend that no text input had the
+// focus on the host and send text_undelivered; added 2026-12-21)
+var textUndelivered bool
+
+// helloPlatform is -platform (the platform reported in HELLO; the client chooses its key row labels by it)
+var helloPlatform string
+
 // inputBlockedKey is -input-blocked-key (each press of this key code toggles CONTROL input_blocked, as the Windows
 // helper reports an elevated foreground window; the key itself is handled like any other key; added 2026-12-20)
 var inputBlockedKey string
@@ -81,6 +88,8 @@ func main() {
 	debug := flag.Bool("debug", false, "enable debug logging")
 	methods := flag.String("text-methods", "ibus,clipboard", "methods to report for inserting committed text (the first is the default; e.g. clipboard simulates \"IBus not available\")")
 	flag.BoolVar(&imeReverted, "ime-reverted", false, "send ime_reverted (host input source switched back) each time committed text is received")
+	flag.BoolVar(&textUndelivered, "text-undelivered", false, "send text_undelivered (no focused text input on the host) each time committed text is received")
+	flag.StringVar(&helloPlatform, "platform", ipc.PlatformMock, "platform to report in HELLO (for tests of what the client shows per host OS: mock, linux-wayland, windows, macos)")
 	flag.StringVar(&inputBlockedKey, "input-blocked-key", "", "each press of this KeyboardEvent.code toggles input_blocked (empty: never sent)")
 	flag.BoolVar(&naturalScroll, "natural-scroll", true, "\"natural scrolling\" setting to report with scroll_pref")
 	cursorFlag := flag.String("cursor", "client,embedded", "cursor drawing modes to report (the first is the initial mode; none means cursor_metadata is not declared)")
@@ -176,7 +185,7 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if inputCounts {
 		caps = append(caps, ipc.CapInputCounts)
 	}
-	hello := ipc.Hello{Role: ipc.RoleHelper, Platform: ipc.PlatformMock, Capabilities: caps}
+	hello := ipc.Hello{Role: ipc.RoleHelper, Platform: helloPlatform, Capabilities: caps}
 	if hostLayout != "" {
 		hello.HostLayout, hello.HostLayoutFrom = hostLayout, "mockhelper -host-layout"
 	}
@@ -342,6 +351,10 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			if imeReverted && textMethod == ipc.TextMethodIBus {
 				fmt.Println("IME_REVERTED")
 				_ = c.Send(&ipc.Control{Kind: ipc.CtrlIMEReverted})
+			}
+			if textUndelivered {
+				fmt.Println("TEXT_UNDELIVERED")
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlTextUndelivered})
 			}
 		case *ipc.Control:
 			switch v.Kind {

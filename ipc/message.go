@@ -461,6 +461,9 @@ const (
 	// CtrlIMEReverted notifies that the host's input source (the IBus global engine) had been changed from outside,
 	// so the helper switched it back to y2-remote-commit (helper -> gateway, no fields, added 2026-12-19)
 	CtrlIMEReverted = "ime_reverted"
+	// CtrlTextUndelivered notifies that committed text was dropped because the host has no focused text input (the
+	// IBus engine has no focused input context) (helper -> gateway, no fields, added 2026-12-21)
+	CtrlTextUndelivered = "text_undelivered"
 	// Secure input (docs/SECURE-INPUT.md, added 2026-12-19)
 	CtrlInputScene         = "input_scene"          // helper -> gateway (secure_input): scene
 	CtrlSecureInputRefused = "secure_input_refused" // helper -> gateway (secure_input): text that cannot be typed was refused; no fields
@@ -552,7 +555,7 @@ func (c *Control) Validate() error {
 	}
 	switch c.Kind {
 	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest, CtrlDesktop,
-		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource:
+		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
 			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
 			return invalid("%s has extra fields", c.Kind)

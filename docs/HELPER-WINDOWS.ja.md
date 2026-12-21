@@ -196,6 +196,8 @@ A では、1 文字ずつ別の `SendInput` で、40 ms の間を空けて送り
 省略可能な機能「日本語の追加のフォント」を入れるか（管理者で
 `Add-WindowsCapability -Online -Name Language.Fonts.Jpan~~~und-JPAN~0.0.1.0`）、そのアプリのフォントを日本語の字形の
 あるもの（Yu Gothic UI、MS Gothic など）に変えてください。
+英語版の Windows では、日本語の機能を入れても、Consolas など置き換えの設定（FontLink）がないフォントのアプリでは四角に
+なります。そのアプリのフォントを Yu Gothic UI などに変えてください。
 
 ### 安全な入力（[SECURE-INPUT.md](SECURE-INPUT.ja.md)）
 

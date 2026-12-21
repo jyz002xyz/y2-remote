@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/ibus"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/inject"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/scene"
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -199,6 +202,36 @@ func TestSecureRefusesUntypeable(t *testing.T) {
 	}
 	if e.l.counts != (ipc.InputCounts{}) || e.logs.Len() != 0 {
 		t.Fatalf("counts %+v logs %s", e.l.counts, e.logs)
+	}
+}
+
+// Committed text dropped because IBus has no focused input target: the client is told with text_undelivered (at most
+// once per second; nothing about the text), other failures do not tell it
+func TestTextUndelivered(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	e.sent.controls()
+	e.cp.method = ipc.TextMethodIBus
+	e.cp.in.SetTextCommitter(failCommitter{ibus.ErrNoFocus})
+	e.text("あ")
+	e.text("い") // within a second: not sent again
+	if got := e.sent.controls(); !slices.Equal(got, []string{ipc.CtrlTextUndelivered}) {
+		t.Fatalf("sent %v", got)
+	}
+	e.l.undeliveredAt = time.Now().Add(-2 * time.Second)
+	e.text("う")
+	if got := e.sent.controls(); !slices.Equal(got, []string{ipc.CtrlTextUndelivered}) {
+		t.Fatalf("sent %v after a second", got)
+	}
+	e.l.undeliveredAt = time.Time{}
+	e.cp.in.SetTextCommitter(failCommitter{errors.New("other")})
+	e.text("え")
+	if got := e.sent.controls(); len(got) != 0 {
+		t.Fatalf("sent %v for another error", got)
+	}
+	for _, s := range []string{"あ", "い", "う", "え"} {
+		if strings.Contains(e.logs.String(), s) {
+			t.Fatalf("the text was logged:\n%s", e.logs)
+		}
 	}
 }
 

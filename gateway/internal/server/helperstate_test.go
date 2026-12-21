@@ -271,6 +271,32 @@ func TestInputSceneForwarded(t *testing.T) {
 	}
 }
 
+// text_undelivered reaches the client as it is; the gateway does not log it (the helper does)
+func TestTextUndeliveredForwarded(t *testing.T) {
+	s := newTestServer(t, base())
+	logs := &lockedBuffer{}
+	s.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var mu sync.Mutex
+	var sent []string
+	s.testToClient = func(v any) {
+		b, _ := json.Marshal(v)
+		mu.Lock()
+		sent = append(sent, string(b))
+		mu.Unlock()
+	}
+	withHelper(t, s, nil)
+	s.onHelperControl(&ipc.Control{Kind: ipc.CtrlTextUndelivered})
+	mu.Lock()
+	got := strings.Join(sent, " ")
+	mu.Unlock()
+	if !strings.Contains(got, `{"type":"text_undelivered"}`) {
+		t.Fatalf("to the client: %s", got)
+	}
+	if strings.Contains(logs.String(), "undelivered") {
+		t.Fatalf("logged: %s", logs.String())
+	}
+}
+
 // input_blocked reaches the client, is logged once per change (without any window or program name; the message has
 // none) and is kept for replay until capturing stops
 func TestInputBlockedForwarded(t *testing.T) {

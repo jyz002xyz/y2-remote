@@ -451,6 +451,8 @@ type link struct {
 	policy   *ipc.ClipPolicy         // effective clipboard policy from the gateway (nil until received)
 	counts   ipc.InputCounts         // since the previous input_counts_request
 	keyField bool                    // key_source: the following KEY messages come from the key-input field (never counted)
+	// undeliveredAt is when text_undelivered was last sent (at most one per second)
+	undeliveredAt time.Time
 }
 
 // startCapture starts screen sharing: the Mutter session, the encoder, the IBus engine, clipboard sharing and the
@@ -1033,6 +1035,14 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		h.log.Warn("input injection failed in a secure input scene")
 	case err != nil:
 		h.log.Warn("input injection failed", "type", fmt.Sprintf("%T", m), "err", err)
+	}
+	// Committed text dropped because no text input has the focus on the host (letters and digits still arrive as
+	// keys, so the user would not notice): tell the client, at most once per second, without anything about the text
+	if _, ok := m.(*ipc.Text); ok && errors.Is(err, ibus.ErrNoFocus) && time.Since(l.undeliveredAt) >= time.Second {
+		l.undeliveredAt = time.Now()
+		if serr := l.send(&ipc.Control{Kind: ipc.CtrlTextUndelivered}); serr != nil {
+			h.log.Debug("cannot send text_undelivered", "err", serr)
+		}
 	}
 }
 

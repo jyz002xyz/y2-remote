@@ -143,7 +143,8 @@ func allowed(role string, m Message) error {
 			ok = v.Kind == CtrlVideoInfo || v.Kind == CtrlInputEcho || v.Kind == CtrlTextMethod || v.Kind == CtrlScrollPref ||
 				v.Kind == CtrlCursorMode || v.Kind == CtrlIMEReverted || v.Kind == CtrlInputScene ||
 				v.Kind == CtrlSecureInputRefused || v.Kind == CtrlInputCounts || v.Kind == CtrlDesktop ||
-				v.Kind == CtrlInputBlocked || v.Kind == CtrlElevatedFront || v.Kind == CtrlCaptureClosed
+				v.Kind == CtrlInputBlocked || v.Kind == CtrlElevatedFront || v.Kind == CtrlCaptureClosed ||
+				v.Kind == CtrlTextUndelivered
 		case *ClipData:
 			ok = true
 		case *ClipControl:

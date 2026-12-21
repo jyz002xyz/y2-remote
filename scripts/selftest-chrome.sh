@@ -461,8 +461,9 @@ mkdir -p "$t3"
 mkdir -m 700 "$t3/run"
 envs3=(XDG_RUNTIME_DIR="$t3/run" XDG_CONFIG_HOME="$t3/config" XDG_STATE_HOME="$t3/state")
 # The idle mock reports the host layout jp while the gateway is configured with us: the mismatch is shown to the
-# client and logged ("us config true")
-env "${envs3[@]}" "$bin"/mockhelper -host-layout jp >"$t3/mock.log" 2>&1 &
+# client and logged ("us config true"). It reports the platform macos, so the client's key row has the Mac labels
+# (checked with -expect-keyrow; no input is sent)
+env "${envs3[@]}" "$bin"/mockhelper -host-layout jp -platform macos >"$t3/mock.log" 2>&1 &
 pids+=($!)
 env "${envs3[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$idle_port" -ice-port "$((idle_port + 1))" -idle-timeout 12s -idle-warn 5s -host-layout us \
   >"$t3/gateway.log" 2>&1 &
@@ -486,7 +487,8 @@ for lang in "${idle_langs[@]}"; do
     continue
   fi
   url=${url/\#token=/#selftest\&video\&token=}
-  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -idle -lang "$lang" -timeout "${secs}s" -expect-layout "us config true" ||
+  "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -idle -lang "$lang" -timeout "${secs}s" -expect-layout "us config true" \
+    -expect-keyrow "macos us ControlLeft,AltLeft,MetaLeft,ShiftLeft" ||
     idle_ng "the browser check (warning, cancellation, disconnect) failed ($lang)"
 done
 if grep -q 'level=WARN msg="host-layout differs from the host' "$t3/gateway.log"; then

@@ -673,7 +673,7 @@ func (s *Server) shutdown(srv *http.Server) {
 var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
-		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js"}
+		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js"}
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -807,6 +807,10 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.sendToClient(inputSceneMsg(c.Scene))
 	case ipc.CtrlSecureInputRefused:
 		s.sendToClient(map[string]any{"type": "secure_input_refused"})
+	case ipc.CtrlTextUndelivered:
+		// Committed text was dropped on the host because no text input has the focus there. The helper logs it; the
+		// client shows a notice (nothing about the text)
+		s.sendToClient(map[string]any{"type": "text_undelivered"})
 	case ipc.CtrlInputBlocked:
 		// The host drops the helper's injected input (Windows: an elevated window is in the foreground; UIPI). The
 		// helper sends only changes; the client shows a notice while it lasts

@@ -205,6 +205,7 @@ JSON。`type` で種別を表す。未知の種別と、種別に合わないフ
 | `set_cursor_mode` | gateway → helper | mode（`client` / `embedded`） | カーソルの描き方の切り替えを求める（`cursor_metadata` のヘルパーだけに送る。2026-12-15 追加） |
 | `cursor_mode` | helper → gateway | mode、modes（1〜2 個、重複なし、mode を含む） | 現在のカーソルの描き方と、使える描き方。画面共有の開始時と変更時に送る（同上） |
 | `ime_reverted` | helper → gateway | なし | ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていたため、確定文字列を渡す前に y2-remote-commit に戻したことの知らせ（2026-12-19 追加）。戻すたびに送る。ゲートウェイはクライアントの control チャネルへ `{"type":"ime_reverted"}` を中継し、クライアントは接続ごとに一度だけ「ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください」と数秒出す。capability は要らない（送らないヘルパーとはこれまでどおり） |
+| `text_undelivered` | helper → gateway | なし | ホストでフォーカスのある文字の入力先がないため、確定文字列を捨てたことの知らせ（helper-linux：IBus のエンジンにフォーカスのある入力先がない。2026-12-21 追加）。1 秒に 1 回まで。文字の中身は含まない。ゲートウェイはクライアントの control チャネルへ `{"type":"text_undelivered"}` を中継し（ログには出さない）、クライアントは「ホストで文字の入力欄が選ばれていないため、文字を送れませんでした」と数秒出す。capability は要らない |
 | `scroll_pref` | helper → gateway | natural（真偽値、必須。ほかの種別では指定しない） | ホストのタッチパッドの「自然なスクロール」の設定（2026-12-15 追加）。ヘルパーは画面の取得の開始時に知らせる（読めなければ知らせない）。ゲートウェイはクライアントへ中継し、最後の通知を覚えておいて control チャネルが開いたときにも送る。クライアントは 2 本指のスクロールの向きをこれに合わせる |
 
 制約：width は 160〜7680 の偶数、height は 120〜4320 の偶数、fps は 1〜120。
@@ -223,6 +224,7 @@ JSON。`type` で種別を表す。未知の種別と、種別に合わないフ
 {"type":"scroll_pref","natural":true}
 {"type":"text_method","method":"clipboard","methods":["clipboard"]}
 {"type":"ime_reverted"}
+{"type":"text_undelivered"}
 ```
 
 `method` と `methods` は `set_text_method` と `text_method` 以外では指定できない（指定すれば不正なメッセージ）。`mode` と `modes` も同様に、`set_cursor_mode` と `cursor_mode` 以外では指定できない。

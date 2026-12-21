@@ -208,6 +208,8 @@ The text itself is correct (the Notepad tab title, drawn with the UI font, shows
 code points). Install the optional feature "Japanese Supplemental Fonts"
 (`Add-WindowsCapability -Online -Name Language.Fonts.Jpan~~~und-JPAN~0.0.1.0`, elevated), or choose a font with
 Japanese glyphs in that application (for example Yu Gothic UI or MS Gothic).
+Even with the Japanese features installed, an English Windows still shows boxes in applications whose font has no
+font substitution (FontLink) entry, such as Consolas: change that application's font to Yu Gothic UI or the like.
 
 ### Secure input ([SECURE-INPUT.md](SECURE-INPUT.md))
 

@@ -124,6 +124,52 @@ body.input-active #video {
 #hud.dragging #hud-grip { background: #3a8; color: #fff; cursor: grabbing; }
 #hud .hudpos { margin-top: 6px; }
 
+/* While the software keyboard is open (F1): only the bar, inside the visible area above the key row. app.js sets left,
+   top, width and max-height from window.visualViewport (web/layout.js) */
+#hud[data-layout=kbd] {
+  padding-left: calc(10px + env(safe-area-inset-left));
+  padding-right: calc(10px + env(safe-area-inset-right));
+}
+#hud[data-layout=kbd] .status { margin-bottom: 2px; }
+#hud[data-layout=kbd].details-float #hud-details { left: 0; right: 0; bottom: 100%; }
+
+/* Key row (web/softkeys.js). One line that scrolls sideways; under the HUD bar, or right above the software keyboard
+   (.docked; app.js sets left, top and width) */
+#keyrow {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0;
+  touch-action: pan-x;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#keyrow[hidden] { display: none; }
+#keyrow.docked {
+  position: fixed;
+  z-index: 3;
+  box-sizing: border-box;
+  padding: 4px calc(6px + env(safe-area-inset-right)) 4px calc(6px + env(safe-area-inset-left));
+  background: rgba(30, 30, 30, 0.96);
+  border-top: 1px solid #333;
+}
+#keyrow button, #hud #keyrow button { /* the second also inside the HUD (over "#hud button" below) */
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 36px;
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 14px;
+  border-color: #456;
+  background: #2a2f36;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+#keyrow button.mod[data-state=once] { background: #2f5f8f; border-color: #6af; }
+#keyrow button.mod[data-state=locked] { background: #3a8; border-color: #bfe; box-shadow: inset 0 0 0 2px #bfe; }
+#keyrow button.more { border-color: #666; color: #ccc; }
+
 /* Safe-area widths for app.js to read (used to compute where the HUD can be moved) */
 :root {
   --y2-sa-top: env(safe-area-inset-top, 0px);

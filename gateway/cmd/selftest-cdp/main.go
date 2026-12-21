@@ -39,6 +39,7 @@ func main() {
 	timeout := flag.Duration("timeout", 40*time.Second, "overall time limit")
 	linger := flag.Duration("linger", 0, "time to wait with the connection kept open after the checks (to check the gateway's shutdown)")
 	expectLayout := flag.String("expect-layout", "", "check the host keyboard layout the client uses: \"LAYOUT SOURCE MISMATCH\" (e.g. \"jp helper false\")")
+	expectKeyrow := flag.String("expect-keyrow", "", "check the key row the client builds for the helper's platform: \"OS LAYOUT MODS\" (e.g. \"macos us ControlLeft,AltLeft,MetaLeft,ShiftLeft\"; start the mock helper with -platform)")
 	videoOnly := flag.Bool("video-only", false, "check only enrollment, login and video reception (sends no input at all; for helper-linux on a real desktop; use #selftest&video in the URL)")
 	wantVideo := flag.String("want-video-info", "", "with -video-only, also check that the video info in the corner matches this regular expression (e.g. '^1536×960@30 (vah264lpenc|x264enc)$')")
 	cursorToggle := flag.Bool("cursor-toggle", false, "with -video-only, also turn \"Draw the host cursor locally\" off and on again and check that the drawing mode goes back and forth without disconnecting (sends no input)")
@@ -124,6 +125,16 @@ func main() {
 		}
 		checks = append(checks, check{"[layout] host keyboard layout " + *expectLayout,
 			regexp.MustCompile(`^SELFTEST layout ` + regexp.QuoteMeta(f[0]) + ` source=` + regexp.QuoteMeta(f[1]) + ` mismatch=` + regexp.QuoteMeta(f[2]) + `$`)})
+	}
+	if *expectKeyrow != "" {
+		// "OS LAYOUT MODS": the key row built for the helper's platform (start the mock helper with -platform)
+		f := strings.Fields(*expectKeyrow)
+		if len(f) != 3 {
+			fmt.Fprintln(os.Stderr, "-expect-keyrow takes \"OS LAYOUT MODS\" (e.g. \"macos us ControlLeft,AltLeft,MetaLeft,ShiftLeft\")")
+			os.Exit(2)
+		}
+		checks = append(checks, check{"[key row] built for the host's OS: " + *expectKeyrow,
+			regexp.MustCompile(`^SELFTEST keyrow built os=` + regexp.QuoteMeta(f[0]) + ` layout=` + regexp.QuoteMeta(f[1]) + ` mods=` + regexp.QuoteMeta(f[2]) + `$`)})
 	}
 	switch *textMethods {
 	case "":
@@ -720,6 +731,11 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 	// (not included in the send count)
 	if err := runKeyField(ctx, cdp, lines); err != nil {
 		return err
+	}
+	if fault == "" {
+		if err := runKeyrow(ctx, cdp, lines); err != nil {
+			return err
+		}
 	}
 	if err := runLifecycle(ctx, cdp, lines); err != nil {
 		return err

@@ -127,6 +127,8 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &Control{Kind: CtrlElevatedFront, Active: new(true)}, false},
 		{RoleHelper, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, true},
 		{RoleGateway, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, false},
+		{RoleHelper, &Control{Kind: CtrlTextUndelivered}, true},
+		{RoleGateway, &Control{Kind: CtrlTextUndelivered}, false},
 		{RoleGateway, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, true},
 		{RoleHelper, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, false},
 	}
@@ -152,6 +154,8 @@ func TestSecureInputControls(t *testing.T) {
 		{Kind: CtrlElevatedFront},                                    // no active
 		{Kind: CtrlElevatedFront, Active: new(true), Text: "x"},      // never names the window or the program
 		{Kind: CtrlReleaseAll, Active: new(true)},                    // active only in desktop, input_blocked and elevated_front
+		{Kind: CtrlTextUndelivered, Text: "x"},                       // never the dropped text
+		{Kind: CtrlTextUndelivered, Active: new(true)},               // no fields
 	}
 	for i, c := range bad {
 		if err := c.Validate(); err == nil {

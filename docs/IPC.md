@@ -206,6 +206,7 @@ JSON. The subtype is given by `type`. Unknown subtypes and fields not belonging 
 | `set_cursor_mode` | gateway → helper | mode (`client` / `embedded`) | Requests a switch of how the cursor is drawn (sent only to `cursor_metadata` helpers. Added 2026-12-15) |
 | `cursor_mode` | helper → gateway | mode, modes (1–2 entries, no duplicates, including mode) | The current cursor drawing mode and the available modes. Sent when screen sharing starts and on change (same as above) |
 | `ime_reverted` | helper → gateway | None | Notification that the host's input source (the IBus global engine) had been changed externally, so it was switched back to y2-remote-commit before passing committed text (added 2026-12-19). Sent every time it is switched back. The gateway relays `{"type":"ime_reverted"}` to the client's control channel, and the client shows "ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください" ("The host's input source cannot be used. Convert and commit Japanese with your local IME.") for a few seconds, only once per connection. No capability is required (behavior with helpers that do not send it is unchanged) |
+| `text_undelivered` | helper → gateway | None | Notification that committed text was dropped because no text input has the focus on the host (helper-linux: the IBus engine has no focused input target; added 2026-12-21). At most one per second; nothing about the text. The gateway relays `{"type":"text_undelivered"}` to the client's control channel (not logged), and the client shows "No text input field is selected on the host, so the text could not be sent" for a few seconds. No capability is required |
 | `scroll_pref` | helper → gateway | natural (boolean, required; must not appear on other subtypes) | The host touchpad's "natural scrolling" setting (added 2026-12-15). The helper reports it when screen capture starts (not reported if it cannot be read). The gateway relays it to the client, remembers the last notification, and also sends it when the control channel opens. The client matches the two-finger scroll direction to it |
 
 Constraints: width is an even number from 160 to 7680, height is an even number from 120 to 4320, fps is 1 to 120.
@@ -224,6 +225,7 @@ Examples:
 {"type":"scroll_pref","natural":true}
 {"type":"text_method","method":"clipboard","methods":["clipboard"]}
 {"type":"ime_reverted"}
+{"type":"text_undelivered"}
 ```
 
 `method` and `methods` may only be specified on `set_text_method` and `text_method` (specifying them elsewhere makes the message invalid). Likewise, `mode` and `modes` may only be specified on `set_cursor_mode` and `cursor_mode`.
