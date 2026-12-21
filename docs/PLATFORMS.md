@@ -146,7 +146,7 @@ The Windows service mode: gateway.exe runs as the service `y2-remote-gateway` (a
 Event Log, source `y2-remote-gateway`), and `gateway service-layout` creates the `%ProgramData%` layout as an elevated
 administrator. Until the MSI exists, `scripts/windows/install-services.ps1` registers both services on a test machine.
 
-Not implemented yet: the MSI, the switch to the secure helper's pipe, the code-signature check on macOS, the
+Not implemented yet: the MSI, the code-signature check on macOS, the
 Tailscale address without the CLI, and TLS default paths for macOS and Windows (`/etc/y2-remote/tls` is used
 everywhere; give `-tls-cert` and `-tls-key`). Restarting after a settings change re-executes the gateway on Linux and
 macOS; on Windows it exits with code 75 so that the service manager starts it again.
@@ -192,8 +192,8 @@ sent.
 | D19 | CI (third review) | **Also** run the y2-wincap parser checks on Linux (`make -C capture-win check`) and govulncheck for the macOS and Windows builds of the gateway and `ipc` |
 | D20 | Windows: scope of clipboard sharing (2026-12-20) | **Text and PNG images in both directions first**, through the clipboard sharing component shared with Linux (`ipc/clipshare`); files later. Images in other formats only (CF_DIB from Paint or Print Screen) are not offered |
 | D21 | Windows: display off and the lock screen (2026-12-20) | **Keep the display on during sharing and wake it at the start**; the client says when no picture has come for 3 seconds (all hosts). Until the secure helper is in use, the lock screen is reported as `locked` and the client asks to unlock it at the computer, as on macOS (HELPER-WINDOWS.md section 3, "Display off") |
-| D22 | Windows: what the secure desktop helper is used for (2026-12-20) | **Unlocking from the lock screen and answering UAC prompts** (Yes or No, and the credentials a prompt asks for). **Ctrl+Alt+Del is not sent** (no change to the system's settings). Not implemented yet |
-| D23 | Windows: switching between the user and the secure helper (2026-12-20) | For **1 second** after each switch, committed text and key presses are dropped, and the client clears its key-input field when the scene changes, so that text meant for one desktop does not reach the other. While the secure helper cannot be reached, the notice says that input cannot be sent to the lock screen or an administrator prompt. Not implemented yet |
+| D22 | Windows: what the secure desktop helper is used for (2026-12-20) | **Unlocking from the lock screen and answering UAC prompts** (Yes or No, and the credentials a prompt asks for). **Ctrl+Alt+Del is not sent** (no change to the system's settings). Implemented 2026-12-21 (HELPER-WINDOWS.md section 5) |
+| D23 | Windows: switching between the user and the secure helper (2026-12-20) | For **1 second** after each switch, committed text and key presses are dropped, and the client clears its key-input field when the scene changes, so that text meant for one desktop does not reach the other. While the secure helper cannot be reached, the notice says that input cannot be sent to the lock screen or an administrator prompt. Implemented 2026-12-21; switches are not logged |
 | D24 | Windows: naming a layout that the language and keyboard type do not name (2026-12-21) | The user helper **checks what the layout's keys type** (`ToUnicodeEx`): if every letter, digit and symbol of the `us` or `jp` table (`ipc/keychars`) is typed by the key the table gives, it reports that name; otherwise the layout name (`klid-…`) as before. Found on a test machine whose Japanese layout runs on the 101-key layer and types like US, which was reported as `klid-04110409` with a warning |
 
 Secure input (typing on the lock screen and into password fields without the input method) is designed in

@@ -238,7 +238,7 @@ type Server struct {
 	admin *admin.Server
 
 	engine *rtc.Engine
-	link   *gwipc.Link
+	link   helperLink
 	cursor *cursorRelay // relay of the host cursor (cursor.go)
 
 	mu         sync.Mutex
@@ -368,7 +368,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	s.plidCh = make(chan struct{})
 	s.profileWait = 3 * time.Second
 	s.cursor = newCursorRelay(s.cursorTarget)
-	s.link = gwipc.NewLink(cfg.Socket, gwipc.Handlers{
+	h := gwipc.Handlers{
 		OnVideo:        s.onHelperVideo,
 		OnControl:      s.onHelperControl,
 		OnCursorShape:  s.cursor.onShape,
@@ -377,8 +377,26 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		OnClipControl:  func(c *ipc.ClipControl) { s.onHelperClip(c) },
 		OnClipData:     func(d *ipc.ClipData) { s.onHelperClip(d) },
 		OnCaptureStart: s.pushHelperState,
-	}, log.With("component", "ipc"))
+	}
+	if cfg.Socket == ipc.HelperAuto {
+		// Windows: the user helper and the secure desktop helper of the console session (decisions D22 and D23)
+		s.link = gwipc.NewPair(ipc.HelperAuto, ipc.HelperAutoSecure, h, log.With("component", "ipc"))
+	} else {
+		s.link = gwipc.NewLink(cfg.Socket, h, log.With("component", "ipc"))
+	}
 	return s, nil
+}
+
+// helperLink is the helper connection: a gwipc.Link, or a gwipc.Pair on Windows (HelperAuto).
+type helperLink interface {
+	Run(ctx context.Context)
+	Status() gwipc.Status
+	Send(m ipc.Message) error
+	SendKey(k *ipc.Key, source string) error
+	RequestKeyframe()
+	SetCapture(want bool)
+	CaptureClosed()
+	BeginShutdown()
 }
 
 // onHelperVideo derives the profile-level-id from the SPS of a keyframe, then passes the video to each peer.
@@ -447,7 +465,9 @@ func (s *Server) updateCapture() {
 		s.inputBlocked = false
 	}
 	s.mu.Unlock()
-	s.link.SetCapture(want)
+	if s.link != nil { // test servers without a helper connection
+		s.link.SetCapture(want)
+	}
 }
 
 func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
@@ -621,7 +641,9 @@ const shutdownWait = 3 * time.Second
 // close them.
 func (s *Server) shutdown(srv *http.Server) {
 	s.log.Info("shutting down; closing connected sessions")
-	s.link.BeginShutdown()
+	if s.link != nil {
+		s.link.BeginShutdown()
+	}
 	s.mu.Lock()
 	s.closing = true
 	cur := s.cur
@@ -807,7 +829,9 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.inputScene = ""
 		s.inputBlocked = false
 		s.mu.Unlock()
-		s.link.CaptureClosed()
+		if s.link != nil {
+			s.link.CaptureClosed()
+		}
 		s.sendToClient(map[string]any{"type": "capture_closed", "reason": c.Reason})
 	}
 }

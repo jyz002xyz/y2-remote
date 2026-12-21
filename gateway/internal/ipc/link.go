@@ -58,6 +58,8 @@ type Link struct {
 	// there are clients); sentCapture is the state last sent on the current connection
 	wantCapture bool
 	sentCapture bool
+	// quietCapture logs the next capture start or stop at Debug (setCapture)
+	quietCapture bool
 
 	// keyMu orders KEY messages with the CONTROL key_source before them and with capture_start (taken before mu).
 	// keySource is the source last sent on the current connection (input_counts helpers only); a new connection and
@@ -70,11 +72,18 @@ type Link struct {
 // capture_on_demand, it sends capture_start / capture_stop when the state changes. When the helper reconnects,
 // capture_start is sent again if the wanted state is true.
 func (l *Link) SetCapture(want bool) {
+	l.setCapture(want, false)
+}
+
+// setCapture is SetCapture; quiet logs the start or stop at Debug (a Pair switching between its helpers: the switch
+// would tell when the host was locked).
+func (l *Link) setCapture(want, quiet bool) {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	l.wantCapture = want
+	l.quietCapture = quiet
 	l.mu.Unlock()
 	l.syncCapture()
 }
@@ -103,6 +112,7 @@ func (l *Link) syncCapture() {
 		return
 	}
 	want := l.wantCapture
+	quiet := l.quietCapture
 	l.sentCapture = want
 	if want {
 		l.keySource = proto.KeySourceDirect
@@ -118,7 +128,11 @@ func (l *Link) syncCapture() {
 		l.log.Warn("cannot send screen capture start/stop", "type", kind, "err", err)
 		return
 	}
-	l.log.Info("asked the helper to "+map[bool]string{true: "start", false: "stop"}[want]+" screen capture", "type", kind)
+	info := l.log.Info
+	if quiet {
+		info = l.log.Debug
+	}
+	info("asked the helper to "+map[bool]string{true: "start", false: "stop"}[want]+" screen capture", "type", kind)
 	if want && l.h.OnCaptureStart != nil {
 		l.h.OnCaptureStart()
 	}

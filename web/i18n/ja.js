@@ -163,7 +163,7 @@
     'Password field: sent as keystrokes': 'パスワードの欄：キー入力で送信',
     'Lock screen: sent as keystrokes': 'ロック画面：キー入力で送信',
     'Lock screen: input cannot be sent (unlock it on the Mac)': 'ロック画面：入力できません（Mac の前で解除してください）',
-    'Lock screen: input cannot be sent (unlock it at the Windows computer)': 'ロック画面：入力できません（Windows の前で解除してください）',
+    'Lock screen or administrator prompt: input cannot be sent (use the Windows computer)': 'ロック画面か管理者の確認：入力できません（Windows の前で操作してください）',
     'Lock state unknown: use the key-input field for passwords': 'ロックの状態が不明：パスワードは鍵入力の欄から送ってください',
     'This field cannot take these characters (the Japanese keyboard or IME of this device may be on)': 'この欄には入力できない文字です（この端末の日本語キーボードや IME がオンになっているかもしれません）',
     'Screen sharing was stopped on the host. Reconnect to start it again.': 'ホストで画面共有が止められました。もう一度つなぐと再開します。',

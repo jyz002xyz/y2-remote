@@ -145,14 +145,14 @@
   const SCENES = ['normal', 'locked', 'password', 'unknown'];
   // platform is the helper's platform: the macOS helper does not type on the lock screen (D5), so it gets its own text;
   // so does a Windows helper without secure_desktop (secureDesktop false: the user's helper, which cannot reach the
-  // lock screen until the secure desktop helper is in use)
+  // lock screen or a UAC prompt; the gateway hands over to the secure desktop helper while that one is connected)
   function sceneNotice(scene, platform, secureDesktop) {
     switch (scene) {
       case 'password': return msg('Password field: sent as keystrokes');
       case 'locked':
         if (platform === 'macos') return msg('Lock screen: input cannot be sent (unlock it on the Mac)');
         if (platform === 'windows' && !secureDesktop) {
-          return msg('Lock screen: input cannot be sent (unlock it at the Windows computer)');
+          return msg('Lock screen or administrator prompt: input cannot be sent (use the Windows computer)');
         }
         return msg('Lock screen: sent as keystrokes');
       case 'unknown': return msg('Lock state unknown: use the key-input field for passwords');

@@ -84,8 +84,14 @@ func TestResolveHelperAddr(t *testing.T) {
 			t.Errorf("%q: %d %q %v %v", addr, s, role, ok, err)
 		}
 	}
+	if s, role, ok, err := resolveHelperAddr(HelperAutoSecure, active(3)); err != nil || !ok || s != 3 || role != PipeRoleSecure {
+		t.Errorf("%q: %d %q %v %v", HelperAutoSecure, s, role, ok, err)
+	}
 	if _, _, _, err := resolveHelperAddr(HelperAuto, active(noConsoleSession)); err == nil {
 		t.Error("no console session was accepted")
+	}
+	if _, _, _, err := resolveHelperAddr(HelperAutoSecure, active(noConsoleSession)); err == nil {
+		t.Error("no console session was accepted (secure)")
 	}
 	if _, _, _, err := resolveHelperAddr(HelperAuto, active(maxSessionID+1)); err == nil {
 		t.Error("an out-of-range session was accepted")

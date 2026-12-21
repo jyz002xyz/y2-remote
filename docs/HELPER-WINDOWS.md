@@ -180,11 +180,19 @@ Japanese glyphs in that application (for example Yu Gothic UI or MS Gothic).
   (`IUIAutomation::GetFocusedElement`, `UIA_IsPasswordPropertyId`) at each committed text; when it is a password field
   the scene is `password` and the same conversion is used. UI Automation is COM: it is called from the C++ program of
   D7 or through a small COM binding in Go; if it fails, the scene is `normal` and the key-input field is the fallback
-- **While the secure helper is not in use** (it is not enabled, or not yet released): the user helper cannot reach the
+- **Switching between the helpers** (decisions D22 and D23): the gateway service connects to both helpers of the
+  console session (`auto` and `auto-secure`) and shows them to the rest of the gateway as one connection. While the
+  secure helper reports (CONTROL `desktop`) that its desktop is the input desktop, video, input, the cursor and the
+  scene go to and come from it; otherwise the user helper's. The clipboard stays with the user helper. At each switch
+  the gateway releases what is held on the old helper, moves screen capture and asks for a keyframe, and for 1 second
+  drops key presses and committed text, so that text typed for one desktop does not reach the other; the client
+  empties its key-input field when the scene changes. Switches are not logged (they would tell when the host was
+  locked). A gateway run by hand with an explicit `-socket` keeps a single connection
+- **While the secure helper is not connected** (it is not running): the user helper cannot reach the
   secure desktop. While the input desktop is not `Default` (or cannot be read), it reports the scene `locked`, drops
   key presses and committed text (key releases still go out, so that nothing stays pressed), and stops clipboard
-  sharing. The client shows "Lock screen: input cannot be sent (unlock it at the Windows computer)" when the helper
-  does not declare `secure_desktop`; with it, the usual "Lock screen: sent as keystrokes". y2-wincap cannot capture
+  sharing. The client shows "Lock screen or administrator prompt: input cannot be sent (use the Windows computer)"
+  when the helper does not declare `secure_desktop`; with it, the usual "Lock screen: sent as keystrokes". y2-wincap cannot capture
   that desktop either (`DuplicateOutput` is denied): such failures do not count towards giving up the capture, and the
   helper waits for the `Default` desktop and starts y2-wincap again, keeping the connection (the client keeps the last
   picture). When the `Default` desktop comes back, the helper asks y2-wincap to take the whole screen again 1 and 3

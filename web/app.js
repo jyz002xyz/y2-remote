@@ -1849,7 +1849,14 @@
   // The quiet indicator in the bar: "Password field: sent as keystrokes" and so on; nothing when normal
   function showScene(s) {
     const K = window.Y2KeyInput;
+    const prev = scene;
     scene = K.SCENES.includes(s) ? s : 'normal';
+    // When the scene changes (for example the lock screen gives way to the desktop), what was typed into the key-input
+    // field for one desktop must not be sent to the other one (decision D23)
+    if (scene !== prev && kf.input.value !== '') {
+      kf.input.value = '';
+      if (selftest) console.log('SELFTEST keyfield cleared on scene change');
+    }
     const n = K.sceneNotice(scene, hostPlatform, hostSecureDesktop);
     I.setText(sceneEl, n || '');
     sceneEl.hidden = !n;

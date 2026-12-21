@@ -23,6 +23,10 @@ import (
 // looked up again on every connection attempt (the console session changes when users sign in and out).
 const HelperAuto = "auto"
 
+// HelperAutoSecure is the secure desktop helper of the active console session (the gateway service connects to it
+// alongside HelperAuto; docs/SECURE-INPUT.md), looked up again on every connection attempt like HelperAuto.
+const HelperAutoSecure = "auto-secure"
+
 const (
 	pipePrefix     = `\\.\pipe\`
 	userPipePrefix = pipePrefix + `y2-remote-u-`
@@ -143,15 +147,19 @@ func isPersonalAccountSID(sid string) bool {
 }
 
 // resolveHelperAddr turns the gateway's helper address into a helper pipe: HelperAuto (or empty) means the user
-// helper of the active console session (activeSession); a helper pipe name (PipeName) gives its session and role.
-// ok is false for anything else (a same-user endpoint; see DialHelper).
+// helper of the active console session (activeSession) and HelperAutoSecure its secure desktop helper; a helper pipe
+// name (PipeName) gives its session and role. ok is false for anything else (a same-user endpoint; see DialHelper).
 func resolveHelperAddr(addr string, activeSession func() uint32) (session uint32, role string, ok bool, err error) {
-	if addr == HelperAuto || addr == "" {
+	if addr == HelperAuto || addr == "" || addr == HelperAutoSecure {
 		s := activeSession()
 		if s == noConsoleSession || s > maxSessionID {
 			return 0, "", true, errors.New("no session is attached to the console")
 		}
-		return s, PipeRoleUser, true, nil
+		role := PipeRoleUser
+		if addr == HelperAutoSecure {
+			role = PipeRoleSecure
+		}
+		return s, role, true, nil
 	}
 	if s, r, err := ParsePipeName(addr); err == nil {
 		return s, r, true, nil
