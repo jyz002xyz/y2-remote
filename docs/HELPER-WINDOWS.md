@@ -166,9 +166,10 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
     - Under the cursor (2026-12-21): a click goes to the window under the cursor, so a click on an elevated window
       behind an ordinary one is dropped by UIPI as well, and the elevated window could not be brought to the front by
       clicking it. An elevated window under the cursor therefore counts as well (`foreground.Target`): moving the
-      pointer onto it sends the input to the secure helper, which injects the click. While a mouse button is held the
-      decision stays, so a press and its release go through the same helper and drags are not cut. Each switch releases
-      what is held on the old side, so a modifier held while the pointer crosses an elevated window is released
+      pointer onto it sends the input to the secure helper, which injects the click. While a mouse button or a modifier
+      key is held the decision stays, so a press and its release go through the same helper: drags are not cut, and
+      Alt held for Alt+Tab from an elevated window is not released when the task switcher (an ordinary window) comes to
+      the front (found 2026-12-21: the switch ended at the first Tab)
     - Committed text is typed as Unicode key events, as the user helper does (decision of 2026-12-21). The secure
       helper's sender refuses Unicode key events on the secure desktop, and typing stops if that desktop comes to the
       front. The scene is `normal`; password fields in elevated windows are not detected (no UI Automation in the

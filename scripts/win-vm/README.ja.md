@@ -34,6 +34,8 @@ c '{"op":"click","x":538,"y":564}'                      # ホストの画素。"
 c '{"op":"text","text":"あいう"}'                        # 確定文字列。"compose" で変換中を経てから確定
 c '{"op":"status"}'                                     # 接続、映像のフレーム、知らせ
 c '{"op":"trace"}'                                      # 前の trace の後にページが送ったもの（文字は長さだけ）
+c '{"op":"keyrow"}'                                     # キーの列を出し（キーボードなしでも）、ボタンの一覧を返す
+c '{"op":"row","id":"meta","hold":700}'                 # キーの列のボタンを押す。Win の長押しでスタート メニューが開く
 c '{"op":"shot","path":"/どこか/private.png"}'          # ページの画面写し。見たら消す
 ssh … 'powershell -File %USERPROFILE%\y2work\vm-probe.ps1 state'
 c '{"op":"quit"}'                                       # パスキー auto-e2e を消して終わる

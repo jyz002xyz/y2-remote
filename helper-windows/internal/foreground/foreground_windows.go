@@ -60,12 +60,14 @@ var (
 
 const gaRoot = 2 // GA_ROOT
 
-// mouseButtons are the virtual keys of the mouse buttons (VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2).
-var mouseButtons = [...]uintptr{0x01, 0x02, 0x04, 0x05, 0x06}
+// heldKeys are the virtual keys of the mouse buttons (VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2) and
+// of the modifier keys (left and right Shift, Ctrl, Alt, Windows).
+var heldKeys = [...]uintptr{0x01, 0x02, 0x04, 0x05, 0x06, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C}
 
-// ButtonDown reports whether a mouse button is held down (on the input desktop the calling thread is attached to).
-func ButtonDown() bool {
-	for _, vk := range mouseButtons {
+// Held reports whether a mouse button or a modifier key is held down (on the input desktop the calling thread is
+// attached to).
+func Held() bool {
+	for _, vk := range heldKeys {
 		if r, _, _ := procGetAsyncKeyState.Call(vk); r&0x8000 != 0 {
 			return true
 		}

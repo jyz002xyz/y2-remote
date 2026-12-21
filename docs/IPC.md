@@ -414,7 +414,7 @@ as not running: the next client connection sends `capture_start` again, even whe
 - CONTROL `elevated_front` (helper → gateway, capability `secure_desktop`, field `active`: boolean, required; added
   2026-12-21, decision D25): the secure helper sees a window of an elevated program (integrity level above medium) in
   front of the normal desktop, or under the mouse cursor (a click goes there; the state does not change while a mouse
-  button is held). The gateway then sends input to the secure helper (which UIPI does not stop), keeps the
+  button or a modifier key is held). The gateway then sends input to the secure helper (which UIPI does not stop), keeps the
   user helper's video, and holds back the user helper's `input_blocked`. Sent on changes while the gateway is
   connected; "not elevated" is assumed at the start. It never names the window or the program; it is neither logged
   nor passed to the client

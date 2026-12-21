@@ -135,7 +135,7 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		elevatedTarget := func() bool {
 			front, frontKnown := foreground.AboveMedium()
 			under, underKnown := foreground.UnderCursorAboveMedium()
-			return target.Update(front, frontKnown, under, underKnown, foreground.ButtonDown())
+			return target.Update(front, frontKnown, under, underKnown, foreground.Held())
 		}
 		t := desktop.NewThread(ctx, log, true, elevatedTarget)
 		cfg.Sender = &deskSender{ctx: ctx, t: t}

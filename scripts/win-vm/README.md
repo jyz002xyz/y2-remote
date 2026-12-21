@@ -34,6 +34,8 @@ c '{"op":"click","x":538,"y":564}'                      # host pixels; "button",
 c '{"op":"text","text":"あいう"}'                        # committed text; "compose" first goes through composition
 c '{"op":"status"}'                                     # connection, video frames, notices
 c '{"op":"trace"}'                                      # what the page sent since the last trace (text as its length)
+c '{"op":"keyrow"}'                                     # show the key row (also without the keyboard) and list its buttons
+c '{"op":"row","id":"meta","hold":700}'                 # press a key row button: a long press of Win opens the Start menu
 c '{"op":"shot","path":"/somewhere/private.png"}'       # a screenshot of the page; remove it after looking
 ssh … 'powershell -File %USERPROFILE%\y2work\vm-probe.ps1 state'
 c '{"op":"quit"}'                                       # removes the passkey auto-e2e and ends

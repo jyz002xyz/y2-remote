@@ -30,6 +30,21 @@ func TestTarget(t *testing.T) {
 	}
 }
 
+// Alt+Tab from an elevated window: Alt goes down through the secure helper, the first Tab brings up the task switcher
+// (an ordinary window) in front; the second Tab and Alt's release must go the same way (found by the end-to-end check:
+// the switch to the ordinary side released Alt, the switch ended at the first Tab and the second Tab went to the
+// window switched to).
+func TestTargetKeepsElevatedWhileModifierHeld(t *testing.T) {
+	var tg Target
+	tg.Update(true, true, false, true, false) // an elevated window in front
+	if !tg.Update(false, true, false, true, true) {
+		t.Fatal("the task switcher in front with Alt held moved the input away")
+	}
+	if tg.Update(false, true, false, true, false) {
+		t.Fatal("the decision did not follow the front after Alt was released")
+	}
+}
+
 func TestTargetKeepsElevatedDuringPress(t *testing.T) {
 	var tg Target
 	tg.Update(false, true, true, true, false) // hovering an elevated window

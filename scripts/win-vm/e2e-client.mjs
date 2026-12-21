@@ -177,6 +177,22 @@ async function run(cmd) {
       writeFileSync(cmd.path, Buffer.from(r.data, 'base64'), { mode: 0o600 });
       return { ok: true, path: cmd.path };
     }
+    case 'keyrow': { // the key row ("also without the keyboard" on): its buttons' ids and labels
+      return { ok: true, buttons: JSON.parse(await evaluate(`(() => { const box = document.getElementById('keyrow-on');
+        if (box && !box.checked) { box.checked = true; box.dispatchEvent(new Event('change')); }
+        return JSON.stringify([...document.querySelectorAll('#keyrow button[data-id]')].map((b) => b.dataset.id + '=' + b.textContent.trim())); })()`)) };
+    }
+    case 'row': { // press a key row button (data-id) for "hold" ms, with the pointer: {"op":"row","id":"meta","hold":700}
+      const p = JSON.parse(await evaluate(`(() => { const b = document.querySelector('#keyrow button[data-id=${JSON.stringify(cmd.id)}]');
+        if (!b || b.offsetParent === null) return 'null'; b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const r = b.getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()`));
+      if (!p) throw new Error('no key row button ' + cmd.id);
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'none' });
+      await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
+      await sleep(cmd.hold || 60);
+      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
+      return { ok: true, state: await evaluate(`(() => { const b = document.querySelector('#keyrow button[data-id=${JSON.stringify(cmd.id)}]'); return b ? (b.dataset.state || '') : ''; })()`) };
+    }
     case 'paste': // the paste event of Ctrl+V on the remote screen, with text on this device's clipboard
       await focusSink();
       await evaluate(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(cmd.text)});
