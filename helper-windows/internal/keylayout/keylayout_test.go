@@ -1,6 +1,53 @@
 package keylayout
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jyz002xyz/y2-remote/ipc/keychars"
+)
+
+// tableTyped is a fake layout that types what the shared table says for layout, with the changes in diff (key ->
+// text; "" for a key that types nothing).
+func tableTyped(layout string, diff map[keychars.Key]string) Typed {
+	byKey := map[keychars.Key]string{}
+	add := func(r rune) {
+		if k, ok := keychars.Lookup(layout, r); ok {
+			byKey[k] = string(r)
+		}
+	}
+	for r := rune(0x20); r < 0x7f; r++ {
+		add(r)
+	}
+	for k, v := range diff {
+		byKey[k] = v
+	}
+	return func(k keychars.Key) (string, bool) {
+		s, ok := byKey[k]
+		return s, ok && s != ""
+	}
+}
+
+func TestMatchKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		typed Typed
+		want  string
+	}{
+		{"US", tableTyped("us", nil), "us"},
+		{"Japanese", tableTyped("jp", nil), "jp"},
+		// One key differs (the AZERTY-like A/Q swap): not named
+		{"one letter differs", tableTyped("us", map[keychars.Key]string{{Code: "KeyQ"}: "a", {Code: "KeyA"}: "q"}), ""},
+		// One symbol differs (Shift+2 types " as on a UK layout): not named
+		{"one symbol differs", tableTyped("us", map[keychars.Key]string{{Code: "Digit2", Shift: true}: `"`}), ""},
+		// A key that types nothing (a dead key)
+		{"dead key", tableTyped("us", map[keychars.Key]string{{Code: "Backquote"}: ""}), ""},
+		{"nothing typed", func(keychars.Key) (string, bool) { return "", false }, ""},
+	} {
+		if got := MatchKeys(tc.typed); got != tc.want {
+			t.Errorf("%s: MatchKeys = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
 
 func TestFromHKL(t *testing.T) {
 	for _, tc := range []struct {

@@ -143,7 +143,9 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
   - For users: "While a program running as administrator is in front, the mouse and keys do not reach the computer
     at all; close it or move it to the back at the computer. UAC prompts themselves work (secure desktop)"
 - Keyboard layout: the user helper reports `host_layout` from the foreground thread's layout (`GetKeyboardLayout`,
-  language 0x0411 with the Japanese keyboard type → `jp`, otherwise `us` or the layout name)
+  language 0x0411 with the Japanese keyboard type → `jp`, otherwise `us` or the layout name). A layout named neither
+  way is checked by what its keys type (`ToUnicodeEx`, without changing the keyboard state): if every letter, digit
+  and symbol of the `us` or `jp` table types as the table says, that name is reported (decision D24)
 
 ## 5. Committed text (Japanese)
 

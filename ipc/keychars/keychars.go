@@ -117,6 +117,21 @@ func Lookup(layout string, r rune) (Key, bool) {
 	return k, ok
 }
 
+// Chars returns the characters listed for layout (the symbols: letters and digits are not listed, Lookup derives
+// them), sorted. Nil for an unknown layout.
+func Chars(layout string) []rune {
+	t, ok := symbols[layout]
+	if !ok {
+		return nil
+	}
+	out := make([]rune, 0, len(t))
+	for r := range t {
+		out = append(out, r)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Layouts returns the names of the known layouts, sorted.
 func Layouts() []string {
 	out := make([]string, 0, len(symbols))

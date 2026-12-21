@@ -116,6 +116,26 @@ func TestNoDuplicateEntries(t *testing.T) {
 	}
 }
 
+func TestChars(t *testing.T) {
+	for _, l := range Layouts() {
+		cs := Chars(l)
+		if len(cs) == 0 {
+			t.Fatalf("%s: no characters", l)
+		}
+		for i, r := range cs {
+			if i > 0 && cs[i-1] >= r {
+				t.Fatalf("%s: not sorted at %q", l, r)
+			}
+			if _, ok := Lookup(l, r); !ok || isLetterOrDigit(r) {
+				t.Fatalf("%s: %q is not a listed symbol", l, r)
+			}
+		}
+	}
+	if Chars("xx") != nil {
+		t.Fatal("an unknown layout must return nil")
+	}
+}
+
 // web/keychars.js must be exactly what the generator writes (run `go run ./keychars/gen` in ipc/ after changing the
 // table).
 func TestGeneratedJSUpToDate(t *testing.T) {

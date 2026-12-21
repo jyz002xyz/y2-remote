@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jyz002xyz/y2-remote/ipc"
+	"github.com/jyz002xyz/y2-remote/ipc/keychars"
 )
 
 const (
@@ -30,4 +31,43 @@ func FromHKL(hkl uint32, kbType int) string {
 		return ipc.LayoutUS
 	}
 	return fmt.Sprintf("klid-%08x", hkl)
+}
+
+// Typed reports the text that a keystroke (a physical key, with or without Shift) types on the layout being checked.
+// ok is false when the key types nothing there (or is a dead key).
+type Typed func(k keychars.Key) (text string, ok bool)
+
+// MatchKeys checks a layout that FromHKL could not name by what its keys type: if every letter, digit and listed
+// symbol of a layout in the shared table (ipc/keychars) is typed by the keystroke the table gives for it, that layout
+// ("jp" or "us") is returned, otherwise "". Secure input types characters with exactly these keystrokes, so a layout
+// that passes types like the one named (2026-12-21: the test VM's Japanese layout 00000411 on the 101-key layer types
+// like US).
+func MatchKeys(typed Typed) string {
+	for _, layout := range keychars.Layouts() {
+		if keysMatch(layout, typed) {
+			return layout
+		}
+	}
+	return ""
+}
+
+func keysMatch(layout string, typed Typed) bool {
+	var rs []rune
+	for r := 'a'; r <= 'z'; r++ {
+		rs = append(rs, r, r-'a'+'A')
+	}
+	for r := '0'; r <= '9'; r++ {
+		rs = append(rs, r)
+	}
+	rs = append(rs, keychars.Chars(layout)...)
+	for _, r := range rs {
+		k, ok := keychars.Lookup(layout, r)
+		if !ok {
+			return false
+		}
+		if got, ok := typed(k); !ok || got != string(r) {
+			return false
+		}
+	}
+	return true
 }
