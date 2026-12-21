@@ -50,9 +50,66 @@ func AboveMedium() (elevated, known bool) {
 	return level > mediumLevel, true
 }
 
+var (
+	user32               = windows.NewLazySystemDLL("user32.dll")
+	procGetCursorPos     = user32.NewProc("GetCursorPos")
+	procWindowFromPoint  = user32.NewProc("WindowFromPoint")
+	procGetAncestor      = user32.NewProc("GetAncestor")
+	procGetAsyncKeyState = user32.NewProc("GetAsyncKeyState")
+)
+
+const gaRoot = 2 // GA_ROOT
+
+// mouseButtons are the virtual keys of the mouse buttons (VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2).
+var mouseButtons = [...]uintptr{0x01, 0x02, 0x04, 0x05, 0x06}
+
+// ButtonDown reports whether a mouse button is held down (on the input desktop the calling thread is attached to).
+func ButtonDown() bool {
+	for _, vk := range mouseButtons {
+		if r, _, _ := procGetAsyncKeyState.Call(vk); r&0x8000 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// UnderCursorAboveMedium reports whether the top-level window under the mouse cursor belongs to a process with an
+// integrity level above medium. A click goes to the window under the cursor, not to the foreground one, so a click on
+// an elevated window behind an ordinary one is also input UIPI drops from the user helper (decision D25). Called like
+// AboveMedium, on a thread attached to the input desktop.
+func UnderCursorAboveMedium() (elevated, known bool) {
+	var pt struct{ X, Y int32 }
+	if r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); r == 0 {
+		return false, false
+	}
+	var hwnd uintptr
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		// the POINT is passed by value: both coordinates in one 64-bit argument
+		hwnd, _, _ = procWindowFromPoint.Call(uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
+	} else {
+		hwnd, _, _ = procWindowFromPoint.Call(uintptr(pt.X), uintptr(pt.Y))
+	}
+	if hwnd == 0 {
+		return false, false
+	}
+	root, _, _ := procGetAncestor.Call(hwnd, gaRoot)
+	if root != 0 {
+		hwnd = root
+	}
+	level, ok := windowLevel(windows.HWND(hwnd))
+	if !ok {
+		return false, false
+	}
+	return level > mediumLevel, true
+}
+
 // foregroundLevel returns the integrity level of the foreground window's process.
 func foregroundLevel() (uint32, bool) {
-	hwnd := windows.GetForegroundWindow()
+	return windowLevel(windows.GetForegroundWindow())
+}
+
+// windowLevel returns the integrity level of a window's process.
+func windowLevel(hwnd windows.HWND) (uint32, bool) {
 	if hwnd == 0 {
 		return 0, false
 	}

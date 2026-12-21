@@ -24,7 +24,7 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
 | **gateway** (service `y2-remote-gateway`) | Virtual account `NT SERVICE\y2-remote-gateway` (not an administrator, not SYSTEM) | WebRTC, WebAuthn, sessions, audit log; the same Go code as on Linux | Browsers (network), helpers (connects to their pipes) |
 | **launcher** (service `y2-remote-launcher`) | LocalSystem | Only: follow the console session (`SERVICE_CONTROL_SESSIONCHANGE`, `WTSGetActiveConsoleSessionId`) and start/stop the two helpers of that session with fixed command lines from the installation directory; restart them if they exit | Nobody. It has no pipe, no socket, no configuration it reads from the gateway |
 | **helper (user)** | The interactive user of the console session (`WTSQueryUserToken`) | Capture and input on `winsta0\Default`, committed text, clipboard, cursor | The gateway (it creates its pipe) |
-| **helper (secure)** | SYSTEM in the console session (the launcher's token duplicated, `TokenSessionId` set), privileges reduced (section 6) | Capture and input on `winsta0\Winlogon` only while it is the input desktop: lock screen, sign-in screen, UAC prompt, Ctrl+Alt+Del screen. Input on the normal desktop only while an elevated program's window is in front (D25, section 4) | The gateway (it creates its pipe) |
+| **helper (secure)** | SYSTEM in the console session (the launcher's token duplicated, `TokenSessionId` set), privileges reduced (section 6) | Capture and input on `winsta0\Winlogon` only while it is the input desktop: lock screen, sign-in screen, UAC prompt, Ctrl+Alt+Del screen. Input on the normal desktop only while an elevated program's window is in front or under the mouse cursor (D25, section 4) | The gateway (it creates its pipe) |
 
 - Why two helpers: the secure desktop is accessible only to SYSTEM (and Winlogon), but most of the work (encoding,
   clipboard, text input, the user's applications) does not need SYSTEM. Splitting keeps SYSTEM code small and lets the
@@ -163,6 +163,12 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
       the taskbar) is followed by the releases of its keys and buttons, and `release_all` when the gateway switches
       back. The secure helper injects releases (key ups, button ups and the move to where they happen) whatever is in
       front, and nothing else; a release presses nothing the user helper could not (found 2026-12-21: Win stayed down)
+    - Under the cursor (2026-12-21): a click goes to the window under the cursor, so a click on an elevated window
+      behind an ordinary one is dropped by UIPI as well, and the elevated window could not be brought to the front by
+      clicking it. An elevated window under the cursor therefore counts as well (`foreground.Target`): moving the
+      pointer onto it sends the input to the secure helper, which injects the click. While a mouse button is held the
+      decision stays, so a press and its release go through the same helper and drags are not cut. Each switch releases
+      what is held on the old side, so a modifier held while the pointer crosses an elevated window is released
     - Committed text is typed as Unicode key events, as the user helper does (decision of 2026-12-21). The secure
       helper's sender refuses Unicode key events on the secure desktop, and typing stops if that desktop comes to the
       front. The scene is `normal`; password fields in elevated windows are not detected (no UI Automation in the
@@ -256,7 +262,7 @@ The secure helper is the only code that runs as SYSTEM besides the launcher. To 
 | W2: another local account (not an administrator) | Squat the pipe names, connect to the pipes, bind the gateway's ports, read the gateway's files | `FILE_FLAG_FIRST_PIPE_INSTANCE` and the gateway's server-process check; pipe DACLs; `SO_EXCLUSIVEADDRUSE`; `%ProgramData%\y2-remote` DACLs |
 | W3: another process of the same user | As on Linux, out of scope: it can already read the screen and send input as that user. The secure helper and the launcher are not reachable from it | Not weakening the boundary: the user helper has only the user's rights |
 | W4: an attacker who can start or replace files in the installation directory | Already an administrator | Out of scope |
-| W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser. On the normal desktop it injects only while an elevated program's window is in front (releases of keys and buttons excepted), checked on its injection thread before every injection, and it never types Unicode on the secure desktop (D25) |
+| W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser. On the normal desktop it injects only while an elevated program's window is in front or under the mouse cursor (releases of keys and buttons excepted), checked on its injection thread before every injection, and it never types Unicode on the secure desktop (D25) |
 
 **Intended behaviour (explicit):** a person who has passed passkey authentication controls the console session,
 including the secure desktop. If the signed-in user is an administrator, they can press **Yes** on UAC prompts and so

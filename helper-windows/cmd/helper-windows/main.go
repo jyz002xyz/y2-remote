@@ -129,9 +129,15 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		st := &desktop.State{}
 		go desktop.Poll(ctx, st, 100*time.Millisecond, log)
 		cfg.Desktop = st
-		// On the normal desktop the secure helper injects only while an elevated program's window is in front, checked
-		// on the injection thread right before each injection (decision D25)
-		t := desktop.NewThread(ctx, log, true, func() bool { e, known := foreground.AboveMedium(); return e && known })
+		// On the normal desktop the secure helper injects only while an elevated program's window is in front or under
+		// the mouse cursor, checked on the injection thread right before each injection (decision D25)
+		var target foreground.Target
+		elevatedTarget := func() bool {
+			front, frontKnown := foreground.AboveMedium()
+			under, underKnown := foreground.UnderCursorAboveMedium()
+			return target.Update(front, frontKnown, under, underKnown, foreground.ButtonDown())
+		}
+		t := desktop.NewThread(ctx, log, true, elevatedTarget)
 		cfg.Sender = &deskSender{ctx: ctx, t: t}
 		cfg.ElevatedFront = func() (elevated, known bool) {
 			if err := t.Probe(ctx, func(secure bool) {
@@ -139,7 +145,7 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 					elevated, known = false, true
 					return
 				}
-				elevated, known = foreground.AboveMedium()
+				elevated, known = elevatedTarget(), true
 			}); err != nil {
 				return false, false
 			}

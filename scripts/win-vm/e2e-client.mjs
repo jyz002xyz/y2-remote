@@ -155,7 +155,9 @@ async function run(cmd) {
       return { ok: true };
     case 'click': { // host pixels: {"op":"click","x":640,"y":400,"button":"left"}
       const b = cmd.button || 'left';
-      await mouse('mouseMoved', cmd.x, cmd.y); await sleep(60);
+      // a person rests on the target before clicking; the host side may decide where input goes by what is under the
+      // pointer (polled every 100 ms), so the press waits as long by default ("settle", milliseconds)
+      await mouse('mouseMoved', cmd.x, cmd.y); await sleep(cmd.settle ?? 250);
       await mouse('mousePressed', cmd.x, cmd.y, b, BTN[b]); await sleep(cmd.hold || 60);
       if (cmd.to) { // drag while pressed
         for (let i = 1; i <= 8; i++) { await mouse('mouseMoved', cmd.x + (cmd.to[0] - cmd.x) * i / 8, cmd.y + (cmd.to[1] - cmd.y) * i / 8, b, BTN[b]); await sleep(30); }
@@ -174,6 +176,16 @@ async function run(cmd) {
       const r = await call('Page.captureScreenshot', { format: 'png' });
       writeFileSync(cmd.path, Buffer.from(r.data, 'base64'), { mode: 0o600 });
       return { ok: true, path: cmd.path };
+    }
+    case 'paste': // the paste event of Ctrl+V on the remote screen, with text on this device's clipboard
+      await focusSink();
+      await evaluate(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(cmd.text)});
+        document.getElementById('sink').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+      return { ok: true };
+    case 'clipread': { // this device's clipboard (what the host sent): its length and code points
+      await call('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }, null);
+      const t = await evaluate('navigator.clipboard.readText()');
+      return { ok: true, chars: [...t].length, units: [...t].map((c) => c.codePointAt(0).toString(16).padStart(4, '0')).join(' ') };
     }
     case 'trace': // what the page sent on its DataChannels since the last trace (keys and buttons; text as its length)
       return { ok: true, sent: await evaluate(`(() => {
@@ -201,7 +213,10 @@ async function cleanup() {
   try {
     await call('Page.navigate', { url: origin + '/admin' });
     await sleep(2500);
+    // admin operations need an authentication of the last 5 minutes: authenticate again with the virtual authenticator.
+    // Every passkey with the label goes, also ones left by a client that ended without this cleanup
     return await evaluate(`(async () => {
+      await Y2Auth.login();
       const l = await Y2Auth.api('GET', '/api/credentials');
       const mine = l.credentials.filter((c) => c.label === ${JSON.stringify(label)});
       for (const c of mine) await Y2Auth.api('POST', '/api/credentials/delete', { id: c.id });
@@ -238,6 +253,8 @@ try {
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' }, null);
   session = (await call('Target.attachToTarget', { targetId, flatten: true }, null)).sessionId;
   await call('Page.enable'); await call('Runtime.enable');
+  // the client writes what the host copied to this device's clipboard (checked with clipread)
+  await call('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }, null);
   await call('WebAuthn.enable', { enableUI: false });
   await call('WebAuthn.addVirtualAuthenticator', { options: {
     protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal',
