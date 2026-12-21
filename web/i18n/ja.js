@@ -103,7 +103,7 @@
     'Muhenkan': '無変換',
     'Henkan': '変換',
     'Notebook': 'ノートの形',
-    'Keyboard and trackpad under the video': '映像の下にキーボードとトラックパッド',
+    'Keyboard + trackpad': 'キーボード＋パッド',
     'Video share': '映像の割合',
     'On (two screens)': '入（2 つの画面）',
     'On': '入',
