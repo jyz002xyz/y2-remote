@@ -46,7 +46,7 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 | 管理用ソケット | Unix ソケット、同じ規則 | Unix ソケット、同じ規則 | 名前付きパイプ。昇格した管理者と、コンソールのセッションの前の人 |
 | 設定、パスキー | `~/.config/y2-remote`（0700） | `~/Library/Application Support/y2-remote`（0700） | `%ProgramData%\y2-remote\gateway`（DACL：SYSTEM、Administrators、ゲートウェイのサービス SID。継承なし） |
 | 状態、監査ログ | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%ProgramData%\y2-remote\gateway\state` |
-| ログ | journal（stderr） | LaunchAgent で指定したファイルへの stderr（`~/Library/Logs/y2-remote/`） | Windows のイベントログ（Application、ソース `y2-remote`） |
+| ログ | journal（stderr） | LaunchAgent で指定したファイルへの stderr（`~/Library/Logs/y2-remote/`） | Windows のイベントログ（Application、ソース `y2-remote-gateway` と `y2-remote-helper`） |
 | サービスの管理 | systemd のユーザーユニット | launchd の LaunchAgent（利用者ごと、`gui/<uid>` ドメイン） | サービスコントロールマネージャー（ゲートウェイと起動役のサービス） |
 | 異常終了の後の再起動（SR-06） | `RestartSec=1` | `KeepAlive` と `ThrottleInterval` 1（launchd の既定は 10 秒待つ） | 回復の操作：1 秒後に再起動 |
 | ループバックでの待ち受け（SR-01） | 127.0.0.1 と ::1 を同じポートで | 同じ（共通のコード） | 同じ。加えて、ほかのアカウントが同じポートを bind できないよう、待ち受けるすべてのソケットに `SO_EXCLUSIVEADDRUSE` を付ける |
@@ -139,7 +139,9 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 
 Windows のサービスとしての動作：gateway.exe はサービス `y2-remote-gateway` として動く（停止の求めで止まり、ログは
 イベントログ（ソース `y2-remote-gateway`）に出す）。`gateway service-layout` は、昇格した管理者として `%ProgramData%` の
-配置を作る。MSI ができるまでは、`scripts/windows/install-services.ps1` で試験用の機械に二つのサービスを登録する。
+配置を作る。起動役は、自分の記録と各 helper の標準エラーを、イベントログ（ソース `y2-remote-helper`）に出す（1 行で 1 件、
+頭に `component=launcher` か `role=user|secure session=N`。helper ごとに 10 秒に 60 行まで、超えた分は数だけ）。MSI ができるまでは、`scripts/windows/install-services.ps1` で
+試験用の機械に二つのサービスを登録する。
 
 まだないもの：MSI、macOS でのコード署名の確認、
 CLI を使わない Tailscale のアドレスの取得、macOS と Windows の TLS の既定のパス（どの OS でも `/etc/y2-remote/tls`

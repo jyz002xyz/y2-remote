@@ -15,7 +15,8 @@
 #     the required-privileges list SeChangeNotifyPrivilege only, the restricted service SID type, and recovery actions
 #     that start it again (a settings change that needs a restart ends it with exit code 75)
 #   - y2-remote-launcher: y2-remote-launcher.exe as LocalSystem, started automatically, with the same recovery actions
-# uninstall keeps %ProgramData%\y2-remote (passkeys, settings, audit log) and the Event Log source.
+# Event Log sources (Application): y2-remote-gateway, and y2-remote-helper (the launcher and the helpers).
+# uninstall keeps %ProgramData%\y2-remote (passkeys, settings, audit log) and the Event Log sources.
 # Running install again re-registers both services with the current arguments.
 param(
   [ValidateSet('install', 'uninstall', 'status')][string]$Action = 'status',
@@ -64,9 +65,12 @@ switch ($Action) {
     foreach ($f in 'gateway.exe', 'helper-windows.exe', 'y2-remote-launcher.exe', 'y2-wincap.exe') {
       if (-not (Test-Path (Join-Path $inst $f))) { Write-Output "STOPPED: $inst\$f is missing"; return }
     }
-    if (-not [Diagnostics.EventLog]::SourceExists($gw)) {
-      New-EventLog -LogName Application -Source $gw
-      Write-Output "registered the Event Log source $gw"
+    # The gateway's source, and the source of the launcher and the helpers (their standard error, through the launcher)
+    foreach ($src in $gw, 'y2-remote-helper') {
+      if (-not [Diagnostics.EventLog]::SourceExists($src)) {
+        New-EventLog -LogName Application -Source $src
+        Write-Output "registered the Event Log source $src"
+      }
     }
     & (Join-Path $inst 'gateway.exe') service-layout
     if ($LASTEXITCODE -ne 0) { Write-Output 'STOPPED: the service layout cannot be used (see above)'; return }

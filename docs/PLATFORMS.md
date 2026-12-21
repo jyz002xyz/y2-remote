@@ -47,7 +47,7 @@ the macOS and Windows CI runners. The table is the design; what is implemented s
 | Admin socket | Unix socket, same rules | Unix socket, same rules | Named pipe; elevated administrators and the person at the console session |
 | Settings, passkeys | `~/.config/y2-remote` (0700) | `~/Library/Application Support/y2-remote` (0700) | `%ProgramData%\y2-remote\gateway` (DACL: SYSTEM, Administrators, the gateway service SID; inheritance off) |
 | State, audit log | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%ProgramData%\y2-remote\gateway\state` |
-| Logs | journal (stderr) | stderr to a file given by the LaunchAgent (`~/Library/Logs/y2-remote/`) | Windows Event Log (Application, source `y2-remote`) |
+| Logs | journal (stderr) | stderr to a file given by the LaunchAgent (`~/Library/Logs/y2-remote/`) | Windows Event Log (Application, sources `y2-remote-gateway` and `y2-remote-helper`) |
 | Service manager | systemd user units | launchd LaunchAgents (per user, `gui/<uid>` domain) | Service Control Manager (gateway and launcher services) |
 | Restart after failure (SR-06) | `RestartSec=1` | `KeepAlive` with `ThrottleInterval` 1 (launchd waits 10 s by default) | Recovery actions: restart after 1 s |
 | Loopback listening (SR-01) | 127.0.0.1 and ::1 on the same port | Same (shared code) | Same, plus `SO_EXCLUSIVEADDRUSE` on every listening socket so that no other account can bind the same port |
@@ -144,7 +144,10 @@ Implemented in the gateway and the `ipc` module (unit tests on Linux, macOS and 
 
 The Windows service mode: gateway.exe runs as the service `y2-remote-gateway` (a stop request stops it, logs go to the
 Event Log, source `y2-remote-gateway`), and `gateway service-layout` creates the `%ProgramData%` layout as an elevated
-administrator. Until the MSI exists, `scripts/windows/install-services.ps1` registers both services on a test machine.
+administrator. The launcher writes its own records and each helper's standard error to the Event Log (source
+`y2-remote-helper`; one record per line, starting with `component=launcher` or `role=user|secure session=N`; at most
+60 lines per helper every 10 seconds, the rest counted). Until the MSI exists, `scripts/windows/install-services.ps1`
+registers both services on a test machine.
 
 Not implemented yet: the MSI, the code-signature check on macOS, the
 Tailscale address without the CLI, and TLS default paths for macOS and Windows (`/etc/y2-remote/tls` is used

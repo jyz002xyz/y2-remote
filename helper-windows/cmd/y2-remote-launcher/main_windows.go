@@ -8,27 +8,63 @@
 //     DISABLE_MAX_PRIVILEGE: every privilege except SeChangeNotifyPrivilege removed), on winsta0\winlogon
 //
 // Both run in a job object that kills them when the launcher's handle closes and allows at most two active processes
-// (the helper and its y2-wincap child). The launcher has no pipe, no socket and reads no configuration.
+// (the helper and its y2-wincap child). The launcher has no named pipe, no socket and reads no configuration (each
+// helper's standard output and error is an anonymous pipe that only the launcher reads).
 //
-// Compile-only for now: everything here must be checked in the test VM (see the checklist in the report).
-// TODO: log to the Windows Event Log (svc/eventlog) instead of standard error.
+// Logs: the launcher's own records and each helper's standard error go to the Windows Event Log (Application, source
+// y2-remote-helper, registered by the installer), one record per line, bounded per helper (internal/launcher Pump).
+// Each record starts with "component=launcher" or "role=user|secure session=N".
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
 
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/launcher"
 )
 
 const serviceName = "y2-remote-launcher"
+
+// eventSource is the Event Log source of the launcher and the helpers.
+const eventSource = "y2-remote-helper"
+
+// eventID is the event ID of all records (the message is the whole record).
+const eventID = 1
+
+// eventSink writes one record to the Event Log (nil Log: nowhere to write).
+type eventSink struct{ el *eventlog.Log }
+
+func (s eventSink) write(line string, warn bool) {
+	if s.el == nil {
+		return
+	}
+	if warn {
+		_ = s.el.Warning(eventID, line)
+	} else {
+		_ = s.el.Info(eventID, line)
+	}
+}
+
+// recordWriter turns each slog text record of the launcher into one Event Log record.
+type recordWriter struct{ sink eventSink }
+
+func (w recordWriter) Write(p []byte) (int, error) {
+	line := "component=launcher " + string(bytes.TrimRight(p, "\r\n"))
+	w.sink.write(line, strings.Contains(line, "level=WARN") || strings.Contains(line, "level=ERROR"))
+	return len(p), nil
+}
 
 var (
 	advapi32                  = windows.NewLazySystemDLL("advapi32.dll")
@@ -42,18 +78,25 @@ const (
 )
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	inService, err := svc.IsWindowsService()
 	if err != nil || !inService {
 		fmt.Fprintln(os.Stderr, "y2-remote-launcher runs only as a Windows service (installed by the y2-remote installer)")
 		os.Exit(2)
 	}
+	var sink eventSink
+	var out io.Writer = io.Discard
+	if el, err := eventlog.Open(eventSource); err == nil {
+		defer el.Close()
+		sink = eventSink{el: el}
+		out = recordWriter{sink: sink}
+	}
+	log := slog.New(slog.NewTextHandler(out, nil))
 	exe, err := os.Executable()
 	if err != nil {
 		log.Error("cannot locate the installation directory", "err", err)
 		os.Exit(1)
 	}
-	sp := &spawner{helper: filepath.Join(filepath.Dir(exe), "helper-windows.exe"), log: log}
+	sp := &spawner{helper: filepath.Join(filepath.Dir(exe), "helper-windows.exe"), log: log, sink: sink}
 	sup := &launcher.Supervisor{Spawner: sp, Log: log}
 	if err := svc.Run(serviceName, &service{sup: sup, log: log}); err != nil {
 		log.Error("service failed", "err", err)
@@ -104,6 +147,7 @@ func (s *service) reconcile() {
 type spawner struct {
 	helper string
 	log    *slog.Logger
+	sink   eventSink
 }
 
 func (sp *spawner) Start(role string, session uint32) (launcher.Proc, error) {
@@ -124,7 +168,10 @@ func (sp *spawner) Start(role string, session uint32) (launcher.Proc, error) {
 		return nil, err
 	}
 	defer tok.Close()
-	return startInJob(tok, sp.helper, launcher.CommandLine(sp.helper, role), desktop)
+	prefix := fmt.Sprintf("role=%s session=%d ", role, session)
+	return startInJob(tok, sp.helper, launcher.CommandLine(sp.helper, role), desktop, func(r io.Reader) {
+		launcher.Pump(r, prefix, sp.sink.write, time.Now)
+	})
 }
 
 // userToken returns a primary token of the user signed in to session.
@@ -170,8 +217,25 @@ func secureToken(session uint32) (windows.Token, error) {
 	return restricted, nil
 }
 
-// startInJob starts exe suspended with tok on desktop, puts it into a new job object and resumes it.
-func startInJob(tok windows.Token, exe, cmdline, desktop string) (launcher.Proc, error) {
+// stdPipe creates the pipe for a helper's standard output and error: the write end is inheritable (and is the only
+// handle the helper inherits, see startInJob), the read end is not.
+func stdPipe() (rd, wr windows.Handle, err error) {
+	sa := windows.SecurityAttributes{InheritHandle: 1}
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	if err := windows.CreatePipe(&rd, &wr, &sa, 0); err != nil {
+		return 0, 0, fmt.Errorf("CreatePipe: %w", err)
+	}
+	if err := windows.SetHandleInformation(rd, windows.HANDLE_FLAG_INHERIT, 0); err != nil {
+		windows.CloseHandle(rd)
+		windows.CloseHandle(wr)
+		return 0, 0, fmt.Errorf("SetHandleInformation: %w", err)
+	}
+	return rd, wr, nil
+}
+
+// startInJob starts exe suspended with tok on desktop, puts it into a new job object and resumes it. Its standard
+// output and error go to a pipe whose read end is passed to logs (run on its own goroutine until the helper ends).
+func startInJob(tok windows.Token, exe, cmdline, desktop string, logs func(io.Reader)) (launcher.Proc, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("CreateJobObject: %w", err)
@@ -193,18 +257,51 @@ func startInJob(tok windows.Token, exe, cmdline, desktop string) (launcher.Proc,
 		return nil, fmt.Errorf("CreateEnvironmentBlock: %w", err)
 	}
 	defer windows.DestroyEnvironmentBlock(env)
+	rd, wr, err := stdPipe()
+	if err != nil {
+		windows.CloseHandle(job)
+		return nil, err
+	}
+	// Only the pipe's write end is inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), whatever else is inheritable
+	attrs, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		windows.CloseHandle(rd)
+		windows.CloseHandle(wr)
+		windows.CloseHandle(job)
+		return nil, fmt.Errorf("NewProcThreadAttributeList: %w", err)
+	}
+	defer attrs.Delete()
+	inherit := []windows.Handle{wr}
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&inherit[0]), unsafe.Sizeof(inherit[0])); err != nil {
+		windows.CloseHandle(rd)
+		windows.CloseHandle(wr)
+		windows.CloseHandle(job)
+		return nil, fmt.Errorf("UpdateProcThreadAttribute: %w", err)
+	}
 	exe16, _ := windows.UTF16PtrFromString(exe)
 	cmd16, _ := windows.UTF16PtrFromString(cmdline)
 	desk16, _ := windows.UTF16PtrFromString(desktop)
 	dir16, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
-	si := windows.StartupInfo{Desktop: desk16}
+	si := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
+	si.Desktop = desk16
+	si.Flags = windows.STARTF_USESTDHANDLES
+	si.StdOutput, si.StdErr = wr, wr
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
-	if err := windows.CreateProcessAsUser(tok, exe16, cmd16, nil, nil, false,
-		windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT|windows.CREATE_NO_WINDOW, env, dir16, &si, &pi); err != nil {
+	err = windows.CreateProcessAsUser(tok, exe16, cmd16, nil, nil, true,
+		windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT|windows.CREATE_NO_WINDOW|windows.EXTENDED_STARTUPINFO_PRESENT,
+		env, dir16, &si.StartupInfo, &pi)
+	windows.CloseHandle(wr) // the helper has its own copy; the read end sees EOF when the helper (and its children) end
+	if err != nil {
+		windows.CloseHandle(rd)
 		windows.CloseHandle(job)
 		return nil, fmt.Errorf("CreateProcessAsUser: %w", err)
 	}
+	go func() {
+		f := os.NewFile(uintptr(rd), "helper-output")
+		defer f.Close()
+		logs(f)
+	}()
 	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
 		_ = windows.TerminateProcess(pi.Process, 1)
 		windows.CloseHandle(pi.Thread)

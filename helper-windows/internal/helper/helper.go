@@ -339,6 +339,9 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 	if s.h.cfg.Secure && !s.secureDesktopActive() && !s.elevated.Load() {
 		// The SYSTEM helper injects into the normal desktop only while an elevated program's window is in front
 		// (docs/HELPER-WINDOWS.md D6, D25); its sender checks that again right before each injection
+		if t, ok := m.(*ipc.Text); ok {
+			s.logElevatedText("dropped (no elevated window in front)", t, "", nil)
+		}
 		return
 	}
 	in := s.cp.in
@@ -416,12 +419,33 @@ func (s *session) currentSceneLocked() string {
 }
 
 // text enters committed text. In secure scenes it is typed as keystrokes on the host's layout and nothing about it is
-// logged or counted except SecureInputSends.
+// logged or counted except SecureInputSends (the secure helper on the normal desktop logs the path and the number of
+// characters, see logElevatedText).
+// logElevatedText logs what the secure helper did with committed text while the normal desktop is the input desktop
+// (an elevated window in front, D25): one line per TEXT with the path taken, the scene, the number of characters and
+// the error, never the text. Nothing is logged on the secure desktop (the lock screen or a UAC prompt), where the
+// number of characters would be the length of a password. Added to find why committed text did not reach elevated
+// windows (2026-12-21); unlike the rest of D25 it does tell when text was sent to an elevated window.
+func (s *session) logElevatedText(path string, t *ipc.Text, scene string, err error) {
+	if !s.h.cfg.Secure || s.secureDesktopActive() {
+		return
+	}
+	args := []any{"path", path, "seq", t.N, "chars", utf8.RuneCountInString(t.Text)}
+	if scene != "" {
+		args = append(args, "scene", scene)
+	}
+	if err != nil {
+		args = append(args, "err", err)
+	}
+	s.log.Info("secure helper committed text", args...)
+}
+
 func (s *session) text(t *ipc.Text) error {
 	if scene := s.currentScene(); s.lockedForUser() {
 		return nil // see lockedForUser
 	} else if scene != ipc.SceneNormal {
 		err := s.cp.in.TypeSecure(t.Text, s.lookup())
+		s.logElevatedText("typed as keystrokes (secure scene)", t, scene, err)
 		if input.IsUntypeable(err) {
 			if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlSecureInputRefused}); err != nil {
 				s.log.Debug("cannot send secure_input_refused", "err", err)
@@ -457,7 +481,9 @@ func (s *session) text(t *ipc.Text) error {
 		// typing stops if the input desktop changes on the way (see lockedForUser; the secure helper never types
 		// Unicode on the secure desktop, and its sender refuses it there too)
 		stop := func() bool { return s.lockedForUser() || (s.h.cfg.Secure && s.secureDesktopActive()) }
-		if err := s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, stop); err != nil {
+		err := s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, stop)
+		s.logElevatedText("unicode key events", t, ipc.SceneNormal, err)
+		if err != nil {
 			return err
 		}
 		s.counts.TextKeyEvent++

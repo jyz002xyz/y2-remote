@@ -548,8 +548,43 @@ func TestSecureHelperElevatedFront(t *testing.T) {
 			t.Fatal("Unicode key events used on the secure desktop")
 		}
 	}
-	if strings.Contains(r.logs.String(), "elevated") || strings.Contains(r.logs.String(), "管理") {
-		t.Fatalf("the elevated window or the text was logged:\n%s", r.logs.String())
+	logs := r.logs.String()
+	if strings.Contains(logs, "管理") || strings.Contains(logs, "abc") {
+		t.Fatalf("the text was logged:\n%s", logs)
+	}
+	// one line for the text typed into the elevated window (path and number of characters only), none for the text
+	// typed on the secure desktop (its length would be a password's)
+	if !strings.Contains(logs, `msg="secure helper committed text" path="unicode key events" seq=2 chars=2 scene=normal`) {
+		t.Fatalf("no line for the text sent to the elevated window:\n%s", logs)
+	}
+	if strings.Count(logs, "secure helper committed text") != 1 || strings.Contains(logs, "chars=3") {
+		t.Fatalf("logged text typed on the secure desktop:\n%s", logs)
+	}
+}
+
+// TestSecureHelperTextDiagnostics: on the normal desktop the secure helper logs what it did with committed text (the
+// path and the number of characters, never the text), also when it drops it because nothing elevated is in front.
+func TestSecureHelperTextDiagnostics(t *testing.T) {
+	st := &desktop.State{}
+	st.Set(false)
+	r := newRig(t, func(c *Config) {
+		c.Secure, c.Desktop, c.Clipboard = true, st, nil
+		c.ElevatedPoll = 5 * time.Millisecond
+		c.ElevatedFront = func() (bool, bool) { return false, true }
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.expect(ipc.CtrlInputScene)
+	r.send(&ipc.Text{Text: "秘密の文"})
+	r.counts()
+	logs := r.logs.String()
+	if !strings.Contains(logs, `path="dropped (no elevated window in front)"`) || !strings.Contains(logs, "chars=4") {
+		t.Fatalf("no line for the dropped text:\n%s", logs)
+	}
+	if strings.Contains(logs, "秘密") {
+		t.Fatalf("the text was logged:\n%s", logs)
+	}
+	if ev := r.sender.take(); len(ev) != 0 {
+		t.Fatalf("injected without an elevated window: %+v", ev)
 	}
 }
 
