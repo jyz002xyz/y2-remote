@@ -409,6 +409,7 @@
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
         helperState = 'up';
+        updateSummary();
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
         setStatus(ui.platform, m.platform + caps, 'ok');
         ui.alert.hidden = !captureClosed; // the capture_closed notice stays until "Reconnect"
@@ -425,6 +426,7 @@
         showScene(null);
         showInputBlocked(false);
         helperState = 'down'; // the middle of the screen says so after NO_VIDEO_MS (the bar above may be hidden)
+        updateSummary();
         resetCursor();
         I.setText(ui.size, '');
       }
@@ -606,10 +608,22 @@
 
   // ---------------- Received fps ----------------
 
+  // The status line's short summary after the connection state: frame rate and host OS (the numbers are in the
+  // Status tab, opened by pressing the line)
+  const stSum = $('st-sum');
+  const OS_NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+  let sumFps = null;
+  function updateSummary() {
+    const parts = [];
+    if (pc && sumFps !== null) parts.push(Math.round(sumFps) + ' fps');
+    if (helperState === 'up' && hostPlatform) parts.push(OS_NAMES[window.Y2SoftKeys.osOf(hostPlatform)]);
+    I.setText(stSum, parts.join(' \u00b7 ')); // middle dots between; style.css puts one before it on the same line
+  }
+
   let lastDecoded = null;
   let lastTs = 0;
   setInterval(async () => {
-    if (!pc) { I.setText(ui.fps, '– fps'); return; }
+    if (!pc) { I.setText(ui.fps, '– fps'); sumFps = null; updateSummary(); return; }
     if (videoRejected) return;
     const stats = await pc.getStats();
     let decoded = null;
@@ -620,6 +634,8 @@
         if (lastDecoded !== null && r.timestamp > lastTs) {
           const fps = (d - lastDecoded) * 1000 / (r.timestamp - lastTs);
           I.setText(ui.fps, fps.toFixed(1) + ' fps');
+          sumFps = fps;
+          updateSummary();
           if (selftest) console.log(`SELFTEST fps=${fps.toFixed(1)} decoded=${d} size=${video.videoWidth}x${video.videoHeight} codec=${codecOf(stats, r)}`);
         }
         lastDecoded = d;
@@ -1096,9 +1112,84 @@
     try { return localStorage.getItem(HUD_KEY) === '1'; } catch (_) { return false; }
   }
 
+  // ---- Tabs of the panel (one shown at a time; the last one is saved on the device) ----
+  const TAB_KEY = 'y2-remote.hud.tab';
+  const TABS = ['status', 'input', 'transfer', 'settings'];
+  const tabBtns = {}, tabPanels = {};
+  for (const t of TABS) { tabBtns[t] = $('tab-btn-' + t); tabPanels[t] = $('tab-' + t); }
+  const clipOpen = $('clip-open');
+  const clipRowEl = $('clip-row');
+  let hudTab = 'status'; // the tab shown
+  let wantTab = 'status'; // the tab chosen last (saved); shown when it can be (Transfer only with clipboard sharing)
+  try { const t = localStorage.getItem(TAB_KEY); if (TABS.includes(t)) wantTab = t; } catch (_) { /* first tab */ }
+
+  // A tab can be shown when its button is (Transfer: once clipboard sharing is on)
+  function tabUsable(t) { return !tabBtns[t].hidden; }
+
+  function showTab(t, save) {
+    if (save) wantTab = t;
+    if (!tabUsable(t)) t = 'status';
+    hudTab = t;
+    for (const k of TABS) {
+      const on = k === t;
+      tabPanels[k].hidden = !on;
+      tabBtns[k].setAttribute('aria-selected', String(on));
+      tabBtns[k].tabIndex = on ? 0 : -1;
+    }
+    clipOpen.setAttribute('aria-expanded', String(!hudDetails.hidden && t === 'transfer'));
+    if (save) {
+      try { localStorage.setItem(TAB_KEY, t); } catch (_) { /* kept in memory only */ }
+    }
+    if (selftest) console.log(`SELFTEST hud tab=${t}${save ? ' saved' : ''}`);
+    queueLayout();
+  }
+
+  // Transfer appears with clipboard sharing (the clipboard row is shown once the server policy came)
+  function syncTabs() {
+    const clip = !clipRowEl.hidden;
+    if (tabBtns.transfer.hidden === clip) {
+      tabBtns.transfer.hidden = !clip;
+      clipOpen.hidden = !clip;
+      showTab(wantTab, false); // back to Status without sharing; to Transfer when it was the last one chosen
+    }
+  }
+
+  // Opens the panel on tab t, or closes it when it is already open on t (the status line, "Clipboard")
+  function toggleTab(t) {
+    if (!hudDetails.hidden && hudTab === t) {
+      setDetailsOpen(false, true);
+      return;
+    }
+    showTab(t, true);
+    if (hudDetails.hidden) setDetailsOpen(true, true);
+  }
+
+  // Like the "…" button, the tabs, the status line and "Clipboard" do not move the focus when pressed (the software
+  // keyboard stays open)
+  for (const el of [...Object.values(tabBtns), $('st-line'), clipOpen]) {
+    for (const t of ['pointerdown', 'mousedown']) el.addEventListener(t, (ev) => ev.preventDefault());
+  }
+  for (const t of TABS) {
+    tabBtns[t].addEventListener('click', (ev) => { ev.stopPropagation(); showTab(t, true); tabBtns[t].blur(); });
+  }
+  // Arrow keys move between the tabs (the tab list pattern)
+  $('hud-tabs').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    const shown = TABS.filter(tabUsable);
+    const i = shown.indexOf(hudTab);
+    const t = shown[(i + (ev.key === 'ArrowRight' ? 1 : shown.length - 1)) % shown.length];
+    showTab(t, true);
+    tabBtns[t].focus();
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+  $('st-line').addEventListener('click', (ev) => { ev.stopPropagation(); toggleTab('status'); $('st-line').blur(); });
+  clipOpen.addEventListener('click', (ev) => { ev.stopPropagation(); toggleTab('transfer'); clipOpen.blur(); });
+
   function setDetailsOpen(open, save) {
     hudDetails.hidden = !open;
     moreBtn.setAttribute('aria-expanded', String(open));
+    clipOpen.setAttribute('aria-expanded', String(open && hudTab === 'transfer'));
     // The label does not change (so the bar width does not change). The button color (aria-expanded) shows it is open
     let saved = '';
     if (save) {
@@ -1309,6 +1400,7 @@
     layoutQueued = true;
     requestAnimationFrame(() => {
       layoutQueued = false;
+      syncTabs();
       layoutHud();
       markMore();
       queueImePlace(); // when the HUD moves or resizes, move the input field to a place that does not overlap it
@@ -1318,11 +1410,15 @@
     const ro = new ResizeObserver(queueLayout);
     ro.observe(hudBar);
     ro.observe(hudDetails);
-    // The rows too: when Details float, their box keeps its maximum height while a row appears inside (the clipboard
+    // The rows too: when the panel floats, its box keeps its maximum height while a row appears inside (the clipboard
     // row after the server policy), and only the rows' sizes change
-    for (const row of hudDetails.children) ro.observe(row);
+    for (const panel of Object.values(tabPanels)) {
+      ro.observe(panel);
+      for (const row of panel.children) ro.observe(row);
+    }
     ro.observe(keyrow);
   }
+  showTab(wantTab, false);
   // F1: the software keyboard opening or closing changes the visual viewport (and the focus of the input field); the
   // key row also hides while the key-input field has the focus
   if (window.visualViewport) {
@@ -1867,9 +1963,23 @@
   // ---- Notices (disappear after a few seconds) ----
   const TOAST_MS = 6000;
   let toastTimer = 0;
+  let toastText = '', toastCount = 0;
+  // Notices are outside the HUD, at the top edge of the visible area (above the video; the key row and the software
+  // keyboard are at the bottom). The same notice again while it is shown is counted (×2) instead of stacked
+  function placeToast() {
+    const v = visibleArea();
+    toast.style.top = v ? `calc(${Math.round(v.offsetTop) + 8}px + env(safe-area-inset-top))` : '';
+  }
   function showToast(m, ms, tag) {
-    I.setText(toast, m);
+    const text = I.text(m);
+    toastCount = !toast.hidden && text === toastText ? toastCount + 1 : 1;
+    toastText = text;
+    I.setText(toast, m); // keeps a message bound (translated again when the language changes)
+    if (toastCount > 1) toast.dataset.count = '×' + toastCount; // drawn after the text (style.css)
+    else delete toast.dataset.count;
+    placeToast();
     toast.hidden = false;
+    if (selftest && toastCount > 1) console.log(`SELFTEST notice repeated ${tag} count=${toastCount}`);
     // The self-test measures how long it is shown with the page's clock (not affected by the test side's waits)
     if (selftest) toast.dataset.shownAt = String(performance.now());
     clearTimeout(toastTimer);
@@ -1905,12 +2015,28 @@
   }
 
   // ---- The host drops our input (input_blocked; Windows: a window running as administrator is in front, UIPI) ----
-  // Shown for as long as the helper reports it; the helper sends only changes and the gateway replays "true" when the
+  // Marked for as long as the helper reports it; the helper sends only changes and the gateway replays "true" when the
   // control channel opens. It never names the window or the program (the message has no such field)
+  // At the top edge of the visible area, under the notices, for INPUT_BLOCKED_MS; then only a short mark stays in the
+  // status line (#st-blocked) until the helper reports that it is gone
+  const INPUT_BLOCKED_MS = 10000;
+  const stBlocked = $('st-blocked');
+  let inputBlocked = false, inputBlockedTimer = 0;
   function showInputBlocked(on) {
-    if (on === !inputBlockedEl.hidden) return;
-    if (on) I.setText(inputBlockedEl, msg('A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer'));
+    if (on === inputBlocked) return;
+    inputBlocked = on;
+    clearTimeout(inputBlockedTimer);
+    if (on) {
+      I.setText(inputBlockedEl, msg('A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer'));
+      const v = visibleArea();
+      inputBlockedEl.style.top = v ? `calc(${Math.round(v.offsetTop) + 56}px + env(safe-area-inset-top))` : '';
+      inputBlockedTimer = setTimeout(() => {
+        inputBlockedEl.hidden = true;
+        if (selftest) console.log('SELFTEST input_blocked notice faded');
+      }, INPUT_BLOCKED_MS);
+    }
     inputBlockedEl.hidden = !on;
+    stBlocked.hidden = !on;
     if (selftest) console.log('SELFTEST input_blocked ' + (on ? 'shown' : 'hidden'));
   }
 

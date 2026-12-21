@@ -57,7 +57,7 @@ The clipboard settings are what the server allows: a device can restrict them fu
 |---|---|---|---|
 | `client-low-latency` | boolean | `true` | Low-latency playback |
 | `client-cursor-local` | boolean | `true` | Draw the host cursor on the client |
-| `client-hud-details` | boolean | `false` | Keep the HUD "details" open |
+| `client-hud-details` | boolean | `false` | Keep the HUD panel (opened with "…" in the HUD bar) open |
 | `client-text-method` | `ibus`・`clipboard` | `ibus` | Committed-text input method (reset to this on every connection) |
 | `client-language` | `auto`・`en`・`ja` | `auto` | UI language of the browser client (`auto` follows the browser language: Japanese if it is Japanese, otherwise English) |
 
@@ -192,7 +192,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 ## 8. Client
 
 - After login, `/api/session` carries `client_defaults`, which are used for anything not stored on the device
-- UI language: the choice made on the device ("Language" in the HUD details, stored per device), then the server default `client-language`,
+- UI language: the choice made on the device ("Language" in the Settings tab of the HUD panel, stored per device), then the server default `client-language`,
   then the browser language (Japanese if it is Japanese, otherwise English). The login page, which has no session yet, uses the device choice or the
   browser language. Translations are in `web/i18n/ja.js`; untranslated text, and gateway messages that contain values, are shown in English
 - A client that logs in with the new settings during the trial **with an admin passkey** receives `settings_trial` (deadline and remaining time)

@@ -153,18 +153,17 @@ func deviceBoxJS(dir, kind, prop string) string {
 	return fmt.Sprintf(`(() => { const b = document.querySelector('#clip-device input[data-dir=%s][data-kind=%s]'); return String(%s); })()`, dir, kind, prop)
 }
 
-// clipReachJS opens Details (scrolled to the top) and reports: whether the clipboard row is the first row of Details;
-// which of the clipboard state line and the device checkboxes are not fully visible without scrolling, or not the
-// element under their center; the number of lines of the state line; and, for the last row of Details, whether it is
-// below the edge of the scrolling box (the HUD or the floating Details), whether the box then shows the "more below"
-// hint, and whether the hint goes away at the end.
+// clipReachJS opens the HUD panel on the Transfer tab with the bar's "Clipboard" button and reports: the tab shown and
+// its first row; which of the clipboard state line and the device checkboxes are not fully visible, or not the element
+// under their center; the number of lines of the state line; and whether the HUD or the panel scrolls. Then the panel
+// goes back to how it was.
 const clipReachJS = `new Promise((res) => {
   const d = document.getElementById('hud-details'), hud = document.getElementById('hud');
-  const wasHidden = d.hidden;
-  if (wasHidden) document.getElementById('hud-more').click();
+  const shownTab = () => { const p = [...d.querySelectorAll('.tab')].find((e) => !e.hidden); return p ? p.dataset.tab : ''; };
+  const wasHidden = d.hidden, prevTab = shownTab();
+  if (wasHidden || prevTab !== 'transfer') document.getElementById('clip-open').click();
   setTimeout(() => {
     const sc = hud.classList.contains('details-float') ? d : hud;
-    sc.scrollTop = 0;
     setTimeout(() => {
       const box = sc.getBoundingClientRect(), top = Math.max(box.top, 0), bottom = Math.min(box.bottom, innerHeight);
       const state = document.getElementById('clip-state');
@@ -184,22 +183,22 @@ const clipReachJS = `new Promise((res) => {
       const prevLang = Y2I18n.lang(); let lines = 0;
       for (const l of ['en', 'ja']) { Y2I18n.setLang(l); Y2I18n.setText(copy, longest); lines = Math.max(lines, lineCount(copy)); }
       Y2I18n.setLang(prevLang); copy.remove();
-      const rows = [...d.children].filter((e) => e.getClientRects().length > 0);
+      const tab = shownTab();
+      const panel = document.getElementById('tab-' + tab);
+      const rows = panel ? [...panel.children].filter((e) => e.getClientRects().length > 0) : [];
       const first = rows[0] && rows[0].id;
-      const cut = rows[rows.length - 1].getBoundingClientRect().bottom > bottom + 0.5;
-      const hint = sc.classList.contains('more-below');
-      const hintAtEnd = (sc.scrollTop = sc.scrollHeight, sc.dispatchEvent(new Event('scroll')), sc.classList.contains('more-below'));
-      sc.scrollTop = 0;
+      const scrolls = [hud, d].some((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1);
       if (wasHidden) document.getElementById('hud-more').click();
-      res(JSON.stringify({first, notVisible, lines, cut, hint, hintAtEnd, targets: targets.length}));
+      else if (prevTab !== 'transfer') document.getElementById('tab-btn-' + prevTab).click();
+      res(JSON.stringify({tab, first, notVisible, lines, scrolls, targets: targets.length}));
     }, 300);
   }, 400); })`
 
-// checkClipRowsReachable checks the clipboard row in Details at desktop and phone sizes: it is the first row, its state
-// line and the per-device switches ("To host", "To this device") are visible without scrolling, the state line takes at
-// most two lines on a phone, and when Details continue below the edge the "more below" hint is shown. Seen on a real
-// device 2026-12-20: on a phone held sideways the "To this device" row was below the edge and nothing showed that the
-// panel scrolls.
+// checkClipRowsReachable checks the Transfer tab at desktop and phone sizes: the bar's "Clipboard" button opens it, the
+// clipboard row is its content, its state line and the per-device switches ("To host", "To this device") are visible,
+// the state line takes at most two lines on a phone, and nothing scrolls. Seen on a real device 2026-12-20: on a phone
+// held sideways the "To this device" row was below the edge and nothing showed that the panel scrolls; since
+// 2026-12-21 the panel is split into tabs so that it does not scroll at all.
 func checkClipRowsReachable(ctx context.Context, cdp *client) error {
 	type size struct {
 		w, h   int
@@ -209,7 +208,6 @@ func checkClipRowsReachable(ctx context.Context, cdp *client) error {
 	defer func() {
 		_, _ = cdp.call(ctx, "Emulation.clearDeviceMetricsOverride", map[string]any{})
 	}()
-	sawCut := false
 	for _, s := range sizes {
 		if _, err := cdp.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": s.w, "height": s.h, "deviceScaleFactor": 1, "mobile": s.mobile}); err != nil {
 			return fmt.Errorf("Emulation.setDeviceMetricsOverride: %w", err)
@@ -219,36 +217,29 @@ func checkClipRowsReachable(ctx context.Context, cdp *client) error {
 			return err
 		}
 		var r struct {
-			First                string
-			NotVisible           []string
-			Lines, Targets       int
-			Cut, Hint, HintAtEnd bool
+			Tab, First     string
+			NotVisible     []string
+			Lines, Targets int
+			Scrolls        bool
 		}
 		if err := json.Unmarshal([]byte(v), &r); err != nil {
 			return fmt.Errorf("[clipboard] reach check: %q: %w", v, err)
 		}
 		where := fmt.Sprintf("%dx%d", s.w, s.h)
-		if r.First != "clip-row" {
-			return fmt.Errorf("[clipboard] %s: the clipboard row is not the first row of Details (first: %q)", where, r.First)
+		if r.Tab != "transfer" || r.First != "clip-row" {
+			return fmt.Errorf("[clipboard] %s: the \"Clipboard\" button did not open the Transfer tab with the clipboard row (tab %q, first row %q)", where, r.Tab, r.First)
 		}
 		if r.Targets != 7 || len(r.NotVisible) > 0 {
-			return fmt.Errorf("[clipboard] %s: not visible in Details without scrolling: %v (%d checked)", where, r.NotVisible, r.Targets)
+			return fmt.Errorf("[clipboard] %s: not visible in the Transfer tab: %v (%d checked)", where, r.NotVisible, r.Targets)
 		}
 		if r.Lines < 1 || (s.mobile && r.Lines > 2) {
 			return fmt.Errorf("[clipboard] %s: the longest state line takes %d lines (want 1 or 2 on a phone, English and Japanese)", where, r.Lines)
 		}
-		if r.Cut && !r.Hint {
-			return fmt.Errorf("[clipboard] %s: Details continue below the edge but the \"more below\" hint is not shown", where)
+		if r.Scrolls {
+			return fmt.Errorf("[clipboard] %s: the HUD or its panel scrolls with the Transfer tab open", where)
 		}
-		if r.HintAtEnd {
-			return fmt.Errorf("[clipboard] %s: the \"more below\" hint stays after scrolling to the end", where)
-		}
-		sawCut = sawCut || r.Cut
-		fmt.Printf("  ✔ [clipboard] %s: the clipboard row is first in Details (longest state line, en/ja: %d line(s)); its state line and \"To host\" / \"To this device\" are visible without scrolling%s\n",
-			where, r.Lines, map[bool]string{true: "; the rest of Details is below the edge, with the \"more below\" hint", false: ""}[r.Cut])
-	}
-	if !sawCut {
-		return fmt.Errorf("[clipboard] none of the sizes put the end of Details below the edge (the check of the hint did not run)")
+		fmt.Printf("  ✔ [clipboard] %s: the \"Clipboard\" button opens the Transfer tab (longest state line, en/ja: %d line(s)); its state line and \"To host\" / \"To this device\" are visible and nothing scrolls\n",
+			where, r.Lines)
 	}
 	return nil
 }

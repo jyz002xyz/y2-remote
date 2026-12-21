@@ -56,6 +56,7 @@ func main() {
 	flag.StringVar(&webDir, "web-dir", "web", "directory of the web client (the Japanese texts expected on the page are read from <dir>/i18n/ja.js)")
 	flag.BoolVar(&checkClipboard, "clipboard", false, "also check clipboard sharing with the mock helper (text, image, files both ways, downloads, the device restriction, notices in English and Japanese) and the secure input and capture_closed notices (not with -video-only)")
 	flag.StringVar(&clipServer, "clipboard-server", "", "also check a restricted server clipboard policy: the kinds the gateway allows, e.g. \"to_host=text to_client=\" (start the gateway with the matching -clipboard-to-host/-clipboard-to-client)")
+	flag.StringVar(&hudShots, "hud-shots", "", "directory for screenshots of the HUD tabs at each screen size of the fit check (created 0700, files 0600; empty: none)")
 	flag.Var(&chromeArgs, "chrome-arg", "extra argument for Chrome (repeatable; e.g. name resolution and certificate handling for the direct TLS check)")
 	flag.Parse()
 	if *chrome == "" || *url == "" {
@@ -934,6 +935,9 @@ func runHud(ctx context.Context, cdp *client, lines <-chan string, url string) e
 	if err := setViewport(ctx, cdp, lines, 390, 844, "below"); err != nil {
 		return err
 	}
+	if err := runHudFit(ctx, cdp, lines); err != nil {
+		return err
+	}
 	if err := runHudMove(ctx, cdp, lines); err != nil {
 		return err
 	}
@@ -1178,7 +1182,10 @@ func runHudMove(ctx context.Context, cdp *client, lines <-chan string) error {
 		return fmt.Errorf("after opening the details, the HUD sticks out: %+v", b)
 	}
 	fmt.Println("  ✔ [HUD move] opening the details makes the HUD bigger but it stays on screen")
-	// 6. Back to automatic
+	// 6. Back to automatic ("Reset HUD position" is in the Settings tab)
+	if err := openHudTab(ctx, cdp, "settings"); err != nil {
+		return err
+	}
 	if err := tapElement(ctx, cdp, "hud-reset"); err != nil {
 		return err
 	}
@@ -1352,6 +1359,10 @@ func runLifecycle(ctx context.Context, cdp *client, lines <-chan string) error {
 	// (it does after a pause; presumably treated as a tap that stops inertial scrolling). The real device check is
 	// done on an iPhone
 	time.Sleep(3 * time.Second)
+	// "Reconnect" is in the Status tab of the HUD panel
+	if err := openHudTab(ctx, cdp, "status"); err != nil {
+		return err
+	}
 	if err := tapElement(ctx, cdp, "reconnect"); err != nil {
 		return err
 	}
@@ -1815,8 +1826,11 @@ func runText(ctx context.Context, cdp *client, lines <-chan string) error {
 // as KEY, that the field is empty after submitting, and that nothing is sent when it contains a character that cannot
 // be typed. The text is put in with Input.insertText (like a software keyboard)
 func runKeyField(ctx context.Context, cdp *client, lines <-chan string) error {
-	// The key-input field is in the HUD details. Open them with the "Details" button if closed
+	// The key-input field is in the Input tab of the HUD panel. Open the panel with the "…" button if closed
 	if err := setDetails(ctx, cdp, lines, true); err != nil {
+		return err
+	}
+	if err := selectTab(ctx, cdp, "input"); err != nil {
 		return err
 	}
 	submit := func(text string) error {

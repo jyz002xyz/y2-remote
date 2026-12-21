@@ -91,7 +91,9 @@ body.input-active #video {
   padding-bottom: calc(6px + env(safe-area-inset-bottom));
 }
 #hud[data-layout=side] .tools { white-space: normal; }
-#hud[data-layout=side] .tools button { display: block; width: 100%; margin: 0 0 6px; }
+#hud[data-layout=side] .tools button:not([hidden]) { display: block; width: 100%; margin: 0 0 6px; }
+/* Narrow column: the summary (frame rate, host OS) on its own line under the connection state */
+#hud[data-layout=side] .st-line .sum { display: block; font-size: 12px; }
 
 /* Where the user moved it with the grip. app.js sets left and top (never outside the screen edges and safe areas) */
 #hud[data-layout=free] {
@@ -191,13 +193,52 @@ body.input-active #video {
 #hud[data-layout=side].details-float #hud-details { right: 100%; top: 0; width: min(360px, 70vw); max-height: 100vh; }
 #hud[data-layout=overlay].details-float #hud-details { right: 0; top: 100%; width: min(360px, calc(100vw - 16px)); max-height: 70vh; }
 
-#hud .status { margin-bottom: 4px; }
+#hud .status { margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hud[data-layout=side] .status { white-space: normal; }
+/* The status line (connection, frame rate, host OS): looks like text; pressing it opens the Status tab */
+#hud .st-line {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  vertical-align: middle;
+  cursor: pointer;
+}
+#hud .st-line .sum { color: #bcd; }
+#hud .st-line .sum:not(:empty)::before { content: "\00a0\00b7\00a0"; }
+#hud[data-layout=side] .st-line .sum::before { content: none; }
+#hud #st-blocked { margin-left: 6px; font-size: 12px; }
 /* Bar buttons do not wrap (showing the zoom reset button or changing texts would change the bar height and move the
    video). If they do not fit, the bar scrolls sideways */
 #hud .tools { white-space: nowrap; overflow-x: auto; }
+#hud .tools #hud-more { min-width: 40px; font-weight: bold; }
 #hud-details { margin-top: 2px; border-top: 1px solid #333; padding-top: 4px; }
-/* Each Details row stays on one line (so that changing texts such as the statistics do not change the height) */
-#hud-details > div:not(.links) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Tabs: one panel at a time */
+#hud .tabs { display: flex; gap: 4px; margin: 0 0 6px; white-space: nowrap; }
+#hud .tabs button[role=tab] {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 30px;
+  margin: 0;
+  padding: 2px 4px;
+  font-size: 13px;
+  border-color: #456;
+  background: #222;
+  color: #bcd;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#hud .tabs button[role=tab][aria-selected=true] { background: #3a8; border-color: #bfe; color: #fff; }
+/* Each row stays on one line (so that changing texts such as the statistics do not change the height) */
+#hud .tab > div:not(.links):not(.clip), #hud .tab > form { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hud .tab .acts { margin-bottom: 4px; }
+#hud .tab .acts button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+#hud .tab .set + .set { margin-top: 6px; }
 #hud-details[hidden], #hud [hidden] { display: none; }
 /* "More below": the HUD or the floating Details scroll and there is more under the bottom edge (iOS shows no scroll
    bar). An inset shadow stays at the edge of the box while the content scrolls, and it does not change any size */
@@ -244,8 +285,8 @@ html:lang(en) #hud .label { width: 5em; }
 #hud .lowlat label { margin-right: 4px; }
 #kf-status { font-size: 11px; min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Clipboard sharing: the row in Details (buttons, progress, the device settings on their own lines) */
-#hud-details > #clip-row { white-space: normal; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid #333; }
+/* Clipboard sharing: the Transfer tab (buttons, progress, the device settings on their own lines) */
+#hud #clip-row { white-space: normal; }
 /* What happens with copies made on the host (wraps; about two lines on a phone) */
 #hud .clip-state { font-size: 12px; color: #bdf; margin: 0 0 2px; }
 #hud .clip-state.off { color: #fc6; }
@@ -381,10 +422,12 @@ html:has(#stage), html:has(#stage) body {
   text-align: center;
 }
 #toast { background: rgba(30, 60, 110, 0.95); }
+/* The same notice again while it is shown: its count after the text */
+#toast[data-count]::after { content: " (" attr(data-count) ")"; opacity: 0.8; }
 #idle-warn { background: rgba(140, 70, 0, 0.95); top: calc(60px + env(safe-area-inset-top)); } /* so that it does not overlap the notice */
-/* Input does not reach the host (input_blocked): in the middle of the screen, where it cannot overlap the notices above
-   when they wrap; wrapped to the screen width on a phone */
-#input-blocked { background: rgba(150, 30, 30, 0.95); top: 50%; transform: translate(-50%, -50%); width: max-content; }
+/* Input does not reach the host (input_blocked): at the top edge under the notices for a while (app.js sets top from
+   the visible area), then only a mark in the status line; wrapped to the screen width on a phone */
+#input-blocked { background: rgba(150, 30, 30, 0.95); top: calc(56px + env(safe-area-inset-top)); width: max-content; font-size: 13px; }
 /* No picture since connecting (the host's screen may be off): over the black video, above the input_blocked notice */
 #no-video { background: rgba(60, 60, 60, 0.95); top: 35%; transform: translate(-50%, -50%); width: max-content; }
 #toast[hidden], #idle-warn[hidden], #input-blocked[hidden], #no-video[hidden] { display: none; }

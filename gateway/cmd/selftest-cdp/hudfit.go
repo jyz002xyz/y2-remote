@@ -1,0 +1,259 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// hudShots is a directory for screenshots of the HUD fit check (-hud-shots; empty: none).
+var hudShots string
+
+// hudSize is a screen the HUD panel must fit on without scrolling.
+type hudSize struct {
+	name   string
+	w, h   int
+	mobile bool
+	kbH    int // a simulated software keyboard this many pixels high (0: none)
+}
+
+// hudSizes: an iPhone held upright and sideways, upright with the iOS keyboard (F1), a folding phone opened fully,
+// half folded with the keyboard on the lower half, its narrowest and lowest windows, and a small desktop window.
+var hudSizes = []hudSize{
+	{"iphone-portrait", 390, 844, true, 0},
+	{"iphone-landscape", 844, 390, true, 0},
+	{"iphone-portrait-keyboard", 390, 844, true, 336},
+	{"duo-open", 816, 902, true, 0},
+	{"duo-half-folded-keyboard", 816, 902, true, 451},
+	{"duo-narrow", 382, 830, true, 0},
+	{"duo-low", 951, 368, true, 0},
+	{"desktop-small", 800, 600, false, 0},
+}
+
+// hudFitJS measures the HUD with its panel open: whether the HUD, the panel or the shown tab scroll (either way),
+// which controls of the tab are cut off (outside the panel, the visible area or the screen), and the tab shown.
+const hudFitJS = `((visH) => {
+  const hud = document.getElementById('hud'), d = document.getElementById('hud-details');
+  const panel = [...d.querySelectorAll('.tab')].find((p) => !p.hidden);
+  const over = (e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1;
+  const r = (e) => e.getBoundingClientRect();
+  const dr = r(d), hr = r(hud);
+  const ctrls = [...panel.querySelectorAll('button, input, select, a, label')].filter((e) => e.getClientRects().length > 0);
+  const cut = ctrls.filter((e) => { const b = r(e);
+    return b.left < dr.left - 1 || b.right > dr.right + 1 || b.top < dr.top - 1 || b.bottom > dr.bottom + 1 ||
+      b.top < -1 || b.bottom > visH + 1 || b.left < -1 || b.right > innerWidth + 1; })
+    .map((e) => e.id || e.tagName.toLowerCase() + ':' + e.textContent.trim().slice(0, 24));
+  const tabs = [...document.querySelectorAll('#hud-tabs [role=tab]')].filter((b) => !b.hidden).map((b) => b.dataset.tab);
+  const shownHidden = [...hud.querySelectorAll('[hidden]')].filter((e) => e.getClientRects().length > 0).map((e) => e.id || e.tagName.toLowerCase());
+  const tools = hud.querySelector('.tools');
+  return JSON.stringify({tab: panel.dataset.tab, tabs, layout: hud.dataset.layout, float: hud.classList.contains('details-float'),
+    hudScrolls: over(hud), panelScrolls: over(d), tabScrolls: over(panel), barScrolls: over(tools), shownHidden, cut, controls: ctrls.length,
+    hud: [hr.left, hr.top, hr.width, hr.height].map(Math.round), panel: [dr.left, dr.top, dr.width, dr.height].map(Math.round)});
+})(%d)`
+
+type hudFit struct {
+	Tab          string    `json:"tab"`
+	Tabs         []string  `json:"tabs"`
+	Layout       string    `json:"layout"`
+	Float        bool      `json:"float"`
+	HudScrolls   bool      `json:"hudScrolls"`
+	PanelScrolls bool      `json:"panelScrolls"`
+	TabScrolls   bool      `json:"tabScrolls"`
+	BarScrolls   bool      `json:"barScrolls"`
+	ShownHidden  []string  `json:"shownHidden"`
+	Cut          []string  `json:"cut"`
+	Controls     int       `json:"controls"`
+	Hud          []float64 `json:"hud"`
+	Panel        []float64 `json:"panel"`
+}
+
+// openHudTab opens the HUD panel (if closed) and shows tab t, with taps like a finger.
+func openHudTab(ctx context.Context, cdp *client, t string) error {
+	closed, err := evaluate(ctx, cdp, `String(document.getElementById('hud-details').hidden)`)
+	if err != nil {
+		return err
+	}
+	if closed == "true" {
+		if err := tapElement(ctx, cdp, "hud-more"); err != nil {
+			return err
+		}
+	}
+	if err := tapElement(ctx, cdp, "tab-btn-"+t); err != nil {
+		return err
+	}
+	got, err := evaluate(ctx, cdp, `(() => { const p = [...document.querySelectorAll('#hud-details .tab')].find((e) => !e.hidden);
+	  return document.getElementById('hud-details').hidden ? 'closed' : (p ? p.dataset.tab : 'none'); })()`)
+	if err != nil {
+		return err
+	}
+	if got != t {
+		return fmt.Errorf("[HUD tabs] tapping the %s tab shows %q", t, got)
+	}
+	return nil
+}
+
+// selectTab shows tab t of the HUD panel without opening or closing the panel (a click from the page, so it also works
+// while the panel is closed; for controls that are used by the page's script rather than tapped).
+func selectTab(ctx context.Context, cdp *client, t string) error {
+	_, err := evaluate(ctx, cdp, fmt.Sprintf(`(document.getElementById('tab-btn-%s').click(), 'ok')`, t))
+	return err
+}
+
+// closeHud closes the HUD panel if it is open.
+func closeHud(ctx context.Context, cdp *client) error {
+	open, err := evaluate(ctx, cdp, `String(!document.getElementById('hud-details').hidden)`)
+	if err != nil || open != "true" {
+		return err
+	}
+	return tapElement(ctx, cdp, "hud-more")
+}
+
+// runHudFit checks that every tab of the HUD panel fits without scrolling on each of hudSizes (2026-12-21: the panel is
+// split into tabs so that it never scrolls inside the HUD), and that the last tab is remembered.
+func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
+	fmt.Println("--- HUD tabs: every tab fits without scrolling")
+	if hudShots != "" {
+		if err := os.MkdirAll(hudShots, 0o700); err != nil {
+			return err
+		}
+	}
+	for _, s := range hudSizes {
+		if _, err := cdp.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": s.w, "height": s.h, "deviceScaleFactor": 2, "mobile": s.mobile}); err != nil {
+			return err
+		}
+		time.Sleep(300 * time.Millisecond)
+		visH := s.h
+		if s.kbH > 0 {
+			// The keyboard button focuses the input field; then a shorter visible area, as the iOS keyboard makes
+			if focused, _ := evaluate(ctx, cdp, `String(document.activeElement === document.getElementById('sink'))`); focused != "true" {
+				if err := tapElement(ctx, cdp, "kbd-toggle"); err != nil {
+					return err
+				}
+			}
+			if _, err := evaluate(ctx, cdp, fmt.Sprintf(`window.__y2SelftestKeyboard(%d)`, s.kbH)); err != nil {
+				return err
+			}
+			visH = s.h - s.kbH
+		}
+		var tabs []string
+		for i := 0; ; i++ {
+			t := "status"
+			if i > 0 {
+				if i >= len(tabs) {
+					break
+				}
+				t = tabs[i]
+			}
+			if err := openHudTab(ctx, cdp, t); err != nil {
+				return err
+			}
+			if s.kbH > 0 {
+				// The panel button blurs nothing, but re-apply the keyboard in case the layout was redone without it
+				if _, err := evaluate(ctx, cdp, fmt.Sprintf(`window.__y2SelftestKeyboard(%d)`, s.kbH)); err != nil {
+					return err
+				}
+			}
+			time.Sleep(250 * time.Millisecond)
+			v, err := evaluate(ctx, cdp, fmt.Sprintf(hudFitJS, visH))
+			if err != nil {
+				return err
+			}
+			var f hudFit
+			if err := json.Unmarshal([]byte(v), &f); err != nil {
+				return fmt.Errorf("cannot measure the HUD: %s", v)
+			}
+			if i == 0 {
+				tabs = f.Tabs
+			}
+			fmt.Printf("  %s %dx%d keyboard %d, tab %s: placement %s (floating %v), HUD %v, panel %v, %d controls\n",
+				s.name, s.w, s.h, s.kbH, f.Tab, f.Layout, f.Float, f.Hud, f.Panel, f.Controls)
+			if hudShots != "" {
+				if err := saveShot(ctx, cdp, filepath.Join(hudShots, fmt.Sprintf("%s-%s.png", s.name, t))); err != nil {
+					return err
+				}
+			}
+			if f.Tab != t || f.HudScrolls || f.PanelScrolls || f.TabScrolls || f.BarScrolls || len(f.ShownHidden) > 0 || len(f.Cut) > 0 || f.Controls == 0 {
+				return fmt.Errorf("[HUD tabs] %s %dx%d (keyboard %d), tab %s does not fit: %+v", s.name, s.w, s.h, s.kbH, t, f)
+			}
+		}
+		if len(tabs) < 3 {
+			return fmt.Errorf("[HUD tabs] %s: only the tabs %v are shown", s.name, tabs)
+		}
+		fmt.Printf("  ✔ [HUD tabs] %s %dx%d%s: the bar and the tabs %s fit without scrolling, no control is cut off and no hidden one shows\n",
+			s.name, s.w, s.h, map[bool]string{true: fmt.Sprintf(" with a %d px keyboard", s.kbH), false: ""}[s.kbH > 0], strings.Join(tabs, ", "))
+		if s.kbH > 0 {
+			// Close the keyboard with its button, as a user does (the input field loses the focus and the client
+			// releases what is pressed: wait for that, so that it is not taken for input by the checks after this)
+			if _, err := evaluate(ctx, cdp, `window.__y2SelftestKeyboard(0)`); err != nil {
+				return err
+			}
+			if err := tapElement(ctx, cdp, "kbd-toggle"); err != nil {
+				return err
+			}
+			if err := expect(ctx, lines, []check{
+				{"[HUD tabs] the keyboard button closed the keyboard", regexp.MustCompile(`^SELFTEST keyboard closed$`)},
+			}); err != nil {
+				return err
+			}
+			// The release on blur may come (not every time); skip what comes in the next moment
+			drainLines(ctx, lines, 800*time.Millisecond)
+		}
+	}
+
+	// The last tab is remembered on the device (the Settings tab was the last one opened above)
+	saved, err := evaluate(ctx, cdp, `localStorage.getItem('y2-remote.hud.tab')`)
+	if err != nil {
+		return err
+	}
+	if saved != "settings" {
+		return fmt.Errorf("[HUD tabs] the last tab saved on the device is %q, want settings", saved)
+	}
+	fmt.Println("  ✔ [HUD tabs] the last tab opened is saved on the device")
+
+	// Back to an upright phone, the panel closed on the Status tab
+	if err := openHudTab(ctx, cdp, "status"); err != nil {
+		return err
+	}
+	if err := closeHud(ctx, cdp); err != nil {
+		return err
+	}
+	return setViewport(ctx, cdp, lines, 390, 844, "below")
+}
+
+// drainLines reads and drops the page's lines for d.
+func drainLines(ctx context.Context, lines <-chan string, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	for {
+		select {
+		case <-lines:
+		case <-t.C:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// saveShot writes a screenshot of the page to path (0600).
+func saveShot(ctx context.Context, cdp *client, path string) error {
+	raw, err := cdp.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png"})
+	if err != nil {
+		return err
+	}
+	var r struct{ Data string }
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return err
+	}
+	b, err := base64.StdEncoding.DecodeString(r.Data)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
+}

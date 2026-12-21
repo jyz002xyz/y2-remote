@@ -198,7 +198,10 @@ func runKeyrow(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// 6. The key-input field hides the row (its own keyboard types into the field)
+	// 6. The key-input field hides the row (its own keyboard types into the field; it is in the Input tab)
+	if err := selectTab(ctx, cdp, "input"); err != nil {
+		return err
+	}
 	if _, err := evaluate(ctx, cdp, `document.getElementById('kf-input').focus()`); err != nil {
 		return err
 	}

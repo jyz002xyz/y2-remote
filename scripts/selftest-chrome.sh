@@ -12,13 +12,14 @@
 # Then checks the idle disconnect (a gateway with short times) (2026-12-19), in English and in Japanese (browser
 # language ja: the warning and the disconnect reason must be shown in Japanese).
 #
-# Usage: ./scripts/selftest-chrome.sh [time limit in seconds (default 160; raised from 40 when the Japanese input check
-# was added, and from 120 when the clipboard check was added)]
+# Usage: ./scripts/selftest-chrome.sh [time limit in seconds (default 200; raised from 40 when the Japanese input check
+# was added, from 120 when the clipboard check was added, and from 160 when the HUD tab fit check was added)]
+# Y2_HUD_SHOTS=DIR keeps screenshots of the HUD tabs at each screen size of the fit check in DIR.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib/test-sandbox.sh
 y2_sandbox_init
-secs=${1:-160}
+secs=${1:-200}
 port=${Y2_SELFTEST_PORT:-18443}
 ice_port=$((port + 1))
 
@@ -113,6 +114,7 @@ faults=${Y2_TOUCH_FAULTS-capture-throws,buttons-zero}
 # English and Japanese) and the secure input / capture_closed notices (2026-12-19)
 "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -lang en -lang-switch -text-methods ibus,clipboard -ime -clipboard -touch-url "http://localhost:$port/?touch#selftest-touch" \
   -touch-faults "$faults" -timeout "${secs}s" -linger 10s -expect-layout "jp config false" \
+  ${Y2_HUD_SHOTS:+-hud-shots "$Y2_HUD_SHOTS"} \
   >"$tmp/cdp.log" 2>&1 &
 cdp_pid=$!
 tail -n +1 -f "$tmp/cdp.log" --pid "$cdp_pid" &

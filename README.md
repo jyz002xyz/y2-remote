@@ -16,7 +16,7 @@ A remote desktop for GNOME (Wayland) that you operate from nothing but a web bro
 It is designed to be used by the single owner of the host, inside a closed network such as Tailscale.
 
 Languages: the browser client, the settings app and `y2-remotectl` are shown in English by default and in Japanese for a Japanese
-browser or locale (the browser client can also be switched in the HUD details; see [docs/SETTINGS.md](docs/SETTINGS.md)).
+browser or locale (the browser client can also be switched in the Settings tab of the HUD; see [docs/SETTINGS.md](docs/SETTINGS.md)).
 Logs and the audit log are always in English.
 
 ## Security notes

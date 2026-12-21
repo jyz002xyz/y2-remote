@@ -187,7 +187,7 @@ func pageLangNow(ctx context.Context, cdp *client) (pageLangState, error) {
 	var s pageLangState
 	v, err := evaluate(ctx, cdp, `JSON.stringify({nav: navigator.language, navs: navigator.languages, lang: Y2I18n.lang(),
 	  pref: Y2I18n.devicePref(), html: document.documentElement.lang,
-	  details: document.getElementById('hud-more').textContent.trim(), conn: document.getElementById('st-conn').textContent.trim(),
+	  details: document.getElementById('tab-btn-settings').textContent.trim(), conn: document.getElementById('st-conn').textContent.trim(),
 	  saved: localStorage.getItem('y2-remote.lang')})`)
 	if err != nil {
 		return s, err
@@ -199,19 +199,19 @@ func pageLangNow(ctx context.Context, cdp *client) (pageLangState, error) {
 	if s.Saved != nil {
 		saved = *s.Saved
 	}
-	fmt.Printf("  page language: navigator.language=%s languages=%v Y2I18n.lang()=%s devicePref=%s <html lang>=%s saved=%s \"Details\" button=%q status=%q\n",
+	fmt.Printf("  page language: navigator.language=%s languages=%v Y2I18n.lang()=%s devicePref=%s <html lang>=%s saved=%s \"Settings\" tab=%q status=%q\n",
 		s.Nav, s.Navs, s.Lang, s.Pref, s.HTML, saved, s.Details, s.Conn)
 	return s, nil
 }
 
 // checkPageLang checks that the connected page is shown in want: Y2I18n.lang() and <html lang>, a static text
-// (#hud-more, data-i18n) and a text shown with a message (#st-conn, "Connected").
+// (the "Settings" tab of the HUD, data-i18n) and a text shown with a message (#st-conn, "Connected").
 func checkPageLang(ctx context.Context, cdp *client, want, name string) error {
 	s, err := pageLangNow(ctx, cdp)
 	if err != nil {
 		return err
 	}
-	details, err := uiText(want, "Details")
+	details, err := uiText(want, "Settings")
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func checkPageLang(ctx context.Context, cdp *client, want, name string) error {
 		return err
 	}
 	if s.Lang != want || s.HTML != want || s.Details != details || s.Conn != conn {
-		return fmt.Errorf("%s: the page is not shown in %s (want \"Details\" button %q and status %q): %+v", name, want, details, conn, s)
+		return fmt.Errorf("%s: the page is not shown in %s (want \"Settings\" tab %q and status %q): %+v", name, want, details, conn, s)
 	}
 	if browserLang != "" && !strings.HasPrefix(strings.ToLower(s.Nav), browserLang) {
 		return fmt.Errorf("%s: navigator.language is %q, not %s (the browser language override did not work)", name, s.Nav, browserLang)

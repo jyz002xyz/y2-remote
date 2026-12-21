@@ -114,9 +114,10 @@ Before receiving files the helper checks the free space of the destination (keep
   is copied on the host**. In Chrome, text and images are written to this device's clipboard automatically and only the
   notification appears
 
-### The clipboard row in Details
+### The Transfer tab
 
-The clipboard row is the first row of the HUD's Details. Besides the two "send to host" buttons and the per-device
+The clipboard row is the Transfer tab of the HUD panel; the "Clipboard" button in the HUD bar opens it (the tab and the
+button are shown while clipboard sharing is on). Besides the two "send to host" buttons and the per-device
 switches ("To host", "To this device"; section 6), it has a state line that says what happens with copies made on the
 host, followed by what is waiting:
 
@@ -129,8 +130,8 @@ host, followed by what is waiting:
 | "From the host: paused while the host is locked" / "paused (the lock state of the host is unknown)" | Nothing is exchanged while the host is locked or its lock state is unknown |
 | "Waiting: none" / "Waiting: text" / "Waiting: files (2)" / "Waiting: not shared (marked as secret)" | What the host offered and this device has not copied or downloaded yet. Only the kind and the number of files: never contents, names or sizes |
 
-The list of kinds follows the server settings and this device's switches. When Details do not fit on the screen they
-scroll, and a glow at the bottom edge shows that there is more below.
+The list of kinds follows the server settings and this device's switches. The tab fits on the screen without scrolling
+on phones held either way, folding phones and small windows (checked by `scripts/selftest-chrome.sh`).
 
 ### Notification
 
