@@ -27,7 +27,11 @@ const origin = new URL(enrollURL).origin;
 if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) { console.error('only a gateway on a loopback address (a tunnel) is supported'); process.exit(2); }
 
 const MAX_SLEEP_MS = 10000; // a command's wait is capped
-const sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(Math.max(Number(ms) || 0, 0), MAX_SLEEP_MS)));
+const sleep = (ms) => new Promise((r) => {
+  const d = Number(ms);
+  if (d > 0 && d <= MAX_SLEEP_MS) setTimeout(r, d);
+  else setTimeout(r, d > MAX_SLEEP_MS ? MAX_SLEEP_MS : 0);
+});
 const log = (s) => console.log(new Date().toISOString().slice(11, 23) + ' ' + s);
 const prof = mkdtempSync(join(tmpdir(), 'y2-e2e-chrome-'));
 const chrome = spawn(args.chrome || 'google-chrome', [
