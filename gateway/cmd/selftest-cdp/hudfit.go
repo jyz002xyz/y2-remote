@@ -98,6 +98,60 @@ func openHudTab(ctx context.Context, cdp *client, t string) error {
 	return nil
 }
 
+// cutRowsJS returns the indexes (among the shown tab's rows) of the rows cut off with "…".
+const cutRowsJS = `(() => { const p = [...document.querySelectorAll('#hud-details .tab')].find((e) => !e.hidden);
+  const rows = [...p.children];
+  return JSON.stringify(rows.map((r, i) => (r.tagName === 'DIV' && !r.classList.contains('clip') && !r.classList.contains('acts') &&
+    r.getClientRects().length > 0 && r.scrollWidth > r.clientWidth + 1) ? i : -1).filter((i) => i >= 0)); })()`
+
+// pressRowJS presses the shown tab's row i (on its left edge, where there is text and no control).
+const pressRowJS = `((i) => { const p = [...document.querySelectorAll('#hud-details .tab')].find((e) => !e.hidden);
+  const r = p.children[i]; r.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+  return String(r.classList.contains('open')); })(%d)`
+
+// checkOpenRows presses each row of the shown tab that is cut off with "…": it must show its whole text (no longer cut
+// off) and the tab must still fit; pressing it again closes it (added 2026-12-22).
+func checkOpenRows(ctx context.Context, cdp *client, s hudSize, t string, visH int) error {
+	v, err := evaluate(ctx, cdp, cutRowsJS)
+	if err != nil {
+		return err
+	}
+	var idx []int
+	if err := json.Unmarshal([]byte(v), &idx); err != nil {
+		return fmt.Errorf("cannot list the cut-off rows: %s", v)
+	}
+	for _, i := range idx {
+		if open, err := evaluate(ctx, cdp, fmt.Sprintf(pressRowJS, i)); err != nil || open != "true" {
+			return fmt.Errorf("[HUD tabs] %s, tab %s: pressing the cut-off row %d did not open it (%s, %v)", s.name, t, i, open, err)
+		}
+		time.Sleep(200 * time.Millisecond)
+		v, err := evaluate(ctx, cdp, fmt.Sprintf(hudFitJS, visH))
+		if err != nil {
+			return err
+		}
+		var f hudFit
+		if err := json.Unmarshal([]byte(v), &f); err != nil {
+			return fmt.Errorf("cannot measure the HUD: %s", v)
+		}
+		still, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const p = [...document.querySelectorAll('#hud-details .tab')].find((e) => !e.hidden);
+		  const r = p.children[%d]; return String(r.scrollWidth > r.clientWidth + 1 || r.scrollHeight > r.clientHeight + 1); })()`, i))
+		if err != nil {
+			return err
+		}
+		if f.HudScrolls || f.PanelScrolls || f.TabScrolls || len(f.Cut) > 0 || still == "true" {
+			return fmt.Errorf("[HUD tabs] %s %dx%d, tab %s: with row %d opened the tab does not fit or the row is still cut off (%s): %+v", s.name, s.w, s.h, t, i, still, f)
+		}
+		if open, err := evaluate(ctx, cdp, fmt.Sprintf(pressRowJS, i)); err != nil || open != "false" {
+			return fmt.Errorf("[HUD tabs] %s, tab %s: pressing the opened row %d again did not close it (%s, %v)", s.name, t, i, open, err)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if len(idx) > 0 {
+		fmt.Printf("    %d cut-off row(s) of the %s tab open to their whole text and the tab still fits\n", len(idx), t)
+	}
+	return nil
+}
+
 // selectTab shows tab t of the HUD panel without opening or closing the panel (a click from the page, so it also works
 // while the panel is closed; for controls that are used by the page's script rather than tapped).
 func selectTab(ctx context.Context, cdp *client, t string) error {
@@ -180,6 +234,9 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 			}
 			if f.Tab != t || f.HudScrolls || f.PanelScrolls || f.TabScrolls || f.BarScrolls || len(f.ShownHidden) > 0 || len(f.Cut) > 0 || f.Controls == 0 {
 				return fmt.Errorf("[HUD tabs] %s %dx%d (keyboard %d), tab %s does not fit: %+v", s.name, s.w, s.h, s.kbH, t, f)
+			}
+			if err := checkOpenRows(ctx, cdp, s, t, visH); err != nil {
+				return err
 			}
 		}
 		if len(tabs) < 3 {

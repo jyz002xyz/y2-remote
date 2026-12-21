@@ -236,6 +236,8 @@ body.input-active #video {
 #hud .tabs button[role=tab][aria-selected=true] { background: #3a8; border-color: #bfe; color: #fff; }
 /* Each row stays on one line (so that changing texts such as the statistics do not change the height) */
 #hud .tab > div:not(.links):not(.clip), #hud .tab > form { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A row pressed to show its whole text (app.js; one at a time) */
+#hud .tab > div.open:not(.links):not(.clip) { white-space: normal; overflow-wrap: anywhere; }
 #hud .tab .acts { margin-bottom: 4px; }
 #hud .tab .acts button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
 #hud .tab .set + .set { margin-top: 6px; }

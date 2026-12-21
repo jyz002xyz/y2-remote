@@ -1183,6 +1183,21 @@
     ev.preventDefault();
     ev.stopPropagation();
   });
+  // A row cut off with "…" (the host's capabilities, the input hint and so on) shows its whole text when pressed: it
+  // wraps until pressed again or another row is pressed (one row at a time, so that the tab still fits)
+  for (const panel of Object.values(tabPanels)) {
+    panel.addEventListener('click', (ev) => {
+      if (ev.target.closest('button, input, select, label, a, form')) return;
+      const row = ev.target.closest('.tab > div');
+      if (!row || row.parentNode !== panel || row.classList.contains('clip') || row.classList.contains('acts')) return;
+      const open = row.classList.contains('open');
+      if (!open && row.scrollWidth <= row.clientWidth + 1) return; // not cut off
+      for (const r of panel.querySelectorAll(':scope > div.open')) r.classList.remove('open');
+      row.classList.toggle('open', !open);
+      if (selftest) console.log(`SELFTEST hud row ${open ? 'closed' : 'opened'}`);
+      queueLayout();
+    });
+  }
   $('st-line').addEventListener('click', (ev) => { ev.stopPropagation(); toggleTab('status'); $('st-line').blur(); });
   clipOpen.addEventListener('click', (ev) => { ev.stopPropagation(); toggleTab('transfer'); clipOpen.blur(); });
 

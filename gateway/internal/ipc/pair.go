@@ -105,6 +105,17 @@ func (p *Pair) handlers(s side) Handlers {
 				p.mu.Lock()
 				p.scene[s] = c.Scene
 				p.mu.Unlock()
+			case proto.CtrlSecureInputRefused:
+				// The refusal comes from the helper that took the input: passed on from the input side too, whatever
+				// the video side is (decided 2026-12-22: while an elevated window is in front, the secure helper takes
+				// the input but the video stays the user helper's, and the refusal used to be dropped here)
+				p.mu.Lock()
+				pass := p.active == s || p.input == s
+				p.mu.Unlock()
+				if pass && p.h.OnControl != nil {
+					p.h.OnControl(c)
+				}
+				return
 			}
 			if p.isActive(s) && p.h.OnControl != nil {
 				p.h.OnControl(c)

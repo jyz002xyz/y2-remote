@@ -396,6 +396,55 @@ func TestPairElevatedFront(t *testing.T) {
 	}
 }
 
+// TestPairSecureInputRefused: the refusal is passed on from the helper that takes the input, also while the video
+// stays the user helper's (an elevated window in front; decided 2026-12-22), and still from the video side; the secure
+// helper's refusal is not passed on while it is neither.
+func TestPairSecureInputRefused(t *testing.T) {
+	pt := startPair(t)
+	pt.p.SetCapture(true)
+	expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+	count := func() int {
+		pt.rec.mu.Lock()
+		defer pt.rec.mu.Unlock()
+		n := 0
+		for _, c := range pt.rec.ctl {
+			if c == proto.CtrlSecureInputRefused {
+				n++
+			}
+		}
+		return n
+	}
+	settle := func(want int, what string) {
+		t.Helper()
+		time.Sleep(200 * time.Millisecond)
+		if n := count(); n != want {
+			t.Fatalf("%s: %d refusals passed on, want %d", what, n, want)
+		}
+	}
+	refused := func() *proto.Control { return &proto.Control{Kind: proto.CtrlSecureInputRefused} }
+
+	pt.secure.send(t, refused())
+	settle(0, "the secure helper, neither the input nor the video side")
+	pt.user.send(t, refused())
+	settle(1, "the user helper, the video and input side")
+
+	pt.secure.send(t, &proto.Control{Kind: proto.CtrlElevatedFront, Active: ptr(true)})
+	expectSeq(t, pt.user.got, proto.CtrlReleaseAll)
+	expectSeq(t, pt.secure.got, proto.CtrlCaptureStart)
+	if !pt.p.isActive(sideUser) {
+		t.Fatal("the video side moved to the secure helper")
+	}
+	pt.secure.send(t, refused())
+	settle(2, "the secure helper, the input side while the video is the user helper's")
+	pt.user.send(t, refused())
+	settle(3, "the user helper, still the video side")
+
+	pt.secure.send(t, &proto.Control{Kind: proto.CtrlElevatedFront, Active: ptr(false)})
+	expectSeq(t, pt.secure.got, proto.CtrlReleaseAll, proto.CtrlCaptureStop)
+	pt.secure.send(t, refused())
+	settle(3, "the secure helper after the elevated window went away")
+}
+
 // sendClick sends a left click (press, then release) through the Pair.
 func sendClick(t *testing.T, p *Pair) {
 	t.Helper()

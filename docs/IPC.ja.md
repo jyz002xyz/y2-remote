@@ -373,7 +373,7 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
 | type | 向き | フィールド | 内容 |
 |---|---|---|---|
 | `input_scene` | helper → gateway | `scene`（必須）：`normal`・`locked`・`password`・`unknown` | `secure_input`。取り込みの始まりと、変わるたびに送る。ゲートウェイはクライアントに `{"type":"input_scene","scene":...}` を渡し、control チャネルが開いたときに最後のものをもう一度送る。ヘルパーが切れたときと取り込みが止まったときに忘れる。ログには書かない |
-| `secure_input_refused` | helper → gateway | なし | `secure_input`。ホストの配列で打てない文字を断った（中身も数もない）。クライアントに `{"type":"secure_input_refused"}` を渡す。ログには書かない |
+| `secure_input_refused` | helper → gateway | なし | `secure_input`。ホストの配列で打てない文字を断った（中身も数もない）。クライアントに `{"type":"secure_input_refused"}` を渡す。ログには書かない。ヘルパーが 2 つのとき（Windows）は、映像を出している側に加えて、入力を受けている側からも渡す（昇格した窓が前の間は、入力は secure のヘルパーへ行くが、映像は user のヘルパーのまま。2026-12-22） |
 | `host_layout` | gateway → helper | `layout`（必須）：`us`・`jp` | `secure_input`。使っているホストのキー配列（設定の `host-layout`、またはヘルパーが見つけた配列）。ヘルパーの接続、`capture_start` の後、設定の変更のときに送る |
 | `input_counts_request` | gateway → helper | なし | `input_counts`。前の要求からの数を求める |
 | `input_counts` | helper → gateway | `counts`（必須）：`keys`・`text_ibus`・`text_ibus_chars`・`text_clipboard`・`text_clipboard_chars`・`secure_input_sends` | `input_counts`。要求の順に答える |
