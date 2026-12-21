@@ -1,0 +1,390 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+)
+
+// The notebook layout (Duo stage 2, added 2026-12-22). A folded iPhone Duo reports two viewport segments one above
+// the other; headless Chrome reports them when Emulation.setDeviceMetricsOverride is given a horizontal displayFeature
+// (the fold). The sizes are those measured for the Duo (width 382 to 951, height 368 to 902 per part, 2026-12-21).
+// Checked: the video in the top part; in the bottom part the HUD bar, the own keyboard and the trackpad, all inside
+// the window without scrolling; a notice clear of them; keys, modifiers, a three-finger gesture on the keyboard (G2),
+// trackpad moves, clicks and drags reaching the mock helper; the ⌨ key focusing the input field; the HUD switch.
+
+type nbGeom struct {
+	On                              bool
+	Source, Layout                  string
+	Stage, Video, Hud, Nb, Kbd, Pad *rect
+	Details, Row, Toast             *rect
+	Keys, Outside, Narrow           int
+	ScrollW, ScrollH, W, H, X, Y    float64
+}
+
+func notebookGeom(ctx context.Context, cdp *client, notice string) (nbGeom, error) {
+	var g nbGeom
+	v, err := evaluate(ctx, cdp, fmt.Sprintf(`window.__y2SelftestNotebook(%q)`, notice))
+	if err != nil {
+		return g, err
+	}
+	if err := json.Unmarshal([]byte(v), &g); err != nil {
+		return g, fmt.Errorf("cannot measure the notebook layout: %s", v)
+	}
+	return g, nil
+}
+
+// checkNotebookGeom checks the placement with the split at fold (the top of the bottom part).
+func checkNotebookGeom(g nbGeom, name string, fold float64) error {
+	const tol = 1.0
+	switch {
+	case !g.On || g.Layout != "notebook":
+		return fmt.Errorf("[notebook] %s: not in the notebook layout (on %v, layout %s)", name, g.On, g.Layout)
+	case g.Stage == nil || g.Hud == nil || g.Nb == nil || g.Kbd == nil || g.Pad == nil:
+		return fmt.Errorf("[notebook] %s: a part is not shown", name)
+	case g.Stage.T < -tol || g.Stage.B > fold+tol || g.Stage.B-g.Stage.T < fold/2:
+		return fmt.Errorf("[notebook] %s: the video area %s is not the top part (fold %.0f)", name, g.Stage, fold)
+	case g.Video == nil || g.Video.B > g.Stage.B+tol:
+		return fmt.Errorf("[notebook] %s: the video %v reaches below its area %s", name, g.Video, g.Stage)
+	case g.Hud.T < fold-tol || g.Hud.B > g.Kbd.T+tol:
+		return fmt.Errorf("[notebook] %s: the HUD bar %s is not at the top of the bottom part (fold %.0f, keyboard %s)", name, g.Hud, fold, g.Kbd)
+	case g.Kbd.B > g.Pad.T+tol || g.Pad.B > g.H+tol || g.Pad.B-g.Pad.T < 60:
+		return fmt.Errorf("[notebook] %s: the keyboard %s and the trackpad %s do not fit under the bar (window height %.0f)", name, g.Kbd, g.Pad, g.H)
+	case g.Kbd.R > g.W+tol || g.Pad.R > g.W+tol:
+		return fmt.Errorf("[notebook] %s: the keyboard %s or the trackpad %s is wider than the window (%.0f)", name, g.Kbd, g.Pad, g.W)
+	case g.Keys < 60 || g.Outside > 0 || g.Narrow > 0:
+		return fmt.Errorf("[notebook] %s: %d keys, %d outside the keyboard, %d narrower than 14 px", name, g.Keys, g.Outside, g.Narrow)
+	case g.ScrollW > g.W+tol || g.ScrollH > g.H+tol:
+		return fmt.Errorf("[notebook] %s: the page scrolls (%.0fx%.0f in a %.0fx%.0f window)", name, g.ScrollW, g.ScrollH, g.W, g.H)
+	case g.Row != nil:
+		return fmt.Errorf("[notebook] %s: the key row %s is shown as well", name, g.Row)
+	}
+	if g.Toast != nil {
+		t := *g.Toast
+		overlaps := func(r *rect) bool { return r != nil && r.L < t.R && t.L < r.R && r.T < t.B-tol && t.T+tol < r.B }
+		if t.T < -tol || t.B > fold+tol {
+			return fmt.Errorf("[notebook] %s: the notice %s is not over the video (fold %.0f)", name, t, fold)
+		}
+		for _, o := range []struct {
+			what string
+			r    *rect
+		}{{"the HUD", g.Hud}, {"the details", g.Details}, {"the keyboard", g.Kbd}, {"the trackpad", g.Pad}} {
+			if overlaps(o.r) {
+				return fmt.Errorf("[notebook] %s: the notice %s overlaps %s %s", name, t, o.what, o.r)
+			}
+		}
+	}
+	fmt.Printf("  ✔ [notebook] %s: video %s, bar %s, keyboard %s (%d keys), trackpad %s, notice %v, no scrolling\n",
+		name, g.Stage, g.Hud, g.Kbd, g.Keys, g.Pad, g.Toast)
+	return nil
+}
+
+// touches sends one touch event with the fingers now down (pts: id -> position).
+func touches(ctx context.Context, cdp *client, typ string, pts map[int][2]float64) error {
+	list := make([]map[string]any, 0, len(pts))
+	for id, p := range pts {
+		list = append(list, map[string]any{"x": p[0], "y": p[1], "radiusX": 5, "radiusY": 5, "force": 1, "id": id})
+	}
+	_, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": typ, "touchPoints": list})
+	return err
+}
+
+// padSlide puts n fingers on the trackpad around (x, y), slides them by (dx, dy) in steps and lifts them.
+func padSlide(ctx context.Context, cdp *client, n int, x, y, dx, dy float64) error {
+	pts := map[int][2]float64{}
+	for i := 0; i < n; i++ {
+		pts[i+1] = [2]float64{x + float64(i)*30, y}
+		if err := touches(ctx, cdp, "touchStart", pts); err != nil {
+			return err
+		}
+	}
+	const steps = 8
+	for s := 1; s <= steps; s++ {
+		for i := 0; i < n; i++ {
+			pts[i+1] = [2]float64{x + float64(i)*30 + dx*float64(s)/steps, y + dy*float64(s)/steps}
+		}
+		if err := touches(ctx, cdp, "touchMove", pts); err != nil {
+			return err
+		}
+		time.Sleep(16 * time.Millisecond)
+	}
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	time.Sleep(150 * time.Millisecond)
+	return nil
+}
+
+// padTap taps the trackpad with n fingers at once.
+func padTap(ctx context.Context, cdp *client, n int, x, y float64) error {
+	pts := map[int][2]float64{}
+	for i := 0; i < n; i++ {
+		pts[i+1] = [2]float64{x + float64(i)*30, y}
+	}
+	if err := touches(ctx, cdp, "touchStart", pts); err != nil {
+		return err
+	}
+	time.Sleep(60 * time.Millisecond)
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	time.Sleep(150 * time.Millisecond)
+	return nil
+}
+
+// padKeyPoint returns the middle of the own keyboard's key with data-id id.
+func padKeyPoint(ctx context.Context, cdp *client, id string) (float64, float64, error) {
+	v, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const b = document.querySelector('#nb-kbd button[data-id=%q]'); if (!b) return 'none';
+	  const r = b.getBoundingClientRect(); return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2}); })()`, id))
+	if err != nil {
+		return 0, 0, err
+	}
+	var p struct{ X, Y float64 }
+	if err := json.Unmarshal([]byte(v), &p); err != nil {
+		return 0, 0, fmt.Errorf("the own keyboard has no key %s (%s)", id, v)
+	}
+	return p.X, p.Y, nil
+}
+
+func tapPadKey(ctx context.Context, cdp *client, id string) error {
+	x, y, err := padKeyPoint(ctx, cdp, id)
+	if err != nil {
+		return err
+	}
+	return tapAt(ctx, cdp, x, y)
+}
+
+func setFold(ctx context.Context, cdp *client, w, h, fold int) error {
+	p := map[string]any{"width": w, "height": h, "deviceScaleFactor": 3, "mobile": true}
+	if fold > 0 {
+		p["displayFeature"] = map[string]any{"orientation": "horizontal", "offset": fold, "maskLength": 0}
+	}
+	_, err := cdp.call(ctx, "Emulation.setDeviceMetricsOverride", p)
+	return err
+}
+
+func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
+	fmt.Println("--- notebook layout (Duo stage 2: video above, own keyboard and trackpad below)")
+	if _, err := evaluate(ctx, cdp, `document.activeElement && document.activeElement.blur && document.activeElement.blur(), 'ok'`); err != nil {
+		return err
+	}
+	if err := setDetails(ctx, cdp, lines, false); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 200*time.Millisecond)
+
+	sizes := []struct{ w, h, fold int }{{816, 902, 451}, {951, 736, 368}, {382, 830, 415}}
+	for i, s := range sizes {
+		if err := setFold(ctx, cdp, s.w, s.h, s.fold); err != nil {
+			return fmt.Errorf("Emulation.setDeviceMetricsOverride (displayFeature): %w", err)
+		}
+		want := []check{{fmt.Sprintf("[notebook] %dx%d folded at %d: the layout follows the two segments", s.w, s.h, s.fold),
+			regexp.MustCompile(fmt.Sprintf(`^SELFTEST hud layout=notebook .*stage=%dx%d\+0 .*source=segments$`, s.w, s.fold))}}
+		if i == 0 {
+			want = append(want, check{"[notebook] switched on by the segments", regexp.MustCompile(`^SELFTEST notebook on source=segments$`)})
+		}
+		if err := expect(ctx, lines, want); err != nil {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+		name := fmt.Sprintf("%dx%d folded at %d", s.w, s.h, s.fold)
+		g, err := notebookGeom(ctx, cdp, "Notice for the notebook layout check")
+		if err != nil {
+			return err
+		}
+		if err := checkNotebookGeom(g, name, float64(s.fold)); err != nil {
+			return err
+		}
+		if hudShots != "" {
+			if err := os.MkdirAll(hudShots, 0o700); err != nil {
+				return err
+			}
+			if err := saveShot(ctx, cdp, filepath.Join(hudShots, fmt.Sprintf("notebook-%dx%d.png", s.w, s.h))); err != nil {
+				return err
+			}
+		}
+		if i == 0 {
+			if err := notebookInput(ctx, cdp, lines); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Unfolded: back to the usual layout, nothing left held
+	if err := setFold(ctx, cdp, 390, 844, 0); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] unfolded: back to the usual layout", regexp.MustCompile(`^SELFTEST notebook off$`)}}); err != nil {
+		return err
+	}
+
+	// The HUD switch splits the screen without segments (55 % for the video by default)
+	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[notebook] the HUD switch turned on", regexp.MustCompile(`^SELFTEST notebook switch=true$`)},
+		{"[notebook] split by the switch", regexp.MustCompile(`^SELFTEST notebook on source=manual$`)},
+	}); err != nil {
+		return err
+	}
+	time.Sleep(100 * time.Millisecond)
+	g, err := notebookGeom(ctx, cdp, "")
+	if err != nil {
+		return err
+	}
+	if err := checkNotebookGeom(g, "390x844 with the HUD switch", 464); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {
+		return err
+	}
+	return expect(ctx, lines, []check{
+		{"[notebook] the HUD switch turned off", regexp.MustCompile(`^SELFTEST notebook switch=false$`)},
+		{"[notebook] back to the usual layout", regexp.MustCompile(`^SELFTEST notebook off$`)},
+	})
+}
+
+// notebookInput checks what the bottom part sends (at the first size).
+func notebookInput(ctx context.Context, cdp *client, lines <-chan string) error {
+	// 1. A key: sent when the finger lifts
+	if err := tapPadKey(ctx, cdp, "k-KeyA"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[notebook] the A key reached the mock (down)", keyEcho("KeyA", "down", "")},
+		{"[notebook] the A key reached the mock (up)", keyEcho("KeyA", "up", "")},
+	}); err != nil {
+		return err
+	}
+	// 2. Ctrl (once), then C: Ctrl+C, and Ctrl is off again
+	if err := tapPadKey(ctx, cdp, "m-ctrl"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] Ctrl tapped: once", regexp.MustCompile(`^SELFTEST notebook mod ctrl once$`)}}); err != nil {
+		return err
+	}
+	if err := tapPadKey(ctx, cdp, "k-KeyC"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] Ctrl+C reached the mock", keyEcho("KeyC", "down", "ctrl")}}); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 200*time.Millisecond)
+
+	// 3. G2: three fingers on the keyboard at once are a trackpad gesture (no keys); sliding them drags
+	var pts [3][2]float64
+	for i, id := range []string{"k-KeyS", "k-KeyD", "k-KeyF"} {
+		x, y, err := padKeyPoint(ctx, cdp, id)
+		if err != nil {
+			return err
+		}
+		pts[i] = [2]float64{x, y}
+	}
+	down := map[int][2]float64{}
+	for i := range pts {
+		down[i+1] = pts[i]
+		if err := touches(ctx, cdp, "touchStart", down); err != nil {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for s := 1; s <= 8; s++ {
+		for i := range pts {
+			down[i+1] = [2]float64{pts[i][0] + float64(s)*8, pts[i][1] + float64(s)*3}
+		}
+		if err := touches(ctx, cdp, "touchMove", down); err != nil {
+			return err
+		}
+		time.Sleep(16 * time.Millisecond)
+	}
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[notebook] three fingers on the keyboard became a gesture (G2)", regexp.MustCompile(`^SELFTEST notebook keyboard gesture fingers=3$`)},
+		{"[notebook] the gesture dragged with the left button", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[left\]`)},
+		{"[notebook] the drag moved the pointer", regexp.MustCompile(`^SELFTEST echo MOTION `)},
+		{"[notebook] the drag released the button", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[\]`)},
+	}); err != nil {
+		return err
+	}
+	if err := expectNone(ctx, lines, "[notebook] the gesture's keys were not sent", regexp.MustCompile(`^SELFTEST echo KEY Key[SDF] `), 400*time.Millisecond); err != nil {
+		return err
+	}
+
+	// 4. The trackpad: one finger moves the pointer by the slide
+	g, err := notebookGeom(ctx, cdp, "")
+	if err != nil {
+		return err
+	}
+	cx, cy := (g.Pad.L+g.Pad.R)/2-100, (g.Pad.T+g.Pad.B)/2
+	x0 := g.X
+	if err := padSlide(ctx, cdp, 1, cx, cy, 120, 0); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] a slide on the trackpad moved the pointer", regexp.MustCompile(`^SELFTEST echo MOTION `)}}); err != nil {
+		return err
+	}
+	g, err = notebookGeom(ctx, cdp, "")
+	if err != nil {
+		return err
+	}
+	if g.X <= x0 {
+		return fmt.Errorf("[notebook] sliding right did not move the pointer right (%.3f -> %.3f)", x0, g.X)
+	}
+	fmt.Printf("  ✔ [notebook] sliding right moved the pointer right (%.3f -> %.3f)\n", x0, g.X)
+	// a tap is a left click, two fingers a right click
+	if err := padTap(ctx, cdp, 1, cx, cy); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[notebook] a tap on the trackpad: left button", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[left\]`)},
+		{"[notebook] a tap on the trackpad: released", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[\]`)},
+	}); err != nil {
+		return err
+	}
+	time.Sleep(400 * time.Millisecond) // not a tap-then-drag
+	if err := padTap(ctx, cdp, 2, cx, cy); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] a two-finger tap: right button", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[right\]`)}}); err != nil {
+		return err
+	}
+	// two fingers sliding scroll
+	time.Sleep(400 * time.Millisecond)
+	if err := padSlide(ctx, cdp, 2, cx, cy-20, 0, 60); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] a two-finger slide scrolled", regexp.MustCompile(`^SELFTEST echo WHEEL `)}}); err != nil {
+		return err
+	}
+
+	// 5. The ⌨ key: the input field takes the focus (the iOS keyboard)
+	if err := tapPadKey(ctx, cdp, "ios"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[notebook] the ⌨ key switched to the iOS keyboard", regexp.MustCompile(`^SELFTEST notebook ios keyboard$`)},
+		{"[notebook] the input field took the focus", regexp.MustCompile(`^SELFTEST keyboard open$`)},
+	}); err != nil {
+		return err
+	}
+	id, err := activeID(ctx, cdp)
+	if err != nil {
+		return err
+	}
+	if id != "sink" {
+		return errors.New("[notebook] the ⌨ key did not focus the input field: " + id)
+	}
+	if _, err := evaluate(ctx, cdp, `document.activeElement.blur(), 'ok'`); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 200*time.Millisecond)
+	return nil
+}

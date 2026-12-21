@@ -311,7 +311,134 @@
     };
   }
 
-  const api = { createRecognizer, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS, PINCH_RATIO, SCROLL_SLOP };
+  // ---- The trackpad of the notebook layout (Duo stage 2, F3 and G1, 2026-12-22) ----
+  // Unlike the video (where a finger points at a place), the trackpad moves a pointer by how far the fingers slide.
+  //
+  // | Fingers | Gesture                              | Result                                                   |
+  // |---------|--------------------------------------|----------------------------------------------------------|
+  // | 1       | Tap / slide                          | Left click / move the pointer                            |
+  // | 1       | Tap, then touch again and slide      | Move with the left button held (released on the lift)    |
+  // | 2       | Tap / slide                          | Right click / scroll                                     |
+  // | 3       | Slide / tap                          | Move with the left button held / middle click            |
+  // | 4       | Swipe left, right or up              | The OS's shortcut (the caller sends it)                  |
+  //
+  // As with the video, the number of fingers decides the gesture until every finger lifts; a change midway releases
+  // the button and ignores the rest. Output: { t: 'move', dx, dy } (CSS px of finger movement), { t: 'button', b }
+  // (bits as above, at the pointer), { t: 'scroll', dx, dy }, { t: 'swipe', dir } (left, right, up, down).
+  const SWIPE_DIST = 40; // CSS px: four fingers moving this far is a swipe
+  function createTrackpad(opts) {
+    const emit = opts.emit;
+    const now = opts.now || (() => Date.now());
+    const touches = new Map(); // id -> { x, y }
+    let mode = 'idle'; // idle | one | tapdrag | multi | scroll | drag3 | swipe | done
+    let held = 0;
+    let t0 = 0, maxTouches = 0, moved = false;
+    let lastTap = null; // { t, x, y }
+    let last = null; // the previous centre
+    let start = null; // the centre when the finger count was set
+
+    function centre() {
+      let x = 0, y = 0;
+      for (const p of touches.values()) { x += p.x; y += p.y; }
+      return { x: x / touches.size, y: y / touches.size };
+    }
+    function setButtons(b) { if (b !== held) { held = b; emit({ t: 'button', b }); } }
+    function click(bit) { setButtons(bit); setButtons(0); }
+    function giveUp() { if (held) setButtons(0); mode = 'done'; }
+
+    function down(id, x, y) {
+      if (touches.size === 0) {
+        t0 = now(); maxTouches = 0; moved = false;
+        const again = lastTap && t0 - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP * 2;
+        mode = again ? 'tapdrag' : 'one';
+      } else if (mode === 'drag3' || mode === 'scroll' || mode === 'swipe' || mode === 'tapdrag' && held) {
+        touches.set(id, { x, y });
+        giveUp();
+        return;
+      } else if (mode !== 'done') {
+        mode = 'multi';
+      }
+      touches.set(id, { x, y });
+      maxTouches = Math.max(maxTouches, touches.size);
+      last = centre();
+      start = last;
+    }
+
+    function move(id, x, y) {
+      const p = touches.get(id);
+      if (!p) return;
+      p.x = x; p.y = y;
+      if (mode === 'done' || mode === 'idle') return;
+      const c = centre();
+      const dx = c.x - last.x, dy = c.y - last.y;
+      const far = Math.hypot(c.x - start.x, c.y - start.y);
+      if (mode === 'one' || mode === 'tapdrag') {
+        if (!moved && far <= TAP_SLOP) return;
+        if (!moved && mode === 'tapdrag') setButtons(LEFT);
+        moved = true;
+        last = c;
+        emit({ t: 'move', dx, dy });
+        return;
+      }
+      if (mode === 'multi') {
+        if (far <= SCROLL_SLOP) return;
+        moved = true;
+        if (touches.size === 2) mode = 'scroll';
+        else if (touches.size === 3) { mode = 'drag3'; setButtons(LEFT); }
+        else if (touches.size >= 4) {
+          mode = 'swipe';
+        }
+      }
+      if (mode === 'scroll') { last = c; emit({ t: 'scroll', dx, dy }); return; }
+      if (mode === 'drag3') { last = c; emit({ t: 'move', dx, dy }); return; }
+      if (mode === 'swipe') {
+        const ax = c.x - start.x, ay = c.y - start.y;
+        if (Math.hypot(ax, ay) < SWIPE_DIST) return;
+        const dir = Math.abs(ax) >= Math.abs(ay) ? (ax < 0 ? 'left' : 'right') : (ay < 0 ? 'up' : 'down');
+        emit({ t: 'swipe', dir });
+        mode = 'done';
+      }
+    }
+
+    function up(id, cancelled) {
+      if (!touches.has(id)) return;
+      touches.delete(id);
+      if (cancelled) { giveUp(); }
+      if (touches.size > 0) {
+        if (mode === 'drag3' || mode === 'scroll' || mode === 'swipe') giveUp();
+        return;
+      }
+      const quick = now() - t0 <= MULTI_TAP_MS;
+      const c = last || { x: 0, y: 0 };
+      if (mode === 'one' && !moved) {
+        click(LEFT);
+        lastTap = { t: now(), x: c.x, y: c.y };
+      } else if (mode === 'tapdrag' && !moved) {
+        click(LEFT); // the second tap of a double click
+        lastTap = null;
+      } else if (mode === 'multi' && !moved && quick) {
+        if (maxTouches === 2) click(RIGHT);
+        else if (maxTouches === 3) click(MIDDLE);
+        lastTap = null;
+      } else {
+        lastTap = null;
+      }
+      if (held) setButtons(0);
+      mode = 'idle';
+    }
+
+    return {
+      down, move,
+      up: (id) => up(id, false),
+      cancel: (id) => up(id, true),
+      reset: () => { touches.clear(); if (held) setButtons(0); mode = 'idle'; lastTap = null; },
+      get mode() { return mode; },
+      get held() { return held; },
+    };
+  }
+
+  const api = { createRecognizer, createTrackpad, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
+    PINCH_RATIO, SCROLL_SLOP, SWIPE_DIST };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Touch = api;
 })(typeof window !== 'undefined' ? window : this);

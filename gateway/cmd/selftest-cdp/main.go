@@ -781,6 +781,9 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 		if err := runKeyrow(ctx, cdp, lines); err != nil {
 			return err
 		}
+		if err := runNotebook(ctx, cdp, lines); err != nil {
+			return err
+		}
 	}
 	if err := runLifecycle(ctx, cdp, lines); err != nil {
 		return err

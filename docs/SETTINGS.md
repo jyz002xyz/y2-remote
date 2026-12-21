@@ -198,6 +198,18 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - A client that logs in with the new settings during the trial **with an admin passkey** receives `settings_trial` (deadline and remaining time)
   and shows a bar with "Keep these settings" and "Revert". The buttons send `POST /api/settings/confirm` or `/api/settings/revert`
   (login with an admin passkey, an exact Origin match, and JSON are required). Non-admin devices see no bar, and the API refuses them (403)
+- Notebook layout: when the screen is split in two, top and bottom, the video goes in the top part, and the bottom part holds the HUD bar,
+  the client's own keyboard and a trackpad. It turns on by itself when the browser reports two viewport segments one above the other
+  (a folded dual-screen device; the Viewport Segments API, behind a feature flag in some browsers), or with "Notebook" in the Settings tab
+  (stored per device; "Video share" sets the video's part of the height)
+  - The keyboard follows the host's platform and keyboard layout (us / jp), including the function keys and the keys for switching the input
+    method. A key is sent when the finger lifts; Backspace, the arrows and the like repeat while held. The modifiers work as in the key row
+    (a tap applies once, two taps lock, a long press sends the modifier alone). The ⌨ key switches to the device's own software keyboard
+    (for Japanese and other input with the device's IME); the layout returns when that keyboard closes
+  - The trackpad moves the pointer by how far the fingers slide. One finger: tap = left click, tap then touch again and slide = drag;
+    two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
+    up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the
+    trackpad instead of typing
 - Values stored on a device (localStorage) are per Origin. After the listen port changes, the new URL has no stored values, so the server defaults apply
 - Session cookies are not separated by port, but sessions are lost when the gateway restarts, so you log in again with your passkey at the new URL
   (passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes)

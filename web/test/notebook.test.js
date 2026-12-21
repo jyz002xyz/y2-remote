@@ -1,0 +1,272 @@
+// Unit tests for the notebook layout (Duo stage 2, 2026-12-22): the split and the placement (web/layout.js), the own
+// keyboard (web/softkeys.js: padKeys, createKeyPad, swipeKeys) and the trackpad (web/touch.js: createTrackpad).
+// Run: node --test web/test/notebook.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const L = require('../layout.js');
+const SK = require('../softkeys.js');
+const T = require('../touch.js');
+const KC = require('../keychars.js');
+
+// ---- split and placement ----
+
+const seg = (top, height, width) => ({ left: 0, top, width: width || 816, height });
+
+test('two segments one above the other split the screen at the fold', () => {
+  const s = L.splitOf([seg(0, 451), seg(451, 451)], false, 0.55, 816, 902);
+  assert.deepEqual(s, { top: { top: 0, height: 451 }, bottom: { top: 451, height: 451 }, source: 'segments' });
+  // a gap (the hinge) between them is left empty
+  const g = L.splitOf([seg(460, 440), seg(0, 440)], false, 0.55, 816, 900);
+  assert.deepEqual(g.top, { top: 0, height: 440 });
+  assert.deepEqual(g.bottom, { top: 460, height: 440 });
+});
+
+test('one segment, side-by-side segments or a bottom too low: not split by the segments', () => {
+  assert.equal(L.splitOf([seg(0, 902)], false, 0.55, 816, 902), null);
+  const book = [{ left: 0, top: 0, width: 408, height: 902 }, { left: 408, top: 0, width: 408, height: 902 }];
+  assert.equal(L.splitOf(book, false, 0.55, 816, 902), null);
+  assert.equal(L.splitOf([seg(0, 200), seg(200, L.NOTEBOOK_MIN_BOTTOM - 1)], false, 0.55, 816, 419), null);
+});
+
+test('the manual switch splits at the ratio (kept between 0.5 and 0.7)', () => {
+  assert.deepEqual(L.splitOf(null, true, 0.55, 390, 844), { top: { top: 0, height: 464 }, bottom: { top: 464, height: 380 }, source: 'manual' });
+  assert.equal(L.splitOf(null, true, 0.9, 390, 1000).top.height, 700);
+  assert.equal(L.splitOf(null, true, 0.1, 390, 1000).top.height, 500);
+  assert.equal(L.splitOf(null, true, 0.55, 844, 390), null); // too low for the keyboard and the trackpad
+  assert.equal(L.splitOf(null, false, 0.55, 390, 844), null);
+});
+
+test('the bottom part holds the bar, six key rows and the trackpad', () => {
+  const s = L.splitOf([seg(0, 451), seg(451, 451)], false, 0.55, 816, 902);
+  const p = L.notebookLayout(s, 816, 40);
+  assert.deepEqual(p.stage, { left: 0, top: 0, width: 816, height: 451 });
+  assert.deepEqual(p.bar, { left: 0, top: 451, width: 816, height: 40 });
+  assert.equal(p.keyboard.top, 491);
+  assert.equal(p.keyboard.height, p.keyboard.rowH * 6);
+  assert.ok(p.keyboard.rowH >= L.KEY_ROW_MIN && p.keyboard.rowH <= L.KEY_ROW_MAX);
+  assert.equal(p.pad.top, p.keyboard.top + p.keyboard.height);
+  assert.equal(p.pad.top + p.pad.height, 902);
+  assert.ok(p.pad.height >= L.PAD_MIN);
+});
+
+test('a low bottom part makes the key rows shorter (not below the minimum)', () => {
+  const p = L.notebookLayout({ top: { top: 0, height: 300 }, bottom: { top: 300, height: 260 } }, 382, 40);
+  assert.equal(p.keyboard.rowH, L.KEY_ROW_MIN);
+  assert.equal(p.pad.top + p.pad.height, 560);
+  assert.ok(p.pad.height >= 0);
+});
+
+// ---- the own keyboard ----
+
+const flat = (rows) => rows.flat();
+const byCode = (rows, code) => flat(rows).find((k) => k.code === code);
+
+test('us keyboard: labels from the layout, Shift labels, the OS modifiers', () => {
+  const rows = SK.padKeys('windows', 'us', KC.SYMBOLS);
+  assert.equal(rows.length, 6);
+  assert.equal(byCode(rows, 'KeyA').label, 'a');
+  assert.equal(byCode(rows, 'KeyA').shiftLabel, 'A');
+  assert.equal(byCode(rows, 'Digit2').shiftLabel, '@');
+  assert.equal(byCode(rows, 'Quote').label, "'");
+  assert.equal(byCode(rows, 'Quote').shiftLabel, '"');
+  assert.equal(byCode(rows, 'IntlYen'), undefined);
+  const mods = flat(rows).filter((k) => k.kind === 'mod').map((k) => k.label);
+  assert.deepEqual(mods, ['Shift', 'Shift', 'Ctrl', 'Win', 'Alt']);
+  assert.deepEqual(flat(rows).find((k) => k.id === 'k-ime').combo, ['AltLeft', 'Backquote']);
+  assert.ok(flat(rows).some((k) => k.kind === 'ios'));
+  assert.equal(byCode(rows, 'Backspace').repeat, true);
+  assert.equal(byCode(rows, 'KeyA').repeat, false);
+  assert.equal(byCode(rows, 'F12').label, 'F12');
+});
+
+test('jp keyboard: the JIS keys and their labels', () => {
+  const rows = SK.padKeys('windows', 'jp', KC.SYMBOLS);
+  assert.equal(byCode(rows, 'Digit2').shiftLabel, '"');
+  assert.equal(byCode(rows, 'BracketLeft').label, '@');
+  assert.equal(byCode(rows, 'IntlYen').shiftLabel, '|');
+  assert.equal(byCode(rows, 'IntlRo').shiftLabel, '_');
+  assert.equal(byCode(rows, 'Equal').label, '^');
+  for (const c of ['NonConvert', 'Convert', 'KanaMode', 'Backquote']) assert.ok(byCode(rows, c), c);
+});
+
+test('macOS keyboard: the Mac modifier marks, Eisu and Kana', () => {
+  const rows = SK.padKeys('macos', 'us', KC.SYMBOLS);
+  const mods = flat(rows).filter((k) => k.kind === 'mod').map((k) => k.mod);
+  assert.deepEqual(mods, ['shift', 'shift', 'ctrl', 'alt', 'meta']);
+  assert.ok(byCode(rows, 'Lang1') && byCode(rows, 'Lang2'));
+});
+
+test('every key has a code or a combination that the KEY message takes', () => {
+  for (const p of ['windows', 'linux-wayland', 'macos']) {
+    for (const l of ['us', 'jp']) {
+      for (const k of flat(SK.padKeys(p, l, KC.SYMBOLS))) {
+        if (k.kind === 'ios') continue;
+        const codes = k.combo || [k.code];
+        for (const c of codes) assert.match(c, /^[A-Z][A-Za-z0-9]{0,31}$/, `${p} ${l} ${k.id}`);
+      }
+    }
+  }
+});
+
+test('four-finger swipes: the public shortcuts of each OS', () => {
+  assert.deepEqual(SK.swipeKeys('windows', 'left'), ['MetaLeft', 'ControlLeft', 'ArrowLeft']);
+  assert.deepEqual(SK.swipeKeys('linux-wayland', 'up'), ['MetaLeft']);
+  assert.deepEqual(SK.swipeKeys('macos', 'right'), ['ControlLeft', 'ArrowRight']);
+  assert.equal(SK.swipeKeys('windows', 'down'), null);
+});
+
+// A fake clock and timers
+function clock() {
+  let t = 0;
+  const timers = new Map();
+  let n = 0;
+  return {
+    now: () => t,
+    setTimer: (fn, ms) => { const id = ++n; timers.set(id, { fn, at: t + ms }); return id; },
+    clearTimer: (id) => timers.delete(id),
+    advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        const due = [...timers.entries()].filter(([, v]) => v.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        t = due[1].at;
+        timers.delete(due[0]);
+        due[1].fn();
+      }
+      t = end;
+    },
+  };
+}
+
+function pad() {
+  const c = clock();
+  const out = [];
+  const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t === 'gesture' ? `gesture ${a.ids.join(',')}` : `${a.t} ${a.key.id}`); }, ...c });
+  return { p, c, out };
+}
+const keyA = { id: 'k-KeyA', code: 'KeyA', kind: 'key', repeat: false };
+const keyB = { id: 'k-KeyB', code: 'KeyB', kind: 'key', repeat: false };
+const keyC = { id: 'k-KeyC', code: 'KeyC', kind: 'key', repeat: false };
+const bs = { id: 'k-Backspace', code: 'Backspace', kind: 'key', repeat: true };
+const ctrl = { id: 'm-ctrl', mod: 'ctrl', kind: 'mod' };
+
+test('a key is sent when its finger lifts; two fingers are two keys', () => {
+  const { p, out } = pad();
+  p.down(1, keyA);
+  assert.deepEqual(out, []);
+  p.up(1);
+  p.down(2, keyA); p.down(3, keyB); p.up(3); p.up(2);
+  assert.deepEqual(out, ['key k-KeyA', 'key k-KeyB', 'key k-KeyA']);
+});
+
+test('G2: three fingers at almost the same time drop their keys and become a gesture', () => {
+  const { p, c, out } = pad();
+  p.down(1, keyA); c.advance(30); p.down(2, keyB); c.advance(30); p.down(3, keyC);
+  p.up(1); p.up(2); p.up(3);
+  assert.deepEqual(out, ['gesture 1,2,3']);
+});
+
+test('G2: a slower third finger is a key (fast typing is not taken for a gesture)', () => {
+  const { p, c, out } = pad();
+  p.down(1, keyA); c.advance(80); p.down(2, keyB); c.advance(80); p.down(3, keyC);
+  p.up(1); p.up(2); p.up(3);
+  assert.deepEqual(out, ['key k-KeyA', 'key k-KeyB', 'key k-KeyC']);
+});
+
+test('a held Backspace repeats while held and is not sent again on the lift', () => {
+  const { p, c, out } = pad();
+  p.down(1, bs);
+  c.advance(SK.REPEAT_DELAY_MS - 1);
+  assert.deepEqual(out, []);
+  c.advance(1 + SK.REPEAT_MS * 2);
+  p.up(1);
+  assert.deepEqual(out, ['repeat k-Backspace', 'repeat k-Backspace', 'repeat k-Backspace']);
+  p.down(2, bs); p.up(2);
+  assert.equal(out[out.length - 1], 'key k-Backspace');
+});
+
+test('a modifier: a tap is a tap, a long press is "alone"; a cancelled finger sends nothing', () => {
+  const { p, c, out } = pad();
+  p.down(1, ctrl); p.up(1);
+  p.down(2, ctrl); c.advance(SK.LONG_MS); p.up(2);
+  p.down(3, keyA); p.cancel(3);
+  assert.deepEqual(out, ['key m-ctrl', 'alone m-ctrl']);
+});
+
+// ---- the trackpad ----
+
+function trackpad() {
+  const c = clock();
+  const out = [];
+  const tp = T.createTrackpad({ emit: (a) => out.push(a), now: c.now });
+  return { tp, c, out };
+}
+const kinds = (out) => out.map((a) => a.t === 'button' ? `button ${a.b}` : a.t === 'swipe' ? `swipe ${a.dir}` : a.t);
+
+test('one finger: a slide moves the pointer by the finger movement; a tap is a left click', () => {
+  const { tp, c, out } = trackpad();
+  tp.down(1, 100, 100); tp.move(1, 104, 100); // within the slop: nothing
+  assert.deepEqual(out, []);
+  tp.move(1, 130, 110); tp.move(1, 140, 115); tp.up(1);
+  assert.deepEqual(kinds(out), ['move', 'move']);
+  assert.deepEqual([out[0].dx, out[0].dy, out[1].dx, out[1].dy], [30, 10, 10, 5]);
+  out.length = 0;
+  c.advance(1000);
+  tp.down(2, 50, 50); c.advance(80); tp.up(2);
+  assert.deepEqual(kinds(out), ['button 1', 'button 0']);
+});
+
+test('one finger: tap, then touch again and slide: the left button held while moving', () => {
+  const { tp, c, out } = trackpad();
+  tp.down(1, 50, 50); tp.up(1);
+  out.length = 0;
+  c.advance(150);
+  tp.down(2, 52, 50); tp.move(2, 90, 50); tp.move(2, 120, 60); tp.up(2);
+  assert.deepEqual(kinds(out), ['button 1', 'move', 'move', 'button 0']);
+});
+
+test('two fingers: a tap is a right click, a slide scrolls', () => {
+  const { tp, c, out } = trackpad();
+  tp.down(1, 50, 50); tp.down(2, 80, 50); c.advance(100); tp.up(1); tp.up(2);
+  assert.deepEqual(kinds(out), ['button 2', 'button 0']);
+  out.length = 0;
+  c.advance(1000);
+  tp.down(1, 50, 50); tp.down(2, 80, 50); tp.move(1, 50, 80); tp.move(2, 80, 80); tp.up(1); tp.up(2);
+  assert.ok(out.length > 0 && out.every((a) => a.t === 'scroll'));
+});
+
+test('three fingers: a slide drags with the left button, a tap is a middle click', () => {
+  const { tp, c, out } = trackpad();
+  tp.down(1, 50, 50); tp.down(2, 80, 50); tp.down(3, 110, 50);
+  for (const [i, x] of [[1, 50], [2, 80], [3, 110]]) tp.move(i, x + 30, 60);
+  tp.up(1); tp.up(2); tp.up(3);
+  assert.deepEqual(kinds(out).filter((k) => k !== 'move'), ['button 1', 'button 0']);
+  assert.ok(kinds(out).includes('move'));
+  out.length = 0;
+  c.advance(1000);
+  tp.down(1, 50, 50); tp.down(2, 80, 50); tp.down(3, 110, 50); c.advance(100); tp.up(1); tp.up(2); tp.up(3);
+  assert.deepEqual(kinds(out), ['button 4', 'button 0']);
+});
+
+test('four fingers: a swipe left is reported once', () => {
+  const { tp, out } = trackpad();
+  for (let i = 1; i <= 4; i++) tp.down(i, 100 + i * 30, 100);
+  for (let i = 1; i <= 4; i++) tp.move(i, 100 + i * 30 - 60, 100);
+  for (let i = 1; i <= 4; i++) tp.move(i, 100 + i * 30 - 90, 100);
+  for (let i = 1; i <= 4; i++) tp.up(i);
+  assert.deepEqual(kinds(out), ['swipe left']);
+});
+
+test('a finger added during a three-finger drag releases the button and ignores the rest', () => {
+  const { tp, out } = trackpad();
+  tp.down(1, 50, 50); tp.down(2, 80, 50); tp.down(3, 110, 50);
+  for (const [i, x] of [[1, 50], [2, 80], [3, 110]]) tp.move(i, x + 30, 60);
+  tp.down(4, 200, 60);
+  tp.move(1, 150, 90);
+  for (let i = 1; i <= 4; i++) tp.up(i);
+  const k = kinds(out);
+  assert.equal(k.filter((x) => x === 'button 1').length, 1);
+  assert.equal(k[k.length - 1], 'button 0');
+  assert.equal(tp.held, 0);
+});

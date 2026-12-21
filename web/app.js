@@ -1123,6 +1123,12 @@
   let keyrowOn = false;   // "Key row: also without the keyboard" (saved on the device)
   let softMods = null;    // modifier state machine of the current row (Y2SoftKeys.createMods)
   let keyrowReady = false; // the "Key row" section below has run (buildKeyrow can be called)
+  // Notebook layout (Duo stage 2; built and handled in "Notebook layout" below). Declared here because layoutHud uses it
+  const nbEl = $('nb');
+  let nbReady = false;  // the "Notebook layout" section has run
+  let nbOn = false;     // the HUD switch (saved on the device)
+  let nbRatio = 0.55;   // the video's share of the height with the switch
+  let nbActive = null;  // the split in use ({ top, bottom, source }) or null
 
   function savedDetailsOpen() {
     try { return localStorage.getItem(HUD_KEY) === '1'; } catch (_) { return false; }
@@ -1297,7 +1303,8 @@
   // Where the key row goes: right above the software keyboard (outside the HUD) while it is open; under the HUD bar
   // when "also without the keyboard" is on; hidden while the key-input field has the focus
   function placeKeyrow(kb) {
-    const show = !!softMods && document.activeElement !== kf.input && (kb || keyrowOn);
+    // In the notebook layout the own keyboard has every key of the row
+    const show = !!softMods && document.activeElement !== kf.input && (kb || (keyrowOn && !nbActive));
     if (kb) {
       if (keyrow.parentNode !== document.body) document.body.appendChild(keyrow);
       keyrow.classList.add('docked');
@@ -1352,12 +1359,20 @@
 
   function layoutHud() {
     const kb = keyboardOpen();
+    // The notebook layout (split screen) unless the iOS keyboard is open (it is switched to from the own keyboard;
+    // then F1 applies until it closes)
+    const split = !kb && nbReady ? notebookSplit() : null;
+    if (nbReady) showNotebook(split);
     placeKeyrow(kb);
     if (kb) {
       layoutKeyboard();
       return;
     }
-    if (hud.dataset.layout === 'kbd') leaveKeyboardLayout();
+    if (split) {
+      layoutNotebook(split);
+      return;
+    }
+    if (hud.dataset.layout === 'kbd' || hud.dataset.layout === 'notebook') leaveKeyboardLayout();
     const W = window.innerWidth, H = window.innerHeight, a = videoAspect();
     const open = !hudDetails.hidden;
     const pos = loadHudPos(hudOrient());
@@ -1492,7 +1507,8 @@
     ev.preventDefault(); // do not move the focus (keep the software keyboard open) or start a selection
     ev.stopPropagation();
     if (drag) return; // ignore a second finger
-    if (hud.dataset.layout === 'kbd') return; // while the software keyboard is open the bar stays above it (F1)
+    // while the software keyboard is open the bar stays above it (F1); in the notebook layout, above the own keyboard
+    if (hud.dataset.layout === 'kbd' || hud.dataset.layout === 'notebook') return;
     const r = hud.getBoundingClientRect();
     // Start moving only after the finger moved DRAG_START_PX or more (just touching the grip keeps automatic placement)
     drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, dx: ev.clientX - r.left, dy: ev.clientY - r.top, moving: false };
@@ -2008,8 +2024,9 @@
     const vTop = v ? Math.round(v.offsetTop) : 0;
     const vBottom = v ? vTop + Math.round(v.height) : window.innerHeight;
     const h = toast.offsetHeight;
-    if (hud.dataset.layout === 'kbd') {
-      // above the floating details too, when they are open
+    if (hud.dataset.layout === 'kbd' || hud.dataset.layout === 'notebook') {
+      // above the floating details too, when they are open (in the notebook layout: at the bottom of the video, above
+      // the bar and the own keyboard)
       const barTop = Math.min(...[hud, hudDetails].filter((e) => !e.hidden && e.getClientRects().length > 0)
         .map((e) => e.getBoundingClientRect().top));
       toast.style.top = Math.max(vTop + NOTICE_GAP, Math.round(barTop) - h - NOTICE_GAP) + 'px';
@@ -2338,9 +2355,10 @@
     showModStates();
   }
 
-  // "Once" modifiers end when something outside the row is touched (a tap on the video is not meant to be Ctrl+tap)
+  // "Once" modifiers end when something outside the row (and the notebook layout's own keyboard, which shares them) is
+  // touched (a tap on the video or the trackpad is not meant to be Ctrl+tap)
   document.addEventListener('pointerdown', (ev) => {
-    if (!softMods || keyrow.contains(ev.target)) return;
+    if (!softMods || keyrow.contains(ev.target) || nbEl.contains(ev.target) && ev.target.closest('#nb-kbd')) return;
     if (softMods.dropOnce()) showModStates();
   }, true);
 
@@ -2356,6 +2374,316 @@
   I.onChange(() => { if (keyset) renderKeyrow(); }); // labels that are messages
   keyrowReady = true;
   buildKeyrow();
+
+  // ---------------- Notebook layout (Duo stage 2, 2026-12-22) ----------------
+  // When the screen is split in two, top and bottom (a folded iPhone Duo reporting two viewport segments, or the HUD
+  // switch "Notebook"), the video goes in the top part and the bottom part holds the HUD bar, an own keyboard and a
+  // trackpad (web/layout.js, web/softkeys.js padKeys and createKeyPad, web/touch.js createTrackpad).
+  //   - Keys are sent when the finger lifts (three fingers touching the keyboard at once are a trackpad gesture
+  //     instead, G2); Backspace, the arrows and the like repeat while held. Modifiers are those of the key row (the
+  //     same state machine: once, locked, alone)
+  //   - The trackpad moves a pointer by how far the fingers slide and sends its position as the video's touch does
+  //     (normalized coordinates); the host cursor is drawn there
+  //   - The ⌨ key switches to the iOS keyboard (Japanese with the device's IME): the input field takes the focus, and
+  //     the F1 layout applies until the iOS keyboard closes
+  const nbKbd = $('nb-kbd');
+  const nbPad = $('nb-pad');
+  const nbBox = $('nb-on');
+  const nbRatioSel = $('nb-ratio');
+  const nbStatus = $('st-nb');
+  const NB_KEY = 'y2-remote.notebook';
+  const NB_RATIO_KEY = 'y2-remote.notebook.ratio';
+  const PAD_GAIN = 1.6;      // host px per CSS px of finger movement, before acceleration
+  const PAD_ACCEL = 0.06;    // extra gain per CSS px of a single movement (a quick slide goes further)
+  const PAD_ACCEL_MAX = 2.5;
+  let padRows = null;        // Y2SoftKeys.padKeys
+  let padSig = '';
+  const padButtons = new Map(); // key id -> button element
+  const padTouches = new Map(); // pointer id -> 'kbd' | 'pad' (a keyboard finger becomes 'pad' in a G2 gesture)
+
+  try { nbOn = localStorage.getItem(NB_KEY) === '1'; } catch (_) { /* private mode */ }
+  try {
+    const r = parseFloat(localStorage.getItem(NB_RATIO_KEY) || '');
+    if (r >= 0.5 && r <= 0.7) nbRatio = r;
+  } catch (_) { /* private mode */ }
+  nbBox.checked = nbOn;
+  nbRatioSel.value = String(nbRatio);
+  nbBox.addEventListener('change', () => {
+    nbOn = nbBox.checked;
+    try { localStorage.setItem(NB_KEY, nbOn ? '1' : '0'); } catch (_) { /* private mode */ }
+    queueLayout();
+    if (selftest) console.log('SELFTEST notebook switch=' + nbOn);
+  });
+  nbRatioSel.addEventListener('change', () => {
+    const r = parseFloat(nbRatioSel.value);
+    if (!(r >= 0.5 && r <= 0.7)) return;
+    nbRatio = r;
+    try { localStorage.setItem(NB_RATIO_KEY, String(r)); } catch (_) { /* private mode */ }
+    queueLayout();
+  });
+
+  function notebookSplit() {
+    const vp = window.viewport;
+    const segs = vp && vp.segments ? Array.from(vp.segments) : null;
+    return window.Y2Layout.splitOf(segs, nbOn, nbRatio, window.innerWidth, window.innerHeight);
+  }
+
+  // showNotebook shows or hides the bottom part. Leaving it releases anything held (fingers on the keyboard or the
+  // trackpad, locked modifiers) so that nothing stays pressed on the host
+  function showNotebook(split) {
+    const was = nbActive;
+    nbActive = split;
+    nbEl.hidden = !split;
+    const st = split ? (split.source === 'segments' ? msg('On (two screens)') : msg('On')) : msg('Off');
+    I.setText(nbStatus, st);
+    if (!!was !== !!split) {
+      padTouches.clear();
+      keyPad.reset();
+      trackpad.reset();
+      if (!split && softMods && softMods.heldBits()) releaseAll('notebook layout left');
+      if (selftest) console.log('SELFTEST notebook ' + (split ? 'on source=' + split.source : 'off'));
+    }
+  }
+
+  function layoutNotebook(split) {
+    if (padSig !== keyrowSig) renderPadKeys();
+    const open = !hudDetails.hidden;
+    hud.dataset.layout = 'notebook';
+    hud.classList.toggle('details-float', open); // the details float over the video, above the bar
+    hud.style.maxHeight = '';
+    hudDetails.style.maxHeight = '';
+    hud.style.left = '0px';
+    hud.style.width = window.innerWidth + 'px';
+    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight);
+    for (const [el, r] of [[stage, p.stage]]) {
+      el.style.left = r.left + 'px';
+      el.style.top = r.top + 'px';
+      el.style.width = r.width + 'px';
+      el.style.height = r.height + 'px';
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+    }
+    hud.style.top = p.bar.top + 'px';
+    hud.style.maxHeight = p.bar.height + 'px';
+    hudDetails.style.maxHeight = Math.max(0, p.stage.height - 8) + 'px';
+    nbEl.style.top = p.keyboard.top + 'px';
+    nbEl.style.height = (p.keyboard.height + p.pad.height) + 'px';
+    nbKbd.style.height = p.keyboard.height + 'px';
+    nbKbd.style.setProperty('--row-h', p.keyboard.rowH + 'px');
+    const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
+    if (state !== hudState) {
+      hudState = state;
+      if (view.s !== 1) applyView();
+      if (selftest) console.log('SELFTEST hud ' + state);
+    }
+  }
+
+  // ---- the own keyboard ----
+  function padLabel(k) {
+    const shifted = softMods && softMods.state('shift') !== 'off' && k.shiftLabel;
+    return I.text(shifted ? k.shiftLabel : k.label);
+  }
+
+  function renderPadKeys() {
+    padSig = keyrowSig;
+    padRows = window.Y2SoftKeys.padKeys(hostPlatform, window.Y2KeyInput.hostLayout(), window.Y2KeyChars && window.Y2KeyChars.SYMBOLS);
+    nbKbd.textContent = '';
+    padButtons.clear();
+    padRows.forEach((row, i) => {
+      const r = document.createElement('div');
+      r.className = 'nb-row' + (i === 0 ? ' fn' : '');
+      for (const k of row) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.tabIndex = -1; // keys are pressed with fingers; the focus stays where it is
+        b.dataset.id = k.id;
+        b.className = k.kind;
+        b.style.flexGrow = String(k.w);
+        b.textContent = padLabel(k);
+        if (k.kind === 'ios') b.setAttribute('aria-label', I.t('iOS keyboard'));
+        if (k.code === 'Space') b.setAttribute('aria-label', 'Space');
+        b._key = k;
+        padButtons.set(k.id, b);
+        r.appendChild(b);
+      }
+      nbKbd.appendChild(r);
+    });
+    showPadMods();
+  }
+
+  // Modifier states (shared with the key row) and the labels that change with Shift
+  function showPadMods() {
+    for (const b of padButtons.values()) {
+      const k = b._key;
+      if (k.kind === 'mod') {
+        const st = softMods ? softMods.state(k.mod) : 'off';
+        b.dataset.state = st;
+        b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
+      } else if (k.shiftLabel) {
+        b.textContent = padLabel(k);
+      }
+    }
+  }
+
+  function sendPadKey(k, src) {
+    if (!softMods) return;
+    if (k.combo) sendSoft(softMods.combo(k.combo), src);
+    else sendSoft(softMods.press(k.code, false), src);
+    showModStates();
+    showPadMods();
+  }
+
+  function onKeyPad(a) {
+    switch (a.t) {
+      case 'press': {
+        const b = padButtons.get(a.key.id);
+        if (b) b.classList.toggle('down', a.on);
+        break;
+      }
+      case 'key':
+        if (a.key.kind === 'mod') {
+          sendSoft(softMods.tap(a.key.mod), 'notebook');
+          showModStates();
+          showPadMods();
+          if (selftest) console.log(`SELFTEST notebook mod ${a.key.mod} ${softMods.state(a.key.mod)}`);
+        } else if (a.key.kind === 'ios') {
+          switchToIosKeyboard();
+        } else {
+          sendPadKey(a.key, 'notebook');
+        }
+        break;
+      case 'repeat':
+        sendPadKey(a.key, 'notebook');
+        break;
+      case 'alone':
+        sendSoft(softMods.alone(a.key.mod), 'notebook');
+        showModStates();
+        showPadMods();
+        break;
+      case 'gesture':
+        // the fingers are a trackpad gesture now: hand them over with their current positions
+        for (const id of a.ids) {
+          padTouches.set(id, 'pad');
+          const p = padPoints.get(id);
+          if (p) trackpad.down(id, p.x, p.y);
+        }
+        if (selftest) console.log('SELFTEST notebook keyboard gesture fingers=' + a.ids.length);
+        break;
+      default:
+    }
+  }
+  const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now() });
+
+  // The ⌨ key: the iOS keyboard for Japanese and the like (committed text goes as TEXT, as before). Locked modifiers
+  // are released first (they would apply to the text)
+  function switchToIosKeyboard() {
+    if (softMods && softMods.active()) {
+      if (softMods.heldBits()) releaseAll('switched to the iOS keyboard');
+      else softMods.clear();
+      showModStates();
+      showPadMods();
+    }
+    kbdBtn.click();
+    if (selftest) console.log('SELFTEST notebook ios keyboard');
+  }
+
+  // ---- the trackpad ----
+  function onTrackpad(a) {
+    switch (a.t) {
+      case 'move': {
+        // the pointer moves by the finger movement (with acceleration) in host pixels, then is sent as a position
+        const dist = Math.hypot(a.dx, a.dy);
+        const gain = PAD_GAIN * Math.min(PAD_ACCEL_MAX, 1 + dist * PAD_ACCEL);
+        const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
+        ptr.x = Math.min(1, Math.max(0, ptr.x + (a.dx * gain) / vw));
+        ptr.y = Math.min(1, Math.max(0, ptr.y + (a.dy * gain) / vh));
+        attempt('hostCursor', () => hostCursor.local(ptr.x, ptr.y, 'touch'));
+        ptr.moved = true;
+        sendMotionSoon();
+        break;
+      }
+      case 'button':
+        sendMotionNow();
+        sendButtons(a.b);
+        lastPointerType = 'touch';
+        if (selftest) console.log(`SELFTEST notebook button b=${a.b}`);
+        break;
+      case 'scroll': {
+        const k = SCROLL_PER_HOST_PX * PAD_GAIN * (scrollNatural ? -1 : 1);
+        ptr.wx += a.dx * k;
+        ptr.wy += a.dy * k;
+        break;
+      }
+      case 'swipe': {
+        const codes = window.Y2SoftKeys.swipeKeys(hostPlatform, a.dir);
+        if (codes && softMods) sendSoft(softMods.combo(codes), 'notebook');
+        if (selftest) console.log(`SELFTEST notebook swipe ${a.dir}`);
+        break;
+      }
+      default:
+    }
+  }
+  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now() });
+
+  // ---- fingers on the bottom part ----
+  const padPoints = new Map(); // pointer id -> { x, y } (the latest position, for a G2 hand-over)
+  function padKeyAt(ev) {
+    const b = ev.target && ev.target.closest ? ev.target.closest('#nb-kbd button') : null;
+    return b ? b._key : null;
+  }
+  nbEl.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault(); // keep the focus where it is, no selection, no page gestures
+    ev.stopPropagation();
+    padPoints.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
+    if (nbKbd.contains(ev.target)) {
+      padTouches.set(ev.pointerId, 'kbd');
+      keyPad.down(ev.pointerId, padKeyAt(ev));
+    } else {
+      padTouches.set(ev.pointerId, 'pad');
+      trackpad.down(ev.pointerId, ev.clientX, ev.clientY);
+    }
+  });
+  nbEl.addEventListener('pointermove', (ev) => {
+    const p = padPoints.get(ev.pointerId);
+    if (!p) return;
+    ev.preventDefault();
+    p.x = ev.clientX;
+    p.y = ev.clientY;
+    if (padTouches.get(ev.pointerId) === 'pad') trackpad.move(ev.pointerId, ev.clientX, ev.clientY);
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    nbEl.addEventListener(type, (ev) => {
+      const where = padTouches.get(ev.pointerId);
+      padTouches.delete(ev.pointerId);
+      padPoints.delete(ev.pointerId);
+      if (!where) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (where === 'kbd') {
+        if (type === 'pointerup') keyPad.up(ev.pointerId);
+        else keyPad.cancel(ev.pointerId);
+      } else if (type === 'pointerup') {
+        trackpad.up(ev.pointerId);
+      } else {
+        trackpad.cancel(ev.pointerId);
+      }
+    });
+  }
+  nbEl.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  // The window's touch handlers (the video's recognizer) must not see these fingers
+  for (const t of ['touchstart', 'touchmove', 'touchend']) nbEl.addEventListener(t, (ev) => { ev.stopPropagation(); }, { passive: true });
+
+  // Changes of the split: segments (a fold) and the window size
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(vertical-viewport-segments: 2)');
+    if (mq.addEventListener) mq.addEventListener('change', queueLayout);
+  }
+  if (navigator.devicePosture && navigator.devicePosture.addEventListener) navigator.devicePosture.addEventListener('change', queueLayout);
+  window.addEventListener('resize', queueLayout);
+  I.onChange(() => { if (padRows) renderPadKeys(); });
+  nbReady = true;
+  queueLayout();
 
   // The paste shortcuts that go to the paste event when clipboard sharing to the host is on:
   //   'normal'   Ctrl+V / Cmd+V (without other modifiers): the host gets Ctrl+V (Cmd+V on macOS)
@@ -2517,6 +2845,25 @@
       const v = visibleArea();
       return JSON.stringify({ toast: r(toast), hud: r(hud), details: r(hudDetails), row: r(keyrow),
         vtop: v ? v.offsetTop : 0, vbottom: v ? v.offsetTop + v.height : window.innerHeight, layout: hud.dataset.layout || '' });
+    };
+    // Notebook layout: the rectangles of the parts, the keys that do not fit, the page's scroll size and the pointer.
+    // notice: show a notice first (to check that it does not cover the bar or the keyboard)
+    window.__y2SelftestNotebook = (notice) => {
+      if (notice) showToast(notice, 4000);
+      placeToast();
+      const r = (el) => { if (el.hidden || el.getClientRects().length === 0) return null; const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+      const kb = nbKbd.getBoundingClientRect();
+      let outside = 0, narrow = 0;
+      for (const b of padButtons.values()) {
+        const k = b.getBoundingClientRect();
+        if (k.left < kb.left - 1 || k.right > kb.right + 1 || k.top < kb.top - 1 || k.bottom > kb.bottom + 1) outside++;
+        if (k.width < 14) narrow++;
+      }
+      const se = document.scrollingElement || document.documentElement;
+      return JSON.stringify({ on: !!nbActive, source: nbActive ? nbActive.source : '', layout: hud.dataset.layout || '',
+        stage: r(stage), video: r(video), hud: r(hud), details: r(hudDetails), row: r(keyrow), nb: r(nbEl), kbd: r(nbKbd), pad: r(nbPad),
+        toast: r(toast), keys: padButtons.size, outside, narrow, scrollW: se.scrollWidth, scrollH: se.scrollHeight,
+        w: window.innerWidth, h: window.innerHeight, x: ptr.x, y: ptr.y });
     };
     window.__y2SelftestIme = () => {
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };

@@ -44,7 +44,50 @@
     };
   }
 
-  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout };
+  // ---- The notebook layout (Duo stage 2, 2026-12-22): the video above, the own keyboard and trackpad below ----
+  // splitOf decides whether (and where) the screen is split in two, top and bottom.
+  //   segments: window.viewport.segments (DOMRects, Viewport Segments API; Safari 27.1 on iPhone Duo behind a flag),
+  //   manual: the HUD switch is on, ratio: the share of the top part for the manual switch (0.5 to 0.7),
+  //   width, height: the window.
+  // Returns { top: {top, height}, bottom: {top, height}, source: 'segments' | 'manual' } or null (not split). Two
+  // segments one above the other split the screen at the fold (nothing is put in the gap between them). Side-by-side
+  // segments (a book) are not used for this (decided 2026-12-21, Q4).
+  const NOTEBOOK_MIN_BOTTOM = 220; // CSS px: a bottom part lower than this cannot hold the keyboard and the trackpad
+  function splitOf(segments, manual, ratio, width, height) {
+    if (segments && segments.length === 2) {
+      const [a, b] = [...segments].sort((p, q) => p.top - q.top);
+      const stacked = a.top + a.height <= b.top + 1 && Math.abs(a.left - b.left) < 1 && Math.abs(a.width - b.width) < 1;
+      if (stacked && b.height >= NOTEBOOK_MIN_BOTTOM) {
+        return { top: { top: Math.round(a.top), height: Math.round(a.height) }, bottom: { top: Math.round(b.top), height: Math.round(b.height) }, source: 'segments' };
+      }
+    }
+    if (!manual || !(height > 0)) return null;
+    const r = Math.min(0.7, Math.max(0.5, ratio || 0.55));
+    const topH = Math.round(height * r);
+    if (height - topH < NOTEBOOK_MIN_BOTTOM) return null;
+    return { top: { top: 0, height: topH }, bottom: { top: topH, height: height - topH }, source: 'manual' };
+  }
+
+  // notebookLayout places the parts: the video in the top part; in the bottom part, the HUD bar (barH), the keyboard
+  // (six rows) and the trackpad under it. Row heights shrink with a low bottom part (KEY_ROW_MIN to KEY_ROW_MAX) so that
+  // the trackpad keeps at least PAD_MIN. width is the window's width. Returns rectangles { left, top, width, height }.
+  const KEY_ROW_MIN = 26, KEY_ROW_MAX = 44, PAD_MIN = 80;
+  function notebookLayout(split, width, barH) {
+    width = Math.max(0, Math.round(width));
+    barH = Math.max(0, Math.round(barH || 0));
+    const b = split.bottom;
+    const room = Math.max(0, b.height - barH);
+    const rowH = Math.max(KEY_ROW_MIN, Math.min(KEY_ROW_MAX, Math.floor((room - PAD_MIN) / 6)));
+    const kbH = Math.min(room, rowH * 6);
+    return {
+      stage: { left: 0, top: split.top.top, width, height: split.top.height },
+      bar: { left: 0, top: b.top, width, height: barH },
+      keyboard: { left: 0, top: b.top + barH, width, height: kbH, rowH },
+      pad: { left: 0, top: b.top + barH + kbH, width, height: Math.max(0, room - kbH) },
+    };
+  }
+
+  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, PAD_MIN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Layout = api;
 })(typeof window !== 'undefined' ? window : this);

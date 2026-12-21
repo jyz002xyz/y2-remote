@@ -181,13 +181,151 @@
     try { return charToKey(chars[0], layout); } catch (_) { return null; }
   }
 
+  // ---- The own keyboard of the notebook layout (Duo stage 2, 2026-12-22) ----
+  // padKeys returns the rows of the keyboard drawn under the video when the screen is split in two (folded iPhone Duo,
+  // or the HUD switch): [[key...] x 6]. A key is
+  //   { id, code, label, shiftLabel?, w, kind: 'key' | 'mod' | 'ios', repeat? }  (combination keys: combo instead of code)
+  // w is its width relative to the other keys of its row (each row fills the width). Labels follow the host's layout
+  // (us or jp; symbols from symbols = Y2KeyChars.SYMBOLS) and OS (modifier names, the input source key). Modifiers have
+  // the ids of keySet (they share the modifier state machine with the key row).
+  const REPEAT_CODES = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Enter', 'Tab']);
+  function padKeys(platform, layout, symbols) {
+    const os = osOf(platform);
+    const jp = layout === 'jp';
+    const table = (symbols && symbols[jp ? 'jp' : 'us']) || {};
+    // code -> [plain, shifted] from the symbol table
+    const labels = {};
+    for (const [ch, [code, shift]] of Object.entries(table)) {
+      if (ch === ' ') continue;
+      labels[code] = labels[code] || [null, null];
+      labels[code][shift ? 1 : 0] = ch;
+    }
+    const k = (code, w, extra) => {
+      let label = code, shiftLabel;
+      if (/^Key[A-Z]$/.test(code)) { label = code.slice(3).toLowerCase(); shiftLabel = code.slice(3); }
+      else if (/^Digit\d$/.test(code)) { label = code.slice(5); shiftLabel = (labels[code] && labels[code][1]) || label; }
+      else if (labels[code]) { label = labels[code][0] || labels[code][1]; shiftLabel = labels[code][1] || label; }
+      return { id: 'k-' + code, code, label, shiftLabel, w: w || 1, kind: 'key', repeat: REPEAT_CODES.has(code), ...extra };
+    };
+    const letters = (s) => [...s].map((c) => k('Key' + c));
+    const digits = () => [...'1234567890'].map((d) => k('Digit' + d));
+    const fn = [];
+    for (let i = 1; i <= 12; i++) fn.push(k('F' + i, 1, { label: 'F' + i }));
+    const row0 = [k('Escape', 1.2, { label: 'Esc' }), ...fn,
+      k('AudioVolumeMute', 1, { label: '\u{1F507}' }), k('AudioVolumeDown', 1, { label: '\u{1F509}' }),
+      k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
+    const bs = k('Backspace', 1.5, { label: os === 'macos' ? '\u232B' : 'BS' });
+    const tab = k('Tab', 1.5, { label: 'Tab' });
+    const enter = k('Enter', 1.8, { label: os === 'macos' ? '\u21A9' : 'Enter' });
+    const mod = (id, w) => {
+      const m = MODS[os].find((x) => x[0] === id);
+      return { id: 'm-' + id + (w && w.right ? '-r' : ''), mod: id, code: m[1], label: m[2], w: (w && w.w) || 1.3, kind: 'mod' };
+    };
+    let row1, row2, row3, row4;
+    if (jp) {
+      row1 = [k('Backquote', 1, { label: msg('Hankaku/Zenkaku') }), ...digits(), k('Minus'), k('Equal'), k('IntlYen'), bs];
+      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight')];
+      row3 = [...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), k('Backslash'), enter];
+      row4 = [mod('shift', { w: 1.6 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), k('IntlRo'), mod('shift', { w: 1.6, right: true })];
+    } else {
+      row1 = [k('Backquote'), ...digits(), k('Minus'), k('Equal'), bs];
+      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight'), k('Backslash')];
+      row3 = [...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), enter];
+      row4 = [mod('shift', { w: 2 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), mod('shift', { w: 2, right: true })];
+    }
+    // The bottom row: the OS's modifiers, the input source key(s), Space, the switch to the iOS keyboard, the arrows
+    const row5 = MODS[os].filter((m) => m[0] !== 'shift').map((m) => mod(m[0]));
+    const space = k('Space', 4, { label: '' });
+    if (jp && os !== 'macos') {
+      row5.push(k('NonConvert', 1.3, { label: msg('Muhenkan') }), space, k('Convert', 1.3, { label: msg('Henkan') }), k('KanaMode', 1.3, { label: msg('Kana') }));
+    } else if (os === 'macos') {
+      row5.push(k('Lang2', 1.3, { label: msg('Eisu') }), space, k('Lang1', 1.3, { label: msg('Kana') }));
+    } else if (os === 'windows') {
+      row5.push({ id: 'k-ime', combo: ['AltLeft', 'Backquote'], label: 'Alt+`', w: 1.4, kind: 'key' }, space);
+    } else {
+      row5.push({ id: 'k-ime', combo: ['MetaLeft', 'Space'], label: msg('Input source'), w: 1.6, kind: 'key' }, space);
+    }
+    row5.push({ id: 'ios', label: '\u2328', w: 1.2, kind: 'ios' },
+      k('ArrowLeft', 1, { label: '\u2190' }), k('ArrowDown', 1, { label: '\u2193' }), k('ArrowUp', 1, { label: '\u2191' }), k('ArrowRight', 1, { label: '\u2192' }));
+    return [row0, row1, row2, row3, row4, row5];
+  }
+
+  // createKeyPad tells key taps from multi-finger gestures on the own keyboard (G2): a key is sent when its finger
+  // lifts, so when three or more fingers touch it at almost the same time (within GESTURE_MS of the first of them) the
+  // keys not sent yet are dropped and the fingers become a gesture (the caller hands them to the trackpad recognizer).
+  // A key that repeats (Backspace, the arrows, ...) is sent while held, after REPEAT_DELAY_MS and then every REPEAT_MS;
+  // a modifier held LONG_MS is "alone" (see createMods). Two fingers are two key taps.
+  // opts: { emit(action), now() -> ms, setTimer(fn, ms) -> id, clearTimer(id) }. Actions:
+  //   { t: 'key', key }           a key tapped (sent on the lift; for a modifier, its tap)
+  //   { t: 'repeat', key }        a key sent while held (the first one and each repeat)
+  //   { t: 'alone', key }         a modifier held long
+  //   { t: 'gesture', ids }       these fingers are a gesture now (their keys were dropped)
+  //   { t: 'press', key, on }     a key is shown pressed or not (for drawing)
+  const GESTURE_MS = 100, REPEAT_DELAY_MS = 400, REPEAT_MS = 50;
+  function createKeyPad(opts) {
+    const emit = opts.emit;
+    const now = opts.now || (() => Date.now());
+    const setTimer = opts.setTimer || ((fn, ms) => setTimeout(fn, ms));
+    const clearTimer = opts.clearTimer || ((id) => clearTimeout(id));
+    const touches = new Map(); // id -> { key, t, timer, done }
+    function stop(p) { if (p.timer !== null) { clearTimer(p.timer); p.timer = null; } }
+    function down(id, key) {
+      const t = now();
+      const p = { key, t, timer: null, done: false };
+      touches.set(id, p);
+      if (key) emit({ t: 'press', key, on: true });
+      // three or more fingers that all touched within GESTURE_MS: a gesture
+      const live = [...touches.entries()].filter(([, q]) => !q.done);
+      if (live.length >= 3 && t - Math.min(...live.map(([, q]) => q.t)) <= GESTURE_MS) {
+        for (const [, q] of live) { stop(q); q.done = true; if (q.key) emit({ t: 'press', key: q.key, on: false }); }
+        emit({ t: 'gesture', ids: live.map(([i]) => i) });
+        return;
+      }
+      if (!key) return;
+      if (key.repeat) {
+        const again = () => { emit({ t: 'repeat', key }); p.timer = setTimer(again, REPEAT_MS); };
+        p.timer = setTimer(() => { p.repeated = true; again(); }, REPEAT_DELAY_MS);
+      } else if (key.kind === 'mod') {
+        p.timer = setTimer(() => { p.timer = null; p.done = true; emit({ t: 'alone', key }); }, LONG_MS);
+      }
+    }
+    function up(id) {
+      const p = touches.get(id);
+      if (!p) return;
+      touches.delete(id);
+      stop(p);
+      if (p.key) emit({ t: 'press', key: p.key, on: false });
+      if (p.done || p.repeated || !p.key) return;
+      emit({ t: 'key', key: p.key });
+    }
+    // cancel: the finger was taken away (pointercancel): nothing is sent for it
+    function cancel(id) {
+      const p = touches.get(id);
+      if (!p) return;
+      touches.delete(id);
+      stop(p);
+      if (p.key) emit({ t: 'press', key: p.key, on: false });
+    }
+    function reset() { for (const id of [...touches.keys()]) cancel(id); }
+    return { down, up, cancel, reset, size: () => touches.size };
+  }
+
+  // Four-finger swipes on the trackpad (G1): public shortcuts of each OS (no private mechanisms)
+  const SWIPE4 = {
+    windows: { left: ['MetaLeft', 'ControlLeft', 'ArrowLeft'], right: ['MetaLeft', 'ControlLeft', 'ArrowRight'], up: ['MetaLeft', 'Tab'] },
+    linux: { left: ['MetaLeft', 'PageUp'], right: ['MetaLeft', 'PageDown'], up: ['MetaLeft'] },
+    macos: { left: ['ControlLeft', 'ArrowLeft'], right: ['ControlLeft', 'ArrowRight'], up: ['ControlLeft', 'ArrowUp'] },
+  };
+  function swipeKeys(platform, dir) { return (SWIPE4[osOf(platform)] || {})[dir] || null; }
+
   // Notices
   const notices = {
     notCombinable: () => msg('This character cannot be combined with a modifier key'),
     composing: () => msg('Use modifier keys with the English keyboard'),
   };
 
-  const api = { DOUBLE_MS, LONG_MS, MOD_BITS, osOf, keySet, createMods, charKey, notices };
+  const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS, osOf, keySet, createMods, charKey,
+    padKeys, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2SoftKeys = api;
 })(typeof window !== 'undefined' ? window : this);

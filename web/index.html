@@ -25,6 +25,12 @@
 <!-- Notices that disappear after a few seconds (e.g. when the host's input source was switched back) and the warning
      before disconnecting for inactivity -->
 <div id="toast" role="status" hidden></div>
+<!-- The bottom part of the notebook layout (Duo stage 2): an own keyboard and a trackpad under the HUD bar, while the
+     screen is split in two (two viewport segments, or the "Notebook" switch). app.js sets its top and heights -->
+<div id="nb" hidden>
+  <div id="nb-kbd" role="group" aria-label="Keyboard" data-i18n-attr="aria-label"></div>
+  <div id="nb-pad" role="group" aria-label="Trackpad" data-i18n-attr="aria-label"></div>
+</div>
 <div id="idle-warn" role="alert" hidden></div>
 <!-- Shown while the helper reports that the host drops its input (input_blocked; Windows: a window running as
      administrator is in front). Kept until the helper reports that it is gone -->
@@ -160,6 +166,14 @@
           <option value="en">English</option>
           <option value="ja" lang="ja">日本語</option>
         </select></div>
+      <!-- Notebook layout: the video above, an own keyboard and a trackpad below. Automatic on a folded iPhone Duo with
+           the Viewport Segments API (a Safari feature flag); this switch splits the screen at the chosen share -->
+      <div class="set nb"><span class="label" data-i18n>Notebook</span>
+        <label><input id="nb-on" type="checkbox"> <span data-i18n>Keyboard and trackpad under the video</span></label></div>
+      <div class="set nbratio"><span class="label" data-i18n>Video share</span>
+        <select id="nb-ratio" aria-label="Video share" data-i18n-attr="aria-label">
+          <option value="0.5">50%</option><option value="0.55">55%</option><option value="0.6">60%</option><option value="0.65">65%</option>
+        </select> <span id="st-nb">–</span></div>
       <div class="set hudpos"><button id="hud-reset" type="button" disabled data-i18n>Reset HUD position</button></div>
       <div class="set links"><a href="/admin" data-i18n>Manage passkeys</a> <button id="logout" type="button" data-i18n>Log out</button></div>
     </div>
