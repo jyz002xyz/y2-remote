@@ -90,6 +90,34 @@ func TestHasUnicode(t *testing.T) {
 	}
 }
 
+func TestOnlyReleases(t *testing.T) {
+	move := Event{Mouse: true, Flags: MouseMove | MouseAbsolute | MouseVirtualDsk}
+	keyUp := Event{Scan: 0x5b, Flags: KeyScanCode | KeyExtended | KeyUp}
+	unicode := UnicodeEvents("a")
+	for _, tc := range []struct {
+		name string
+		ev   []Event
+		want bool
+	}{
+		{"nothing", nil, false},
+		{"key release", []Event{keyUp}, true},
+		{"every button release with the move to it", append([]Event{move}, buttonEvents(0x1f, 0)...), true},
+		{"move alone", []Event{move}, true},
+		{"release_all: keys and buttons", append([]Event{keyUp}, buttonEvents(ipc.ButtonLeft|ipc.ButtonRight, 0)...), true},
+		{"key press", []Event{{Scan: 0x1e, Flags: KeyScanCode}}, false},
+		{"key press and release", []Event{{Scan: 0x1e, Flags: KeyScanCode}, {Scan: 0x1e, Flags: KeyScanCode | KeyUp}}, false},
+		{"unicode release half", unicode[1:], false},
+		{"button press", append([]Event{move}, buttonEvents(0, ipc.ButtonLeft)...), false},
+		{"press of one button, release of another", buttonEvents(ipc.ButtonLeft, ipc.ButtonRight), false},
+		{"wheel", wheelEvents(-120, 0), false},
+		{"relative move", []Event{{Mouse: true, DX: 5, Flags: MouseMove}}, true},
+	} {
+		if got := OnlyReleases(tc.ev); got != tc.want {
+			t.Errorf("%s: OnlyReleases(%+v) = %v, want %v", tc.name, tc.ev, got, tc.want)
+		}
+	}
+}
+
 func TestUnicodeEvents(t *testing.T) {
 	ev := UnicodeEvents("aあ😀\n\x01")
 	var units []uint16

@@ -336,9 +336,11 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 		s.log.Debug("dropped input because the screen is not shared", "type", fmt.Sprintf("%T", m))
 		return
 	}
-	if s.h.cfg.Secure && !s.secureDesktopActive() && !s.elevated.Load() {
+	if s.h.cfg.Secure && !s.secureDesktopActive() && !s.elevated.Load() && !s.release(m) {
 		// The SYSTEM helper injects into the normal desktop only while an elevated program's window is in front
-		// (docs/HELPER-WINDOWS.md D6, D25); its sender checks that again right before each injection
+		// (docs/HELPER-WINDOWS.md D6, D25); its sender checks that again right before each injection. Releases still
+		// go out: input that moves the foreground away from the elevated window (Win+R, Alt+Tab, a click on the
+		// taskbar) is followed by the releases of its keys and buttons, which must not stay down
 		if t, ok := m.(*ipc.Text); ok {
 			s.logElevatedText("dropped (no elevated window in front)", t, "", nil)
 		}
@@ -383,6 +385,17 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 // into the user's applications if the desktop switches back in the middle (a password typed for the lock screen), so
 // key presses and committed text are dropped then.
 func (s *session) lockedForUser() bool { return !s.h.cfg.Secure && s.deskLocked.Load() }
+
+// release reports whether m only releases keys or buttons (a key release, or buttons that are all down already).
+func (s *session) release(m ipc.Message) bool {
+	switch v := m.(type) {
+	case *ipc.Key:
+		return !v.Down
+	case *ipc.Button:
+		return s.cp.in.ReleasesOnly(v.Buttons)
+	}
+	return false
+}
 
 // currentScene decides the scene at the time of injection and tells the gateway when it changed (before the input is
 // handled, so the client's HUD and the gateway's counting follow the decision). It is also called by the desktop

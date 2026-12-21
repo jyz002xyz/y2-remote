@@ -105,6 +105,13 @@ func (in *Injector) Button(x, y float32, buttons uint8) error {
 	return nil
 }
 
+// ReleasesOnly reports whether changing the pressed buttons to buttons only releases some (presses none).
+func (in *Injector) ReleasesOnly(buttons uint8) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return buttons&^in.buttons == 0
+}
+
 // Wheel moves to (x, y) and then turns the wheel (vertical first, then horizontal).
 func (in *Injector) Wheel(x, y float32, dx, dy int16) error {
 	ev, err := in.move(x, y)

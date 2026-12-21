@@ -562,6 +562,55 @@ func TestSecureHelperElevatedFront(t *testing.T) {
 	}
 }
 
+// TestSecureHelperReleasesAfterElevatedLeaves: input that moves the foreground away from an elevated window (Win+R,
+// a click on the taskbar) is followed by its releases, which still go out through the secure helper; nothing else does
+// (found by the end-to-end check of 2026-12-21: Win stayed down after Win+R from an elevated Notepad).
+func TestSecureHelperReleasesAfterElevatedLeaves(t *testing.T) {
+	st := &desktop.State{}
+	st.Set(false)
+	var elevated atomic.Bool
+	elevated.Store(true)
+	r := newRig(t, func(c *Config) {
+		c.Secure, c.Desktop, c.Clipboard = true, st, nil
+		c.ElevatedPoll = 5 * time.Millisecond
+		c.ElevatedFront = func() (bool, bool) { return elevated.Load(), true }
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.expect(ipc.CtrlElevatedFront)
+	r.send(&ipc.Key{Code: "MetaLeft", Down: true})
+	r.send(&ipc.Button{X: 0.5, Y: 0.9, Buttons: ipc.ButtonLeft | ipc.ButtonRight})
+	r.counts()
+	r.sender.take()
+
+	elevated.Store(false) // the Run dialog or the taskbar is in front now
+	if e := r.expect(ipc.CtrlElevatedFront); e.Active == nil || *e.Active {
+		t.Fatalf("elevated_front %+v", e)
+	}
+	r.send(&ipc.Key{Code: "KeyA", Down: true})                                      // dropped: a press
+	r.send(&ipc.Motion{X: 0.1, Y: 0.1})                                             // dropped: not a release
+	r.send(&ipc.Button{X: 0.5, Y: 0.9, Buttons: ipc.ButtonLeft | ipc.ButtonMiddle}) // dropped: presses the middle button
+	r.send(&ipc.Key{Code: "MetaLeft", Down: false})
+	r.send(&ipc.Button{X: 0.5, Y: 0.9, Buttons: ipc.ButtonLeft})
+	r.send(&ipc.Button{X: 0.5, Y: 0.9, Buttons: 0})
+	r.counts()
+	ev := r.sender.take()
+	if !input.OnlyReleases(ev) {
+		t.Fatalf("injected more than releases after the elevated window left: %+v", ev)
+	}
+	var keyUps, buttonUps int
+	for _, e := range ev {
+		switch {
+		case !e.Mouse:
+			keyUps++
+		case e.Flags&(input.MouseLeftUp|input.MouseRightUp) != 0:
+			buttonUps++
+		}
+	}
+	if keyUps != 1 || buttonUps != 2 {
+		t.Fatalf("key releases %d, button releases %d, want 1 and 2: %+v", keyUps, buttonUps, ev)
+	}
+}
+
 // TestSecureHelperTextDiagnostics: on the normal desktop the secure helper logs what it did with committed text (the
 // path and the number of characters, never the text), also when it drops it because nothing elevated is in front.
 func TestSecureHelperTextDiagnostics(t *testing.T) {

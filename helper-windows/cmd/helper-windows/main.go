@@ -239,8 +239,12 @@ func (d *deskSender) Send(ev []input.Event) error {
 	do := d.t.Do
 	// Only keyboard events count: a left button release has the flag value of KEYEVENTF_UNICODE, and routing it here
 	// made clicks on the secure desktop (UAC prompts, the lock screen) never end
-	if input.HasUnicode(ev) {
+	switch {
+	case input.HasUnicode(ev):
 		do = d.t.DoOther
+	case input.OnlyReleases(ev):
+		// releases of what was pressed while an elevated window was in front go out also after it left the front
+		do = d.t.DoRelease
 	}
 	if derr := do(d.ctx, func() { err = input.SystemSender{}.Send(ev) }); derr != nil {
 		return derr

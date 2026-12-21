@@ -209,6 +209,14 @@ func (t *Thread) DoOther(ctx context.Context, f func()) error {
 	return t.run(ctx, modeOtherOnly, func(bool) { f() })
 }
 
+// DoRelease runs f on the thread attached to the current input desktop, whatever it is. Only for injecting releases
+// (input.OnlyReleases) of keys and buttons this thread pressed: when the input itself moves the foreground away from an
+// elevated window (Win+R, Alt+Tab, a click on the taskbar), the releases that follow must still reach the system, or the
+// keys and buttons stay down on the normal desktop. A release presses nothing that the user helper could not.
+func (t *Thread) DoRelease(ctx context.Context, f func()) error {
+	return t.run(ctx, modeAny, func(bool) { f() })
+}
+
 // Probe runs f on the thread attached to the current input desktop, whatever it is, and tells f whether it is the
 // secure desktop. f must not inject anything.
 func (t *Thread) Probe(ctx context.Context, f func(secure bool)) error {

@@ -64,6 +64,24 @@ func HasUnicode(ev []Event) bool {
 	return false
 }
 
+// releaseMouse are the mouse flags a release may carry: an absolute move to the place of the release and button ups.
+const releaseMouse = MouseMove | MouseAbsolute | MouseVirtualDsk | MouseLeftUp | MouseRightUp | MouseMiddleUp | MouseXUp
+
+// OnlyReleases reports whether ev is not empty and only releases keys or buttons (scan-code key ups, button ups and
+// the moves to where they happen): nothing in it presses, types, scrolls or clicks.
+func OnlyReleases(ev []Event) bool {
+	for _, e := range ev {
+		if e.Mouse {
+			if e.Flags&^releaseMouse != 0 || e.Flags&(MouseLeftUp|MouseRightUp|MouseMiddleUp|MouseXUp|MouseMove) == 0 {
+				return false
+			}
+		} else if e.Flags&KeyUp == 0 || e.Unicode() {
+			return false
+		}
+	}
+	return len(ev) > 0
+}
+
 // Rect is a rectangle in virtual-desktop pixels.
 type Rect struct {
 	Left, Top     int

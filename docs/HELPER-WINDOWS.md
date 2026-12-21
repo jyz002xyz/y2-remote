@@ -159,6 +159,10 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
     - Held keys: once the elevated window is in front, UIPI also drops the user helper's key releases. The gateway
       remembers the keys pressed through the user helper and releases them through the secure helper, which injects
       releases even of keys it did not press
+    - The other way round: input that moves the foreground away from the elevated window (Win+R, Alt+Tab, a click on
+      the taskbar) is followed by the releases of its keys and buttons, and `release_all` when the gateway switches
+      back. The secure helper injects releases (key ups, button ups and the move to where they happen) whatever is in
+      front, and nothing else; a release presses nothing the user helper could not (found 2026-12-21: Win stayed down)
     - Committed text is typed as Unicode key events, as the user helper does (decision of 2026-12-21). The secure
       helper's sender refuses Unicode key events on the secure desktop, and typing stops if that desktop comes to the
       front. The scene is `normal`; password fields in elevated windows are not detected (no UI Automation in the
@@ -252,7 +256,7 @@ The secure helper is the only code that runs as SYSTEM besides the launcher. To 
 | W2: another local account (not an administrator) | Squat the pipe names, connect to the pipes, bind the gateway's ports, read the gateway's files | `FILE_FLAG_FIRST_PIPE_INSTANCE` and the gateway's server-process check; pipe DACLs; `SO_EXCLUSIVEADDRUSE`; `%ProgramData%\y2-remote` DACLs |
 | W3: another process of the same user | As on Linux, out of scope: it can already read the screen and send input as that user. The secure helper and the launcher are not reachable from it | Not weakening the boundary: the user helper has only the user's rights |
 | W4: an attacker who can start or replace files in the installation directory | Already an administrator | Out of scope |
-| W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser. On the normal desktop it injects only while an elevated program's window is in front, checked on its injection thread before every injection, and it never types Unicode on the secure desktop (D25) |
+| W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser. On the normal desktop it injects only while an elevated program's window is in front (releases of keys and buttons excepted), checked on its injection thread before every injection, and it never types Unicode on the secure desktop (D25) |
 
 **Intended behaviour (explicit):** a person who has passed passkey authentication controls the console session,
 including the secure desktop. If the signed-in user is an administrator, they can press **Yes** on UAC prompts and so
