@@ -43,6 +43,11 @@ type jaState struct {
 	KanaKeys           int
 	KanaMinW, KanaMinH float64
 	Guide              string
+	// phrases and learning (J3; phrase.go)
+	Split, Auto int
+	ReadText    string
+	Pairs       int
+	StoredPairs string
 }
 
 func jaStateNow(ctx context.Context, cdp *client) (jaState, error) {

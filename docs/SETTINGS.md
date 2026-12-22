@@ -236,6 +236,14 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     convert. Backspace takes back one character, Esc drops the reading. Another key of the own keyboard, or input from
     elsewhere (the trackpad, the video, the key row), sends the selected candidate first. Nothing reaches the host before
     a candidate is sent; the host's input method is not used (leave it in alphanumeric mode)
+  - Phrases: while there is a reading, ← and → (on both keyboards) move the end of its first phrase by one character; the
+    strip shows it as `|`, the candidates are for the characters before it, and sending one leaves the rest to convert.
+    ↓ and ↑ select the next and the previous candidate. When something else sends the text (another key, the trackpad),
+    the rest goes with it, converted. Typing or Backspace gives the phrases back to the gateway. Without a reading the
+    arrows go to the host as before
+  - With "Learn words" on, the text chosen for a reading in hiragana is counted too (up to 1000 pairs of a reading and a
+    text, the least used dropped first), in the device's localStorage only, and comes first for that reading the next
+    time. Nothing is learned while the Japanese input is stopped (below). "Forget learned words" removes these too
   - 12-key layout (flick): with Japanese on, the 12 key next to ⌨ switches to four rows of kana keys (あかさたなはまやらわ,
     the punctuation key, ゛゜小), in the height of the QWERTY keys; ABC switches back. The choice is kept on the device. A
     kana key types its first kana when tapped, and the others when the finger moves 20 px or more left, up, right or

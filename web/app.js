@@ -3002,6 +3002,14 @@
   // lock screen), the key-input field or the iOS keyboard has the focus, a modifier other than Shift is on, or the
   // gateway has no dictionary. The reading goes to the gateway only, which neither logs nor keeps it; nor do the
   // diagnostics.
+  // Phrases (J3, 2026-12-23): the left and right arrows move the end of the first phrase by one character (from where
+  // the gateway says it ends); the candidates are then for the characters before it, and the strip shows the end as |.
+  // Sending one leaves the rest to convert. The up and down arrows select the previous and the next candidate. Without
+  // a reading, all four go to the host as before.
+  // Learning (the same "Learn words" switch, off by default): the reading and the text chosen for it are counted on
+  // this device only, and the texts learned for a reading come first. "Forget learned words" removes them too.
+  const RJ = window.Y2Romaji;
+  const JA_PAIRS_KEY = 'y2-remote.ja-words'; // the learned pairs ({ "reading<TAB>text": count })
   const JA_KEY = 'y2-remote.ja'; // '1': on
   const JA_WAIT_MS = 1500;       // Enter before the candidates came: the reading as it is after this long
   const jaRead = $('nb-read');
@@ -3011,7 +3019,13 @@
   let jaAvailable = false; // /api/session: conv
   let jaCands = [];        // [{ t, n }] for the reading jaCandsFor
   let jaCandsFor = '';
-  let jaSel = 0;           // the selected candidate
+  let jaCandsSplit = 0;    // the split jaCands are for
+  let jaSplit = 0;         // the end of the first phrase chosen with the arrows (characters; 0: not chosen)
+  let jaAuto = 0;          // where the gateway ends the first phrase (0: not known: a gateway without J3)
+  let jaRest = {};         // the best way to write what follows a candidate, by its n
+  let jaNudge = 0;         // arrows pressed before the candidates came
+  let jaPairs = {};        // the learned pairs (empty while learning is off)
+  let jaSel = 0;          // the selected candidate
   let jaPage = 0;          // which three are shown
   let jaSeq = 0;           // the last request; older answers are dropped
   let jaTimer = 0;
@@ -3022,6 +3036,7 @@
   try {
     jaOn = localStorage.getItem(JA_KEY) === '1';
     jaFlick = localStorage.getItem(JA_FLICK_KEY) === '1';
+    if (sugLearn) jaPairs = RJ.parsePairs(localStorage.getItem(JA_PAIRS_KEY));
   } catch (_) { /* private mode */ }
 
   function jaStopReason() {
@@ -3036,11 +3051,18 @@
     return '';
   }
   const jaComposing = () => !jaComposer.empty();
+  // whether jaCands are for the reading (and the phrase) as it is now
+  const jaFresh = () => jaCandsFor === jaComposer.reading() && jaCandsSplit === jaSplit;
 
   function jaDrop() {
     jaComposer.reset('');
     jaCands = [];
     jaCandsFor = '';
+    jaCandsSplit = 0;
+    jaSplit = 0;
+    jaAuto = 0;
+    jaRest = {};
+    jaNudge = 0;
     jaWant = 0;
     jaSeq++;
     clearTimeout(jaTimer);
@@ -3055,21 +3077,31 @@
     const r = jaComposer.reading();
     if (!r || jaStopReason() !== '') return;
     const seq = ++jaSeq;
+    const split = jaSplit;
     try {
       const res = await fetch('/api/conv', { method: 'POST', credentials: 'same-origin',
-        headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ r }) });
+        headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(split ? { r, s: split } : { r }) });
       if (seq !== jaSeq) return;
       if (res.status === 503 || res.status === 429) { jaRequest(res.status === 503 ? 300 : 500); return; }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const j = await res.json();
-      if (seq !== jaSeq || jaComposer.reading() !== r) return;
+      if (seq !== jaSeq || jaComposer.reading() !== r || jaSplit !== split) return;
       const len = [...r].length;
-      jaCands = (Array.isArray(j.c) ? j.c : []).filter((c) => c && typeof c.t === 'string' && c.t.length > 0 &&
-        c.t.length <= 256 && Number.isInteger(c.n) && c.n >= 1 && c.n <= len).slice(0, 16);
+      const cands = (Array.isArray(j.c) ? j.c : []).filter((c) => c && typeof c.t === 'string' && c.t.length > 0 &&
+        c.t.length <= 256 && Number.isInteger(c.n) && c.n >= 1 && c.n <= len);
+      jaAuto = Number.isInteger(j.s) && j.s >= 1 && j.s <= len ? j.s : 0;
+      jaRest = j.rest && typeof j.rest === 'object' ? j.rest : {};
+      jaCands = RJ.rankPairs(cands, r, jaPairs, split, jaAuto, 16);
       jaCandsFor = r;
+      jaCandsSplit = split;
       jaSel = 0;
       jaPage = 0;
-      if (selftest) console.log(`SELFTEST ja candidates count=${jaCands.length} reading_len=${len}`);
+      if (selftest) console.log(`SELFTEST ja candidates count=${jaCands.length} reading_len=${len} split=${split} auto=${jaAuto}`);
+      if (jaNudge) {
+        const d = jaNudge;
+        jaNudge = 0;
+        if (jaAuto && jaMoveSplit(d)) { jaShow(); return; } // (Enter pressed after the arrows waits for the new ones)
+      }
       if (jaWant) { jaWant = 0; jaCommit(0); return; }
     } catch (e) {
       console.warn('conversion:', e.message);
@@ -3077,13 +3109,64 @@
     jaShow();
   }
 
-  // sends a candidate (or the reading as it is when there is none for it) and keeps the rest of the reading
-  function jaCommit(i) {
+  // moves the end of the first phrase by d characters (within the reading) and asks for its candidates; false when it
+  // is there already
+  function jaMoveSplit(d) {
+    const len = [...jaComposer.reading()].length;
+    const from = jaSplit || jaAuto;
+    const to = Math.max(1, Math.min(len, from + d));
+    if (to === from) return false;
+    jaSplit = to;
+    if (selftest) console.log(`SELFTEST ja split=${to} reading_len=${len}`);
+    jaRequest(0);
+    return true;
+  }
+
+  // the left and right arrows; false: this gateway does not tell phrases (the key goes on as other keys do)
+  function jaArrow(d) {
+    const before = jaComposer.reading();
+    jaComposer.flush(); // "n" becomes a kana
+    if (jaComposer.reading() !== before) jaSplit = 0;
+    if (jaSplit || jaFresh()) {
+      if (!jaSplit && !jaAuto) return false;
+      jaMoveSplit(d);
+    } else { // the candidates are on their way
+      jaNudge += d;
+      jaRequest(0);
+    }
+    jaShow();
+    return true;
+  }
+
+  // the candidate d further on (Space and the up and down arrows)
+  function jaSelect(d) {
+    if (jaFresh() && jaCands.length) {
+      jaSel = (jaSel + d + jaCands.length) % jaCands.length;
+      jaPage = Math.floor(jaSel / 3);
+    }
+    jaShow();
+  }
+
+  function jaLearnPair(reading, text) {
+    if (!sugLearn || jaStopReason() !== '') return;
+    jaPairs = RJ.learnPair(jaPairs, reading, text);
+    try { localStorage.setItem(JA_PAIRS_KEY, JSON.stringify(jaPairs)); } catch (_) { /* private mode, full */ }
+    if (selftest) console.log('SELFTEST ja learned pairs=' + Object.keys(jaPairs).length);
+  }
+
+  // sends a candidate (or the reading as it is when there is none for it) and keeps the rest of the reading; with all,
+  // the rest goes too, written the best way the gateway found (something else follows the text at once)
+  function jaCommit(i, all) {
     const r = jaComposer.reading();
     if (!r) return;
-    const c = jaCandsFor === r ? jaCands[i] : null;
-    const text = c ? c.t : r;
-    const rest = c ? [...r].slice(c.n).join('') : '';
+    const c = jaFresh() ? jaCands[i] : null;
+    let text = c ? c.t : r;
+    let rest = c ? [...r].slice(c.n).join('') : '';
+    if (c) jaLearnPair([...r].slice(0, c.n).join(''), c.t);
+    if (all && rest) {
+      text += typeof jaRest[c.n] === 'string' ? jaRest[c.n] : rest;
+      rest = '';
+    }
     jaSending = true;
     try {
       sendText(text, 'ja');
@@ -3096,23 +3179,27 @@
     jaShow();
   }
 
-  // commits at once: the selected candidate when the candidates are for this reading, else the reading as it is
+  // commits the whole reading at once: the selected candidate when the candidates are for this reading (and the rest
+  // after it), else the reading as it is
   function jaCommitNow() {
     if (!jaComposing()) return;
     jaComposer.flush();
-    jaCommit(jaSel);
+    jaCommit(jaSel, true);
   }
 
   function jaEnter() {
+    const before = jaComposer.reading();
     jaComposer.flush();
-    const r = jaComposer.reading();
-    if (jaCandsFor === r && jaCands.length) { jaCommit(jaSel); return; }
+    if (jaComposer.reading() !== before) jaSplit = 0;
+    if (jaFresh() && jaCands.length && !jaNudge) { jaCommit(jaSel); return; }
     jaWant = performance.now();
     jaRequest(0);
     setTimeout(() => attempt('ja', () => { if (jaWant && performance.now() - jaWant >= JA_WAIT_MS - 50) { jaWant = 0; jaCommit(-1); } }), JA_WAIT_MS);
   }
 
   function jaAfterEdit() {
+    jaSplit = 0; // the phrases are the gateway's again
+    jaNudge = 0;
     if (jaComposing()) jaRequest();
     else jaDrop();
     jaShow();
@@ -3152,13 +3239,12 @@
     if (!jaComposing()) return false;
     if (k.kind === 'mod' && k.mod === 'shift') return false; // Shift for the next letter keeps the reading
     switch (k.code) {
-      case 'Space':
-        if (jaCandsFor === jaComposer.reading() && jaCands.length) {
-          jaSel = (jaSel + 1) % jaCands.length;
-          jaPage = Math.floor(jaSel / 3);
-        }
-        jaShow();
-        return true;
+      case 'Space': case 'ArrowDown': jaSelect(1); return true;
+      case 'ArrowUp': jaSelect(-1); return true;
+      case 'ArrowLeft': case 'ArrowRight':
+        if (jaArrow(k.code === 'ArrowLeft' ? -1 : 1)) return true;
+        jaCommitNow();
+        return false;
       case 'Enter': jaEnter(); return true;
       case 'Backspace': jaComposer.back(); jaAfterEdit(); return true;
       case 'Escape': jaDrop(); jaShow(); return true;
@@ -3217,11 +3303,10 @@
       return false;
     }
     const r = jaComposer.reading();
-    const fresh = jaCandsFor === r;
-    const list = fresh ? jaCands : [];
+    const list = jaFresh() ? jaCands : [];
     sugEn.hidden = true;
     jaRead.hidden = !r;
-    jaRead.textContent = [...r].length > 10 ? '\u2026' + [...r].slice(-9).join('') : r;
+    jaRead.textContent = RJ.readingView(r, jaSplit);
     sugButtons.forEach((b, i) => {
       const k = jaPage * 3 + i;
       const c = list[k];
@@ -3229,7 +3314,7 @@
       b.disabled = !c;
       b.classList.remove('correct');
       b.classList.toggle('sel', !!c && k === jaSel);
-      b.classList.toggle('part', !!c && c.n < [...r].length);
+      b.classList.toggle('part', !!c && c.n < (jaSplit || [...r].length));
     });
     jaMore.hidden = list.length <= 3;
     sugShown = [];
@@ -3239,9 +3324,19 @@
 
   jaMore.addEventListener('pointerdown', (ev) => ev.preventDefault());
   jaMore.addEventListener('click', () => attempt('ja', () => {
-    const n = jaCandsFor === jaComposer.reading() ? jaCands.length : 0;
+    const n = jaFresh() ? jaCands.length : 0;
     if (n > 3) { jaPage = (jaPage + 1) % Math.ceil(n / 3); jaShow(); }
   }));
+  // The learning switch and "Forget learned words" are the word suggestions' (above); the pairs follow them
+  sugLearnBox.addEventListener('change', () => {
+    try {
+      jaPairs = sugLearn ? RJ.parsePairs(localStorage.getItem(JA_PAIRS_KEY)) : {};
+    } catch (_) { /* private mode */ }
+  });
+  sugForget.addEventListener('click', () => {
+    jaPairs = {};
+    try { localStorage.removeItem(JA_PAIRS_KEY); } catch (_) { /* private mode */ }
+  });
 
   jaHook = {
     active: () => jaStopReason() === '',
@@ -3250,7 +3345,7 @@
     tap(i) {
       if (jaStopReason() !== '' || !jaComposing()) return false;
       const k = jaPage * 3 + i;
-      if (jaCandsFor === jaComposer.reading() && jaCands[k]) jaCommit(k);
+      if (jaFresh() && jaCands[k]) jaCommit(k);
       return true;
     },
     commitNow: () => { if (jaStopReason() === '') jaCommitNow(); },
@@ -3588,7 +3683,9 @@
         kanaMinW: kanaKeys.length ? Math.min(...kanaKeys.map((b) => b.width)) : 0,
         kanaMinH: kanaKeys.length ? Math.min(...kanaKeys.map((b) => b.height)) : 0,
         guide: flickGuide.hidden ? '' : (g ? g.textContent : '?'),
-        fresh: !!r && jaCandsFor === r, cands: jaCandsFor === r ? jaCands.map((c) => c.t) : [], sel: jaSel,
+        fresh: !!r && jaFresh(), cands: jaFresh() ? jaCands.map((c) => c.t) : [], sel: jaSel,
+        split: jaSplit, auto: jaAuto, readText: jaRead.textContent, pairs: Object.keys(jaPairs).length,
+        storedPairs: localStorage.getItem(JA_PAIRS_KEY) || '',
         shown: sugButtons.map((b) => b.textContent), readShown: !jaRead.hidden, enShown: !sugEn.hidden,
         scrolled: window.scrollX !== 0 || window.scrollY !== 0 || se.scrollHeight > se.clientHeight + 1 });
     };

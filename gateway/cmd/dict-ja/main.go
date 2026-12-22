@@ -66,6 +66,8 @@ func run(dir, out string) error {
 	return nil
 }
 
+// findPOS returns the id of a part of speech, after checking every line against the ids internal/conv knows (where a
+// phrase ends).
 func findPOS(path, want string) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -73,14 +75,28 @@ func findPOS(path, want string) (int, error) {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
+	found := -1
 	for sc.Scan() {
-		id, pos, ok := strings.Cut(sc.Text(), " ")
-		if ok && pos == want {
-			return strconv.Atoi(id)
+		num, pos, ok := strings.Cut(sc.Text(), " ")
+		if !ok {
+			continue
+		}
+		id, err := strconv.Atoi(num)
+		if err != nil {
+			return 0, fmt.Errorf("%s: bad line %q", filepath.Base(path), sc.Text())
+		}
+		if err := conv.CheckPOS(id, pos); err != nil {
+			return 0, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		}
+		if pos == want {
+			found = id
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return 0, err
+	}
+	if found >= 0 {
+		return found, nil
 	}
 	return 0, fmt.Errorf("%s: no %q", filepath.Base(path), want)
 }

@@ -14,7 +14,10 @@ import (
 )
 
 // Japanese conversion for the own keyboard (J1, added 2026-12-22; internal/conv). POST /api/conv takes the reading
-// being composed ({"r": "にほんご"}) and returns candidates ({"ok": true, "c": [{"t": "日本語", "n": 4}, ...]}).
+// being composed ({"r": "にほんご"}) and returns candidates ({"ok": true, "c": [{"t": "日本語", "n": 4}, ...], "s": 4});
+// s is where the first phrase ends. A request may give that end ("s": 1 to the reading's length, J3): the candidates
+// are then for the characters before it only. "rest" has the best way to write what follows such a candidate, by the
+// number of characters it covers ({"3": "語"}): sent with it when the page has to send the whole reading at once.
 // The reading and the candidates are never logged, audited or kept. The dictionary is read on the first use (a few
 // hundred milliseconds; about 70 MiB); meanwhile the answer is 503 "loading" and the page asks again.
 const (
@@ -128,8 +131,9 @@ func (s *Server) handleConv(w http.ResponseWriter, r *http.Request, body []byte)
 	}
 	var req struct {
 		R string `json:"r"`
+		S int    `json:"s"`
 	}
-	if err := json.Unmarshal(body, &req); err != nil || !convReadingOK(req.R) {
+	if err := json.Unmarshal(body, &req); err != nil || !convReadingOK(req.R) || req.S < 0 || req.S > utf8.RuneCountInString(req.R) {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", "not a reading")
 		return
 	}
@@ -148,5 +152,6 @@ func (s *Server) handleConv(w http.ResponseWriter, r *http.Request, body []byte)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "c": d.Convert(req.R)})
+	res := d.ConvertAt(req.R, req.S)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "c": res.Candidates, "s": res.End, "rest": res.Rest})
 }

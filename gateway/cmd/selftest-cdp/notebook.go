@@ -229,6 +229,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := notebookFlick(ctx, cdp, lines); err != nil {
 				return err
 			}
+			if err := notebookPhrase(ctx, cdp, lines); err != nil {
+				return err
+			}
 		}
 	}
 

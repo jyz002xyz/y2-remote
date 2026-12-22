@@ -2,6 +2,8 @@
 // unit tests). The composer keeps the kana made so far and the letters not yet made into kana ("k" of "ka").
 //   nn, n' and n before a consonant: ん; a doubled consonant (kk, tt, ...): っ; xtu / ltu: っ; x or l before a vowel
 //   or ya/yu/yo/wa: the small kana; "-": ー; "," and ".": 、。; other characters stay as they are.
+// Also (J3, 2026-12-23): the learned pairs of a reading and the text chosen for it, and how the strip shows a reading
+// whose first phrase was moved.
 (function (root) {
   'use strict';
 
@@ -141,7 +143,90 @@
     };
   }
 
-  const api = { createComposer, TABLE: T };
+  // ---- learned pairs (J3) ----
+  // pairs: { "reading<TAB>text": count }, the pair used last at the end. Kept in localStorage by app.js, only while
+  // learning is on. Only readings in hiragana (and ー) are learned: letters, digits and symbols are not.
+  const PAIRS_MAX = 1000; // the least used are dropped first, the oldest of them before the others
+  const PAIR_MAX_READING = 24;
+  const PAIR_MAX_TEXT = 48;
+  const pairOK = (r, t) => typeof r === 'string' && typeof t === 'string' && /^[\u3041-\u3096\u30fc]+$/.test(r) &&
+    [...r].length <= PAIR_MAX_READING && t.length > 0 && t.length <= PAIR_MAX_TEXT && !/[\u0000-\u001f\u007f]/.test(t);
+
+  function trimPairs(pairs) {
+    const keys = Object.keys(pairs);
+    if (keys.length <= PAIRS_MAX) return pairs;
+    const drop = new Set(keys.slice(0, -1).sort((a, b) => pairs[a] - pairs[b]).slice(0, keys.length - PAIRS_MAX));
+    const out = {};
+    for (const k of keys) if (!drop.has(k)) out[k] = pairs[k];
+    return out;
+  }
+
+  // learnPair: pairs with this one counted once more (a new object)
+  function learnPair(pairs, reading, text) {
+    const out = Object.assign({}, pairs);
+    if (!pairOK(reading, text)) return out;
+    const k = reading + '\t' + text;
+    const n = Math.min(1e6, (out[k] || 0) + 1);
+    delete out[k]; // to the end: the last used
+    out[k] = n;
+    return trimPairs(out);
+  }
+
+  // parsePairs reads what app.js stored (anything unexpected is left out)
+  function parsePairs(text) {
+    try {
+      const o = JSON.parse(text || '{}');
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
+      const out = {};
+      for (const [k, n] of Object.entries(o)) {
+        const p = k.split('\t');
+        if (p.length === 2 && pairOK(p[0], p[1]) && n >= 1) out[k] = Math.min(1e6, Math.floor(n));
+      }
+      return trimPairs(out);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  // the texts learned for a reading, the most used first, of those used as often the last used first
+  function learnedTexts(pairs, reading) {
+    const start = reading + '\t';
+    return Object.keys(pairs).filter((k) => k.startsWith(start)).reverse().sort((a, b) => pairs[b] - pairs[a])
+      .map((k) => k.slice(start.length));
+  }
+
+  // rankPairs puts the learned texts first: those for all the characters the candidates are for (the reading, or its
+  // first split characters) before everything else, and those for the first phrase (its end: auto) before the other
+  // candidates that cover only a part. cands: [{ t, n }]; at most max are returned
+  function rankPairs(cands, reading, pairs, split, auto, max) {
+    const a = [...reading];
+    const all = split || a.length;
+    const same = (x, y) => x.t === y.t && x.n === y.n;
+    const head = learnedTexts(pairs, a.slice(0, all).join('')).map((t) => ({ t, n: all }));
+    const part = !split && auto > 0 && auto < a.length
+      ? learnedTexts(pairs, a.slice(0, auto).join('')).map((t) => ({ t, n: auto })) : [];
+    const rest = cands.filter((c) => !head.some((h) => same(h, c)) && !part.some((p) => same(p, c)));
+    const i = rest.findIndex((c) => c.n < all);
+    const at = i < 0 ? rest.length : i;
+    return [...head, ...rest.slice(0, at), ...part, ...rest.slice(at)].slice(0, max);
+  }
+
+  // readingView: the reading as the strip shows it, at most about ten characters: its end when it is long; with the
+  // first phrase moved (split), both sides of its end, marked with |
+  function readingView(reading, split) {
+    const a = [...reading];
+    if (!split) return a.length > 10 ? '\u2026' + a.slice(-9).join('') : reading;
+    let head = a.slice(0, split), tail = a.slice(split);
+    if (a.length > 10) {
+      const room = Math.max(6, 10 - tail.length);
+      if (head.length > room) head = ['\u2026', ...head.slice(-(room - 1))];
+      const left = Math.max(1, 10 - head.length);
+      if (tail.length > left) tail = [...tail.slice(0, left), '\u2026'];
+    }
+    return head.join('') + '|' + tail.join('');
+  }
+
+  const api = { createComposer, TABLE: T, PAIRS_MAX, learnPair, parsePairs, learnedTexts, rankPairs, readingView };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Romaji = api;
 })(typeof window !== 'undefined' ? window : this);

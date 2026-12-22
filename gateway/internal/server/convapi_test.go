@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -79,7 +80,8 @@ func TestConvAPI(t *testing.T) {
 	if rec := postConv(h, body, "http://localhost:9999", user); rec.Code != http.StatusForbidden {
 		t.Fatalf("different Origin: %d", rec.Code)
 	}
-	for _, bad := range []string{`{"r":""}`, `{"r":"` + strings.Repeat("あ", conv.MaxReading+1) + `"}`, `{"r":"に\u0007"}`, `{"r":"に ほ"}`, `[1]`} {
+	for _, bad := range []string{`{"r":""}`, `{"r":"` + strings.Repeat("あ", conv.MaxReading+1) + `"}`, `{"r":"に\u0007"}`, `{"r":"に ほ"}`, `[1]`,
+		`{"r":"にほんご","s":-1}`, `{"r":"にほんご","s":5}`, `{"r":"にほんご","s":"2"}`} {
 		if rec := postConv(h, bad, origin, user); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: %d", bad, rec.Code)
 		}
@@ -107,6 +109,20 @@ func TestConvAPI(t *testing.T) {
 	}
 	if !got.OK || len(got.C) == 0 || got.C[0].Text != "日本語" || got.C[0].N != 4 {
 		t.Fatalf("candidates %+v", got)
+	}
+	// the first phrase: its end in the answer, and candidates for it only when the request gives its end
+	for body, want := range map[string]string{body: "日本語 4 4", `{"r":"にほんご","s":3}`: "日本 3 3"} {
+		rec := postConv(h, body, origin, user)
+		var a struct {
+			C []conv.Candidate `json:"c"`
+			S int              `json:"s"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || len(a.C) == 0 {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+		if g := fmt.Sprintf("%s %d %d", a.C[0].Text, a.C[0].N, a.S); g != want {
+			t.Fatalf("%s: %s, want %s", body, g, want)
+		}
 	}
 	// the dictionary is not a web file
 	if rec := getDict(h, "/dict/"+filepath.Base(p), user); rec.Code == http.StatusOK {
