@@ -8,8 +8,10 @@
 # and is signed ad hoc with the hardened runtime. The Mac that runs it re-signs it ad hoc (decision D4), so this
 # signature only makes the bundle valid for checking.
 #
-# Environment: VERSION (default 0.0.0), BUILD (default 1), ARCHS (default "arm64 x86_64").
+# Environment: VERSION (default 0.0.0), BUILD (default 1), ARCHS (default "arm64 x86_64"), CODESIGN_IDENTITY (default "-",
+# ad hoc; a "Developer ID Application: …" identity for a release).
 set -eu
+identity=${CODESIGN_IDENTITY:--}
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$here/.." && pwd)
@@ -55,8 +57,11 @@ for a in $archs; do
 	lipo "$app/Contents/MacOS/Y2RemoteHelper" -verify_arch "$a"
 done
 
-codesign --force --options runtime --timestamp=none --entitlements "$here/Resources/helper.entitlements" \
-	--identifier io.github.y2remote.helper --sign - "$app"
+# Notarization needs a secure timestamp, which an ad hoc signature cannot have
+timestamp=--timestamp
+if [ "$identity" = - ]; then timestamp=--timestamp=none; fi
+codesign --force --options runtime "$timestamp" --entitlements "$here/Resources/helper.entitlements" \
+	--identifier io.github.y2remote.helper --sign "$identity" "$app"
 codesign --verify --strict --verbose=2 "$app"
 codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature)='
 

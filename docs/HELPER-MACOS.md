@@ -213,15 +213,28 @@ cat ~/.ssh/y2test_mac.pub                                   # the public key to 
 3. `tccutil reset ScreenCapture io.github.y2remote.helper` and `tccutil reset Accessibility io.github.y2remote.helper`
    (entries of a deleted account are usually removed with it **(verify)**)
 
-## 10. Distribution (proposal)
+## 10. Distribution
 
-| Form | Needs | Notes |
-|---|---|---|
-| Signed and notarized `.app` in a `.dmg` or `.zip` | Apple Developer Program (Developer ID Application certificate) | The base for everything else |
-| `.pkg` (per-user install into `~/Applications` and `~/Library/LaunchAgents`) | Developer ID Installer certificate, notarization | Can register the LaunchAgents |
-| Homebrew cask | A notarized app | Homebrew is phasing out casks that fail Gatekeeper |
+**Decision (2026-12-23)**: no release for macOS yet. A release needs the Apple Developer Program, which is on hold;
+everything that does not need it is prepared, so that signing can start at any time.
 
-Without the Developer Program only self-built, locally signed copies are possible (as in the test setup).
+- **`.pkg`** (`packaging/macos/`, built on macOS by `build-pkg.sh`): installs for one user, without an administrator
+  - `~/Applications/Y2RemoteHelper.app`, and `~/Applications/y2-remote/` with the gateway, `y2-remotectl`, the web client
+    and `y2-remote-agents`. All programs are universal (arm64 and x86_64)
+  - A first installation starts nothing. `~/Applications/y2-remote/y2-remote-agents start` puts the two LaunchAgents in
+    place and starts them, now and at every login; `stop` takes them out, `status` shows them
+  - An update starts the agents again if they are in use, because macOS stops programs whose file was replaced.
+    Connected devices are disconnected
+  - `y2-remote-agents uninstall` removes the programs and keeps `~/Library/Application Support/y2-remote` (settings,
+    passkeys, audit log)
+  - CI builds it, and installs, updates and removes it on the runner (`test-pkg.sh`)
+- **Hardened Runtime**: on for all three programs, without any exception. No entitlement is needed: Screen Recording and
+  Accessibility are permissions the user gives, and the Go programs use neither JIT nor unsigned libraries
+- **Signing and notarization**: `build-pkg.sh` signs with the Developer ID identities and notarizes if it is given them;
+  the release workflow does so when the repository has the secrets (named in `release.yml`) and skips it otherwise
+- Without them the programs are signed ad hoc. macOS then refuses a downloaded package until the user allows it in
+  System Settings → Privacy & Security, and Screen Recording and Accessibility must be granted again after every update
+- A Homebrew cask needs a notarized app (Homebrew is phasing out casks that fail Gatekeeper)
 
 ## 11. Security rules on macOS
 

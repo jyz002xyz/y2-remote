@@ -1,0 +1,11 @@
+y2-remote is installed in the Applications folder of your home folder. Nothing is running yet.
+
+To start it now and at every login, run in Terminal:
+
+    ~/Applications/y2-remote/y2-remote-agents start
+
+Then allow "y2-remote helper" under Screen Recording and under Accessibility in System Settings > Privacy & Security.
+
+To remove y2-remote:
+
+    ~/Applications/y2-remote/y2-remote-agents uninstall

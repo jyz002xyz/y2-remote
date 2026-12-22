@@ -1,0 +1,101 @@
+#!/bin/sh
+# Starts, stops and removes y2-remote's LaunchAgents for the current user (docs/HELPER-MACOS.md section 7). The installer
+# puts this program into ~/Applications/y2-remote.
+#
+#   y2-remote-agents start       put the two agents into ~/Library/LaunchAgents and start them (now and at every login)
+#   y2-remote-agents stop        stop them and take them out again
+#   y2-remote-agents status      show whether they are loaded
+#   y2-remote-agents refresh     after an update: start them again if they are in use (the installer runs this)
+#   y2-remote-agents uninstall   stop them and remove the programs. The settings, passkeys and the audit log in
+#                                ~/Library/Application Support/y2-remote are kept
+set -eu
+
+die() {
+	echo "y2-remote-agents: $*" >&2
+	exit 1
+}
+
+[ "$(uname -s)" = Darwin ] || die "macOS only"
+uid=$(id -u)
+[ "$uid" != 0 ] || die "run this as the user who shares the screen, not as root"
+
+here=$(cd "$(dirname "$0")" && pwd -P)
+home=$(cd "$HOME" && pwd -P)
+[ "$here" = "$home/Applications/y2-remote" ] || die "this program must be in $home/Applications/y2-remote"
+# The path goes into property lists: nothing that XML or sed could read as something else
+case $home in *[!A-Za-z0-9._/\ -]*) die "the home directory's path contains characters that are not supported: $home" ;; esac
+
+agents="$home/Library/LaunchAgents"
+domain="gui/$uid"
+names="io.github.y2remote.gateway io.github.y2remote.helper"
+
+loaded() { launchctl print "$domain/$1" >/dev/null 2>&1; }
+
+unload() {
+	loaded "$1" || return 0
+	launchctl bootout "$domain/$1" || true
+	# bootout returns before the program has ended
+	i=0
+	while loaded "$1"; do
+		i=$((i + 1))
+		[ "$i" -lt 100 ] || die "$1 does not stop"
+		sleep 0.1
+	done
+}
+
+start() {
+	mkdir -p "$agents" "$home/Library/Logs/y2-remote"
+	chmod 0700 "$home/Library/Logs/y2-remote"
+	for n in $names; do
+		tmp=$(mktemp "$agents/.y2-remote.XXXXXX")
+		sed "s|@HOME@|$home|g" "$here/launchd/$n.plist" >"$tmp"
+		plutil -lint -s "$tmp" || { rm -f "$tmp"; die "$n.plist is damaged"; }
+		chmod 0644 "$tmp"
+		unload "$n"
+		mv -f "$tmp" "$agents/$n.plist"
+		launchctl enable "$domain/$n"
+		launchctl bootstrap "$domain" "$agents/$n.plist"
+	done
+}
+
+stop() {
+	for n in $names; do
+		unload "$n"
+		rm -f "$agents/$n.plist"
+	done
+}
+
+in_use() {
+	for n in $names; do
+		if [ -e "$agents/$n.plist" ]; then return 0; fi
+	done
+	return 1
+}
+
+case ${1:-} in
+start)
+	start
+	echo "started; the helper needs Screen Recording and Accessibility in System Settings > Privacy & Security"
+	;;
+stop) stop ;;
+status)
+	for n in $names; do
+		if loaded "$n"; then echo "$n: loaded"; else echo "$n: not loaded"; fi
+	done
+	;;
+refresh)
+	# Programs replaced while they run are stopped by macOS sooner or later (their signature no longer matches), so an
+	# update starts them again. A first installation starts nothing
+	if in_use; then start; fi
+	;;
+uninstall)
+	stop
+	rm -rf "$home/Applications/Y2RemoteHelper.app" "$home/Applications/y2-remote"
+	pkgutil --volume "$home" --forget io.github.y2remote.pkg >/dev/null 2>&1 || true
+	echo "removed; settings and passkeys are kept in $home/Library/Application Support/y2-remote"
+	;;
+*)
+	sed -n '5,10s/^# *//p' "$0"
+	exit 2
+	;;
+esac

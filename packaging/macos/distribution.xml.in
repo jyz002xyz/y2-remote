@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The installer for one user (docs/HELPER-MACOS.md section 10): everything goes into the home directory, without an
+     administrator. build-pkg.sh replaces @VERSION@. -->
+<installer-gui-script minSpecVersion="2">
+    <title>y2-remote</title>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="14.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <conclusion file="conclusion.txt" mime-type="text/plain"/>
+    <choices-outline>
+        <line choice="default"/>
+    </choices-outline>
+    <choice id="default" title="y2-remote">
+        <pkg-ref id="io.github.y2remote.pkg"/>
+    </choice>
+    <pkg-ref id="io.github.y2remote.pkg" version="@VERSION@">y2-remote-component.pkg</pkg-ref>
+</installer-gui-script>

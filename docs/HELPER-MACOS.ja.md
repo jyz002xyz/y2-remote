@@ -210,15 +210,29 @@ cat ~/.ssh/y2test_mac.pub                                   # Mac に置く公�
 3. `tccutil reset ScreenCapture io.github.y2remote.helper` と `tccutil reset Accessibility io.github.y2remote.helper`
    （削除したアカウントの項目は、ふつうはアカウントと一緒に消えます **（要確認）**）
 
-## 10. 配布（案）
+## 10. 配布
 
-| 形 | 必要なもの | 備考 |
-|---|---|---|
-| 署名と公証を済ませた `.app` を `.dmg` か `.zip` で | Apple Developer Program（Developer ID Application の証明書） | ほかのすべての土台 |
-| `.pkg`（利用者ごとに `~/Applications` と `~/Library/LaunchAgents` へ入れる） | Developer ID Installer の証明書、公証 | LaunchAgent を登録できる |
-| Homebrew の cask | 公証済みのアプリ | Homebrew は Gatekeeper を通らない cask を段階的に外している |
+**決定（2026-12-23）**：macOS 版はまだ配布しません。配布には Apple Developer Program が要り、その登録は保留です。
+登録なしでできることは済ませておき、署名をいつでも始められるようにします。
 
-Developer Program がなければ、自分でビルドしてローカルで署名したものだけが使えます（試験の構成と同じ）。
+- **`.pkg`**（`packaging/macos/`。macOS の上で `build-pkg.sh` が作る）：1 人の利用者に、管理者なしで入れます
+  - `~/Applications/Y2RemoteHelper.app` と、`~/Applications/y2-remote/`（ゲートウェイ、`y2-remotectl`、web のクライアント、
+    `y2-remote-agents`）。プログラムはすべてユニバーサル（arm64 と x86_64）です
+  - 初めて入れたときは、何も起動しません。`~/Applications/y2-remote/y2-remote-agents start` で 2 つの LaunchAgent を置き、
+    今と、次からのログインのたびに起動します。`stop` で外し、`status` で状態を見ます
+  - 更新のときは、エージェントを使っていれば起動し直します。ファイルを入れ替えられたプログラムを macOS が止めるためです。
+    接続中の端末は切れます
+  - `y2-remote-agents uninstall` はプログラムを消し、`~/Library/Application Support/y2-remote`（設定、パスキー、監査ログ）は
+    残します
+  - CI で作り、ランナーの上でインストール・更新・削除を試します（`test-pkg.sh`）
+- **Hardened Runtime**：3 つのプログラムすべてで、例外なしで有効にします。entitlement は要りません。画面収録と
+  アクセシビリティは利用者が与える許可で、Go のプログラムは JIT も署名のないライブラリも使いません
+- **署名と公証**：Developer ID の証明書を渡せば、`build-pkg.sh` が署名と公証をします。リリースのワークフローは、
+  リポジトリに秘密（名前は `release.yml` にある）があれば行い、なければ飛ばします
+- 証明書がないときは、アドホックで署名します。この場合、ダウンロードしたパッケージは、利用者がシステム設定の
+  「プライバシーとセキュリティ」で許可するまで macOS が開かせません。画面収録とアクセシビリティの許可も、更新のたびに
+  やり直しになります
+- Homebrew の cask には、公証済みのアプリが要ります（Homebrew は Gatekeeper を通らない cask を段階的に外しています）
 
 ## 11. macOS でのセキュリティの規則
 

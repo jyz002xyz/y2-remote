@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs as the user, after the files are in place (installation into the home directory only). On an update, starts the
+# agents again if they are in use; a first installation starts nothing (y2-remote-agents start does).
+set -eu
+exec "$HOME/Applications/y2-remote/y2-remote-agents" refresh

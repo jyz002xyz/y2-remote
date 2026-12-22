@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  LaunchAgent template for the helper (docs/HELPER-MACOS.md section 7). Install as
+  LaunchAgent template for the helper (docs/HELPER-MACOS.md section 7). With the installer, y2-remote-agents start does
+  the following. By hand, install as
   ~/Library/LaunchAgents/io.github.y2remote.helper.plist after replacing the placeholders, then
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.y2remote.helper.plist
 

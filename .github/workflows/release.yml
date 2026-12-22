@@ -91,10 +91,92 @@ jobs:
           name: msi
           path: dist/*.msi
           if-no-files-found: error
+  # The macOS package, released once the repository variable RELEASE_MACOS is "true". Without the secrets it is built
+  # unsigned, and the signing and notarization steps are skipped. The secrets (from the Apple Developer Program):
+  #   MACOS_CERTIFICATES_P12       both Developer ID certificates with their keys, exported as .p12, in base64
+  #   MACOS_CERTIFICATES_PASSWORD  the password of that file
+  #   MACOS_NOTARY_KEY             App Store Connect API key (the contents of the .p8 file)
+  #   MACOS_NOTARY_KEY_ID, MACOS_NOTARY_ISSUER
+  pkg:
+    needs: tag
+    if: vars.RELEASE_MACOS == 'true'
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    env:
+      SIGN: ${{ secrets.MACOS_CERTIFICATES_P12 != '' }}
+      NOTARIZE: ${{ secrets.MACOS_CERTIFICATES_P12 != '' && secrets.MACOS_NOTARY_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put Go on the PATH
+        # as in ci.yml: any Go 1.21 or later, which then switches to the pinned toolchain
+        run: |
+          gobin=$(find "$RUNNER_TOOL_CACHE/go" -path '*/bin/go' -type f 2>/dev/null | tail -n 1)
+          if [ -n "$gobin" ]; then
+            dirname "$gobin" >> "$GITHUB_PATH"
+          else
+            brew install go
+          fi
+          want=$(sed -n 's/^toolchain[[:space:]]*\(go[0-9.]*\)[[:space:]]*$/\1/p' go.work)
+          test -n "$want"
+          echo "GOTOOLCHAIN=$want" >> "$GITHUB_ENV"
+      - name: Import the signing certificates
+        if: env.SIGN == 'true'
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATES_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATES_PASSWORD }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          pass=$(openssl rand -hex 24)
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/certs.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          rm -f "$RUNNER_TEMP/certs.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          app=$(security find-identity -v "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)
+          installer=$(security find-identity -v "$keychain" | sed -n 's/.*"\(Developer ID Installer: .*\)"/\1/p' | head -n 1)
+          test -n "$app" && test -n "$installer"
+          echo "Y2_SIGN_APP=$app" >> "$GITHUB_ENV"
+          echo "Y2_SIGN_INSTALLER=$installer" >> "$GITHUB_ENV"
+      - name: Prepare notarization
+        if: env.NOTARIZE == 'true'
+        env:
+          KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
+          echo "Y2_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          echo "Y2_NOTARY_KEY_ID=$KEY_ID" >> "$GITHUB_ENV"
+          echo "Y2_NOTARY_ISSUER=$ISSUER" >> "$GITHUB_ENV"
+      - name: Build the package
+        run: packaging/macos/build-pkg.sh "${GITHUB_REF_NAME#v}"
+      - name: Remove the signing keys
+        if: always() && env.SIGN == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certs.p12"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+      - name: govulncheck on the built binaries
+        run: |
+          GOBIN="$RUNNER_TEMP/gobin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          # the binaries for one architecture each, before they are joined
+          for b in dist/pkg/gateway-* dist/pkg/y2-remotectl-*; do "$RUNNER_TEMP/gobin/govulncheck" -mode=binary "$b"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg
+          path: dist/*.pkg
+          if-no-files-found: error
   publish:
-    needs: [deb, msi]
+    needs: [deb, msi, pkg]
     # a job that is switched off is skipped, which must not stop the release; one that failed must
-    if: ${{ !cancelled() && needs.deb.result == 'success' && (needs.msi.result == 'success' || needs.msi.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.deb.result == 'success' && (needs.msi.result == 'success' || needs.msi.result == 'skipped') && (needs.pkg.result == 'success' || needs.pkg.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -110,7 +192,7 @@ jobs:
         run: |
           cd dist
           shopt -s nullglob
-          sha256sum -- *.deb *.msi > SHA256SUMS
+          sha256sum -- *.deb *.msi *.pkg > SHA256SUMS
       # Anyone can check that a package was built by this workflow from this repository:
       #   gh attestation verify <file> --repo jyz002xyz/y2-remote
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -125,6 +207,8 @@ jobs:
           msi=(*.msi)
           notes="Package for Ubuntu 26.04 (.deb)."
           if ((${#msi[@]})); then notes+=" Trial installer for Windows 11 (.msi): it is not signed, so Windows shows a warning."; fi
+          pkg=(*.pkg)
+          if ((${#pkg[@]})); then notes+=" Package for macOS 14 or later (.pkg)."; fi
           notes+=" Verify the files with SHA256SUMS and with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` (build provenance)."
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
-            --notes "$notes" -- *.deb "${msi[@]}" SHA256SUMS
+            --notes "$notes" -- *.deb "${msi[@]}" "${pkg[@]}" SHA256SUMS

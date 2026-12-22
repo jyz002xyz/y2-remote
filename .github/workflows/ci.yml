@@ -198,6 +198,16 @@ jobs:
           path: ${{ runner.temp }}/app/Y2RemoteHelper.zip
           if-no-files-found: error
           retention-days: 5
+      # The installer package (not signed, not notarized): two versions, so that an update is tested too. The runner is
+      # thrown away afterwards
+      - name: Build the installer package
+        run: |
+          export GOTOOLCHAIN
+          GOTOOLCHAIN=$(sed -n 's/^toolchain[[:space:]]*\(go[0-9.]*\)[[:space:]]*$/\1/p' go.work)
+          packaging/macos/build-pkg.sh 0.0.1-ci
+          packaging/macos/build-pkg.sh 0.0.2-ci
+      - name: Install, update and remove it
+        run: packaging/macos/test-pkg.sh --disposable dist/y2-remote_0.0.1-ci_macos.pkg dist/y2-remote_0.0.2-ci_macos.pkg
   windows:
     permissions:
       contents: read

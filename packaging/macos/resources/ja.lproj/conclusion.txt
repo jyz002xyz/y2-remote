@@ -1,0 +1,11 @@
+y2-remote を、ホームフォルダーの中の「アプリケーション」に入れました。まだ何も動いていません。
+
+今と、次からのログインのたびに動かすには、ターミナルで次を実行します。
+
+    ~/Applications/y2-remote/y2-remote-agents start
+
+そのあと、システム設定の「プライバシーとセキュリティ」で、「画面収録」と「アクセシビリティ」の両方に y2-remote helper を許可します。
+
+y2-remote を削除するには：
+
+    ~/Applications/y2-remote/y2-remote-agents uninstall
