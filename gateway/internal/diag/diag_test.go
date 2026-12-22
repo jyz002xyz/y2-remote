@@ -70,6 +70,7 @@ func TestCleanViews(t *testing.T) {
 	   "keyboard_h":427.75,"segments":[{"l":0,"t":0,"w":382,"h":415},{"l":0,"t":415,"w":382,"h":415}],
 	   "posture":"folded","orientation":"portrait","notebook":"segments","layout":"keyboard","focus":"sink",
 	   "parts":[{"name":"stage","l":0,"t":0,"w":382,"h":300},{"name":"hunter2","l":1,"t":1,"w":1,"h":1}],
+	   "safe_area":{"t":47,"r":59.04,"b":34,"l":0,"x":"zq7view"},
 	   "text":"zq7view","title":"Password1"},
 	  {"kind":"now","inner_w":1e9,"posture":"zq7view","layout":"Hello World","focus":"zq7view","notebook":"x"},
 	  {"kind":"zq7view","inner_w":1},
@@ -84,7 +85,8 @@ func TestCleanViews(t *testing.T) {
 	}
 	v := vs[0]
 	if v.Kind != "keyboard" || v.VVH != 402.3 || v.KeyboardH != 427.8 || len(v.Segments) != 2 || v.Posture != "folded" ||
-		v.Notebook != "segments" || v.Focus != "sink" || len(v.Parts) != 1 || v.Parts[0].Name != "stage" {
+		v.Notebook != "segments" || v.Focus != "sink" || len(v.Parts) != 1 || v.Parts[0].Name != "stage" ||
+		v.SafeArea == nil || v.SafeArea.R != 59 || v.SafeArea.B != 34 {
 		t.Fatalf("first view: %+v", v)
 	}
 	if w := vs[1]; w.InnerW != 0 || w.Posture != "" || w.Layout != "" || w.Focus != "" || w.Notebook != "" {

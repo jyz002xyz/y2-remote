@@ -26,6 +26,8 @@ type nbGeom struct {
 	Details, Row, Toast             *rect
 	Keys, Outside, Narrow           int
 	ScrollW, ScrollH, W, H, X, Y    float64
+	VidW, VidH                      float64 // the video's resolution
+	SaR, SaB                        float64 // env(safe-area-inset-right, -bottom) as the page sees them
 }
 
 func notebookGeom(ctx context.Context, cdp *client, notice string) (nbGeom, error) {
@@ -244,7 +246,10 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkNotebookGeom(g, "390x844 with the HUD switch", 464); err != nil {
+	if err := notebookManualFit(ctx, cdp, g); err != nil {
+		return err
+	}
+	if err := notebookSafeArea(ctx, cdp); err != nil {
 		return err
 	}
 	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {

@@ -152,6 +152,12 @@ body.input-active #video {
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 #nb[hidden] { display: none; }
+/* In portrait (app.js sets nb-full) the side safe areas belong to the top of the screen (the clock and the camera),
+   not to the bottom part: the bar, the keyboard and the trackpad use the whole width. The home indicator's margin at
+   the bottom is mostly given to the trackpad; about 22px is left free for the home swipe */
+#hud[data-layout=notebook].nb-full { padding-left: 10px; padding-right: 10px; }
+#nb.nb-full { padding: 0; }
+#nb.nb-full #nb-pad { margin-bottom: calc(6px + max(0px, env(safe-area-inset-bottom, 0px) - 22px)); }
 /* Word suggestions (web/suggest.js): EN and three words, between the HUD bar and the keyboard (app.js sets the height) */
 #nb-sug { display: flex; flex: none; height: 30px; gap: 3px; padding: 2px 3px; box-sizing: border-box; overflow: hidden; }
 #nb-sug button {

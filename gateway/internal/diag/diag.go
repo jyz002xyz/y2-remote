@@ -79,12 +79,21 @@ type View struct {
 	Notebook    string  `json:"notebook,omitempty"`    // the notebook layout's source: segments, manual ("": off)
 	Layout      string  `json:"layout,omitempty"`      // the HUD's layout (notebook, keyboard, ...)
 	Focus       string  `json:"focus,omitempty"`       // sink (the input field: the iOS keyboard), keyfield, other, none
-	Parts       []Part  `json:"parts,omitempty"`       // where the page's parts are (at most 8)
+	Parts       []Part  `json:"parts,omitempty"`       // where the page's parts are (at most 10)
+	SafeArea    *Insets `json:"safe_area,omitempty"`   // env(safe-area-inset-*)
+}
+
+// Insets are the four safe-area insets in CSS pixels.
+type Insets struct {
+	T float64 `json:"t"`
+	R float64 `json:"r"`
+	B float64 `json:"b"`
+	L float64 `json:"l"`
 }
 
 // Part is one part of the page and its rectangle.
 type Part struct {
-	Name string `json:"name"` // stage, bar, strip, keyboard, pad, row
+	Name string `json:"name"` // stage, bar, strip, keyboard, pad, row, video (the picture), top, bottom (the split)
 	Rect
 }
 
@@ -109,7 +118,7 @@ type Batch struct {
 const (
 	maxViews    = 4
 	maxSegments = 4
-	maxParts    = 8
+	maxParts    = 10
 )
 
 var (
@@ -118,7 +127,7 @@ var (
 	orientations = setOf("portrait", "landscape")
 	notebooks    = setOf("segments", "manual")
 	focuses      = setOf("sink", "keyfield", "other", "none")
-	partNames    = setOf("stage", "bar", "strip", "keyboard", "pad", "row")
+	partNames    = setOf("stage", "bar", "strip", "keyboard", "pad", "row", "video", "top", "bottom")
 	reLayoutName = regexp.MustCompile(`^[a-z-]{0,16}$`)
 )
 
@@ -172,6 +181,9 @@ func CleanViews(vs []View) []View {
 			if partNames[p.Name] {
 				c.Parts = append(c.Parts, Part{Name: p.Name, Rect: cleanRect(p.Rect)})
 			}
+		}
+		if s := v.SafeArea; s != nil {
+			c.SafeArea = &Insets{T: px(s.T), R: px(s.R), B: px(s.B), L: px(s.L)}
 		}
 		out = append(out, c)
 	}

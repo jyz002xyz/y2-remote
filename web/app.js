@@ -1797,6 +1797,20 @@
       const r = rect(el);
       if (r) parts.push({ name, ...r });
     }
+    // the picture itself inside the stage (the stage minus the black bands; at the host screen's aspect)
+    const st = rect(stage);
+    if (st && st.w > 0 && st.h > 0) {
+      const a = videoAspect();
+      const w = Math.min(st.w, st.h * a), h = w / a;
+      parts.push({ name: 'video', l: st.l + (st.w - w) / 2, t: st.t + (st.h - h) / 2, w, h });
+    }
+    // the split in use: the top and the bottom part
+    if (nbActive) {
+      parts.push({ name: 'top', l: 0, t: nbActive.top.top, w: window.innerWidth, h: nbActive.top.height });
+      parts.push({ name: 'bottom', l: 0, t: nbActive.bottom.top, w: window.innerWidth, h: nbActive.bottom.height });
+    }
+    const cs = getComputedStyle(document.documentElement);
+    const sa = (n) => parseFloat(cs.getPropertyValue('--y2-sa-' + n)) || 0;
     return {
       kind, at: Math.round(performance.now()), inner_w: window.innerWidth, inner_h: window.innerHeight,
       vv_w: vv ? vv.width : 0, vv_h: vv ? vv.height : 0, vv_top: vv ? vv.offsetTop : 0, vv_scale: scale,
@@ -1805,6 +1819,7 @@
       posture: navigator.devicePosture && navigator.devicePosture.type ? navigator.devicePosture.type : '',
       orientation: window.innerWidth > window.innerHeight ? 'landscape' : 'portrait',
       notebook: nbActive ? nbActive.source : '', layout: hud.dataset.layout || '', focus, parts,
+      safe_area: { t: sa('top'), r: sa('right'), b: sa('bottom'), l: sa('left') },
     };
   }
   // The last view while the iOS keyboard was open (the input field focused and the visible area clearly shorter)
@@ -2596,6 +2611,12 @@
     hudDetails.style.maxHeight = '';
     hud.style.left = '0px';
     hud.style.width = window.innerWidth + 'px';
+    // in portrait the side safe areas are only at the top (the clock, the camera): the bottom part uses the whole width
+    const portrait = window.innerHeight >= window.innerWidth;
+    hud.classList.toggle('nb-full', portrait);
+    nbEl.classList.toggle('nb-full', portrait);
+    // the top part is no higher than the video (manual split); the rest goes to the keyboard and the trackpad
+    split = window.Y2Layout.fitStage(split, window.innerWidth, videoAspect());
     const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H);
     for (const [el, r] of [[stage, p.stage]]) {
       el.style.left = r.left + 'px';
@@ -3191,7 +3212,9 @@
       return JSON.stringify({ on: !!nbActive, source: nbActive ? nbActive.source : '', layout: hud.dataset.layout || '',
         stage: r(stage), video: r(video), hud: r(hud), details: r(hudDetails), row: r(keyrow), nb: r(nbEl), strip: r(sugEl), kbd: r(nbKbd), pad: r(nbPad),
         toast: r(toast), keys: padButtons.size, outside, narrow, scrollW: se.scrollWidth, scrollH: se.scrollHeight,
-        w: window.innerWidth, h: window.innerHeight, x: ptr.x, y: ptr.y });
+        w: window.innerWidth, h: window.innerHeight, x: ptr.x, y: ptr.y, vidW: video.videoWidth, vidH: video.videoHeight,
+        saR: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--y2-sa-right')) || 0,
+        saB: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--y2-sa-bottom')) || 0 });
     };
     // The suggestion strip's state (E1): the dictionary, the words shown, why it is off, what is learned and stored
     window.__y2SelftestSuggest = () => {

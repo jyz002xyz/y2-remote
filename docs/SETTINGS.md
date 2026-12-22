@@ -201,7 +201,10 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - Notebook layout: when the screen is split in two, top and bottom, the video goes in the top part, and the bottom part holds the HUD bar,
   the client's own keyboard and a trackpad. It turns on by itself when the browser reports two viewport segments one above the other
   (a folded dual-screen device; the Viewport Segments API, behind a feature flag in some browsers), or with "Notebook" in the Settings tab
-  (stored per device; "Video share" sets the video's part of the height)
+  (stored per device; "Video share" sets the most the video's part may take of the height: the part is no higher than the
+  video at the host screen's aspect, and the rest goes to the keyboard and the trackpad). In portrait the bottom part uses
+  the whole width (the side safe areas are at the top of the screen), and the trackpad reaches into the margin of the
+  home indicator except about 22px at the bottom
   - The keyboard follows the host's platform and keyboard layout (us / jp), including the function keys and the keys for switching the input
     method. A key is sent when the finger lifts; Backspace, the arrows and the like repeat while held. The modifiers work as in the key row
     (a tap applies once, two taps lock, a long press sends the modifier alone). The ⌨ key switches to the device's own software keyboard

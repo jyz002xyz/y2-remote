@@ -11,6 +11,29 @@ const KC = require('../keychars.js');
 
 // ---- split and placement ----
 
+// The manual split's top part shrinks to the video's height and gives the rest to the keyboard and the trackpad
+// (1935: black bands above and below the video); a split at the fold is kept as it is
+test('fitStage gives the height the video does not use to the bottom part', () => {
+  const s = L.splitOf(null, true, 0.6, 390, 760); // top 456, bottom 304
+  const f = L.fitStage(s, 390, 16 / 10); // the video is 244 high
+  assert.deepEqual(f.top, { top: 0, height: 244 });
+  assert.deepEqual(f.bottom, { top: 244, height: 516 });
+  const p = L.notebookLayout(f, 390, 40, L.STRIP_H);
+  const q = L.notebookLayout(s, 390, 40, L.STRIP_H);
+  // both grow: the rows from 26 to 44 px, the trackpad from 78 to 182 px
+  assert.equal(q.keyboard.rowH, L.KEY_ROW_MIN);
+  assert.equal(p.keyboard.rowH, L.KEY_ROW_MAX);
+  assert.ok(p.pad.height > q.pad.height + 100, `pad ${p.pad.height} vs ${q.pad.height}`);
+  assert.equal(p.pad.top + p.pad.height, 760);
+  // a video higher than the top part, the fold, no video size: unchanged
+  assert.equal(L.fitStage(s, 390, 0.5), s);
+  const seg = L.splitOf([{ left: 0, top: 0, width: 390, height: 400 }, { left: 0, top: 420, width: 390, height: 400 }], false, 0, 390, 820);
+  assert.equal(L.fitStage(seg, 390, 16 / 10), seg);
+  assert.equal(L.fitStage(s, 390, 0), s);
+  // never lower than STAGE_MIN (a very wide video)
+  assert.equal(L.fitStage(s, 390, 10).top.height, L.STAGE_MIN);
+});
+
 const seg = (top, height, width) => ({ left: 0, top, width: width || 816, height });
 
 test('two segments one above the other split the screen at the fold', () => {

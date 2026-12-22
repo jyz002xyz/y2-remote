@@ -68,6 +68,21 @@
     return { top: { top: 0, height: topH }, bottom: { top: topH, height: height - topH }, source: 'manual' };
   }
 
+  // fitStage (2026-12-22): with the manual split, the top part shrinks to the video's height at the host screen's
+  // aspect (width / height), and the height left over goes to the bottom part (the keyboard and the trackpad); the
+  // ratio of the manual switch is then an upper limit. A split at the fold (segments) is kept as it is: the bottom part
+  // cannot cross the fold. Returns the split to use.
+  const STAGE_MIN = 120; // CSS px: the top part is never lower than this
+  function fitStage(split, width, aspect) {
+    if (!split || split.source !== 'manual' || !(aspect > 0) || !(width > 0)) return split;
+    const want = Math.max(STAGE_MIN, Math.ceil(width / aspect));
+    if (want >= split.top.height) return split;
+    const top = { top: split.top.top, height: want };
+    const bottomTop = top.top + want;
+    const bottom = { top: bottomTop, height: split.bottom.top + split.bottom.height - bottomTop };
+    return { top, bottom, source: split.source };
+  }
+
   // notebookLayout places the parts: the video in the top part; in the bottom part, the HUD bar (barH), the strip of
   // word suggestions (stripH, 0 for none; E1), the keyboard (six rows) and the trackpad under it. Row heights shrink
   // with a low bottom part (KEY_ROW_MIN to KEY_ROW_MAX) so that the trackpad keeps at least PAD_MIN. width is the
@@ -91,7 +106,7 @@
     };
   }
 
-  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, PAD_MIN, STRIP_H };
+  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, fitStage, STAGE_MIN, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, PAD_MIN, STRIP_H };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Layout = api;
 })(typeof window !== 'undefined' ? window : this);
