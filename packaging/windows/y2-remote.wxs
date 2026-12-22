@@ -5,7 +5,11 @@
 
      The installer registers the services the way scripts/windows/install-services.ps1 does. It does not touch
      %ProgramData%\y2-remote except for creating it: the configuration, the passkeys and the audit log stay there when
-     y2-remote is updated or removed. -->
+     y2-remote is updated or removed.
+
+     Two warnings are expected. WIX1149 (ServiceConfig): Windows Installer's own element is needed for the service SID, the
+     privileges and the recovery after an exit code, which the element of the Util extension cannot set; test-msi.ps1
+     checks the result on the installed services. ICE61: the same version may replace itself, see MajorUpgrade. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
      xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
