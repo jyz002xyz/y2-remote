@@ -210,6 +210,21 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the
     trackpad instead of typing
+  - Word suggestions: the strip between the HUD bar and the keyboard shows up to three English words for the word typed
+    on the own keyboard (corrections of typing mistakes and completions). Tapping one sends Backspace for each character
+    of the typed word, then the word and a space; nothing is corrected by itself. EN at the left of the strip turns
+    them off (for a Japanese input method on the host). The strip is empty, and the typed word forgotten, while the
+    host reports a password field, the lock screen or an unknown scene, while the key-input field or the iOS keyboard
+    has the focus, and while a modifier is on; any other input (the trackpad, the video, the key row, a physical
+    keyboard, the arrows) ends the word, as the caret may have moved
+  - The dictionary (web/dict/en.*.txt; SCOWL and Google Books Ngram counts, see NOTICE; scripts/dict-en/build.sh) is
+    served from `/dict/` for a session. The gateway serves a file there only when its name carries the start of its
+    content's SHA-256, so a new dictionary needs no new gateway, and the browser keeps it for a year (the other files
+    stay `no-store`). Nothing typed is sent anywhere for the suggestions
+  - "Learn words" in the Settings tab (off by default) counts the words finished on the own keyboard (letters and
+    apostrophes, up to 1000 words, the least used dropped first) in the device's localStorage; a word not in the
+    dictionary is suggested after two uses. Nothing of it goes to the gateway or the diagnostics. "Forget learned words"
+    removes them
 - Page version: `/api/session` carries `web_version`, a short fingerprint of the content of the web files the gateway serves
   (also logged at start as `web files ... web_version=`). The Status tab shows the version the page was loaded with ("Page").
   Reconnecting does not load the page again, so each later connection asks again; when the server's files changed, the row

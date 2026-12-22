@@ -195,7 +195,7 @@ func (s *Server) Info() Info {
 func (s *Server) sessionExtra(admin bool) map[string]any {
 	l := s.liveNow()
 	hl := s.hostLayout()
-	res := map[string]any{"host_layout": hl.Layout, "host_layout_info": hl, "client_defaults": l.Client, "web_version": s.webVersion()}
+	res := map[string]any{"host_layout": hl.Layout, "host_layout_info": hl, "client_defaults": l.Client, "web_version": s.webVersion(), "dicts": s.dictionaries()}
 	if admin && s.cfg.Settings != nil {
 		if d, ok := s.cfg.Settings.TrialDeadline(); ok {
 			res["settings_trial"] = map[string]any{

@@ -50,6 +50,23 @@ test('the bottom part holds the bar, six key rows and the trackpad', () => {
   assert.ok(p.pad.height >= L.PAD_MIN);
 });
 
+test('the suggestion strip goes between the bar and the keyboard; the rest stays in the bottom part', () => {
+  const s = L.splitOf(null, true, 0.55, 390, 844);
+  const p = L.notebookLayout(s, 390, 40, L.STRIP_H);
+  assert.deepEqual(p.strip, { left: 0, top: s.bottom.top + 40, width: 390, height: L.STRIP_H });
+  assert.equal(p.keyboard.top, p.strip.top + p.strip.height);
+  assert.equal(p.pad.top, p.keyboard.top + p.keyboard.height);
+  assert.equal(p.pad.top + p.pad.height, 844);
+  // without the strip, nothing changes from before
+  const q = L.notebookLayout(s, 390, 40);
+  assert.equal(q.strip.height, 0);
+  assert.equal(q.keyboard.top, s.bottom.top + 40);
+  // a very low bottom part: the strip never pushes anything out
+  const r = L.notebookLayout({ top: { top: 0, height: 300 }, bottom: { top: 300, height: 60 } }, 382, 40, L.STRIP_H);
+  assert.equal(r.strip.height, 20);
+  assert.equal(r.keyboard.height, 0);
+});
+
 test('a low bottom part makes the key rows shorter (not below the minimum)', () => {
   const p = L.notebookLayout({ top: { top: 0, height: 300 }, bottom: { top: 300, height: 260 } }, 382, 40);
   assert.equal(p.keyboard.rowH, L.KEY_ROW_MIN);

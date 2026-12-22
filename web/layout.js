@@ -68,26 +68,30 @@
     return { top: { top: 0, height: topH }, bottom: { top: topH, height: height - topH }, source: 'manual' };
   }
 
-  // notebookLayout places the parts: the video in the top part; in the bottom part, the HUD bar (barH), the keyboard
-  // (six rows) and the trackpad under it. Row heights shrink with a low bottom part (KEY_ROW_MIN to KEY_ROW_MAX) so that
-  // the trackpad keeps at least PAD_MIN. width is the window's width. Returns rectangles { left, top, width, height }.
-  const KEY_ROW_MIN = 26, KEY_ROW_MAX = 44, PAD_MIN = 80;
-  function notebookLayout(split, width, barH) {
+  // notebookLayout places the parts: the video in the top part; in the bottom part, the HUD bar (barH), the strip of
+  // word suggestions (stripH, 0 for none; E1), the keyboard (six rows) and the trackpad under it. Row heights shrink
+  // with a low bottom part (KEY_ROW_MIN to KEY_ROW_MAX) so that the trackpad keeps at least PAD_MIN. width is the
+  // window's width. Returns rectangles { left, top, width, height }.
+  const KEY_ROW_MIN = 26, KEY_ROW_MAX = 44, PAD_MIN = 80, STRIP_H = 30;
+  function notebookLayout(split, width, barH, stripH) {
     width = Math.max(0, Math.round(width));
     barH = Math.max(0, Math.round(barH || 0));
     const b = split.bottom;
-    const room = Math.max(0, b.height - barH);
+    stripH = Math.max(0, Math.min(Math.round(stripH || 0), b.height - barH));
+    const room = Math.max(0, b.height - barH - stripH);
     const rowH = Math.max(KEY_ROW_MIN, Math.min(KEY_ROW_MAX, Math.floor((room - PAD_MIN) / 6)));
     const kbH = Math.min(room, rowH * 6);
+    const kbTop = b.top + barH + stripH;
     return {
       stage: { left: 0, top: split.top.top, width, height: split.top.height },
       bar: { left: 0, top: b.top, width, height: barH },
-      keyboard: { left: 0, top: b.top + barH, width, height: kbH, rowH },
-      pad: { left: 0, top: b.top + barH + kbH, width, height: Math.max(0, room - kbH) },
+      strip: { left: 0, top: b.top + barH, width, height: stripH },
+      keyboard: { left: 0, top: kbTop, width, height: kbH, rowH },
+      pad: { left: 0, top: kbTop + kbH, width, height: Math.max(0, room - kbH) },
     };
   }
 
-  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, PAD_MIN };
+  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, PAD_MIN, STRIP_H };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Layout = api;
 })(typeof window !== 'undefined' ? window : this);

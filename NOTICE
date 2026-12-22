@@ -8,6 +8,21 @@ linked into the y2-remote binaries, their versions and license texts are
 listed in THIRD_PARTY_LICENSES.md (MIT, BSD-2-Clause, BSD-3-Clause, ISC and
 Apache-2.0).
 
+The word suggestion dictionary of the browser client (web/dict/en.*.txt,
+built by scripts/dict-en/build.sh) contains:
+  - words from SCOWL (Spell Checker Oriented Word Lists) 2020.12.07,
+    Copyright 2000-2018 by Kevin Atkinson and the other copyright holders
+    named in web/dict/LICENSE-SCOWL.txt (the complete copyright and
+    permission notice of SCOWL, including WordNet 1.6, Copyright 1997 by
+    Princeton University). Only the word lists of sizes 10 to 50 are used,
+    with possessives and accented words left out.
+  - word counts derived from the Google Books Ngram Viewer dataset
+    (English 1-grams, version 3, 2020-02-17; "This compilation is licensed
+    under a Creative Commons Attribution 3.0 Unported License",
+    https://storage.googleapis.com/books/ngrams/books/datasetsv3.html).
+    The counts were summed over all years and turned into rounded
+    logarithms; the common contractions were given a fixed count.
+
 y2-capture dynamically links GLib, GStreamer and PipeWire, which are
 licensed under the GNU Lesser General Public License, version 2.1 or later.
 They are not distributed with y2-remote; they are installed from the

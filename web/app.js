@@ -714,6 +714,7 @@
       return false;
     }
     obj.seq = ++inSeq; // number only what is actually sent (no gaps)
+    if (sugOnInput) sugOnInput(obj);
     c.send(JSON.stringify(obj));
     countSent('input', obj.t, true);
     if (obj.t !== 'release_all') inputDirty = true;
@@ -1164,6 +1165,9 @@
   let nbOn = false;     // the HUD switch (saved on the device)
   let nbRatio = 0.55;   // the video's share of the height with the switch
   let nbActive = null;  // the split in use ({ top, bottom, source }) or null
+  const sugEl = $('nb-sug'); // the strip of word suggestions (E1; "Word suggestions" below)
+  let sugOnInput = null;    // set there: told of every input sent (anything not from the own keyboard ends the word)
+  let sugRefresh = null;    // set there: redraws the strip (the layout, the scene or the modifiers changed)
 
   function savedDetailsOpen() {
     try { return localStorage.getItem(HUD_KEY) === '1'; } catch (_) { return false; }
@@ -2299,6 +2303,7 @@
     sceneEl.className = scene === 'unknown' ? 'scene warn' : 'scene';
     if (selftest && s !== null) console.log('SELFTEST input_scene ' + scene + ' shown=' + !sceneEl.hidden);
     if (clipRender) clipRender(); // the clipboard row says when copies from the host are paused (locked, unknown)
+    if (sugRefresh && scene !== prev) sugRefresh(); // no suggestions outside the normal scene
   }
 
   // Screen sharing was stopped on the host from outside. The notice stays in the bar until "Reconnect"; the client
@@ -2534,6 +2539,7 @@
       trackpad.reset();
       if (!split && softMods && softMods.heldBits()) releaseAll('notebook layout left');
       if (selftest) console.log('SELFTEST notebook ' + (split ? 'on source=' + split.source : 'off'));
+      if (sugRefresh) sugRefresh();
     }
   }
 
@@ -2546,7 +2552,7 @@
     hudDetails.style.maxHeight = '';
     hud.style.left = '0px';
     hud.style.width = window.innerWidth + 'px';
-    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight);
+    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H);
     for (const [el, r] of [[stage, p.stage]]) {
       el.style.left = r.left + 'px';
       el.style.top = r.top + 'px';
@@ -2558,11 +2564,12 @@
     hud.style.top = p.bar.top + 'px';
     hud.style.maxHeight = p.bar.height + 'px';
     hudDetails.style.maxHeight = Math.max(0, p.stage.height - 8) + 'px';
-    nbEl.style.top = p.keyboard.top + 'px';
-    nbEl.style.height = (p.keyboard.height + p.pad.height) + 'px';
+    nbEl.style.top = p.strip.top + 'px';
+    nbEl.style.height = (p.strip.height + p.keyboard.height + p.pad.height) + 'px';
+    sugEl.style.height = p.strip.height + 'px';
     nbKbd.style.height = p.keyboard.height + 'px';
     nbKbd.style.setProperty('--row-h', p.keyboard.rowH + 'px');
-    const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
+    const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} strip=${p.strip.height} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
     if (state !== hudState) {
       hudState = state;
       if (view.s !== 1) applyView();
@@ -2638,19 +2645,26 @@
           showModStates();
           showPadMods();
           if (selftest) console.log(`SELFTEST notebook mod ${a.key.mod} ${softMods.state(a.key.mod)}`);
+          sugShow(); // empty while a modifier is on
         } else if (a.key.kind === 'ios') {
           switchToIosKeyboard();
         } else {
+          sugBeforeKey(a.key);
           sendPadKey(a.key, 'notebook');
+          sugShow();
         }
         break;
       case 'repeat':
+        sugBeforeKey(a.key);
         sendPadKey(a.key, 'notebook');
+        sugShow();
         break;
       case 'alone':
+        sugTracker.clear(); // a modifier pressed alone (the input source switch and the like)
         sendSoft(softMods.alone(a.key.mod), 'notebook');
         showModStates();
         showPadMods();
+        sugShow();
         break;
       case 'gesture':
         // the fingers are a trackpad gesture now: hand them over with their current positions
@@ -2665,6 +2679,181 @@
     }
   }
   const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now() });
+
+  // ---- Word suggestions (E1, 2026-12-22; web/suggest.js) ----
+  // The strip between the HUD bar and the keyboard shows up to three words for the word typed on the own keyboard;
+  // tapping one sends Backspace for each character typed and then the word and a space (as keys, src "suggest").
+  // Nothing is replaced by itself. The word is only what this keyboard typed since the last break: any other input
+  // (the trackpad, the video, the key row, a physical keyboard, the iOS keyboard, release_all) ends it, and so do the
+  // arrows and the like, a scene change and leaving the layout.
+  // Off (empty strip, no word kept) while: EN is off (for a Japanese input method on the host), the scene is not
+  // normal (password field, lock screen, unknown), the key-input field or the iOS keyboard has the focus, a modifier is
+  // on, or the dictionary is not loaded. Learning ("Learn words", off unless turned on) counts the words finished on
+  // this keyboard in localStorage on this device; nothing of it is sent anywhere, nor kept in the diagnostics.
+  const SG = window.Y2Suggest;
+  const SUG_KEY = 'y2-remote.suggest';           // '0': EN off
+  const SUG_LEARN_KEY = 'y2-remote.suggest.learn'; // '1': learning on
+  const SUG_WORDS_KEY = 'y2-remote.suggest.words'; // the learned words ({ lower -> { w, n } })
+  const sugEn = $('nb-en');
+  const sugButtons = [...sugEl.querySelectorAll('button.sug')];
+  const sugLearnBox = $('sug-learn');
+  const sugForget = $('sug-forget');
+  const sugTracker = SG.createTracker();
+  let sugOn = true;
+  let sugLearn = false;
+  let sugLearned = {};
+  let sugDict = null;      // the parsed dictionary
+  let sugDictUrl = '';     // from /api/session (dicts.en)
+  let sugDictLoading = false;
+  let sugDictCache = '';   // its Cache-Control (checked by the self-test)
+  let sugShown = [];       // the words on the strip
+  let sugSending = false;  // the strip is sending its own keys
+  try {
+    sugOn = localStorage.getItem(SUG_KEY) !== '0';
+    sugLearn = localStorage.getItem(SUG_LEARN_KEY) === '1';
+    if (sugLearn) sugLearned = SG.parseLearned(localStorage.getItem(SUG_WORDS_KEY));
+  } catch (_) { /* private mode */ }
+  sugLearnBox.checked = sugLearn;
+
+  function sugStopReason() {
+    if (!sugOn) return 'off';
+    if (!nbActive) return 'layout';
+    if (typeof scene === 'string' && scene !== 'normal') return 'scene';
+    if (document.activeElement === kf.input) return 'keyfield';
+    if (document.activeElement === sink) return 'ios';
+    if (softMods && softMods.active()) return 'modifier';
+    if (!sugDict) return 'dictionary';
+    return '';
+  }
+
+  // the character a key of the own keyboard types now ('' when it is not one character: Enter, the arrows, ...)
+  function padChar(k) {
+    if (k.code === 'Space') return ' ';
+    const shifted = softMods && softMods.state('shift') !== 'off';
+    const l = shifted && k.shiftLabel ? k.shiftLabel : k.label;
+    return typeof l === 'string' && [...l].length === 1 ? l : '';
+  }
+
+  function sugLearnWord(w) {
+    if (!sugLearn || !w || sugStopReason() !== '') return;
+    sugLearned = SG.learn(sugLearned, w);
+    try { localStorage.setItem(SUG_WORDS_KEY, JSON.stringify(sugLearned)); } catch (_) { /* private mode, full */ }
+    if (selftest) console.log('SELFTEST suggest learned words=' + Object.keys(sugLearned).length);
+  }
+
+  // A key of the own keyboard, before it is sent: the word grows, shrinks or ends
+  function sugBeforeKey(k) {
+    if (sugStopReason() !== '' && sugStopReason() !== 'modifier') { sugTracker.clear(); return; }
+    // with a modifier other than Shift on, the key is a shortcut: the word ends without being learned
+    const other = padRows && padRows.flat().some((x) => x.kind === 'mod' && x.mod !== 'shift' && softMods.state(x.mod) !== 'off');
+    if (other) { sugTracker.clear(); return; }
+    if (k.code === 'Backspace') { sugTracker.back(); return; }
+    const ch = padChar(k);
+    if (ch === '' && !['Enter', 'Tab'].includes(k.code)) { sugTracker.clear(); return; } // the caret may move
+    const ended = sugTracker.char(ch);
+    if (ended) sugLearnWord(ended);
+  }
+
+  // Draws the strip for the word now
+  function sugShow() {
+    const why = sugStopReason();
+    if (why !== '' && why !== 'modifier') sugTracker.clear(); // Shift for a capital letter keeps the word
+    const word = sugTracker.word();
+    const list = why === '' && word ? SG.suggest(sugDict, word, sugLearn ? sugLearned : {}) : [];
+    sugShown = list.map((c) => c.word);
+    sugButtons.forEach((b, i) => {
+      const c = list[i];
+      b.textContent = c ? c.word : '';
+      b.classList.toggle('correct', !!c && c.kind === 'correct');
+      b.disabled = !c;
+    });
+    sugEn.setAttribute('aria-pressed', sugOn ? 'true' : 'false');
+    if (selftest) console.log(`SELFTEST suggest shown=${sugShown.length} stop=${why || 'none'} word_len=${[...word].length}`);
+  }
+
+  // Tapping a word: replace the typed word by it (and a space)
+  function sugApply(i) {
+    const word = sugTracker.word();
+    const chosen = sugShown[i];
+    if (!chosen || !word || sugStopReason() !== '') return;
+    const layout = window.Y2KeyInput.hostLayout();
+    const r = SG.replacement(word, chosen);
+    const keys = [...r.text].map((ch) => window.Y2KeyInput.charToKey(ch, layout));
+    if (keys.some((k) => !k)) { showToast(msg('This word cannot be typed with the host keyboard layout'), 4000); return; }
+    sugSending = true;
+    try {
+      for (let n = 0; n < r.backspaces; n++) sendSoft(softMods.press('Backspace', false), 'suggest');
+      for (const k of keys) sendSoft(softMods.press(k.code, k.shift), 'suggest');
+    } finally {
+      sugSending = false;
+    }
+    sugTracker.clear();
+    sugLearnWord(chosen);
+    if (selftest) console.log(`SELFTEST suggest applied backspaces=${r.backspaces} keys=${keys.length} kind=${i}`);
+    sugShow();
+  }
+
+  // Any input that did not come from the own keyboard ends the word (it may have moved the caret or changed the text)
+  sugRefresh = () => { sugLoadDict(); sugShow(); };
+  sugOnInput = (obj) => {
+    if (sugSending || obj.src === 'notebook') return;
+    if (sugTracker.word() !== '') { sugTracker.clear(); sugShow(); }
+  };
+
+  async function sugLoadDict() {
+    if (sugDict || sugDictLoading || !sugDictUrl || !sugOn || !nbActive) return;
+    sugDictLoading = true;
+    try {
+      const t0 = performance.now();
+      const res = await fetch(sugDictUrl, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      sugDict = SG.parseDict(text);
+      sugDictCache = res.headers.get('Cache-Control') || '';
+      if (selftest) console.log(`SELFTEST suggest dictionary words=${sugDict.size} ms=${Math.round(performance.now() - t0)} cache=${res.headers.get('Cache-Control')}`);
+    } catch (e) {
+      console.warn('suggestion dictionary:', e.message);
+    } finally {
+      sugDictLoading = false;
+      sugShow();
+    }
+  }
+  // /api/session tells which dictionary to use; called from loadSession
+  function sugSetDicts(dicts) {
+    const u = dicts && typeof dicts.en === 'string' && /^\/dict\/en\.[0-9a-f]{16}\.txt$/.test(dicts.en) ? dicts.en : '';
+    if (u !== sugDictUrl) { sugDictUrl = u; sugDict = null; }
+    sugLoadDict();
+  }
+
+  for (const b of [sugEn, ...sugButtons]) {
+    b.addEventListener('pointerdown', (ev) => ev.preventDefault()); // the focus stays where it is
+  }
+  sugEn.addEventListener('click', () => {
+    sugOn = !sugOn;
+    try { localStorage.setItem(SUG_KEY, sugOn ? '1' : '0'); } catch (_) { /* private mode */ }
+    if (selftest) console.log('SELFTEST suggest en=' + sugOn);
+    sugLoadDict();
+    sugShow();
+  });
+  sugButtons.forEach((b, i) => b.addEventListener('click', () => attempt('suggest', () => sugApply(i))));
+  sugLearnBox.addEventListener('change', () => {
+    sugLearn = sugLearnBox.checked;
+    try {
+      localStorage.setItem(SUG_LEARN_KEY, sugLearn ? '1' : '0');
+      sugLearned = sugLearn ? SG.parseLearned(localStorage.getItem(SUG_WORDS_KEY)) : {};
+    } catch (_) { /* private mode */ }
+    if (selftest) console.log('SELFTEST suggest learn=' + sugLearn);
+  });
+  sugForget.addEventListener('click', () => {
+    sugLearned = {};
+    try { localStorage.removeItem(SUG_WORDS_KEY); } catch (_) { /* private mode */ }
+    showToast(msg('Learned words forgotten'), 3000);
+    if (selftest) console.log('SELFTEST suggest forgotten stored=' + (localStorage.getItem(SUG_WORDS_KEY) === null));
+    sugShow();
+  });
+  // Focus changes (the iOS keyboard, the key-input field) and the like stop the strip
+  document.addEventListener('focusin', () => { sugTracker.clear(); sugShow(); });
+  document.addEventListener('focusout', () => setTimeout(sugShow, 0));
 
   // The ⌨ key: the iOS keyboard for Japanese and the like (committed text goes as TEXT, as before). Locked modifiers
   // are released first (they would apply to the text)
@@ -2726,6 +2915,7 @@
   nbEl.addEventListener('pointerdown', (ev) => {
     ev.preventDefault(); // keep the focus where it is, no selection, no page gestures
     ev.stopPropagation();
+    if (sugEl.contains(ev.target)) return; // the suggestion strip: its buttons take the tap (click), not the trackpad
     padPoints.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
     if (nbKbd.contains(ev.target)) {
@@ -2955,9 +3145,16 @@
       }
       const se = document.scrollingElement || document.documentElement;
       return JSON.stringify({ on: !!nbActive, source: nbActive ? nbActive.source : '', layout: hud.dataset.layout || '',
-        stage: r(stage), video: r(video), hud: r(hud), details: r(hudDetails), row: r(keyrow), nb: r(nbEl), kbd: r(nbKbd), pad: r(nbPad),
+        stage: r(stage), video: r(video), hud: r(hud), details: r(hudDetails), row: r(keyrow), nb: r(nbEl), strip: r(sugEl), kbd: r(nbKbd), pad: r(nbPad),
         toast: r(toast), keys: padButtons.size, outside, narrow, scrollW: se.scrollWidth, scrollH: se.scrollHeight,
         w: window.innerWidth, h: window.innerHeight, x: ptr.x, y: ptr.y });
+    };
+    // The suggestion strip's state (E1): the dictionary, the words shown, why it is off, what is learned and stored
+    window.__y2SelftestSuggest = () => {
+      let stored = null;
+      try { stored = localStorage.getItem(SUG_WORDS_KEY); } catch (_) { /* private mode */ }
+      return JSON.stringify({ words: sugDict ? sugDict.size : 0, url: sugDictUrl, cache: sugDictCache, shown: sugShown,
+        stop: sugStopReason(), wordLen: [...sugTracker.word()].length, learn: sugLearn, learned: Object.keys(sugLearned).length, stored });
     };
     window.__y2SelftestIme = () => {
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
@@ -3154,6 +3351,7 @@
       applyClientDefaults(s.client_defaults);
       showSettingsTrial(s.settings_trial);
       noteWebVersion(s.web_version, false);
+      sugSetDicts(s.dicts);
     } catch (_) {
       disableSelftest(); /* keep the defaults */
     }

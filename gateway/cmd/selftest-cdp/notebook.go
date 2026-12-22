@@ -22,6 +22,7 @@ type nbGeom struct {
 	On                              bool
 	Source, Layout                  string
 	Stage, Video, Hud, Nb, Kbd, Pad *rect
+	Strip                           *rect // the word suggestions (E1), between the bar and the keyboard
 	Details, Row, Toast             *rect
 	Keys, Outside, Narrow           int
 	ScrollW, ScrollH, W, H, X, Y    float64
@@ -53,6 +54,8 @@ func checkNotebookGeom(g nbGeom, name string, fold float64) error {
 		return fmt.Errorf("[notebook] %s: the video %v reaches below its area %s", name, g.Video, g.Stage)
 	case g.Hud.T < fold-tol || g.Hud.B > g.Kbd.T+tol:
 		return fmt.Errorf("[notebook] %s: the HUD bar %s is not at the top of the bottom part (fold %.0f, keyboard %s)", name, g.Hud, fold, g.Kbd)
+	case g.Strip == nil || g.Strip.T < g.Hud.B-tol || g.Strip.B > g.Kbd.T+tol || g.Strip.B-g.Strip.T < 20 || g.Strip.R > g.W+tol:
+		return fmt.Errorf("[notebook] %s: the suggestion strip %v is not between the bar %s and the keyboard %s", name, g.Strip, g.Hud, g.Kbd)
 	case g.Kbd.B > g.Pad.T+tol || g.Pad.B > g.H+tol || g.Pad.B-g.Pad.T < 60:
 		return fmt.Errorf("[notebook] %s: the keyboard %s and the trackpad %s do not fit under the bar (window height %.0f)", name, g.Kbd, g.Pad, g.H)
 	case g.Kbd.R > g.W+tol || g.Pad.R > g.W+tol:
@@ -79,8 +82,8 @@ func checkNotebookGeom(g nbGeom, name string, fold float64) error {
 			}
 		}
 	}
-	fmt.Printf("  ✔ [notebook] %s: video %s, bar %s, keyboard %s (%d keys), trackpad %s, notice %v, no scrolling\n",
-		name, g.Stage, g.Hud, g.Kbd, g.Keys, g.Pad, g.Toast)
+	fmt.Printf("  ✔ [notebook] %s: video %s, bar %s, suggestions %s, keyboard %s (%d keys), trackpad %s, notice %v, no scrolling\n",
+		name, g.Stage, g.Hud, g.Strip, g.Kbd, g.Keys, g.Pad, g.Toast)
 	return nil
 }
 
@@ -210,6 +213,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 		if i == 0 {
 			if err := notebookInput(ctx, cdp, lines); err != nil {
+				return err
+			}
+			if err := notebookSuggest(ctx, cdp, lines); err != nil {
 				return err
 			}
 		}

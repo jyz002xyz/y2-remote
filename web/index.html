@@ -28,6 +28,12 @@
 <!-- The bottom part of the notebook layout (Duo stage 2): an own keyboard and a trackpad under the HUD bar, while the
      screen is split in two (two viewport segments, or the "Notebook" switch). app.js sets its top and heights -->
 <div id="nb" hidden>
+  <!-- Word suggestions (E1, web/suggest.js): EN turns them on and off (off while the host's input method is Japanese);
+       tapping a word replaces the word typed on this keyboard. Empty while they cannot be used (docs/SETTINGS.md) -->
+  <div id="nb-sug" role="group" aria-label="Suggestions" data-i18n-attr="aria-label">
+    <button id="nb-en" type="button" tabindex="-1" aria-pressed="true">EN</button>
+    <button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button>
+  </div>
   <div id="nb-kbd" role="group" aria-label="Keyboard" data-i18n-attr="aria-label"></div>
   <div id="nb-pad" role="group" aria-label="Trackpad" data-i18n-attr="aria-label"></div>
 </div>
@@ -178,6 +184,10 @@
         <select id="nb-ratio" aria-label="Video share" data-i18n-attr="aria-label">
           <option value="0.5">50%</option><option value="0.55">55%</option><option value="0.6">60%</option><option value="0.65">65%</option>
         </select> <span id="st-nb">–</span></div>
+      <!-- Words used on the own keyboard, counted on this device only (off unless turned on) -->
+      <div class="set sug"><span class="label" data-i18n>Suggestions</span>
+        <label><input id="sug-learn" type="checkbox"> <span data-i18n>Learn words</span></label>
+        <button id="sug-forget" type="button" data-i18n>Forget learned words</button></div>
       <div class="set hudpos"><button id="hud-reset" type="button" disabled data-i18n>Reset HUD position</button></div>
       <div class="set links"><a href="/admin" data-i18n>Manage passkeys</a> <button id="logout" type="button" data-i18n>Log out</button></div>
     </div>
@@ -190,6 +200,7 @@
 <script src="/keyinput.js"></script>
 <script src="/softkeys.js"></script>
 <script src="/layout.js"></script>
+<script src="/suggest.js"></script>
 <script src="/clipboard.js"></script>
 <script src="/touch.js"></script>
 <script src="/cursor.js"></script>

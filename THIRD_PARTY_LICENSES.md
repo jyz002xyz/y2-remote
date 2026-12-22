@@ -3,7 +3,8 @@
 The Go modules built into the y2-remote executables (y2-remote-gateway, helper-linux), and their licenses.
 This list is generated with `make licenses` (scripts/gen-third-party-licenses.sh).
 y2-capture (C) links its libraries (GLib, GStreamer, PipeWire; all LGPL-2.1 or later) dynamically and embeds none of them statically.
-The browser client (web/) uses no external libraries.
+The browser client (web/) uses no external libraries. Its word suggestion dictionary (web/dict/en.*.txt) is built from
+SCOWL (Kevin Atkinson and others; permissive, web/dict/LICENSE-SCOWL.txt) and Google Books Ngram counts (CC BY 3.0); see NOTICE.
 
 | Module | Version | License |
 |---|---|---|
