@@ -184,7 +184,8 @@
   // ---- The own keyboard of the notebook layout (Duo stage 2, 2026-12-22) ----
   // padKeys returns the rows of the keyboard drawn under the video when the screen is split in two (folded iPhone Duo,
   // or the HUD switch): [[key...] x 6]. A key is
-  //   { id, code, label, shiftLabel?, w, kind: 'key' | 'mod' | 'ios', repeat? }  (combination keys: combo instead of code)
+  //   { id, code, label, shiftLabel?, w, kind: 'key' | 'mod' | 'ios' | 'ja', repeat? }  (combination keys: combo instead
+  //   of code; 'ios' and 'ja' are handled by app.js and send nothing themselves)
   // w is its width relative to the other keys of its row (each row fills the width). Labels follow the host's layout
   // (us or jp; symbols from symbols = Y2KeyChars.SYMBOLS) and OS (modifier names, the input source key). Modifiers have
   // the ids of keySet (they share the modifier state machine with the key row).
@@ -233,8 +234,9 @@
       row3 = [...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), enter];
       row4 = [mod('shift', { w: 2 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), mod('shift', { w: 2, right: true })];
     }
-    // The bottom row: the OS's modifiers, the input source key(s), Space, the switch to the iOS keyboard, the arrows
-    const row5 = MODS[os].filter((m) => m[0] !== 'shift').map((m) => mod(m[0]));
+    // The bottom row: the Japanese input switch (J1; app.js), the OS's modifiers, the input source key(s), Space, the
+    // switch to the iOS keyboard, the arrows
+    const row5 = [{ id: 'ja', label: '\u3042', w: 1.2, kind: 'ja' }, ...MODS[os].filter((m) => m[0] !== 'shift').map((m) => mod(m[0]))];
     const space = k('Space', 4, { label: '' });
     if (jp && os !== 'macos') {
       row5.push(k('NonConvert', 1.3, { label: msg('Muhenkan') }), space, k('Convert', 1.3, { label: msg('Henkan') }), k('KanaMode', 1.3, { label: msg('Kana') }));

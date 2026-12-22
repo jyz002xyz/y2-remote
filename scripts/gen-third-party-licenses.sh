@@ -38,6 +38,8 @@ go version -m "$tmp/gateway" "$tmp/helper-linux" | awk '$1 == "dep" && index($2,
   echo "y2-capture (C) links its libraries (GLib, GStreamer, PipeWire; all LGPL-2.1 or later) dynamically and embeds none of them statically."
   echo "The browser client (web/) uses no external libraries. Its word suggestion dictionary (web/dict/en.*.txt) is built from"
   echo "SCOWL (Kevin Atkinson and others; permissive, web/dict/LICENSE-SCOWL.txt) and Google Books Ngram counts (CC BY 3.0); see NOTICE."
+  echo "The gateway's Japanese conversion dictionary (web/dict/ja.*.bin, not served to the browser) is converted from the Mozc"
+  echo "dictionary files (BSD-3-Clause, NAIST and ICOT notices, Okinawa public domain data; web/dict/LICENSE-mozc-dictionary.txt); see NOTICE."
   echo
   echo "| Module | Version | License |"
   echo "|---|---|---|"

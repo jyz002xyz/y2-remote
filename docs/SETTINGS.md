@@ -228,6 +228,23 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     apostrophes, up to 1000 words, the least used dropped first) in the device's localStorage; a word not in the
     dictionary is suggested after two uses. Nothing of it goes to the gateway or the diagnostics. "Forget learned words"
     removes them
+  - Japanese input: the key at the bottom left of the own keyboard switches between Japanese (あ) and the keys as they are
+    (EN; the default, kept on the device). In Japanese, letters typed in romaji make a reading (nn, n' and n before a
+    consonant: ん; a doubled consonant: っ; `-` `,` `.`: ー、。), and the strip shows the reading and its candidates in
+    place of the word suggestions. Tapping a candidate, or Enter for the selected one (Space selects the next, … shows
+    three more), sends it as text; a candidate that covers only the first word (dotted) leaves the rest of the reading to
+    convert. Backspace takes back one character, Esc drops the reading. Another key of the own keyboard, or input from
+    elsewhere (the trackpad, the video, the key row), sends the selected candidate first. Nothing reaches the host before
+    a candidate is sent; the host's input method is not used (leave it in alphanumeric mode)
+  - The Japanese input stops, the reading being dropped without sending anything, while the host reports a password
+    field, the lock screen or an unknown scene, while the key-input field or the iOS keyboard has the focus, while a
+    modifier other than Shift is on, and when the gateway has no dictionary (the keys then go as they are)
+  - The conversion runs in the gateway (`POST /api/conv`, a session and the exact Origin required; a reading of at most
+    64 printable characters; at most 30 requests a second per session, bursts of 60). The reading and the candidates are
+    neither logged, audited, put in the diagnostics nor kept. The dictionary (web/dict/ja.*.bin, about 16 MB; converted
+    from the Mozc dictionary files, see NOTICE; scripts/dict-ja/build.sh) is read by the gateway at the first
+    conversion (under a second, about 70 MiB of memory), only when its name carries the start of its content's SHA-256;
+    it is not served to the browser. `/api/session` carries `conv: true` when a dictionary is there
 - Page version: `/api/session` carries `web_version`, a short fingerprint of the content of the web files the gateway serves
   (also logged at start as `web files ... web_version=`). The Status tab shows the version the page was loaded with ("Page").
   Reconnecting does not load the page again, so each later connection asks again; when the server's files changed, the row

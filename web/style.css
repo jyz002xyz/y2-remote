@@ -169,6 +169,18 @@ body.input-active #video {
 #nb-sug button.sug.correct { color: #bfe; }
 #nb-sug #nb-en { flex: 0 0 auto; width: 42px; font-size: 12px; background: #2f5f8f; color: #fff; }
 #nb-sug #nb-en[aria-pressed=false] { background: #333; color: #999; text-decoration: line-through; }
+/* Japanese input (J1): the reading (the end of it when long), the candidates (the selected one framed; one covering
+   only the first word dotted below), … for the next three */
+#nb-sug #nb-read {
+  flex: 0 1 auto; max-width: 34%; align-self: center; padding: 0 4px; color: #fd8; font: 15px/1 system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; text-decoration: underline;
+}
+#nb-sug #nb-read[hidden], #nb-sug #nb-more[hidden] { display: none; }
+#nb-sug button.sug.sel { box-shadow: inset 0 0 0 2px #5af; }
+#nb-sug button.sug.part { text-decoration: underline dotted; }
+#nb-sug #nb-more { flex: 0 0 auto; width: 30px; }
+.nb-row button.ja { font-size: 13px; background: #333; }
+.nb-row button.ja.on { background: #2f5f8f; color: #fff; }
 #nb-kbd { display: flex; flex-direction: column; flex: none; overflow: hidden; }
 .nb-row { display: flex; height: var(--row-h, 36px); gap: 3px; padding: 1.5px 3px; box-sizing: border-box; }
 .nb-row button {

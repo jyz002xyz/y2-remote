@@ -708,6 +708,8 @@
   let inputDirty = false; // whether input was sent since the last release_all
 
   function sendInput(obj) {
+    // a reading being composed is committed before other input (before this one is numbered, so the order holds)
+    if (jaHook) jaHook.beforeInput(obj);
     const c = ch.input;
     if (!c || c.readyState !== 'open') {
       countSent('input', obj.t, false);
@@ -1167,6 +1169,7 @@
   let nbActive = null;  // the split in use ({ top, bottom, source }) or null
   const sugEl = $('nb-sug'); // the strip of word suggestions (E1; "Word suggestions" below)
   let sugOnInput = null;    // set there: told of every input sent (anything not from the own keyboard ends the word)
+  let jaHook = null;        // the Japanese input (J1; "Japanese input" below), once it is set up
   let sugRefresh = null;    // set there: redraws the strip (the layout, the scene or the modifiers changed)
 
   function savedDetailsOpen() {
@@ -2673,6 +2676,7 @@
       nbKbd.appendChild(r);
     });
     showPadMods();
+    if (jaHook) jaHook.showKey();
   }
 
   // Modifier states (shared with the key row) and the labels that change with Shift
@@ -2705,6 +2709,7 @@
         break;
       }
       case 'key':
+        if (jaHook && jaHook.key(a.key)) break; // the Japanese input took it (J1)
         if (a.key.kind === 'mod') {
           sendSoft(softMods.tap(a.key.mod), 'notebook');
           showModStates();
@@ -2720,11 +2725,13 @@
         }
         break;
       case 'repeat':
+        if (jaHook && jaHook.key(a.key)) break;
         sugBeforeKey(a.key);
         sendPadKey(a.key, 'notebook');
         sugShow();
         break;
       case 'alone':
+        if (jaHook) jaHook.commitNow();
         sugTracker.clear(); // a modifier pressed alone (the input source switch and the like)
         sendSoft(softMods.alone(a.key.mod), 'notebook');
         showModStates();
@@ -2781,6 +2788,7 @@
   sugLearnBox.checked = sugLearn;
 
   function sugStopReason() {
+    if (jaHook && jaHook.active()) return 'ja'; // the strip is the Japanese input's
     if (!sugOn) return 'off';
     if (!nbActive) return 'layout';
     if (typeof scene === 'string' && scene !== 'normal') return 'scene';
@@ -2821,6 +2829,7 @@
 
   // Draws the strip for the word now
   function sugShow() {
+    if (jaHook && jaHook.show()) return; // the Japanese input draws the strip
     const why = sugStopReason();
     if (why !== '' && why !== 'modifier') sugTracker.clear(); // Shift for a capital letter keeps the word
     const word = sugTracker.word();
@@ -2830,6 +2839,7 @@
       const c = list[i];
       b.textContent = c ? c.word : '';
       b.classList.toggle('correct', !!c && c.kind === 'correct');
+      b.classList.remove('sel', 'part'); // the Japanese input's marks
       b.disabled = !c;
     });
     sugEn.setAttribute('aria-pressed', sugOn ? 'true' : 'false');
@@ -2900,7 +2910,10 @@
     sugLoadDict();
     sugShow();
   });
-  sugButtons.forEach((b, i) => b.addEventListener('click', () => attempt('suggest', () => sugApply(i))));
+  sugButtons.forEach((b, i) => b.addEventListener('click', () => attempt('suggest', () => {
+    if (jaHook && jaHook.tap(i)) return; // a Japanese candidate
+    sugApply(i);
+  })));
   sugLearnBox.addEventListener('change', () => {
     sugLearn = sugLearnBox.checked;
     try {
@@ -2919,6 +2932,246 @@
   // Focus changes (the iOS keyboard, the key-input field) and the like stop the strip
   document.addEventListener('focusin', () => { sugTracker.clear(); sugShow(); });
   document.addEventListener('focusout', () => setTimeout(sugShow, 0));
+
+  // ---- Japanese input (J1, 2026-12-22; web/romaji.js, POST /api/conv, gateway/internal/conv) ----
+  // With the Japanese key on (labelled with hiragana a), the letters of the own keyboard compose a reading (romaji to
+  // kana) and the gateway converts it; the strip shows the reading and the candidates. Tapping a candidate, or Enter
+  // for the selected one (Space selects the next), sends it as TEXT; a candidate may cover only the first word, and
+  // the rest of the reading stays to convert. Nothing goes to the host before that. Backspace takes back one
+  // character, Esc drops the reading. Another key of this keyboard, or input from elsewhere (a click on the
+  // trackpad, the video, the key row), commits the selected candidate first. Stopped (the keys go as before and a
+  // reading is dropped without sending anything) while: the layout is off, the scene is not normal (password field,
+  // lock screen), the key-input field or the iOS keyboard has the focus, a modifier other than Shift is on, or the
+  // gateway has no dictionary. The reading goes to the gateway only, which neither logs nor keeps it; nor do the
+  // diagnostics.
+  const JA_KEY = 'y2-remote.ja'; // '1': on
+  const JA_WAIT_MS = 1500;       // Enter before the candidates came: the reading as it is after this long
+  const jaRead = $('nb-read');
+  const jaMore = $('nb-more');
+  const jaComposer = window.Y2Romaji.createComposer();
+  let jaOn = false;
+  let jaAvailable = false; // /api/session: conv
+  let jaCands = [];        // [{ t, n }] for the reading jaCandsFor
+  let jaCandsFor = '';
+  let jaSel = 0;           // the selected candidate
+  let jaPage = 0;          // which three are shown
+  let jaSeq = 0;           // the last request; older answers are dropped
+  let jaTimer = 0;
+  let jaWant = 0;          // Enter came before the candidates: the time it did (0: not waiting)
+  let jaSending = false;
+  try { jaOn = localStorage.getItem(JA_KEY) === '1'; } catch (_) { /* private mode */ }
+
+  function jaStopReason() {
+    if (!jaOn) return 'off';
+    if (!nbActive) return 'layout';
+    if (typeof scene === 'string' && scene !== 'normal') return 'scene';
+    if (document.activeElement === kf.input) return 'keyfield';
+    if (document.activeElement === sink) return 'ios';
+    if (padRows && padRows.flat().some((x) => x.kind === 'mod' && x.mod !== 'shift' && softMods.state(x.mod) !== 'off')) return 'modifier';
+    if (!jaAvailable) return 'unavailable';
+    return '';
+  }
+  const jaComposing = () => !jaComposer.empty();
+
+  function jaDrop() {
+    jaComposer.reset('');
+    jaCands = [];
+    jaCandsFor = '';
+    jaWant = 0;
+    jaSeq++;
+    clearTimeout(jaTimer);
+  }
+
+  function jaRequest(delay) {
+    clearTimeout(jaTimer);
+    jaTimer = setTimeout(() => attempt('ja', jaFetch), delay === undefined ? 30 : delay);
+  }
+
+  async function jaFetch() {
+    const r = jaComposer.reading();
+    if (!r || jaStopReason() !== '') return;
+    const seq = ++jaSeq;
+    try {
+      const res = await fetch('/api/conv', { method: 'POST', credentials: 'same-origin',
+        headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ r }) });
+      if (seq !== jaSeq) return;
+      if (res.status === 503 || res.status === 429) { jaRequest(res.status === 503 ? 300 : 500); return; }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      if (seq !== jaSeq || jaComposer.reading() !== r) return;
+      const len = [...r].length;
+      jaCands = (Array.isArray(j.c) ? j.c : []).filter((c) => c && typeof c.t === 'string' && c.t.length > 0 &&
+        c.t.length <= 256 && Number.isInteger(c.n) && c.n >= 1 && c.n <= len).slice(0, 16);
+      jaCandsFor = r;
+      jaSel = 0;
+      jaPage = 0;
+      if (selftest) console.log(`SELFTEST ja candidates count=${jaCands.length} reading_len=${len}`);
+      if (jaWant) { jaWant = 0; jaCommit(0); return; }
+    } catch (e) {
+      console.warn('conversion:', e.message);
+    }
+    jaShow();
+  }
+
+  // sends a candidate (or the reading as it is when there is none for it) and keeps the rest of the reading
+  function jaCommit(i) {
+    const r = jaComposer.reading();
+    if (!r) return;
+    const c = jaCandsFor === r ? jaCands[i] : null;
+    const text = c ? c.t : r;
+    const rest = c ? [...r].slice(c.n).join('') : '';
+    jaSending = true;
+    try {
+      sendText(text, 'ja');
+    } finally {
+      jaSending = false;
+    }
+    if (selftest) console.log(`SELFTEST ja committed len=${[...text].length} rest=${[...rest].length} candidate=${c ? i : -1}`);
+    jaDrop();
+    if (rest) { jaComposer.reset(rest); jaRequest(0); }
+    jaShow();
+  }
+
+  // commits at once: the selected candidate when the candidates are for this reading, else the reading as it is
+  function jaCommitNow() {
+    if (!jaComposing()) return;
+    jaComposer.flush();
+    jaCommit(jaSel);
+  }
+
+  function jaEnter() {
+    jaComposer.flush();
+    const r = jaComposer.reading();
+    if (jaCandsFor === r && jaCands.length) { jaCommit(jaSel); return; }
+    jaWant = performance.now();
+    jaRequest(0);
+    setTimeout(() => attempt('ja', () => { if (jaWant && performance.now() - jaWant >= JA_WAIT_MS - 50) { jaWant = 0; jaCommit(-1); } }), JA_WAIT_MS);
+  }
+
+  function jaAfterEdit() {
+    if (jaComposing()) jaRequest();
+    else jaDrop();
+    jaShow();
+  }
+
+  // A key of the own keyboard: true when the Japanese input took it (it is not sent)
+  function jaKey(k) {
+    if (k.kind === 'ja') { jaToggle(); return true; }
+    if (jaStopReason() !== '') {
+      if (jaComposing()) { jaDrop(); jaShow(); }
+      return false;
+    }
+    const ch = padChar(k);
+    if (ch && ch !== ' ' && /^[\x21-\x7e]$/.test(ch)) {
+      jaComposer.input(ch);
+      softMods.dropOnce(); // a Shift tapped for this key is used up (nothing was sent for it)
+      showModStates();
+      showPadMods();
+      jaAfterEdit();
+      return true;
+    }
+    if (!jaComposing()) return false;
+    if (k.kind === 'mod' && k.mod === 'shift') return false; // Shift for the next letter keeps the reading
+    switch (k.code) {
+      case 'Space':
+        if (jaCandsFor === jaComposer.reading() && jaCands.length) {
+          jaSel = (jaSel + 1) % jaCands.length;
+          jaPage = Math.floor(jaSel / 3);
+        }
+        jaShow();
+        return true;
+      case 'Enter': jaEnter(); return true;
+      case 'Backspace': jaComposer.back(); jaAfterEdit(); return true;
+      case 'Escape': jaDrop(); jaShow(); return true;
+      default:
+        jaCommitNow(); // the key goes after the text
+        return false;
+    }
+  }
+
+  function jaToggle() {
+    jaOn = !jaOn;
+    try { localStorage.setItem(JA_KEY, jaOn ? '1' : '0'); } catch (_) { /* private mode */ }
+    if (!jaOn) jaCommitNow();
+    if (jaOn && !jaAvailable) showToast(msg('Japanese input is not available on this gateway'), 4000);
+    if (selftest) console.log(`SELFTEST ja on=${jaOn} stop=${jaStopReason() || 'none'}`);
+    jaShowKey();
+    sugShow();
+  }
+
+  function jaShowKey() {
+    const b = padButtons.get('ja');
+    if (!b) return;
+    b.textContent = jaOn ? '\u3042' : 'EN';
+    b.classList.toggle('on', jaOn);
+    b.setAttribute('aria-pressed', String(jaOn));
+    b.setAttribute('aria-label', I.t('Japanese input'));
+  }
+
+  // draws the strip while the Japanese input is in use; false: not in use (the word suggestions draw it)
+  function jaShow() {
+    const why = jaStopReason();
+    if (why !== '') {
+      if (jaComposing()) jaDrop();
+      jaRead.hidden = true;
+      jaMore.hidden = true;
+      sugEn.hidden = false;
+      return false;
+    }
+    const r = jaComposer.reading();
+    const fresh = jaCandsFor === r;
+    const list = fresh ? jaCands : [];
+    sugEn.hidden = true;
+    jaRead.hidden = !r;
+    jaRead.textContent = [...r].length > 10 ? '\u2026' + [...r].slice(-9).join('') : r;
+    sugButtons.forEach((b, i) => {
+      const k = jaPage * 3 + i;
+      const c = list[k];
+      b.textContent = c ? c.t : '';
+      b.disabled = !c;
+      b.classList.remove('correct');
+      b.classList.toggle('sel', !!c && k === jaSel);
+      b.classList.toggle('part', !!c && c.n < [...r].length);
+    });
+    jaMore.hidden = list.length <= 3;
+    sugShown = [];
+    if (selftest) console.log(`SELFTEST ja shown=${list.length ? Math.min(3, list.length - jaPage * 3) : 0} reading_len=${[...r].length} sel=${jaSel}`);
+    return true;
+  }
+
+  jaMore.addEventListener('pointerdown', (ev) => ev.preventDefault());
+  jaMore.addEventListener('click', () => attempt('ja', () => {
+    const n = jaCandsFor === jaComposer.reading() ? jaCands.length : 0;
+    if (n > 3) { jaPage = (jaPage + 1) % Math.ceil(n / 3); jaShow(); }
+  }));
+
+  jaHook = {
+    active: () => jaStopReason() === '',
+    show: jaShow,
+    key: (k) => jaKey(k),
+    tap(i) {
+      if (jaStopReason() !== '' || !jaComposing()) return false;
+      const k = jaPage * 3 + i;
+      if (jaCandsFor === jaComposer.reading() && jaCands[k]) jaCommit(k);
+      return true;
+    },
+    commitNow: () => { if (jaStopReason() === '') jaCommitNow(); },
+    beforeInput(obj) {
+      if (jaSending || obj.src === 'ja' || !jaComposing()) return;
+      if (obj.t === 'release_all') { jaDrop(); jaShow(); return; }
+      if (obj.t === 'button' || obj.t === 'key' || obj.t === 'text') {
+        if (jaStopReason() === '') jaCommitNow();
+        else { jaDrop(); jaShow(); }
+      }
+    },
+    setAvailable(v) {
+      jaAvailable = v;
+      jaShowKey();
+      sugShow();
+    },
+    showKey: jaShowKey,
+  };
+  jaShowKey();
 
   // The ⌨ key: the iOS keyboard for Japanese and the like (committed text goes as TEXT, as before). Locked modifiers
   // are released first (they would apply to the text)
@@ -3223,6 +3476,14 @@
       return JSON.stringify({ words: sugDict ? sugDict.size : 0, url: sugDictUrl, cache: sugDictCache, shown: sugShown,
         stop: sugStopReason(), wordLen: [...sugTracker.word()].length, learn: sugLearn, learned: Object.keys(sugLearned).length, stored });
     };
+    window.__y2SelftestJa = () => {
+      const r = jaComposer.reading();
+      const se = document.scrollingElement;
+      return JSON.stringify({ on: jaOn, available: jaAvailable, stop: jaStopReason(), readingLen: [...r].length,
+        fresh: !!r && jaCandsFor === r, cands: jaCandsFor === r ? jaCands.map((c) => c.t) : [], sel: jaSel,
+        shown: sugButtons.map((b) => b.textContent), readShown: !jaRead.hidden, enShown: !sugEn.hidden,
+        scrolled: window.scrollX !== 0 || window.scrollY !== 0 || se.scrollHeight > se.clientHeight + 1 });
+    };
     window.__y2SelftestIme = () => {
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
       const bd = imeBounds();
@@ -3419,6 +3680,7 @@
       showSettingsTrial(s.settings_trial);
       noteWebVersion(s.web_version, false);
       sugSetDicts(s.dicts);
+      if (jaHook) jaHook.setAvailable(s.conv === true);
     } catch (_) {
       disableSelftest(); /* keep the defaults */
     }

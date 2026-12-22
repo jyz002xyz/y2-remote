@@ -196,6 +196,18 @@ if ((status == 0)); then
   else
     echo "  ✔ [clipboard] no clipboard content or file names in the gateway log and the audit log"
   fi
+  # Japanese input (J1, added 2026-12-22): a reading typed on the own keyboard (kisyadann, kana きしゃだん; see
+  # gateway/cmd/selftest-cdp/ja.go) reaches the gateway's conversion only: it is in neither log nor the diagnostics,
+  # and the conversion logged the loading of its dictionary
+  if grep -qF -e kisyadann -e きしゃだん "$tmp/gateway.log" "$tmp/state/y2-remote/audit.log" "$tmp/state/y2-remote/diag.jsonl" 2>/dev/null; then
+    echo "  ✘ [ja] a reading of the Japanese input is in the gateway log, the audit log or the diagnostics" >&2
+    status=1
+  elif ! grep -qE 'msg="Japanese conversion dictionary loaded" .*words=[1-9][0-9]{5,}' "$tmp/gateway.log"; then
+    echo "  ✘ [ja] the conversion dictionary was not loaded" >&2
+    status=1
+  else
+    echo "  ✔ [ja] the conversion dictionary was loaded, and no reading is in the logs or the diagnostics"
+  fi
   # Input diagnostics (added 2026-12-22): "Save diagnostics" kept the kinds of the last events (0600, next to the audit
   # log), never what was typed (zq7diag is typed right before saving, the others earlier in the test)
   diagf=$tmp/state/y2-remote/diag.jsonl
