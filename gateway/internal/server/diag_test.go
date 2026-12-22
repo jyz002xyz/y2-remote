@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -64,8 +65,10 @@ func TestDiagAPI(t *testing.T) {
 			t.Fatalf("%q was kept: %s", never, got)
 		}
 	}
-	if fi, err := os.Stat(s.diag.Path()); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode: %v %v", fi, err)
+	if runtime.GOOS != "windows" { // on Windows the DACL is checked in internal/diag
+		if fi, err := os.Stat(s.diag.Path()); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("mode: %v %v", fi, err)
+		}
 	}
 	if v, _ := s.sessionExtra(false)["web_version"].(string); v != s.webVersion() || len(v) != 8 {
 		t.Fatalf("web_version in /api/session: %q", v)
