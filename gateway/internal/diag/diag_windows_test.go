@@ -29,7 +29,12 @@ func TestStoreWindowsDACL(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := sd.String()
-	want := fileSDDL(user.User.Sid)
+	// Compared in the form Windows writes (a well-known account's SID comes out as its alias, e.g. LA)
+	wsd, err := windows.SecurityDescriptorFromString(fileSDDL(user.User.Sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wsd.String()
 	if got != want {
 		t.Fatalf("DACL %s, want %s", got, want)
 	}
