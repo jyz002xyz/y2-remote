@@ -58,7 +58,7 @@ func TestDictionaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(dir, cur), filepath.Join(dir, "ja.0000000000000000.txt")); err != nil {
-		t.Fatal(err)
+		t.Logf("no symbolic link (%v); the link case is not checked", err) // Windows without the privilege
 	}
 
 	got := s.dictionaries()
