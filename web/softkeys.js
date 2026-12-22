@@ -260,7 +260,13 @@
   // a modifier held LONG_MS is "alone" (see createMods). Two fingers are two key taps.
   // A key with flick: true (the kana keys of the 12-key layout, J2) also has a direction: where its finger moved
   // before it lifted (opts.dirOf(dx, dy) -> 'c' | 'l' | 'u' | 'r' | 'd'; move(id, x, y) reports the finger).
-  // opts: { emit(action), now() -> ms, setTimer(fn, ms) -> id, clearTimer(id), dirOf }. Actions:
+  // Swipe typing (E2): a finger alone on the keyboard that started on a key opts.swipe(key) answers for (the size of a
+  // key { w, h }; null: not here, not now) becomes a swipe when it is SWIPE_START keys (and SWIPE_MIN_PX) away from
+  // where it touched; its key is not sent then. Lifted within SWIPE_MIN_MS it was a tap that slipped: the key is sent.
+  // Another finger ends it: within GESTURE_MS the first finger is an ordinary key again (typing with two fingers, or
+  // the first of three), later the swipe is dropped. A finger that joins another one never swipes.
+  // opts: { emit(action), now() -> ms, setTimer(fn, ms) -> id, clearTimer(id), dirOf, swipe }. Actions:
+  //   { t: 'swipe', phase, key, path }  phase 'start' | 'move' | 'end' | 'cancel'; path: [{ x, y }] from the touch on
   //   { t: 'key', key, dir }      a key tapped (sent on the lift; for a modifier, its tap; dir for a flick key)
   //   { t: 'flick', key, dir }    the direction of a flick key's finger changed (for drawing the guide)
   //   { t: 'repeat', key }        a key sent while held (the first one and each repeat)
@@ -268,6 +274,9 @@
   //   { t: 'gesture', ids }       these fingers are a gesture now (their keys were dropped)
   //   { t: 'press', key, on }     a key is shown pressed or not (for drawing)
   const GESTURE_MS = 100, REPEAT_DELAY_MS = 400, REPEAT_MS = 50;
+  // (of FUTO's recorded swipes 99.9 % are longer than both)
+  const SWIPE_START = 0.8, SWIPE_MIN_PX = 24, SWIPE_MIN_MS = 100;
+  const SWIPE_MAX_POINTS = 1500;
   function createKeyPad(opts) {
     const emit = opts.emit;
     const now = opts.now || (() => Date.now());
@@ -278,13 +287,17 @@
     const dirOf = opts.dirOf || (() => 'c');
     function down(id, key, x, y) {
       const t = now();
-      const p = { key, t, timer: null, done: false, x0: x || 0, y0: y || 0, dir: 'c' };
+      const p = { key, t, timer: null, done: false, x0: x || 0, y0: y || 0, dir: 'c', size: null, path: null, swiping: false };
+      for (const q of touches.values()) endSwipe(q, t);
+      if (key && touches.size === 0 && opts.swipe) p.size = opts.swipe(key);
+      if (p.size) p.path = [{ x: p.x0, y: p.y0 }];
       touches.set(id, p);
       if (key) emit({ t: 'press', key, on: true });
       // three or more fingers that all touched within GESTURE_MS: a gesture
       const live = [...touches.entries()].filter(([, q]) => !q.done);
       if (live.length >= 3 && t - Math.min(...live.map(([, q]) => q.t)) <= GESTURE_MS) {
-        for (const [, q] of live) { stop(q); q.done = true; if (q.key) emit({ t: 'press', key: q.key, on: false }); }
+        // (the caller does not report their lift here: forgotten now, or no finger would be alone again)
+        for (const [i, q] of live) { stop(q); touches.delete(i); if (q.key) emit({ t: 'press', key: q.key, on: false }); }
         emit({ t: 'gesture', ids: live.map(([i]) => i) });
         return;
       }
@@ -296,17 +309,44 @@
         p.timer = setTimer(() => { p.timer = null; p.done = true; emit({ t: 'alone', key }); }, LONG_MS);
       }
     }
-    function up(id) {
+    // another finger came: q does not swipe any more
+    function endSwipe(q, t) {
+      q.path = null;
+      if (!q.swiping) return;
+      q.swiping = false;
+      emit({ t: 'swipe', phase: 'cancel', key: q.key });
+      if (t - q.t <= GESTURE_MS) emit({ t: 'press', key: q.key, on: true });
+      else q.done = true;
+    }
+    function up(id, x, y) {
       const p = touches.get(id);
       if (!p) return;
+      if (p.swiping && x !== undefined) p.path.push({ x, y });
       touches.delete(id);
       stop(p);
+      if (p.swiping) {
+        if (now() - p.t >= SWIPE_MIN_MS) { emit({ t: 'swipe', phase: 'end', key: p.key, path: p.path }); return; }
+        emit({ t: 'swipe', phase: 'cancel', key: p.key });
+        emit({ t: 'key', key: p.key });
+        return;
+      }
       if (p.key) emit({ t: 'press', key: p.key, on: false });
       if (p.done || p.repeated || !p.key) return;
       emit(p.key.flick ? { t: 'key', key: p.key, dir: p.dir } : { t: 'key', key: p.key });
     }
     function move(id, x, y) {
       const p = touches.get(id);
+      if (p && p.path && !p.done) {
+        if (p.path.length < SWIPE_MAX_POINTS) p.path.push({ x, y });
+        if (p.swiping) { emit({ t: 'swipe', phase: 'move', key: p.key, path: p.path }); return; }
+        const dx = x - p.x0, dy = y - p.y0;
+        if (Math.hypot(dx / p.size.w, dy / p.size.h) < SWIPE_START || Math.hypot(dx, dy) < SWIPE_MIN_PX) return;
+        p.swiping = true;
+        stop(p);
+        emit({ t: 'press', key: p.key, on: false });
+        emit({ t: 'swipe', phase: 'start', key: p.key, path: p.path });
+        return;
+      }
       if (!p || p.done || !p.key || !p.key.flick) return;
       const d = dirOf(x - p.x0, y - p.y0);
       if (d === p.dir) return;
@@ -319,7 +359,8 @@
       if (!p) return;
       touches.delete(id);
       stop(p);
-      if (p.key) emit({ t: 'press', key: p.key, on: false });
+      if (p.swiping) emit({ t: 'swipe', phase: 'cancel', key: p.key });
+      else if (p.key) emit({ t: 'press', key: p.key, on: false });
     }
     function reset() { for (const id of [...touches.keys()]) cancel(id); }
     return { down, move, up, cancel, reset, size: () => touches.size };
@@ -339,7 +380,8 @@
     composing: () => msg('Use modifier keys with the English keyboard'),
   };
 
-  const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS, osOf, keySet, createMods, charKey,
+  const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
+    SWIPE_START, SWIPE_MIN_PX, SWIPE_MIN_MS, osOf, keySet, createMods, charKey,
     padKeys, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2SoftKeys = api;

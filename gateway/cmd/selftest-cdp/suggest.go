@@ -24,6 +24,7 @@ type sugState struct {
 	Learn      bool
 	Learned    int
 	Stored     *string
+	Trace      bool // a swipe's path is shown (E2; swipe.go)
 }
 
 func suggestState(ctx context.Context, cdp *client) (sugState, error) {

@@ -12,14 +12,15 @@
 # Then checks the idle disconnect (a gateway with short times) (2026-12-19), in English and in Japanese (browser
 # language ja: the warning and the disconnect reason must be shown in Japanese).
 #
-# Usage: ./scripts/selftest-chrome.sh [time limit in seconds (default 200; raised from 40 when the Japanese input check
-# was added, from 120 when the clipboard check was added, and from 160 when the HUD tab fit check was added)]
+# Usage: ./scripts/selftest-chrome.sh [time limit in seconds (default 280; raised from 40 when the Japanese input check
+# was added, from 120 when the clipboard check was added, from 160 when the HUD tab fit check was added, and from 200
+# when the own keyboard's phrase and swipe checks were added; the first run takes about 200 seconds of it)]
 # Y2_HUD_SHOTS=DIR keeps screenshots of the HUD tabs at each screen size of the fit check in DIR.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib/test-sandbox.sh
 y2_sandbox_init
-secs=${1:-200}
+secs=${1:-280}
 port=${Y2_SELFTEST_PORT:-18443}
 ice_port=$((port + 1))
 

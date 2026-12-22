@@ -232,6 +232,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := notebookPhrase(ctx, cdp, lines); err != nil {
 				return err
 			}
+			if err := notebookSwipe(ctx, cdp, lines); err != nil {
+				return err
+			}
 		}
 	}
 

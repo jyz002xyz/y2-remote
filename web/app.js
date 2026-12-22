@@ -2787,6 +2787,9 @@
         sendPadKey(a.key, 'notebook');
         sugShow();
         break;
+      case 'swipe':
+        onSwipe(a);
+        break;
       case 'alone':
         if (jaHook) jaHook.commitNow();
         sugTracker.clear(); // a modifier pressed alone (the input source switch and the like)
@@ -2808,7 +2811,7 @@
     }
   }
   const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
-    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy) });
+    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key) });
 
   // ---- Word suggestions (E1, 2026-12-22; web/suggest.js) ----
   // The strip between the HUD bar and the keyboard shows up to three words for the word typed on the own keyboard;
@@ -2838,6 +2841,8 @@
   let sugDictCache = '';   // its Cache-Control (checked by the self-test)
   let sugShown = [];       // the words on the strip
   let sugSending = false;  // the strip is sending its own keys
+  let swipeIndex = null;   // the dictionary's words by their key paths (swipe typing, below)
+  let swipeLast = null;    // the word just swiped and the others it may have been: { word, others }
   try {
     sugOn = localStorage.getItem(SUG_KEY) !== '0';
     sugLearn = localStorage.getItem(SUG_LEARN_KEY) === '1';
@@ -2891,7 +2896,9 @@
     const why = sugStopReason();
     if (why !== '' && why !== 'modifier') sugTracker.clear(); // Shift for a capital letter keeps the word
     const word = sugTracker.word();
-    const list = why === '' && word ? SG.suggest(sugDict, word, sugLearn ? sugLearned : {}) : [];
+    if (swipeLast && swipeLast.word !== word) swipeLast = null;
+    const list = why !== '' || !word ? [] : swipeLast ? swipeLast.others.map((w) => ({ word: w, kind: 'swipe' }))
+      : SG.suggest(sugDict, word, sugLearn ? sugLearned : {});
     sugShown = list.map((c) => c.word);
     sugButtons.forEach((b, i) => {
       const c = list[i];
@@ -2926,6 +2933,87 @@
     sugShow();
   }
 
+  // ---- Swipe typing (E2, 2026-12-23; web/swipe.js) ----
+  // One finger drawn over the letters of the QWERTY keys writes a word of the same dictionary: the likeliest word is
+  // sent when the finger lifts and the strip shows up to three others; tapping one replaces the word, as for a typed
+  // one. The space between two words comes with the next swipe. Only on the letter keys, only when the word suggestions
+  // are in use (sugStopReason: EN on, a normal scene, no modifier, ...) and not in the Japanese input's layouts; the
+  // key pad (web/softkeys.js) tells swipes from taps and from the three-finger gesture. The path is neither sent, logged
+  // nor kept.
+  const swipeTrace = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const swipeLine = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  swipeTrace.id = 'nb-trace';
+  swipeTrace.setAttribute('aria-hidden', 'true');
+  swipeTrace.style.display = 'none';
+  swipeTrace.appendChild(swipeLine);
+  document.body.appendChild(swipeTrace);
+
+  function swipeReady() {
+    if (!swipeIndex && sugDict) swipeIndex = window.Y2Swipe.buildIndex(sugDict);
+  }
+
+  // the size of a key when a swipe may start on this one now, else null
+  function swipeKeySize(key) {
+    if (!/^Key[A-Z]$/.test(key.code || '') || (jaHook && jaHook.padMode() !== 'qwerty') || sugStopReason() !== '') return null;
+    const r = padButtons.get(key.id).getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? { w: r.width, h: r.height } : null;
+  }
+
+  // where the letter keys are now
+  function swipeKeyboard() {
+    const keys = {};
+    let w = 0, n = 0;
+    const rows = {};
+    for (const [id, b] of padButtons) {
+      const m = /^k-Key([A-Z])$/.exec(id);
+      if (!m) continue;
+      const r = b.getBoundingClientRect();
+      keys[m[1].toLowerCase()] = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      w += r.width;
+      n++;
+    }
+    for (const c of ['q', 'a', 'z']) rows[c] = keys[c] ? keys[c].y : 0;
+    return { keys, w: n ? w / n : 0, h: (rows.z - rows.q) / 2 };
+  }
+
+  function onSwipe(a) {
+    if (a.phase === 'start' || a.phase === 'move') {
+      swipeLine.setAttribute('points', a.path.slice(-160).map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(' '));
+      swipeTrace.style.display = '';
+      return;
+    }
+    swipeTrace.style.display = 'none';
+    swipeLine.setAttribute('points', '');
+    if (a.phase !== 'end' || sugStopReason() !== '') {
+      if (selftest) console.log(`SELFTEST swipe dropped phase=${a.phase} stop=${sugStopReason() || 'none'}`);
+      return;
+    }
+    swipeReady();
+    const t0 = performance.now();
+    const found = window.Y2Swipe.decode(swipeIndex, a.path, swipeKeyboard(), sugLearn ? sugLearned : {});
+    const ms = performance.now() - t0;
+    if (!found.length) {
+      if (selftest) console.log('SELFTEST swipe words=0');
+      return;
+    }
+    const word = found[0].word;
+    const layout = window.Y2KeyInput.hostLayout();
+    const before = sugTracker.word();
+    const keys = [...(before ? ' ' : '') + word].map((ch) => window.Y2KeyInput.charToKey(ch, layout));
+    if (keys.some((k) => !k)) { showToast(msg('This word cannot be typed with the host keyboard layout'), 4000); return; }
+    if (before) sugLearnWord(sugTracker.char(' '));
+    sugSending = true;
+    try {
+      for (const k of keys) sendSoft(softMods.press(k.code, k.shift), 'suggest');
+    } finally {
+      sugSending = false;
+    }
+    for (const ch of word) sugTracker.char(ch);
+    swipeLast = { word, others: found.slice(1).map((c) => c.word) };
+    if (selftest) console.log(`SELFTEST swipe words=${found.length} keys=${keys.length} points=${a.path.length} ms=${ms.toFixed(1)}`);
+    sugShow();
+  }
+
   // Any input that did not come from the own keyboard ends the word (it may have moved the caret or changed the text)
   sugRefresh = () => { sugLoadDict(); sugShow(); };
   sugOnInput = (obj) => {
@@ -2942,6 +3030,8 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
       sugDict = SG.parseDict(text);
+      swipeIndex = null;
+      setTimeout(() => attempt('swipe', swipeReady), 200); // not while the page is still being drawn
       sugDictCache = res.headers.get('Cache-Control') || '';
       if (selftest) console.log(`SELFTEST suggest dictionary words=${sugDict.size} ms=${Math.round(performance.now() - t0)} cache=${res.headers.get('Cache-Control')}`);
     } catch (e) {
@@ -2968,10 +3058,27 @@
     sugLoadDict();
     sugShow();
   });
-  sugButtons.forEach((b, i) => b.addEventListener('click', () => attempt('suggest', () => {
-    if (jaHook && jaHook.tap(i)) return; // a Japanese candidate
-    sugApply(i);
-  })));
+  // A word is taken when the finger lifts on it, not on the click: a tap soon after a swipe may get no click (Chrome
+  // takes it for the stop of a fling). The click that does follow is ignored
+  sugButtons.forEach((b, i) => {
+    const take = () => attempt('suggest', () => {
+      if (jaHook && jaHook.tap(i)) return; // a Japanese candidate
+      sugApply(i);
+    });
+    let on = null;       // the pointer that went down on it
+    let takenAt = -1e9;
+    b.addEventListener('pointerdown', (ev) => { on = ev.pointerId; });
+    b.addEventListener('pointercancel', () => { on = null; });
+    b.addEventListener('pointerup', (ev) => {
+      if (on !== ev.pointerId) return;
+      on = null;
+      const r = b.getBoundingClientRect();
+      if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) return;
+      takenAt = performance.now();
+      take();
+    });
+    b.addEventListener('click', () => { if (performance.now() - takenAt > 700) take(); });
+  });
   sugLearnBox.addEventListener('change', () => {
     sugLearn = sugLearnBox.checked;
     try {
@@ -3456,7 +3563,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       if (where === 'kbd') {
-        if (type === 'pointerup') keyPad.up(ev.pointerId);
+        if (type === 'pointerup') keyPad.up(ev.pointerId, ev.clientX, ev.clientY);
         else keyPad.cancel(ev.pointerId);
       } else if (type === 'pointerup') {
         trackpad.up(ev.pointerId);
@@ -3669,7 +3776,8 @@
       let stored = null;
       try { stored = localStorage.getItem(SUG_WORDS_KEY); } catch (_) { /* private mode */ }
       return JSON.stringify({ words: sugDict ? sugDict.size : 0, url: sugDictUrl, cache: sugDictCache, shown: sugShown,
-        stop: sugStopReason(), wordLen: [...sugTracker.word()].length, learn: sugLearn, learned: Object.keys(sugLearned).length, stored });
+        stop: sugStopReason(), wordLen: [...sugTracker.word()].length, learn: sugLearn, learned: Object.keys(sugLearned).length, stored,
+        trace: swipeTrace.style.display !== 'none' });
     };
     window.__y2SelftestJa = () => {
       const r = jaComposer.reading();

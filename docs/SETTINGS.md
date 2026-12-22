@@ -220,6 +220,13 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     host reports a password field, the lock screen or an unknown scene, while the key-input field or the iOS keyboard
     has the focus, and while a modifier is on; any other input (the trackpad, the video, the key row, a physical
     keyboard, the arrows) ends the word, as the caret may have moved
+  - Swipe typing: with EN on, draw one finger over the letters of a word on the QWERTY keys (a line shows its path) and
+    lift it: the likeliest word of the same dictionary is typed, and the strip shows up to three others; tapping one
+    replaces it. The space before the next word comes with the next swipe. A finger that moves less than 0.8 keys (or
+    24 px), or lifts within 0.1 s, types its key as before; a second finger on the keyboard ends the swipe. It works
+    while the word suggestions do (see above), so not in a password field nor with a modifier on (Shift included), and
+    not in Japanese. Swipes start on letters only (Space, Backspace, the arrows and the modifiers keep their long
+    press). The path stays in the page. `scripts/dict-en/swipe-eval.sh` measures how often the word is found
   - The dictionary (web/dict/en.*.txt; SCOWL and Google Books Ngram counts, see NOTICE; scripts/dict-en/build.sh) is
     served from `/dict/` for a session. The gateway serves a file there only when its name carries the start of its
     content's SHA-256, so a new dictionary needs no new gateway, and the browser keeps it for a year (the other files
