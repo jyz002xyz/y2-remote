@@ -141,7 +141,7 @@ test('every key has a code or a combination that the KEY message takes', () => {
   for (const p of ['windows', 'linux-wayland', 'macos']) {
     for (const l of ['us', 'jp']) {
       for (const k of flat(SK.padKeys(p, l, KC.SYMBOLS))) {
-        if (k.kind === 'ios' || k.kind === 'ja') continue;
+        if (k.kind === 'ios' || k.kind === 'ja' || k.kind === 'layout') continue;
         const codes = k.combo || [k.code];
         for (const c of codes) assert.match(c, /^[A-Z][A-Za-z0-9]{0,31}$/, `${p} ${l} ${k.id}`);
       }

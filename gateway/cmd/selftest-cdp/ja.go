@@ -34,6 +34,15 @@ type jaState struct {
 	ReadShown     bool
 	EnShown       bool
 	Scrolled      bool
+	// the 12-key layout (J2; flick.go)
+	Reading            string
+	Mode               string
+	FlickRows          int
+	KbdH, KbdBottom    float64
+	InnerH             float64
+	KanaKeys           int
+	KanaMinW, KanaMinH float64
+	Guide              string
 }
 
 func jaStateNow(ctx context.Context, cdp *client) (jaState, error) {

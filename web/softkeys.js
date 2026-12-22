@@ -184,8 +184,8 @@
   // ---- The own keyboard of the notebook layout (Duo stage 2, 2026-12-22) ----
   // padKeys returns the rows of the keyboard drawn under the video when the screen is split in two (folded iPhone Duo,
   // or the HUD switch): [[key...] x 6]. A key is
-  //   { id, code, label, shiftLabel?, w, kind: 'key' | 'mod' | 'ios' | 'ja', repeat? }  (combination keys: combo instead
-  //   of code; 'ios' and 'ja' are handled by app.js and send nothing themselves)
+  //   { id, code, label, shiftLabel?, w, kind: 'key' | 'mod' | 'ios' | 'ja' | 'layout', repeat? }  (combination keys:
+  //   combo instead of code; 'ios', 'ja' and 'layout' are handled by app.js and send nothing themselves)
   // w is its width relative to the other keys of its row (each row fills the width). Labels follow the host's layout
   // (us or jp; symbols from symbols = Y2KeyChars.SYMBOLS) and OS (modifier names, the input source key). Modifiers have
   // the ids of keySet (they share the modifier state machine with the key row).
@@ -247,7 +247,8 @@
     } else {
       row5.push({ id: 'k-ime', combo: ['MetaLeft', 'Space'], label: msg('Input source'), w: 1.6, kind: 'key' }, space);
     }
-    row5.push({ id: 'ios', label: '\u2328', w: 1.2, kind: 'ios' },
+    // 'layout': to the 12-key layout of the Japanese input (J2; shown only while it is on, app.js)
+    row5.push({ id: 'layout', label: '12', w: 1, kind: 'layout' }, { id: 'ios', label: '\u2328', w: 1.2, kind: 'ios' },
       k('ArrowLeft', 1, { label: '\u2190' }), k('ArrowDown', 1, { label: '\u2193' }), k('ArrowUp', 1, { label: '\u2191' }), k('ArrowRight', 1, { label: '\u2192' }));
     return [row0, row1, row2, row3, row4, row5];
   }
@@ -257,8 +258,11 @@
   // keys not sent yet are dropped and the fingers become a gesture (the caller hands them to the trackpad recognizer).
   // A key that repeats (Backspace, the arrows, ...) is sent while held, after REPEAT_DELAY_MS and then every REPEAT_MS;
   // a modifier held LONG_MS is "alone" (see createMods). Two fingers are two key taps.
-  // opts: { emit(action), now() -> ms, setTimer(fn, ms) -> id, clearTimer(id) }. Actions:
-  //   { t: 'key', key }           a key tapped (sent on the lift; for a modifier, its tap)
+  // A key with flick: true (the kana keys of the 12-key layout, J2) also has a direction: where its finger moved
+  // before it lifted (opts.dirOf(dx, dy) -> 'c' | 'l' | 'u' | 'r' | 'd'; move(id, x, y) reports the finger).
+  // opts: { emit(action), now() -> ms, setTimer(fn, ms) -> id, clearTimer(id), dirOf }. Actions:
+  //   { t: 'key', key, dir }      a key tapped (sent on the lift; for a modifier, its tap; dir for a flick key)
+  //   { t: 'flick', key, dir }    the direction of a flick key's finger changed (for drawing the guide)
   //   { t: 'repeat', key }        a key sent while held (the first one and each repeat)
   //   { t: 'alone', key }         a modifier held long
   //   { t: 'gesture', ids }       these fingers are a gesture now (their keys were dropped)
@@ -271,9 +275,10 @@
     const clearTimer = opts.clearTimer || ((id) => clearTimeout(id));
     const touches = new Map(); // id -> { key, t, timer, done }
     function stop(p) { if (p.timer !== null) { clearTimer(p.timer); p.timer = null; } }
-    function down(id, key) {
+    const dirOf = opts.dirOf || (() => 'c');
+    function down(id, key, x, y) {
       const t = now();
-      const p = { key, t, timer: null, done: false };
+      const p = { key, t, timer: null, done: false, x0: x || 0, y0: y || 0, dir: 'c' };
       touches.set(id, p);
       if (key) emit({ t: 'press', key, on: true });
       // three or more fingers that all touched within GESTURE_MS: a gesture
@@ -298,7 +303,15 @@
       stop(p);
       if (p.key) emit({ t: 'press', key: p.key, on: false });
       if (p.done || p.repeated || !p.key) return;
-      emit({ t: 'key', key: p.key });
+      emit(p.key.flick ? { t: 'key', key: p.key, dir: p.dir } : { t: 'key', key: p.key });
+    }
+    function move(id, x, y) {
+      const p = touches.get(id);
+      if (!p || p.done || !p.key || !p.key.flick) return;
+      const d = dirOf(x - p.x0, y - p.y0);
+      if (d === p.dir) return;
+      p.dir = d;
+      emit({ t: 'flick', key: p.key, dir: d });
     }
     // cancel: the finger was taken away (pointercancel): nothing is sent for it
     function cancel(id) {
@@ -309,7 +322,7 @@
       if (p.key) emit({ t: 'press', key: p.key, on: false });
     }
     function reset() { for (const id of [...touches.keys()]) cancel(id); }
-    return { down, up, cancel, reset, size: () => touches.size };
+    return { down, move, up, cancel, reset, size: () => touches.size };
   }
 
   // Four-finger swipes on the trackpad (G1): public shortcuts of each OS (no private mechanisms)

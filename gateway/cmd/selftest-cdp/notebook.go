@@ -205,6 +205,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := checkNotebookGeom(g, name, float64(s.fold)); err != nil {
 			return err
 		}
+		if err := flickSizeCheck(ctx, cdp, name); err != nil {
+			return err
+		}
 		if hudShots != "" {
 			if err := os.MkdirAll(hudShots, 0o700); err != nil {
 				return err
@@ -221,6 +224,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 				return err
 			}
 			if err := notebookJa(ctx, cdp, lines); err != nil {
+				return err
+			}
+			if err := notebookFlick(ctx, cdp, lines); err != nil {
 				return err
 			}
 		}
@@ -250,6 +256,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	if err := notebookManualFit(ctx, cdp, g); err != nil {
+		return err
+	}
+	if err := flickSizeCheck(ctx, cdp, "390x844 with the HUD switch"); err != nil {
 		return err
 	}
 	if err := notebookSafeArea(ctx, cdp); err != nil {

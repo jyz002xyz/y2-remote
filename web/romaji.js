@@ -109,8 +109,29 @@
       pending = '';
     }
 
+    // put: kana typed as they are (the 12-key layout, J2); pending letters are settled first
+    function put(s) {
+      typed.push({ kana, pending });
+      flush();
+      kana += s;
+    }
+
+    // changeLast: replaces the last kana by next(it) (the ゛゜小 key); false when there is none to change
+    function changeLast(next) {
+      if (pending) return false;
+      const a = [...kana];
+      const n = a.length ? next(a[a.length - 1]) : '';
+      if (!n) return false;
+      typed.push({ kana, pending });
+      a[a.length - 1] = n;
+      kana = a.join('');
+      return true;
+    }
+
     return {
       input,
+      put,
+      changeLast,
       back,
       flush,
       // "nn" is ん whatever follows (only whether the second n starts the next kana is open)

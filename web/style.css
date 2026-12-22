@@ -179,6 +179,27 @@ body.input-active #video {
 #nb-sug button.sug.sel { box-shadow: inset 0 0 0 2px #5af; }
 #nb-sug button.sug.part { text-decoration: underline dotted; }
 #nb-sug #nb-more { flex: 0 0 auto; width: 30px; }
+/* The 12-key layout (J2): four rows in the height of the six QWERTY rows; the guide of a flick key over it */
+.nb-row.flick { height: calc(var(--row-h, 36px) * 1.5); }
+.nb-row.flick button { font-size: 20px; }
+.nb-row.flick button.key, .nb-row.flick button.kmod, .nb-row.flick button.layout, .nb-row.flick button.ja { font-size: 13px; background: #333; }
+.nb-row button.layout { font-size: 12px; background: #333; }
+#nb-flick {
+  position: fixed; z-index: 30; width: calc(var(--cell) * 3); height: calc(var(--cell) * 3); pointer-events: none;
+  display: grid; grid-template: repeat(3, var(--cell)) / repeat(3, var(--cell));
+}
+#nb-flick[hidden] { display: none; }
+#nb-flick span {
+  display: flex; align-items: center; justify-content: center; border-radius: 6px; background: #444; color: #eee;
+  font: 20px/1 system-ui, sans-serif; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+#nb-flick span[hidden] { visibility: hidden; display: flex; }
+#nb-flick span.on { background: #2f7fd0; color: #fff; }
+#nb-flick span[data-dir=c] { grid-area: 2 / 2; }
+#nb-flick span[data-dir=l] { grid-area: 2 / 1; }
+#nb-flick span[data-dir=u] { grid-area: 1 / 2; }
+#nb-flick span[data-dir=r] { grid-area: 2 / 3; }
+#nb-flick span[data-dir=d] { grid-area: 3 / 2; }
 .nb-row button.ja { font-size: 13px; background: #333; }
 .nb-row button.ja.on { background: #2f5f8f; color: #fff; }
 #nb-kbd { display: flex; flex-direction: column; flex: none; overflow: hidden; }

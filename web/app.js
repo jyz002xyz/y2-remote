@@ -2606,7 +2606,7 @@
   }
 
   function layoutNotebook(split) {
-    if (padSig !== keyrowSig) renderPadKeys();
+    if (padSig !== padWant()) renderPadKeys();
     const open = !hudDetails.hidden;
     hud.dataset.layout = 'notebook';
     hud.classList.toggle('details-float', open); // the details float over the video, above the bar
@@ -2651,15 +2651,27 @@
     return I.text(shifted ? k.shiftLabel : k.label);
   }
 
+  // which keys to draw: the 12-key layout while the Japanese input uses it (J2), else the QWERTY keys (the 12-key
+  // switch shown only while the Japanese input is on)
+  function padWant() {
+    const mode = jaHook ? jaHook.padMode() : 'qwerty';
+    return keyrowSig + '|' + mode;
+  }
+
   function renderPadKeys() {
-    padSig = keyrowSig;
-    padRows = window.Y2SoftKeys.padKeys(hostPlatform, window.Y2KeyInput.hostLayout(), window.Y2KeyChars && window.Y2KeyChars.SYMBOLS);
+    padSig = padWant();
+    const mode = jaHook ? jaHook.padMode() : 'qwerty';
+    const flick = mode === 'flick';
+    padRows = flick ? window.Y2Flick.rows()
+      : window.Y2SoftKeys.padKeys(hostPlatform, window.Y2KeyInput.hostLayout(), window.Y2KeyChars && window.Y2KeyChars.SYMBOLS);
     nbKbd.textContent = '';
+    nbKbd.classList.toggle('flick', flick);
     padButtons.clear();
     padRows.forEach((row, i) => {
       const r = document.createElement('div');
-      r.className = 'nb-row' + (i === 0 ? ' fn' : '');
+      r.className = 'nb-row' + (flick ? ' flick' : i === 0 ? ' fn' : '');
       for (const k of row) {
+        if (k.kind === 'layout' && !flick && mode !== 'qwerty-ja') continue; // the 12-key switch: Japanese only
         const b = document.createElement('button');
         b.type = 'button';
         b.tabIndex = -1; // keys are pressed with fingers; the focus stays where it is
@@ -2669,6 +2681,9 @@
         b.textContent = padLabel(k);
         if (k.kind === 'ios') b.setAttribute('aria-label', I.t('iOS keyboard'));
         if (k.code === 'Space') b.setAttribute('aria-label', 'Space');
+        if (flick && k.code === 'Space') b.textContent = I.t('Space');
+        if (k.kind === 'layout') b.setAttribute('aria-label', flick ? I.t('QWERTY keys') : I.t('12-key layout'));
+        if (k.kind === 'kmod') b.setAttribute('aria-label', I.t('Voiced or small kana'));
         b._key = k;
         padButtons.set(k.id, b);
         r.appendChild(b);
@@ -2701,15 +2716,57 @@
     showPadMods();
   }
 
+  // The guide of a flick key (J2): its kana in a cross over the key while the finger is on it, the one the finger
+  // points to now marked (as on the iOS keyboard). Fixed over the page and kept inside the window
+  const flickGuide = document.createElement('div');
+  flickGuide.id = 'nb-flick';
+  flickGuide.hidden = true;
+  flickGuide.setAttribute('aria-hidden', 'true');
+  const flickCells = {};
+  for (const d of ['c', 'l', 'u', 'r', 'd']) {
+    const c = document.createElement('span');
+    c.dataset.dir = d;
+    flickGuide.appendChild(c);
+    flickCells[d] = c;
+  }
+  document.body.appendChild(flickGuide);
+  function showFlickGuide(key, dir) {
+    const b = padButtons.get(key.id);
+    if (!b || !key.chars) { flickGuide.hidden = true; return; }
+    const r = b.getBoundingClientRect();
+    const s = Math.max(28, Math.min(r.width, r.height)); // one cell
+    const cx = Math.min(Math.max(r.left + r.width / 2, 1.5 * s), window.innerWidth - 1.5 * s);
+    const cy = Math.min(Math.max(r.top + r.height / 2, 1.5 * s), window.innerHeight - 1.5 * s);
+    flickGuide.style.setProperty('--cell', s + 'px');
+    flickGuide.style.left = (cx - 1.5 * s) + 'px';
+    flickGuide.style.top = (cy - 1.5 * s) + 'px';
+    const D = window.Y2Flick.DIRS;
+    for (const d of D) {
+      const ch = key.chars[D.indexOf(d)] || '';
+      flickCells[d].textContent = ch;
+      flickCells[d].hidden = !ch;
+      flickCells[d].classList.toggle('on', d === dir);
+    }
+    flickGuide.hidden = false;
+  }
+
   function onKeyPad(a) {
     switch (a.t) {
       case 'press': {
         const b = padButtons.get(a.key.id);
         if (b) b.classList.toggle('down', a.on);
+        if (a.key.flick) {
+          if (a.on) showFlickGuide(a.key, 'c');
+          else flickGuide.hidden = true;
+        }
         break;
       }
+      case 'flick':
+        showFlickGuide(a.key, a.dir);
+        if (selftest) console.log('SELFTEST flick dir=' + a.dir);
+        break;
       case 'key':
-        if (jaHook && jaHook.key(a.key)) break; // the Japanese input took it (J1)
+        if (jaHook && jaHook.key(a.key, a.dir)) break; // the Japanese input took it (J1, J2)
         if (a.key.kind === 'mod') {
           sendSoft(softMods.tap(a.key.mod), 'notebook');
           showModStates();
@@ -2750,7 +2807,8 @@
       default:
     }
   }
-  const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now() });
+  const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
+    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy) });
 
   // ---- Word suggestions (E1, 2026-12-22; web/suggest.js) ----
   // The strip between the HUD bar and the keyboard shows up to three words for the word typed on the own keyboard;
@@ -2959,7 +3017,12 @@
   let jaTimer = 0;
   let jaWant = 0;          // Enter came before the candidates: the time it did (0: not waiting)
   let jaSending = false;
-  try { jaOn = localStorage.getItem(JA_KEY) === '1'; } catch (_) { /* private mode */ }
+  const JA_FLICK_KEY = 'y2-remote.ja-flick'; // '1': the 12-key layout (J2)
+  let jaFlick = false;
+  try {
+    jaOn = localStorage.getItem(JA_KEY) === '1';
+    jaFlick = localStorage.getItem(JA_FLICK_KEY) === '1';
+  } catch (_) { /* private mode */ }
 
   function jaStopReason() {
     if (!jaOn) return 'off';
@@ -2967,7 +3030,8 @@
     if (typeof scene === 'string' && scene !== 'normal') return 'scene';
     if (document.activeElement === kf.input) return 'keyfield';
     if (document.activeElement === sink) return 'ios';
-    if (padRows && padRows.flat().some((x) => x.kind === 'mod' && x.mod !== 'shift' && softMods.state(x.mod) !== 'off')) return 'modifier';
+    // (by name: the 12-key layout has no modifier keys, the key row may have them on)
+    if (softMods && ['ctrl', 'alt', 'meta'].some((m) => softMods.state(m) !== 'off')) return 'modifier';
     if (!jaAvailable) return 'unavailable';
     return '';
   }
@@ -3055,11 +3119,26 @@
   }
 
   // A key of the own keyboard: true when the Japanese input took it (it is not sent)
-  function jaKey(k) {
+  function jaKey(k, dir) {
     if (k.kind === 'ja') { jaToggle(); return true; }
+    if (k.kind === 'layout') { jaSetFlick(!jaFlick); return true; }
+    const twelve = k.kind === 'kana' || k.kind === 'kmod'; // keys of the 12-key layout that send nothing themselves
     if (jaStopReason() !== '') {
       if (jaComposing()) { jaDrop(); jaShow(); }
-      return false;
+      return twelve; // (stopped while a finger was on it: dropped)
+    }
+    if (k.kind === 'kana') {
+      const s = window.Y2Flick.charOf(k.kana, dir || 'c');
+      if (s) {
+        jaComposer.put(s);
+        if (selftest) console.log(`SELFTEST flick typed key=${k.kana} dir=${dir || 'c'}`);
+        jaAfterEdit();
+      }
+      return true;
+    }
+    if (k.kind === 'kmod') {
+      if (jaComposer.changeLast(window.Y2Flick.cycle)) jaAfterEdit();
+      return true;
     }
     const ch = padChar(k);
     if (ch && ch !== ' ' && /^[\x21-\x7e]$/.test(ch)) {
@@ -3099,6 +3178,24 @@
     sugShow();
   }
 
+  // The 12-key layout (J2): chosen with the 12 / ABC key while the Japanese input is on, kept on the device. It is
+  // drawn only while the Japanese input is in use; stopped (a password field and the like), the QWERTY keys are back
+  function jaSetFlick(on) {
+    jaCommitNow();
+    jaFlick = on;
+    try { localStorage.setItem(JA_FLICK_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
+    if (selftest) console.log(`SELFTEST ja layout=${on ? 'flick' : 'qwerty'}`);
+    jaShow();
+  }
+  function jaPadMode() {
+    if (!jaOn) return 'qwerty';
+    return jaStopReason() === '' && jaFlick ? 'flick' : 'qwerty-ja';
+  }
+  // redraws the keyboard when the keys to draw changed (called after any change of the Japanese input's state)
+  function jaSyncPad() {
+    if (nbActive && padRows && padSig !== padWant()) renderPadKeys();
+  }
+
   function jaShowKey() {
     const b = padButtons.get('ja');
     if (!b) return;
@@ -3111,6 +3208,7 @@
   // draws the strip while the Japanese input is in use; false: not in use (the word suggestions draw it)
   function jaShow() {
     const why = jaStopReason();
+    jaSyncPad();
     if (why !== '') {
       if (jaComposing()) jaDrop();
       jaRead.hidden = true;
@@ -3148,7 +3246,7 @@
   jaHook = {
     active: () => jaStopReason() === '',
     show: jaShow,
-    key: (k) => jaKey(k),
+    key: (k, dir) => jaKey(k, dir),
     tap(i) {
       if (jaStopReason() !== '' || !jaComposing()) return false;
       const k = jaPage * 3 + i;
@@ -3170,6 +3268,7 @@
       sugShow();
     },
     showKey: jaShowKey,
+    padMode: jaPadMode,
   };
   jaShowKey();
 
@@ -3238,7 +3337,7 @@
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
     if (nbKbd.contains(ev.target)) {
       padTouches.set(ev.pointerId, 'kbd');
-      keyPad.down(ev.pointerId, padKeyAt(ev));
+      keyPad.down(ev.pointerId, padKeyAt(ev), ev.clientX, ev.clientY);
     } else {
       padTouches.set(ev.pointerId, 'pad');
       trackpad.down(ev.pointerId, ev.clientX, ev.clientY);
@@ -3251,6 +3350,7 @@
     p.x = ev.clientX;
     p.y = ev.clientY;
     if (padTouches.get(ev.pointerId) === 'pad') trackpad.move(ev.pointerId, ev.clientX, ev.clientY);
+    else keyPad.move(ev.pointerId, ev.clientX, ev.clientY); // a flick key's direction (J2)
   });
   for (const type of ['pointerup', 'pointercancel']) {
     nbEl.addEventListener(type, (ev) => {
@@ -3479,10 +3579,26 @@
     window.__y2SelftestJa = () => {
       const r = jaComposer.reading();
       const se = document.scrollingElement;
+      const kb = nbKbd.getBoundingClientRect();
+      const kanaKeys = [...nbKbd.querySelectorAll('button.kana')].map((b) => b.getBoundingClientRect());
+      const g = flickGuide.hidden ? null : flickGuide.querySelector('span.on');
       return JSON.stringify({ on: jaOn, available: jaAvailable, stop: jaStopReason(), readingLen: [...r].length,
+        reading: r, mode: jaPadMode(), flickRows: nbKbd.querySelectorAll('.nb-row.flick').length, kbdH: kb.height,
+        kbdBottom: kb.bottom, innerH: window.innerHeight, kanaKeys: kanaKeys.length,
+        kanaMinW: kanaKeys.length ? Math.min(...kanaKeys.map((b) => b.width)) : 0,
+        kanaMinH: kanaKeys.length ? Math.min(...kanaKeys.map((b) => b.height)) : 0,
+        guide: flickGuide.hidden ? '' : (g ? g.textContent : '?'),
         fresh: !!r && jaCandsFor === r, cands: jaCandsFor === r ? jaCands.map((c) => c.t) : [], sel: jaSel,
         shown: sugButtons.map((b) => b.textContent), readShown: !jaRead.hidden, enShown: !sugEn.hidden,
         scrolled: window.scrollX !== 0 || window.scrollY !== 0 || se.scrollHeight > se.clientHeight + 1 });
+    };
+    // sets the Japanese input and its layout at once (the size checks of the 12-key layout)
+    window.__y2SelftestJaSet = (on, flick) => {
+      jaOn = on;
+      jaFlick = flick;
+      jaShowKey();
+      sugShow();
+      return jaPadMode();
     };
     window.__y2SelftestIme = () => {
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };

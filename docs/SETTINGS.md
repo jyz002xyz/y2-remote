@@ -236,6 +236,13 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     convert. Backspace takes back one character, Esc drops the reading. Another key of the own keyboard, or input from
     elsewhere (the trackpad, the video, the key row), sends the selected candidate first. Nothing reaches the host before
     a candidate is sent; the host's input method is not used (leave it in alphanumeric mode)
+  - 12-key layout (flick): with Japanese on, the 12 key next to ⌨ switches to four rows of kana keys (あかさたなはまやらわ,
+    the punctuation key, ゛゜小), in the height of the QWERTY keys; ABC switches back. The choice is kept on the device. A
+    kana key types its first kana when tapped, and the others when the finger moves 20 px or more left, up, right or
+    down before it lifts (the larger movement decides); a cross over the key shows the kana, the one the finger points
+    to marked. ゛゜小 changes the kana before it in turn (か → が, は → ば → ぱ, つ → っ → づ); Backspace takes back the last
+    change. The kana go into the reading and are converted, chosen and sent as above (Space, Enter, Backspace and Esc
+    are on the 12 keys too). While the Japanese input is stopped (below), the QWERTY keys are shown
   - The Japanese input stops, the reading being dropped without sending anything, while the host reports a password
     field, the lock screen or an unknown scene, while the key-input field or the iOS keyboard has the focus, while a
     modifier other than Shift is on, and when the gateway has no dictionary (the keys then go as they are)
