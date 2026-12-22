@@ -1778,10 +1778,52 @@
   for (const t of ['keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend']) {
     document.addEventListener(t, (ev) => attempt('diag', () => diagRecord(ev)), true); // before the handlers below
   }
+  // The page's geometry (J-c, 2026-12-22): sizes and states only, to see how much room the iOS keyboard leaves on a
+  // folded iPhone Duo. kind 'now', or 'keyboard' for the last moment the iOS keyboard was open (pressing "Save
+  // diagnostics" may close it first)
+  function diagView(kind) {
+    const vv = window.visualViewport;
+    const scale = vv && vv.scale > 0 ? vv.scale : 1;
+    const rect = (el) => {
+      if (!el || el.hidden || el.getClientRects().length === 0) return null;
+      const b = el.getBoundingClientRect();
+      return { l: b.left, t: b.top, w: b.width, h: b.height };
+    };
+    const segs = window.viewport && window.viewport.segments ? Array.from(window.viewport.segments).slice(0, 4) : [];
+    const a = document.activeElement;
+    const focus = a === sink ? 'sink' : a === kf.input ? 'keyfield' : a && a !== document.body ? 'other' : 'none';
+    const parts = [];
+    for (const [name, el] of [['stage', stage], ['bar', hud], ['strip', sugEl], ['keyboard', $('nb-kbd')], ['pad', $('nb-pad')], ['row', keyrow]]) {
+      const r = rect(el);
+      if (r) parts.push({ name, ...r });
+    }
+    return {
+      kind, at: Math.round(performance.now()), inner_w: window.innerWidth, inner_h: window.innerHeight,
+      vv_w: vv ? vv.width : 0, vv_h: vv ? vv.height : 0, vv_top: vv ? vv.offsetTop : 0, vv_scale: scale,
+      keyboard_h: vv ? Math.max(0, window.innerHeight - vv.height * scale) : 0,
+      segments: segs.map((s) => ({ l: s.left, t: s.top, w: s.width, h: s.height })),
+      posture: navigator.devicePosture && navigator.devicePosture.type ? navigator.devicePosture.type : '',
+      orientation: window.innerWidth > window.innerHeight ? 'landscape' : 'portrait',
+      notebook: nbActive ? nbActive.source : '', layout: hud.dataset.layout || '', focus, parts,
+    };
+  }
+  // The last view while the iOS keyboard was open (the input field focused and the visible area clearly shorter)
+  let diagKbView = null;
+  function noteKbView() {
+    if (document.activeElement === sink && window.Y2Layout.keyboardOpen(true, window.innerHeight, window.visualViewport)) diagKbView = diagView('keyboard');
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => setTimeout(noteKbView, 0));
+    window.visualViewport.addEventListener('scroll', () => setTimeout(noteKbView, 0));
+  }
+  document.addEventListener('focusin', () => setTimeout(noteKbView, 300));
+
   async function saveDiagnostics() {
+    noteKbView();
     const body = {
       page: { web: webLoaded, platform: hostPlatform, layout: window.Y2KeyInput.hostLayout(), user_agent: navigator.userAgent.slice(0, 200) },
       events: diagEvents,
+      views: [diagView('now'), diagKbView].filter(Boolean),
     };
     try {
       const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
@@ -1794,6 +1836,8 @@
       if (selftest) console.log('SELFTEST diag failed ' + e);
     }
   }
+  // pressing it keeps the focus where it is (the iOS keyboard stays open for the 'now' view)
+  $('diag-save').addEventListener('pointerdown', (ev) => ev.preventDefault());
   $('diag-save').addEventListener('click', (ev) => { ev.stopPropagation(); saveDiagnostics(); });
 
   // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real

@@ -5,7 +5,8 @@
 //
 // What is kept is checked again here, whatever the page sent: never a typed character, inserted text, clipboard
 // content or a secret. A key is kept only when it names a key (Shift, Process); a character only counts (data_len).
-// Events in the key-input field or in a secure scene keep only their kind. The file holds at most MaxBatches saves
+// Events in the key-input field or in a secure scene keep only their kind. Views (J-c) are sizes, rectangles and
+// states from fixed lists, nothing else. The file holds at most MaxBatches saves
 // and MaxBytes, the oldest dropped first. It is readable by the gateway's user only (0600) on Linux and macOS; on
 // Windows by the gateway's account, SYSTEM and administrators (diag_windows.go).
 package diag
@@ -15,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sync"
@@ -51,10 +53,46 @@ type Page struct {
 	UserAgent string `json:"user_agent,omitempty"` // the browser
 }
 
+// Rect is a rectangle in CSS pixels.
+type Rect struct {
+	L float64 `json:"l"`
+	T float64 `json:"t"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+// View is the page's geometry at one moment (J-c, added 2026-12-22: how much room the iOS keyboard leaves on a
+// folded iPhone Duo). Sizes and states only, no content.
+type View struct {
+	Kind        string  `json:"kind"`                  // now, or keyboard: the last moment the iOS keyboard was open
+	At          float64 `json:"at"`                    // milliseconds since the page was loaded
+	InnerW      float64 `json:"inner_w"`               // window.innerWidth
+	InnerH      float64 `json:"inner_h"`               // window.innerHeight
+	VVW         float64 `json:"vv_w"`                  // visualViewport width
+	VVH         float64 `json:"vv_h"`                  // visualViewport height
+	VVTop       float64 `json:"vv_top"`                // visualViewport offsetTop
+	VVScale     float64 `json:"vv_scale"`              // visualViewport scale
+	KeyboardH   float64 `json:"keyboard_h"`            // what the keyboard is taken to cover: innerHeight - vv height
+	Segments    []Rect  `json:"segments,omitempty"`    // window.viewport.segments (at most 4)
+	Posture     string  `json:"posture,omitempty"`     // navigator.devicePosture.type
+	Orientation string  `json:"orientation,omitempty"` // portrait, landscape
+	Notebook    string  `json:"notebook,omitempty"`    // the notebook layout's source: segments, manual ("": off)
+	Layout      string  `json:"layout,omitempty"`      // the HUD's layout (notebook, keyboard, ...)
+	Focus       string  `json:"focus,omitempty"`       // sink (the input field: the iOS keyboard), keyfield, other, none
+	Parts       []Part  `json:"parts,omitempty"`       // where the page's parts are (at most 8)
+}
+
+// Part is one part of the page and its rectangle.
+type Part struct {
+	Name string `json:"name"` // stage, bar, strip, keyboard, pad, row
+	Rect
+}
+
 // Request is the body of POST /api/diag.
 type Request struct {
 	Page   Page    `json:"page"`
 	Events []Event `json:"events"`
+	Views  []View  `json:"views,omitempty"`
 }
 
 // Batch is one line of the file.
@@ -64,7 +102,83 @@ type Batch struct {
 	ServerWeb string  `json:"server_web"` // the web version the gateway serves now
 	Page      Page    `json:"page"`
 	Events    []Event `json:"events"`
+	Views     []View  `json:"views,omitempty"`
 	Dropped   int     `json:"dropped,omitempty"` // events over MaxEvents
+}
+
+const (
+	maxViews    = 4
+	maxSegments = 4
+	maxParts    = 8
+)
+
+var (
+	viewKinds    = setOf("now", "keyboard")
+	postures     = setOf("continuous", "folded")
+	orientations = setOf("portrait", "landscape")
+	notebooks    = setOf("segments", "manual")
+	focuses      = setOf("sink", "keyfield", "other", "none")
+	partNames    = setOf("stage", "bar", "strip", "keyboard", "pad", "row")
+	reLayoutName = regexp.MustCompile(`^[a-z-]{0,16}$`)
+)
+
+// px keeps a size within reason, to a tenth of a pixel (NaN and the like become 0)
+func px(v float64) float64 {
+	if v != v || v < -100000 || v > 100000 {
+		return 0
+	}
+	return math.Round(v*10) / 10
+}
+
+func cleanRect(r Rect) Rect { return Rect{L: px(r.L), T: px(r.T), W: px(r.W), H: px(r.H)} }
+
+// CleanViews keeps the views' numbers and known states only.
+func CleanViews(vs []View) []View {
+	out := []View{}
+	for _, v := range vs {
+		if len(out) == maxViews {
+			break
+		}
+		if !viewKinds[v.Kind] {
+			continue
+		}
+		c := View{Kind: v.Kind, At: max(0, px(v.At)), InnerW: px(v.InnerW), InnerH: px(v.InnerH), VVW: px(v.VVW), VVH: px(v.VVH),
+			VVTop: px(v.VVTop), VVScale: px(v.VVScale), KeyboardH: px(v.KeyboardH)}
+		for _, s := range v.Segments {
+			if len(c.Segments) == maxSegments {
+				break
+			}
+			c.Segments = append(c.Segments, cleanRect(s))
+		}
+		if postures[v.Posture] {
+			c.Posture = v.Posture
+		}
+		if orientations[v.Orientation] {
+			c.Orientation = v.Orientation
+		}
+		if notebooks[v.Notebook] {
+			c.Notebook = v.Notebook
+		}
+		if reLayoutName.MatchString(v.Layout) {
+			c.Layout = v.Layout
+		}
+		if focuses[v.Focus] {
+			c.Focus = v.Focus
+		}
+		for _, p := range v.Parts {
+			if len(c.Parts) == maxParts {
+				break
+			}
+			if partNames[p.Name] {
+				c.Parts = append(c.Parts, Part{Name: p.Name, Rect: cleanRect(p.Rect)})
+			}
+		}
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 var (
@@ -172,7 +286,7 @@ func (s *Store) Path() string { return filepath.Join(s.dir, FileName) }
 func (s *Store) Save(req Request, session, serverWeb string) (int, error) {
 	page, evs, dropped := Clean(req)
 	line, err := json.Marshal(Batch{Time: s.now().UTC().Format(time.RFC3339Nano), Session: session, ServerWeb: serverWeb,
-		Page: page, Events: evs, Dropped: dropped})
+		Page: page, Events: evs, Views: CleanViews(req.Views), Dropped: dropped})
 	if err != nil {
 		return 0, err
 	}

@@ -234,7 +234,12 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   first; 0600 on Linux and macOS; on Windows readable by the gateway's account, SYSTEM and administrators). Kept: the kind,
   `code`, the key's name only for named keys (Shift, Process), the IME flags, the input type, how many characters an event
   carried, what the client did with it, and the page's and server's web versions. Never kept: typed characters, inserted
-  text, clipboard content. Events in the key-input field or during a secure scene keep only their kind
+  text, clipboard content. Events in the key-input field or during a secure scene keep only their kind. The save also
+  keeps the page's geometry (sizes and states only): the window and visual viewport sizes, the height the on-screen
+  keyboard is taken to cover, the viewport segments, the posture and orientation, the notebook layout's source, the
+  HUD's layout, which kind of element has the focus, and the rectangles of the video, the bar, the suggestion strip,
+  the keyboard, the trackpad and the key row; once as it is now and once as it was the last time the iOS keyboard was
+  open. Pressing the button does not take the focus from the input field
 - Values stored on a device (localStorage) are per Origin. After the listen port changes, the new URL has no stored values, so the server defaults apply
 - Session cookies are not separated by port, but sessions are lost when the gateway restarts, so you log in again with your passkey at the new URL
   (passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes)

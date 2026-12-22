@@ -280,7 +280,21 @@ func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := openHudTab(ctx, cdp, "status"); err != nil {
 		return err
 	}
+	// with the input field focused (the iOS keyboard open), pressing the button keeps the focus there (J-c: the view
+	// is taken with the keyboard still open)
+	if _, err := evaluate(ctx, cdp, `document.getElementById('sink').focus(), 'ok'`); err != nil {
+		return err
+	}
 	if err := tapElement(ctx, cdp, "diag-save"); err != nil {
+		return err
+	}
+	if id, err := activeID(ctx, cdp); err != nil {
+		return err
+	} else if id != "sink" {
+		return fmt.Errorf("[diag] \"Save diagnostics\" took the focus from the input field (now %q)", id)
+	}
+	fmt.Println("  ✔ [diag] \"Save diagnostics\" kept the focus in the input field (the iOS keyboard stays open)")
+	if _, err := evaluate(ctx, cdp, `document.activeElement.blur(), 'ok'`); err != nil {
 		return err
 	}
 	return expect(ctx, lines, []check{{"[diag] \"Save diagnostics\" kept the last events on the gateway", regexp.MustCompile(`^SELFTEST diag saved events=([1-9]|1[0-9]|20)$`)}})

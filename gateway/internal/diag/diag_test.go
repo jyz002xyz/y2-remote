@@ -63,6 +63,41 @@ func TestCleanKeepsNoText(t *testing.T) {
 	}
 }
 
+// Views (J-c) keep sizes, rectangles and states from fixed lists: other fields, unknown names and words are left out.
+func TestCleanViews(t *testing.T) {
+	body := `{"page":{},"events":[],"views":[
+	  {"kind":"keyboard","at":1234.56,"inner_w":382,"inner_h":830,"vv_w":382,"vv_h":402.25,"vv_top":0,"vv_scale":1,
+	   "keyboard_h":427.75,"segments":[{"l":0,"t":0,"w":382,"h":415},{"l":0,"t":415,"w":382,"h":415}],
+	   "posture":"folded","orientation":"portrait","notebook":"segments","layout":"keyboard","focus":"sink",
+	   "parts":[{"name":"stage","l":0,"t":0,"w":382,"h":300},{"name":"hunter2","l":1,"t":1,"w":1,"h":1}],
+	   "text":"zq7view","title":"Password1"},
+	  {"kind":"now","inner_w":1e9,"posture":"zq7view","layout":"Hello World","focus":"zq7view","notebook":"x"},
+	  {"kind":"zq7view","inner_w":1},
+	  {"kind":"now"},{"kind":"now"},{"kind":"now"}]}`
+	var req Request
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	vs := CleanViews(req.Views)
+	if len(vs) != maxViews {
+		t.Fatalf("%d views kept, want %d (the unknown kind dropped, then the limit)", len(vs), maxViews)
+	}
+	v := vs[0]
+	if v.Kind != "keyboard" || v.VVH != 402.3 || v.KeyboardH != 427.8 || len(v.Segments) != 2 || v.Posture != "folded" ||
+		v.Notebook != "segments" || v.Focus != "sink" || len(v.Parts) != 1 || v.Parts[0].Name != "stage" {
+		t.Fatalf("first view: %+v", v)
+	}
+	if w := vs[1]; w.InnerW != 0 || w.Posture != "" || w.Layout != "" || w.Focus != "" || w.Notebook != "" {
+		t.Fatalf("second view kept bad values: %+v", w)
+	}
+	b, _ := json.Marshal(vs)
+	for _, s := range []string{"zq7view", "Password1", "hunter2", "Hello"} {
+		if bytes.Contains(b, []byte(s)) {
+			t.Fatalf("%q reached the kept views: %s", s, b)
+		}
+	}
+}
+
 func TestCleanLimitsAndBadPage(t *testing.T) {
 	var evs []Event
 	for i := 0; i < MaxEvents+5; i++ {

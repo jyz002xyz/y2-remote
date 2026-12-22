@@ -208,11 +208,14 @@ if ((status == 0)); then
   elif ! grep -qE '"type":"(beforeinput|keydown)"' "$diagf" || ! grep -qE '"server_web":"[0-9a-f]{8}"' "$diagf"; then
     echo "  ✘ [diag] the diagnostics file has no events or no web version" >&2
     status=1
+  elif ! grep -qE '"views":\[\{"kind":"now","at":[0-9.]+,"inner_w":[1-9][0-9.]*,"inner_h":[1-9]' "$diagf"; then
+    echo "  ✘ [diag] the diagnostics file has no view of the page's geometry (J-c)" >&2
+    status=1
   elif grep -qE 'zq7diag|日本|abc' "$diagf"; then
     echo "  ✘ [diag] the diagnostics file contains typed text" >&2
     status=1
   else
-    echo "  ✔ [diag] the diagnostics file (0600) has the events and the web version, and no typed text"
+    echo "  ✔ [diag] the diagnostics file (0600) has the events, the web version and the page's geometry, and no typed text"
   fi
   # Disconnect reasons (added 2026-12-15): client_connected / client_disconnected in the audit log come in pairs, and
   # the reasons of the "Reconnect" button, leaving the page (reload) and stopping the gateway (TERM) are recorded
