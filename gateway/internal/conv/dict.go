@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -244,7 +245,8 @@ type wentry struct {
 
 // Add adds a word.
 func (w *Writer) Add(reading string, lid, rid, cost int, text string) error {
-	if reading == "" || text == "" || lid < 0 || rid < 0 || lid >= w.N || rid >= w.N || cost < -32768 || cost > 32767 {
+	if reading == "" || text == "" || lid < 0 || rid < 0 || lid >= w.N || rid >= w.N ||
+		lid > math.MaxUint16 || rid > math.MaxUint16 || cost < math.MinInt16 || cost > math.MaxInt16 {
 		return fmt.Errorf("bad word %q", reading)
 	}
 	if w.words == nil {
@@ -278,6 +280,9 @@ func (w *Writer) Bytes() ([]byte, error) {
 		})
 	}
 	sort.Strings(keys)
+	if w.N > math.MaxUint16 || w.Unknown > math.MaxUint16 || len(keys) > math.MaxUint32 || ents > math.MaxUint32 {
+		return nil, errors.New("too many words")
+	}
 	var raw bytes.Buffer
 	raw.WriteString(Magic)
 	hdr := struct {
