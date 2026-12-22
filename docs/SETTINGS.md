@@ -232,7 +232,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   (also logged at start as `web files ... web_version=`). The Status tab shows the version the page was loaded with ("Page").
   Reconnecting does not load the page again, so each later connection asks again; when the server's files changed, the row
   shows both versions and a notice asks for a reload
-- Input diagnostics: "Save diagnostics" in the Status tab sends the last 20 keyboard and input events to the gateway
+- Input diagnostics: "Save diagnostics" in the Status tab sends the last 30 keyboard and input events to the gateway
   (`POST /api/diag`), which keeps them in `diag.jsonl` next to the audit log (at most 30 saves and 256 KiB, the oldest dropped
   first; 0600 on Linux and macOS; on Windows readable by the gateway's account, SYSTEM and administrators). Kept: the kind,
   `code`, the key's name only for named keys (Shift, Process), the IME flags, the input type, how many characters an event

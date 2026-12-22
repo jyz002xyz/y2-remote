@@ -302,7 +302,7 @@ func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
 	if _, err := evaluate(ctx, cdp, `document.activeElement.blur(), 'ok'`); err != nil {
 		return err
 	}
-	return expect(ctx, lines, []check{{"[diag] \"Save diagnostics\" kept the last events on the gateway", regexp.MustCompile(`^SELFTEST diag saved events=([1-9]|1[0-9]|20)$`)}})
+	return expect(ctx, lines, []check{{"[diag] \"Save diagnostics\" kept the last events on the gateway", regexp.MustCompile(`^SELFTEST diag saved events=([1-9]|[12][0-9]|30)$`)}})
 }
 
 // notebookInput checks what the bottom part sends (at the first size).

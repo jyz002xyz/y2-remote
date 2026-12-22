@@ -1756,7 +1756,7 @@
   // (never the characters) and what the page did with them (the Keys row's text, in English). "Save diagnostics" in
   // the Status tab sends them to the gateway, which keeps them for the owner's checks (POST /api/diag; the gateway
   // cleans them again). Events in the key-input field or while the host shows a secure scene keep only their kind
-  const DIAG_EVENTS = 20;
+  const DIAG_EVENTS = 30; // as many as the gateway keeps (diag.MaxEvents)
   let diagEvents = [];
   let diagLast = null;
   function diagRecord(ev) {
