@@ -241,6 +241,13 @@ func runGateway() int {
 		fmt.Fprintln(os.Stderr, "refusing to start (audit log):", err)
 		return 1
 	}
+	// Held until this process ends or restarts itself, so that y2-remotectl recover does not change the settings file
+	// under a running gateway. Not being able to hold it is no reason not to run
+	if held, err := settings.Hold(stateDir); err != nil {
+		log.Warn("cannot mark the state directory as in use", "err", err)
+	} else {
+		defer held.Close()
+	}
 	log.Info("configuration files", "files", confFiles)
 	for _, w := range conffile.DirWarnings(confFiles) {
 		log.Warn("configuration file directory is not private", "detail", w)
@@ -275,6 +282,9 @@ func runGateway() int {
 	}
 	if *iceIP, err = resolveTailscale(*iceIP, false); err != nil {
 		return fail(1, "cannot start (-ice-ip)", err)
+	}
+	if err := checkTailnet(*listen, *iceIP); err != nil {
+		return fail(1, "refusing to start", err)
 	}
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -361,6 +371,9 @@ func printConfig(confFiles []string, allowHosts []string) int {
 	}
 	iceIP, err := resolveTailscale(get("ice-ip"), false)
 	if err != nil && code == 0 {
+		problem(err)
+	}
+	if err := checkTailnet(listen, iceIP); err != nil && code == 0 {
 		problem(err)
 	}
 	explicit := map[string]bool{}
@@ -538,6 +551,35 @@ func resolveTailscale(v string, withPort bool) (string, error) {
 		return "", fmt.Errorf("no Tailscale IPv4 address")
 	}
 	return ip + port, nil
+}
+
+// checkTailnet checks that the addresses for listening and ICE, where they are in the Tailscale address range, belong
+// to Tailscale on this machine. Values that cannot be parsed are left to the validation of the settings.
+func checkTailnet(listen, iceIP string) error {
+	host, _, _ := net.SplitHostPort(listen)
+	for _, s := range []string{host, iceIP} {
+		if err := server.CheckTailnetAddr(net.ParseIP(s), server.SystemInterfaces, tailscaleIPs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tailscaleIPs returns the addresses `tailscale ip` prints (none if it fails).
+func tailscaleIPs() []net.IP {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, tailscaleCmd[0], "ip").Output()
+	if err != nil {
+		return nil
+	}
+	var ips []net.IP
+	for _, f := range strings.Fields(string(out)) {
+		if ip := net.ParseIP(f); ip != nil {
+			ips = append(ips, ip)
+		}
+	}
+	return ips
 }
 
 // tlsFiles returns the certificate and key for listening on TLS (empty for plain text).

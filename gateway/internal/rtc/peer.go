@@ -61,6 +61,21 @@ const (
 	ClientEventBurst = 10
 )
 
+// Rate of the other control messages (keyframe_request, set_video, set_text_method, set_cursor_mode), in
+// messages/second (burst of 40). They follow the user's actions or a decoding problem, so a client does not need more.
+// Messages over the limit are dropped
+const (
+	ControlRate  = 20
+	ControlBurst = 40
+)
+
+// MaxCandidates is the most ICE candidates accepted from the client per connection. A browser sends one per network
+// address and protocol, far fewer than this. The connection is ended when it sends more
+const MaxCandidates = 100
+
+// ErrTooManyCandidates means that the client sent more than MaxCandidates ICE candidates.
+var ErrTooManyCandidates = errors.New("too many ICE candidates")
+
 // ClientEvents are the events a client may report with control client_event (and as the reason when closing the
 // WebSocket). Anything else is rejected (strings from the client are never written to the log as is).
 //   - connect_*: why this connection was started (first connection, automatic reconnect after a disconnect, the
@@ -168,6 +183,9 @@ type Peer struct {
 	inputRL  *ratelimit.Bucket
 	errorRL  *ratelimit.Bucket // client_error reports
 	eventRL  *ratelimit.Bucket // client_event notifications
+	ctrlRL   *ratelimit.Bucket // the other control messages
+
+	candidates atomic.Int32 // ICE candidates received from the client
 
 	mu        sync.Mutex
 	channels  map[string]*webrtc.DataChannel
@@ -241,6 +259,7 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		inputRL:  ratelimit.New(InputRate, 0),
 		errorRL:  ratelimit.New(ClientErrorRate, ClientErrorBurst),
 		eventRL:  ratelimit.New(ClientEventRate, ClientEventBurst),
+		ctrlRL:   ratelimit.New(ControlRate, ControlBurst),
 		channels: map[string]*webrtc.DataChannel{},
 		heldKeys: map[string]bool{},
 		logAt:    map[string]time.Time{},
@@ -346,6 +365,9 @@ func Fingerprint(der []byte) string {
 
 // AddCandidate adds an ICE candidate from the client.
 func (p *Peer) AddCandidate(c webrtc.ICECandidateInit) error {
+	if p.candidates.Add(1) > MaxCandidates {
+		return ErrTooManyCandidates
+	}
 	return p.pc.AddICECandidate(c)
 }
 
@@ -589,6 +611,9 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		}
 		return p.sendIfOpen(m)
 	case LabelControl:
+		if !p.ctrlRL.Allow() {
+			return nil
+		}
 		if c := m.(*ipc.Control); c.Kind == ipc.CtrlKeyframeRequest {
 			p.sink.RequestKeyframe()
 			return nil

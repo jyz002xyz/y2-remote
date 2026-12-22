@@ -113,6 +113,7 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 ## 5. Network
 
 - The listen address (`listen`) may only be a loopback IP (127.0.0.1, ::1) or an IP in the Tailscale address ranges (100.64.0.0/10, fd7a:115c:a1e0::/48).
+  Because other networks use 100.64.0.0/10 too, such an address must also belong to Tailscale's network interface on this machine.
   `0.0.0.0`, host names, LAN IPs, etc. cause startup to be refused
 - **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update
 - ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated

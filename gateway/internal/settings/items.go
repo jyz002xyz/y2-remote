@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/auth"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
@@ -170,6 +171,9 @@ func normRPName(v string) (string, error) {
 	for _, r := range v {
 		if unicode.IsControl(r) {
 			return "", errors.New("RP display name must not contain control characters")
+		}
+		if auth.Invisible(r) {
+			return "", errors.New("RP display name must not contain invisible characters")
 		}
 	}
 	return v, nil

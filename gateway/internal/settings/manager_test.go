@@ -518,15 +518,43 @@ func TestRecover(t *testing.T) {
 	if resp := e.m.Set(ch("ice-port=18444"), true, "t"); resp.Error != "" {
 		t.Fatal(resp.Error)
 	}
-	p, err := Recover(e.state, time.Now())
+	// Refused while a gateway holds the state directory, and for another settings file; nothing changes then
+	held, err := Hold(e.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Recover(e.state, e.file, time.Now()); !errors.Is(err, ErrInUse) {
+		t.Fatalf("while in use: %v", err)
+	}
+	held.Close()
+	if _, err := Recover(e.state, filepath.Join(e.dir, "other.conf"), time.Now()); !errors.Is(err, ErrOtherFile) {
+		t.Fatalf("another settings file: %v", err)
+	}
+	if _, err := os.Stat(e.file); err != nil {
+		t.Fatalf("a refused recover changed the settings file: %v", err)
+	}
+	p, err := Recover(e.state, e.file, time.Now())
 	if err != nil || p == nil {
 		t.Fatalf("recover %v %v", p, err)
 	}
 	if _, err := os.Stat(e.file); !os.IsNotExist(err) {
 		t.Fatal("a settings file that did not exist before remained")
 	}
-	if p, _ := Recover(e.state, time.Now()); p != nil {
+	if p, _ := Recover(e.state, e.file, time.Now()); p != nil {
 		t.Fatal("reverted a second time")
+	}
+}
+
+func TestRPNameRejectsInvisible(t *testing.T) {
+	for _, v := range []string{"a\u202eb", "a\u200bb", "a\u2028b", "a\u2029b", "\ufeffa", "a\U000e0041"} {
+		if _, err := normRPName(v); err == nil {
+			t.Errorf("%q is accepted", v)
+		}
+	}
+	for _, v := range []string{"y2-remote", "自宅の PC", "café ☕"} {
+		if _, err := normRPName(v); err != nil {
+			t.Errorf("%q: %v", v, err)
+		}
 	}
 }
 

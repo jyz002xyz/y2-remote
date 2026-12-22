@@ -19,6 +19,8 @@ type Conn struct {
 
 	sendSeq uint64 // guarded by wmu; sequence number of the last input message sent
 	recvSeq uint64 // Recv is assumed to be called from a single goroutine
+
+	frameTimeout time.Duration // FrameTimeout (shorter in tests)
 }
 
 // Handshake sends the local HELLO, then receives and validates the peer's HELLO.
@@ -57,6 +59,10 @@ func Handshake(nc net.Conn, local Hello, timeout time.Duration) (*Conn, error) {
 		return nil, fmt.Errorf("%w: peer has the same role as us (%s)", ErrHandshake, h.Role)
 	}
 	c.remote = *h
+	// From here on there is no time limit on waiting for the next message, only on a message that has started
+	c.frameTimeout = FrameTimeout
+	c.rd.started = func() { _ = nc.SetReadDeadline(time.Now().Add(c.frameTimeout)) }
+	c.rd.finished = func() { _ = nc.SetReadDeadline(time.Time{}) }
 	return c, nil
 }
 
@@ -102,6 +108,10 @@ func (c *Conn) write(m Message) error {
 
 // WriteTimeout is the maximum time allowed for writing one frame. Exceeding it is a write error.
 const WriteTimeout = 2 * time.Second
+
+// FrameTimeout is the maximum time from the first byte of a frame until all of it has been read. Exceeding it is a read
+// error, so a peer that stops in the middle of a message does not hold the connection forever.
+const FrameTimeout = 10 * time.Second
 
 // Recv receives the next message. A type the peer's role may not send, or a second HELLO, is an error.
 // If an input message's sequence number is not the previous one + 1 (gap, regression or duplicate), it returns

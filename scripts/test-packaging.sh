@@ -48,6 +48,16 @@ for name in gateway helper; do
   fi
 done
 
+echo "=== The package version"
+for v in 0.0.0-dev 1.2.3 1.2.3-rc.1 1.2.3~test+1; do
+  command make -s check-version VERSION="$v" >/dev/null 2>&1 && ok "VERSION=$v" || ng "VERSION=$v is refused"
+done
+# shellcheck disable=SC2016 # the dollar signs are for make
+for v in '' v1.2.3 '1.2 3' "1;touch $work/ran" "1\$(shell touch $work/ran)" "1\`touch $work/ran\`" "1'" '1"' 1/../2 '1$$x'; do
+  command make -s check-version VERSION="$v" >/dev/null 2>&1 && ng "VERSION=$v is accepted" || ok "refused: VERSION=$v"
+done
+[[ ! -e $work/ran ]] && ok "no command in VERSION was run" || ng "a command in VERSION was run"
+
 nfpm=$(command -v nfpm || true)
 [[ -n $nfpm ]] || nfpm=$HOME/go/bin/nfpm
 if [[ ! -x $nfpm ]]; then

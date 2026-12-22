@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/gateway/internal/fsutil"
 )
 
 // Temporary profiles of headless Chrome (cleanup fixed on 2026-12-19).
@@ -42,8 +44,9 @@ type chromeProc struct {
 // group. On failure too, it removes the profile it created before returning.
 func startChrome(ctx context.Context, chromePath string, args []string) (*chromeProc, error) {
 	root := profileRoot()
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, fmt.Errorf("cannot create the directory for temporary profiles: %w", err)
+	// The default is a fixed name in a shared directory: it must be ours, and not a symbolic link
+	if err := fsutil.EnsurePrivateDir(root); err != nil {
+		return nil, fmt.Errorf("cannot use the directory for temporary profiles: %w", err)
 	}
 	profile, err := os.MkdirTemp(root, "profile-")
 	if err != nil {

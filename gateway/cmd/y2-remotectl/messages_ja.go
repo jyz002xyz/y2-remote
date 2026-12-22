@@ -18,6 +18,7 @@ Common flags:
   --json            print JSON
   --yes             do not ask (required for changes that need a restart when not run from a terminal)
   --admin-socket P  admin socket (default $XDG_RUNTIME_DIR/y2-remote/admin.sock)
+  --config FILE     recover only: the configuration file, if the gateway is started with -config
 Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to the gateway, 4 declined at the prompt
 `: `使い方:
   y2-remotectl status [--json]                       ゲートウェイの状態
@@ -32,6 +33,7 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
   --json            JSON で出す
   --yes             確認を省く（端末でないときは、再起動が要る変更に必須）
   --admin-socket P  管理用ソケット（既定 $XDG_RUNTIME_DIR/y2-remote/admin.sock）
+  --config FILE     recover だけ：ゲートウェイを -config 付きで起動しているときの設定ファイル
 終了コード: 0 成功、1 失敗、2 使い方・値の誤り、3 ゲートウェイに接続できない、4 確認で取りやめた
 `,
 	"Write changes as key=value: %q":      "「項目=値」の形で書いてください: %q",
@@ -89,6 +91,8 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"This restores the previous settings and restarts the gateway. Connected clients (%d) will be disconnected. Continue?": "元の設定に戻してゲートウェイを起動し直します。接続中の端末（%d 台）は切れます。続けますか？",
 	"Restoring the previous settings and restarting the gateway.":                                                          "元の設定に戻し、ゲートウェイを起動し直します。",
 	"The gateway is running. Use y2-remotectl config revert instead.":                                                      "ゲートウェイが動いています。y2-remotectl config revert を使ってください。",
+	"Cannot tell whether the gateway has stopped. Stop it first:":                                                          "ゲートウェイが止まっているか確かめられません。先に止めてください:",
+	"If the gateway is started with -config, give the same file with --config.":                                            "ゲートウェイを -config 付きで起動しているときは、同じファイルを --config で指定してください。",
 	"Cannot restore:": "元に戻せません:",
 	"Restored the configuration file %s to its content before the change.": "設定ファイル %s を、変更の前の内容に戻しました。",
 	"  %s: %s (undone value %s)": "  %s: %s（取り消した値 %s）",

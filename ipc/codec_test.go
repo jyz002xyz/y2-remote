@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -535,6 +536,43 @@ func pipePair(t *testing.T) (gw, helper *Conn) {
 		t.Fatal(err)
 	}
 	return gw, <-ch
+}
+
+// A frame that has started must arrive within frameTimeout, wherever it stops; waiting between frames has no limit
+func TestFrameTimeout(t *testing.T) {
+	b, err := Encode(&Key{Seq: Seq{1}, Code: "KeyA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, HeaderSize, len(b) - 1} {
+		gw, helper := pipePair(t)
+		helper.frameTimeout = 50 * time.Millisecond
+		go func() { _, _ = gw.nc.Write(b[:n]) }()
+		got := make(chan error, 1)
+		go func() { _, err := helper.Recv(); got <- err }()
+		select {
+		case err := <-got:
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("stopped after %d bytes: %v", n, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("stopped after %d bytes: still waiting", n)
+		}
+	}
+
+	gw, helper := pipePair(t)
+	helper.frameTimeout = 50 * time.Millisecond
+	go func() {
+		for range 3 {
+			_ = gw.Send(&Key{Code: "KeyA"})
+			time.Sleep(150 * time.Millisecond) // longer than frameTimeout
+		}
+	}()
+	for i := range 3 {
+		if _, err := helper.Recv(); err != nil {
+			t.Fatalf("message %d after a pause: %v", i, err)
+		}
+	}
 }
 
 // ime_reverted (added 2026-12-19): the helper can send it, the gateway cannot. It takes no fields

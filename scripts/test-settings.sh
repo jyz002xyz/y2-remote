@@ -197,10 +197,19 @@ ok "when the gateway cannot start with the new settings, it reverts at once"
 
 # 7. recover while stopped
 ctl config set ice-port=$((base + 4)) --yes >/dev/null || fail "cannot change the ICE port"
+cp "$conf" "$tmp/conf.pending"
+# Refused while the gateway runs, also when the admin socket cannot be found
+ctl recover --config "$conf" >"$tmp/recover.out" 2>&1 && fail "recover worked while the gateway was running"
+ctl recover --config "$conf" --admin-socket "$tmp/none.sock" >"$tmp/recover.out" 2>&1 &&
+  fail "recover worked while the gateway was running (another admin socket)"
+grep -q "The gateway is running" "$tmp/recover.out" || fail "recover does not say that the gateway is running: $(cat "$tmp/recover.out")"
 kill "$gw"
 for _ in $(seq 1 50); do kill -0 "$gw" 2>/dev/null || break; sleep 0.1; done
 grep -q "ice-port = $((base + 4))" "$conf" || fail "the change was not written"
-out=$(ctl recover) || fail "recover failed: $out"
+# Without --config only the user settings file may be restored, and this gateway uses another one
+ctl recover >"$tmp/recover.out" 2>&1 && fail "recover restored a file it was not told about"
+cmp -s "$conf" "$tmp/conf.pending" || fail "a refused recover changed the configuration file"
+out=$(ctl recover --config "$conf") || fail "recover failed: $out"
 cmp -s "$conf" "$tmp/conf.before" || fail "recover did not restore the configuration file"
 [[ ! -e $tmp/state/y2-remote/settings-pending.json ]] || fail "the pending state was left behind"
 start_gateway

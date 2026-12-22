@@ -79,10 +79,34 @@ else
   exit 1
 fi
 
-# place <source> <destination> <mode>: installs it owned by root only when the content differs. 0 if installed, 1 if
-# the same
+# root_only <path>: succeeds if only root can change the file or directory (following symbolic links)
+root_only() {
+  local uid mode
+  read -r uid mode < <(stat -L -c '%u %a' "$1") || return 1
+  ((uid == 0 && (8#$mode & 8#022) == 0))
+}
+
+# check_dirs <file>: succeeds if only root can change every existing directory above the file, both as written and with
+# symbolic links resolved. root runs what is installed there, so nobody else may be able to exchange it
+check_dirs() {
+  local d
+  for d in "$(dirname "$1")" "$(realpath -m "$(dirname "$1")")"; do
+    while :; do
+      if [[ -e $d ]] && ! root_only "$d"; then
+        echo "FAIL $d must be owned by root and not writable by its group or others; not installing $1" >&2
+        return 1
+      fi
+      [[ $d == / ]] && break
+      d=$(dirname "$d")
+    done
+  done
+}
+
+# place <source> <destination> <mode>: installs it owned by root only when the content differs or others could change
+# it. 0 if installed, 1 if the same
 place() {
-  if [[ -f $2 ]] && cmp -s "$1" "$2"; then
+  check_dirs "$2" || exit 1
+  if [[ -f $2 ]] && cmp -s "$1" "$2" && root_only "$2"; then
     echo "no change: $2"
     return 1
   fi

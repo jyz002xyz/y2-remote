@@ -3,12 +3,15 @@ package settings
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/fsutil"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
@@ -126,12 +129,46 @@ func restoreFile(p *Pending) error {
 	return conffile.WriteAtomic(p.File, []byte(p.Backup))
 }
 
+// Errors of Recover
+var (
+	ErrInUse     = errors.New("a gateway is running with this state directory")
+	ErrOtherFile = errors.New("the pending change is to another configuration file")
+)
+
+func lockPath(dir string) string { return filepath.Join(dir, "gateway.lock") }
+
+// Hold marks the state directory as used by a running gateway, until the returned file is closed or the process ends.
+// Several gateways may hold it at once; it only keeps Recover away.
+func Hold(dir string) (io.Closer, error) {
+	if err := fsutil.EnsurePrivateDir(dir); err != nil {
+		return nil, err
+	}
+	return fsutil.Lock(lockPath(dir), false)
+}
+
 // Recover restores the settings file from before the pending change while the gateway is not running
-// (y2-remotectl recover). It returns the reverted Pending (nil if nothing was pending).
-func Recover(dir string, now time.Time) (*Pending, error) {
+// (y2-remotectl recover). It returns the reverted Pending (nil if nothing was pending). file is the settings file the
+// gateway uses: a pending change to another file is refused (ErrOtherFile), and so is everything while a gateway holds
+// the state directory (ErrInUse).
+func Recover(dir, file string, now time.Time) (*Pending, error) {
 	p, err := LoadPending(dir)
 	if err != nil || p == nil {
 		return nil, err
+	}
+	l, err := fsutil.Lock(lockPath(dir), true)
+	if errors.Is(err, fsutil.ErrLocked) {
+		return nil, ErrInUse
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer l.Close()
+	// Read again: it may have been settled before the lock was taken
+	if p, err = LoadPending(dir); err != nil || p == nil {
+		return nil, err
+	}
+	if filepath.Clean(p.File) != filepath.Clean(file) {
+		return nil, fmt.Errorf("%w: %s", ErrOtherFile, p.File)
 	}
 	if err := restoreFile(p); err != nil {
 		return nil, err

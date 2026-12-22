@@ -39,6 +39,9 @@ func WriteMessage(w io.Writer, m Message) error {
 type Reader struct {
 	r   io.Reader
 	hdr [HeaderSize]byte
+	// started is called when the first bytes of a frame have arrived, finished when the whole frame has been read
+	// (nil: not called). Conn limits the time a started frame may take with them
+	started, finished func()
 }
 
 // NewReader returns a Reader that reads from r.
@@ -50,11 +53,18 @@ func NewReader(r io.Reader) *Reader { return &Reader{r: r} }
 // Oversized lengths and unknown types are detected before reading the payload (no huge allocations).
 // The bytes referenced by the returned Message are freshly allocated on each call.
 func (rd *Reader) ReadMessage() (Message, error) {
-	if _, err := io.ReadFull(rd.r, rd.hdr[:]); err != nil {
-		if err == io.ErrUnexpectedEOF {
-			return nil, fmt.Errorf("ipc: connection closed in the middle of a header: %w", err)
-		}
+	got, err := io.ReadAtLeast(rd.r, rd.hdr[:], 1)
+	if err != nil {
 		return nil, err // io.EOF is a normal end at a frame boundary
+	}
+	if rd.started != nil {
+		rd.started()
+	}
+	if _, err := io.ReadFull(rd.r, rd.hdr[got:]); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, fmt.Errorf("ipc: connection closed in the middle of a header: %w", err)
 	}
 	n := binary.BigEndian.Uint32(rd.hdr[:4])
 	t := MsgType(rd.hdr[4])
@@ -73,6 +83,9 @@ func (rd *Reader) ReadMessage() (Message, error) {
 			err = io.ErrUnexpectedEOF
 		}
 		return nil, fmt.Errorf("ipc: connection closed in the middle of the %s payload: %w", t, err)
+	}
+	if rd.finished != nil {
+		rd.finished()
 	}
 	m, err := DecodePayload(t, payload)
 	if err != nil {

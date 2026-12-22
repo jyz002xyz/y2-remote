@@ -11,6 +11,12 @@
 # The package version is VERSION (default 0.0.0-dev). Where y2-capture cannot be built, no package is built (make deb fails).
 
 VERSION ?= 0.0.0-dev
+# VERSION goes into shell commands and package names (in the release workflow it comes from the tag), so only plain
+# version characters are accepted. A dollar sign is refused here, before anything expands it; the rest in check-version
+ifneq (,$(findstring $$,$(value VERSION)))
+$(error VERSION must not contain a dollar sign)
+endif
+export VERSION
 RELEASE ?= 1
 ARCH ?= amd64
 NFPM ?= $(shell command -v nfpm 2>/dev/null || echo $(HOME)/go/bin/nfpm)
@@ -20,7 +26,7 @@ LDFLAGS := -s -w
 PKG_WEB := /usr/share/y2-remote/web
 ROOT := dist/root
 
-.PHONY: all build capture test test-go test-web test-gui test-capture test-scripts selftest stage deb rpm licenses clean
+.PHONY: all build capture test test-go test-web test-gui test-capture test-scripts selftest check-version stage deb rpm licenses clean
 
 all: build
 
@@ -76,8 +82,12 @@ selftest:
 	./scripts/selftest-chrome.sh
 	./scripts/test-settings-chrome.sh
 
+check-version:
+	@case "$$VERSION" in [0-9]*) ;; *) echo "VERSION must start with a digit" >&2; exit 1 ;; esac
+	@case "$$VERSION" in *[!0-9A-Za-z.+~-]*) echo "VERSION may contain only letters, digits and . + ~ -" >&2; exit 1 ;; esac
+
 # Lay out the package contents in dist/root/
-stage:
+stage: check-version
 	rm -rf dist/root
 	install -d $(ROOT)/usr/bin $(ROOT)/usr/libexec/y2-remote $(ROOT)/usr/share/y2-remote \
 		$(ROOT)/usr/lib/systemd/user $(ROOT)/usr/share/doc/y2-remote $(ROOT)/usr/share/y2-remote/contrib/system/systemd \

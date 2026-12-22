@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the scripts that run as root (contrib/system/lid-ignore.sh, contrib/system/disable-system-rdp.sh) without
-# root (added 2026-12-15).
+# Tests the scripts that run as root (contrib/system/lid-ignore.sh, contrib/system/disable-system-rdp.sh, and how
+# contrib/system/setup-headless-session.sh installs files) without root (added 2026-12-15).
 #
 # They run as "root" inside a user namespace (unshare -rm; not sudo; privileges stay those of this user), with
 # systemctl, busctl, grdctl and so on replaced by fake commands. A temporary directory is mounted over
@@ -129,4 +129,20 @@ echo "== disable-system-rdp: no arguments (as before; credentials are not touche
 echo 1 >"$ST"/cred; "$R/disable-system-rdp.sh" >"$H/r4" 2>&1; e=$?
 [ $e = 0 ] && [ "$(cat "$ST/cred")" = 1 ] && ! grep -q "clear-credentials" "$H/r4" && ok "disabled only (credentials kept)" || ng "no arguments (exit=$e)"
 echo "== disable-system-rdp: invalid argument"; "$R/disable-system-rdp.sh" --bogus >/dev/null 2>&1; e=$?; [ $e = 2 ] && ok "prints usage and exits 2" || ng "exit=$e"
+echo "== setup-headless-session: place (installs only below directories that only root can change)"
+# Only its functions are taken from the script. In this namespace the directories above $H do not belong to "root", so
+# stat reports them as root's, except those below $H/w
+cat >"$H/place.sh" <<'SH'
+set -euo pipefail
+eval "$(sed -n -e '/^root_only() {/,/^}/p' -e '/^check_dirs() {/,/^}/p' -e '/^place() {/,/^}/p' "$1/setup-headless-session.sh")"
+stat() { case ${@: -1} in "$H"/w/*) command stat "$@" ;; *) echo "0 755" ;; esac; }
+place "$H/src" "$2" 0755
+SH
+export H; echo content >"$H/src"; umask 022; mkdir -p "$H/w/good" "$H/w/open/sub" "$H/w/other"; chmod 0775 "$H/w/open"
+place() { bash "$H/place.sh" "$R" "$H/w/$1" >"$H/p" 2>&1; }
+place good/new/x && cmp -s "$H/src" "$H/w/good/new/x" && [ "$(stat -c %a "$H/w/good/new/x")" = 755 ] && ok "installed" || ng "not installed: $(cat "$H/p")"
+place good/new/x; [ $? = 1 ] && grep -q "no change" "$H/p" && ok "the same content is not installed again" || ng "second time: $(cat "$H/p")"
+chmod 0777 "$H/w/good/new/x"; place good/new/x && [ "$(stat -c %a "$H/w/good/new/x")" = 755 ] && ok "a file others can change is replaced" || ng "loose file: $(cat "$H/p")"
+! place open/sub/x && [ ! -e "$H/w/open/sub/x" ] && grep -q "FAIL .*/open must" "$H/p" && ok "refused below a directory its group can change" || ng "open directory: $(cat "$H/p")"
+ln -s ../open/sub "$H/w/other/link"; ! place other/link/x && [ ! -e "$H/w/open/sub/x" ] && ok "refused through a symbolic link to it" || ng "symbolic link: $(cat "$H/p")"
 [ $fail = 0 ] && echo "result: OK" || { echo "result: FAILED"; exit 1; }

@@ -1251,7 +1251,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			ss.log.Debug("client ICE candidate", "candidate", m.Candidate.Candidate)
-			if err := p.AddCandidate(*m.Candidate); err != nil {
+			if err := p.AddCandidate(*m.Candidate); errors.Is(err, rtc.ErrTooManyCandidates) {
+				ss.log.Warn("too many ICE candidates; disconnecting", "max", rtc.MaxCandidates)
+				ss.end("bad_candidate")
+				return
+			} else if err != nil {
 				ss.log.Debug("cannot add ICE candidate", "err", err)
 			}
 		default:

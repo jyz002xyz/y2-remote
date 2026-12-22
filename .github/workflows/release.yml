@@ -13,7 +13,20 @@ permissions:
 env:
   GOTOOLCHAIN: auto
 jobs:
+  # Only version tags are released (v1.2.3, v1.2.3-rc.1): the tag name goes into commands and file names
+  tag:
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the tag name
+        shell: bash
+        run: |
+          if ! [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "not a version tag" >&2
+            exit 1
+          fi
   deb:
+    needs: tag
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -44,6 +57,7 @@ jobs:
           name: deb
           path: dist/*.deb
   rpm:
+    needs: tag
     permissions:
       contents: read
     runs-on: ubuntu-latest

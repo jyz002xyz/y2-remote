@@ -146,6 +146,9 @@ y2-remotectl recover                                  # writes backup back to th
 systemctl --user start y2-remote-gateway.service
 ```
 
+`recover` works only while the gateway is stopped, and only on the user settings file. If the gateway is started with
+`-config FILE`, give the same file: `y2-remotectl recover --config FILE`.
+
 ## 5. Audit log
 
 | Event | Contents |
@@ -167,7 +170,7 @@ y2-remotectl config set <key>=<value> … [--yes] [--json]
 y2-remotectl config unset <key> … [--yes] [--json]
 y2-remotectl config confirm
 y2-remotectl config revert [--yes]
-y2-remotectl recover                 # restore the configuration file from before a pending change, while the gateway is not running
+y2-remotectl recover [--config FILE] # restore the configuration file from before a pending change, while the gateway is not running
 ```
 
 - For changes that need a restart, it shows that connected devices will be disconnected and that the change is reverted unless confirmed, and asks for confirmation (`--yes` skips it; required when not on a terminal)

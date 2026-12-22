@@ -266,7 +266,7 @@ var ErrUnavailable = errors.New("cannot connect to the gateway")
 func Call(path string, req Request) (Response, error) {
 	c, err := ipc.DialSameUser(path)
 	if err != nil {
-		return Response{}, fmt.Errorf("%w (admin socket %s; is the gateway running?): %v", ErrUnavailable, path, err)
+		return Response{}, fmt.Errorf("%w (admin socket %s; is the gateway running?): %w", ErrUnavailable, path, err)
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(ioTimeout))

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -45,7 +46,11 @@ func ValidateRPID(rpID string) error {
 	return nil
 }
 
-// ValidateLabel checks a credential label (1 to 64 characters, no control characters).
+// Invisible reports whether r shows nothing itself but can change how the text around it looks: format characters
+// (zero-width characters, bidirectional controls, tags) and the line and paragraph separators.
+func Invisible(r rune) bool { return unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }
+
+// ValidateLabel checks a credential label (1 to 64 characters, no control or invisible characters).
 func ValidateLabel(s string) error {
 	if s == "" || utf8.RuneCountInString(s) > 64 || !utf8.ValidString(s) {
 		return errors.New("label must be 1 to 64 characters")
@@ -53,6 +58,9 @@ func ValidateLabel(s string) error {
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
 			return errors.New("label must not contain control characters")
+		}
+		if Invisible(r) {
+			return errors.New("label must not contain invisible characters")
 		}
 	}
 	return nil

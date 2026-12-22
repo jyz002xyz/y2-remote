@@ -146,6 +146,9 @@ y2-remotectl recover                                  # backup を設定ファ�
 systemctl --user start y2-remote-gateway.service
 ```
 
+`recover` は、ゲートウェイが止まっているときに、利用者の設定ファイルだけを戻します。ゲートウェイを `-config FILE` 付きで起動しているときは、
+同じファイルを指定します（`y2-remotectl recover --config FILE`）。
+
 ## 5. 監査ログ
 
 | イベント | 内容 |
@@ -167,7 +170,7 @@ y2-remotectl config set <項目>=<値> … [--yes] [--json]
 y2-remotectl config unset <項目> … [--yes] [--json]
 y2-remotectl config confirm
 y2-remotectl config revert [--yes]
-y2-remotectl recover                 # ゲートウェイが動いていないときに、確定待ちの前の設定ファイルに戻す
+y2-remotectl recover [--config FILE] # ゲートウェイが動いていないときに、確定待ちの前の設定ファイルに戻す
 ```
 
 - 再起動が要る変更では、接続中の端末が切れること、確定しないと元に戻ることを表示し、確認を求めます（`--yes` で省く。端末でないときは `--yes` が必須）

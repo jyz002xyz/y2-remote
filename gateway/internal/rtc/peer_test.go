@@ -135,11 +135,29 @@ func testPeer(sink Sink, inputRate float64) *Peer {
 		inputRL:  ratelimit.New(inputRate, 0).WithClock(frozen),
 		errorRL:  ratelimit.New(ClientErrorRate, ClientErrorBurst).WithClock(frozen),
 		eventRL:  ratelimit.New(ClientEventRate, ClientEventBurst).WithClock(frozen),
+		ctrlRL:   ratelimit.New(ControlRate, ControlBurst).WithClock(frozen),
 		channels: map[string]*webrtc.DataChannel{},
 		heldKeys: map[string]bool{},
 		logAt:    map[string]time.Time{},
 		clip:     NewClipTracker(offClipPolicy(), frozen),
 		clipDone: make(chan struct{}),
+	}
+}
+
+// Control messages over the rate are dropped without ending the connection
+func TestControlRate(t *testing.T) {
+	sink := &recSink{}
+	p := testPeer(sink, InputRate)
+	for range ControlBurst + 20 {
+		if err := send(t, p, LabelControl, `{"type":"keyframe_request"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sink.kf != ControlBurst {
+		t.Fatalf("%d keyframe requests passed on, want %d", sink.kf, ControlBurst)
+	}
+	if err := send(t, p, LabelControl, `{"type":"set_cursor_mode","mode":"client"}`); err != nil || len(sink.sent()) != 0 {
+		t.Fatalf("over the rate: %v, passed on %d", err, len(sink.sent()))
 	}
 }
 

@@ -10,7 +10,7 @@
 //	y2-remotectl config unset <key> ... [--yes] [--json]
 //	y2-remotectl config confirm
 //	y2-remotectl config revert [--yes]
-//	y2-remotectl recover
+//	y2-remotectl recover [--config FILE]
 //
 // Human-readable output follows the environment's language (English or Japanese, see i18n.go);
 // --json output is the same in every language.
@@ -24,12 +24,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/settings"
 	"github.com/jyz002xyz/y2-remote/ipc"
+	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 )
 
 // Exit codes
@@ -48,6 +51,7 @@ const timeFormat = "2006-01-02 15:04:05"
 
 type cli struct {
 	sock    string
+	config  string // the gateway's settings file, for recover ("": the user settings file)
 	json    bool
 	yes     bool
 	lang    string // message language: "en" or "ja"
@@ -81,6 +85,7 @@ Common flags:
   --json            print JSON
   --yes             do not ask (required for changes that need a restart when not run from a terminal)
   --admin-socket P  admin socket (default $XDG_RUNTIME_DIR/y2-remote/admin.sock)
+  --config FILE     recover only: the configuration file, if the gateway is started with -config
 Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to the gateway, 4 declined at the prompt
 `))
 }
@@ -91,6 +96,7 @@ func (c *cli) run(args []string) int {
 	fs.SetOutput(io.Discard)
 	// The default is the c.sock that main chose (a temporary socket in tests); do not reset it to the default path here
 	fs.StringVar(&c.sock, "admin-socket", c.sock, "")
+	fs.StringVar(&c.config, "config", c.config, "")
 	fs.BoolVar(&c.json, "json", c.json, "")
 	fs.BoolVar(&c.yes, "yes", c.yes, "")
 	help := fs.Bool("help", false, "")
@@ -534,9 +540,37 @@ func (c *cli) revert() int {
 	return exitOK
 }
 
+// notListening reports whether err from admin.Call means that nothing listens on the admin socket. Any other failure
+// (no answer in time, a peer of another user, a refused request) may come from a gateway that is running.
+func notListening(err error) bool {
+	return errors.Is(err, admin.ErrUnavailable) && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED))
+}
+
+// recoverFile returns the settings file recover may restore: --config, or the user settings file.
+func (c *cli) recoverFile() (string, error) {
+	if c.config != "" {
+		return filepath.Abs(c.config)
+	}
+	paths := conffile.Paths("gateway")
+	if len(paths) < 2 {
+		return "", errors.New("cannot find the user settings file")
+	}
+	return paths[1], nil
+}
+
 func (c *cli) recover() int {
-	if _, err := admin.Call(c.sock, admin.Request{Cmd: "status", By: by}); err == nil {
+	_, err := admin.Call(c.sock, admin.Request{Cmd: "status", By: by})
+	if err == nil {
 		fmt.Fprintln(c.errOut, c.tr("The gateway is running. Use y2-remotectl config revert instead."))
+		return exitFail
+	}
+	if !notListening(err) {
+		fmt.Fprintln(c.errOut, c.tr("Cannot tell whether the gateway has stopped. Stop it first:"), err)
+		return exitFail
+	}
+	file, err := c.recoverFile()
+	if err != nil {
+		fmt.Fprintln(c.errOut, "y2-remotectl:", err)
 		return exitFail
 	}
 	dir, err := c.stateFn()
@@ -544,7 +578,16 @@ func (c *cli) recover() int {
 		fmt.Fprintln(c.errOut, "y2-remotectl:", err)
 		return exitFail
 	}
-	p, err := settings.Recover(dir, time.Now())
+	p, err := settings.Recover(dir, file, time.Now())
+	if errors.Is(err, settings.ErrInUse) {
+		fmt.Fprintln(c.errOut, c.tr("The gateway is running. Use y2-remotectl config revert instead."))
+		return exitFail
+	}
+	if errors.Is(err, settings.ErrOtherFile) {
+		fmt.Fprintln(c.errOut, c.tr("Cannot restore:"), err)
+		fmt.Fprintln(c.errOut, c.tr("If the gateway is started with -config, give the same file with --config."))
+		return exitFail
+	}
 	if err != nil {
 		fmt.Fprintln(c.errOut, c.tr("Cannot restore:"), err)
 		return exitFail
