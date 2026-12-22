@@ -140,10 +140,10 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 Windows のサービスとしての動作：gateway.exe はサービス `y2-remote-gateway` として動く（停止の求めで止まり、ログは
 イベントログ（ソース `y2-remote-gateway`）に出す）。`gateway service-layout` は、昇格した管理者として `%ProgramData%` の
 配置を作る。起動役は、自分の記録と各 helper の標準エラーを、イベントログ（ソース `y2-remote-helper`）に出す（1 行で 1 件、
-頭に `component=launcher` か `role=user|secure session=N`。helper ごとに 10 秒に 60 行まで、超えた分は数だけ）。MSI ができるまでは、`scripts/windows/install-services.ps1` で
-試験用の機械に二つのサービスを登録する。
+頭に `component=launcher` か `role=user|secure session=N`。helper ごとに 10 秒に 60 行まで、超えた分は数だけ）。二つのサービスはインストーラー（`packaging/windows/`）が登録する。
+開発用の機械では、`scripts/windows/install-services.ps1` でも同じように登録できる。
 
-まだないもの：MSI、macOS でのコード署名の確認、
+まだないもの：macOS でのコード署名の確認、
 CLI を使わない Tailscale のアドレスの取得、macOS と Windows の TLS の既定のパス（どの OS でも `/etc/y2-remote/tls`
 を使うので、`-tls-cert` と `-tls-key` を指定する）。設定の変更の後の再起動は、Linux と macOS では自分を実行し直し、
 Windows では終了コード 75 で終わり、サービスの管理の側に起動し直してもらう。
@@ -174,7 +174,7 @@ Windows では終了コード 75 で終わり、サービスの管理の側に�
 | D5 | macOS のロック画面 | **最初の版では扱わない** |
 | D6 | Windows のプロセスの構成 | **ヘルパーを 2 つ**。制限付きのトークンで動く SYSTEM のヘルパーは、セキュアデスクトップだけを扱う |
 | D7 | Windows の取得とエンコード | **小さな C++ の子プログラム**。`y2-capture` と同じ規則に従う：ほかのプロセスからの入力を検証し、コンパイラーでの強化（`/GS`、`/guard:cf`、`/Qspectre`、CET のシャドウスタック `/CETCOMPAT`、`/DYNAMICBASE`、`/HIGHENTROPYVA`、`/NXCOMPAT`）、AddressSanitizer でのテスト、ファジング |
-| D8 | リリース用の Windows のコード署名 | **保留**：Windows 版の最初のリリースの前に持ち主が決める |
+| D8 | リリース用の Windows のコード署名 | **有料の証明書は買わない。最初の版は署名のない試用版**（2026-12-23）。`uiAccess` は使わず、ランチャーがトークンに印を付ける形も試さない |
 | D9 | 通常のデスクトップでの昇格したウィンドウへの入力 | **制限として受け入れ、文書に書く**。昇格したウィンドウが前面にある間は、入れた入力がどこにも届かない（2026-12-20 確認）。その間、クライアントに知らせを出す（CONTROL `input_blocked`）。`uiAccess` と、secure の helper に通常のデスクトップも扱わせる案は、D8 のときに改めて比べる。secure の helper がつながっている間は **D25 に置き換えた**（2026-12-21）。つながっていないときは知らせが残る |
 | D10 | 物理画面 | **受け入れて文書に書く** |
 | D11 | クリップボードの上限 | **CLIPBOARD.md の 3 章の既定値**（文字 1 MiB、画像 32 MiB、ファイル 256 MiB、1 回のやり取りで 20 ファイルと 1 GiB、8 MiB/s） |

@@ -146,10 +146,10 @@ The Windows service mode: gateway.exe runs as the service `y2-remote-gateway` (a
 Event Log, source `y2-remote-gateway`), and `gateway service-layout` creates the `%ProgramData%` layout as an elevated
 administrator. The launcher writes its own records and each helper's standard error to the Event Log (source
 `y2-remote-helper`; one record per line, starting with `component=launcher` or `role=user|secure session=N`; at most
-60 lines per helper every 10 seconds, the rest counted). Until the MSI exists, `scripts/windows/install-services.ps1`
-registers both services on a test machine.
+60 lines per helper every 10 seconds, the rest counted). The installer (`packaging/windows/`) registers both services;
+on a development machine `scripts/windows/install-services.ps1` does the same without it.
 
-Not implemented yet: the MSI, the code-signature check on macOS, the
+Not implemented yet: the code-signature check on macOS, the
 Tailscale address without the CLI, and TLS default paths for macOS and Windows (`/etc/y2-remote/tls` is used
 everywhere; give `-tls-cert` and `-tls-key`). Restarting after a settings change re-executes the gateway on Linux and
 macOS; on Windows it exits with code 75 so that the service manager starts it again.
@@ -181,7 +181,7 @@ sent.
 | D5 | macOS lock screen | **Not in the first version** |
 | D6 | Windows process structure | **Two helpers**; the SYSTEM helper with a restricted token handles only the secure desktop |
 | D7 | Windows capture and encoding | **Small C++ child program**, under the same rules as `y2-capture`: input from the other process is validated, compiler hardening (`/GS`, `/guard:cf`, `/Qspectre`, CET shadow stack `/CETCOMPAT`, `/DYNAMICBASE`, `/HIGHENTROPYVA`, `/NXCOMPAT`), tests under AddressSanitizer, fuzzing |
-| D8 | Windows code signing for releases | **Deferred**: decided by the owner before the first Windows release |
+| D8 | Windows code signing for releases | **No paid certificate; the first version is an unsigned trial version** (2026-12-23). `uiAccess` is not used, and the launcher's token flag is not tried |
 | D9 | Input to elevated windows on the normal desktop | **Accepted as a limitation and documented**. While an elevated window is in the foreground, no injected input reaches anything (checked 2026-12-20); the client shows a notice while it lasts (CONTROL `input_blocked`). `uiAccess` and the secure helper on the normal desktop are compared again with D8. **Superseded by D25** (2026-12-21) while the secure helper is connected; the notice remains for when it is not |
 | D10 | Physical screen | **Accepted and documented** |
 | D11 | Clipboard limits | **The defaults in CLIPBOARD.md section 3** (text 1 MiB, image 32 MiB, file 256 MiB, 20 files and 1 GiB per transfer, 8 MiB/s) |

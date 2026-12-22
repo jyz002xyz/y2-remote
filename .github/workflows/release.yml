@@ -55,8 +55,46 @@ jobs:
         with:
           name: deb
           path: dist/*.deb
+  # The Windows installer, released once the repository variable RELEASE_WINDOWS is "true". Unsigned for now: to sign it,
+  # set Y2_SIGN_SCRIPT for the build step (packaging/windows/build-msi.ps1)
+  msi:
+    needs: tag
+    if: vars.RELEASE_WINDOWS == 'true'
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Go toolchain
+        shell: bash
+        run: ./scripts/check-go-toolchain.sh
+      - name: y2-wincap
+        working-directory: capture-win
+        shell: cmd
+        run: |
+          call build.cmd release || exit /b 1
+          call build.cmd check || exit /b 1
+      - name: Build the installer
+        shell: pwsh
+        run: ./packaging/windows/build-msi.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+      - name: govulncheck on the built binaries
+        shell: bash
+        run: |
+          GOBIN="$RUNNER_TEMP/gobin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          for b in dist/msi/services/*.exe dist/msi/files/y2-remotectl.exe dist/msi/files/helper-windows.exe; do
+            "$RUNNER_TEMP/gobin/govulncheck" -mode=binary "$b"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi
+          path: dist/*.msi
+          if-no-files-found: error
   publish:
-    needs: [deb]
+    needs: [deb, msi]
+    # a job that is switched off is skipped, which must not stop the release; one that failed must
+    if: ${{ !cancelled() && needs.deb.result == 'success' && (needs.msi.result == 'success' || needs.msi.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -69,7 +107,10 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum -- *.deb > SHA256SUMS
+        run: |
+          cd dist
+          shopt -s nullglob
+          sha256sum -- *.deb *.msi > SHA256SUMS
       # Anyone can check that a package was built by this workflow from this repository:
       #   gh attestation verify <file> --repo jyz002xyz/y2-remote
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -80,6 +121,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
+          shopt -s nullglob
+          msi=(*.msi)
+          notes="Package for Ubuntu 26.04 (.deb)."
+          if ((${#msi[@]})); then notes+=" Trial installer for Windows 11 (.msi): it is not signed, so Windows shows a warning."; fi
+          notes+=" Verify the files with SHA256SUMS and with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` (build provenance)."
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
-            --notes "Package for Ubuntu 26.04 (.deb). Verify it with SHA256SUMS and with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` (build provenance)." \
-            -- *.deb SHA256SUMS
+            --notes "$notes" -- *.deb "${msi[@]}" SHA256SUMS

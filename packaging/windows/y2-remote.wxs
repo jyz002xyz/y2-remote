@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Windows installer (docs/HELPER-WINDOWS.md section 10), built by build-msi.ps1 with WiX Toolset 5.
+     Preprocessor variables: StageDir (services\ holds the two service programs, files\ everything else, in the layout of
+     the installed directory), MsiVersion (three numbers) and DisplayVersion.
+
+     The installer registers the services the way scripts/windows/install-services.ps1 does. It does not touch
+     %ProgramData%\y2-remote except for creating it: the configuration, the passkeys and the audit log stay there when
+     y2-remote is updated or removed. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+  <Package Name="y2-remote" Manufacturer="y2-remote" Version="$(MsiVersion)" Language="1033" Scope="perMachine"
+           UpgradeCode="9712d986-0fd9-4be8-b5ea-b055743bb7c4">
+    <SummaryInformation Description="y2-remote $(DisplayVersion)" />
+
+    <!-- The old version is removed inside the transaction, so a failed update puts it back. Pre-releases of one version
+         have the same three numbers, so the same version may be installed over itself -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of y2-remote is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/jyz002xyz/y2-remote" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="y2-remote" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="y2-remote">
+      <ComponentRef Id="Gateway" />
+      <ComponentRef Id="Launcher" />
+      <ComponentGroupRef Id="Files" />
+    </Feature>
+
+    <!-- y2-remotectl.exe, helper-windows.exe, y2-wincap.exe, web\ and the documents -->
+    <ComponentGroup Id="Files" Directory="INSTALLFOLDER">
+      <Files Include="$(StageDir)\files\**" />
+    </ComponentGroup>
+
+    <Component Id="Gateway" Directory="INSTALLFOLDER">
+      <File Id="GatewayExe" Source="$(StageDir)\services\gateway.exe" KeyPath="yes">
+        <!-- Only the direct WebRTC connection comes in here: the page itself comes through "tailscale serve", from
+             loopback. Only addresses of the tailnet, which is all this version listens on besides loopback -->
+        <fw:FirewallException Id="FwGatewayUdp" Name="y2-remote gateway (UDP, Tailscale only)" Protocol="udp" Profile="all">
+          <fw:RemoteAddress Value="100.64.0.0/10" />
+          <fw:RemoteAddress Value="fd7a:115c:a1e0::/48" />
+        </fw:FirewallException>
+        <fw:FirewallException Id="FwGatewayTcp" Name="y2-remote gateway (TCP, Tailscale only)" Protocol="tcp" Profile="all">
+          <fw:RemoteAddress Value="100.64.0.0/10" />
+          <fw:RemoteAddress Value="fd7a:115c:a1e0::/48" />
+        </fw:FirewallException>
+      </File>
+      <util:EventSource Log="Application" Name="y2-remote-gateway"
+                        EventMessageFile="%SystemRoot%\System32\EventCreate.exe"
+                        SupportsErrors="yes" SupportsWarnings="yes" SupportsInformationals="yes" />
+      <!-- The virtual account NT SERVICE\y2-remote-gateway (decision D16), without a password. Other settings than the
+           web directory belong in %ProgramData%\y2-remote\gateway.conf -->
+      <ServiceInstall Id="GatewayService" Name="y2-remote-gateway" DisplayName="y2-remote gateway"
+                      Description="y2-remote: browser remote desktop gateway (WebRTC, passkeys)"
+                      Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes"
+                      Account="NT SERVICE\y2-remote-gateway" Arguments="-web &quot;[INSTALLFOLDER]web&quot;">
+        <ServiceConfig ServiceSid="restricted" FailureActionsWhen="failedToStopOrReturnedError"
+                       OnInstall="yes" OnReinstall="yes">
+          <RequiredPrivilege Name="changeNotify" />
+        </ServiceConfig>
+        <!-- A settings change that needs a restart ends the service with exit code 75; this starts it again -->
+        <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                            ThirdFailureActionType="restart" ResetPeriodInDays="1" RestartServiceDelayInSeconds="5" />
+      </ServiceInstall>
+      <ServiceControl Id="GatewayControl" Name="y2-remote-gateway" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+    </Component>
+
+    <Component Id="Launcher" Directory="INSTALLFOLDER">
+      <File Id="LauncherExe" Source="$(StageDir)\services\y2-remote-launcher.exe" KeyPath="yes" />
+      <!-- The launcher and the helpers it starts -->
+      <util:EventSource Log="Application" Name="y2-remote-helper"
+                        EventMessageFile="%SystemRoot%\System32\EventCreate.exe"
+                        SupportsErrors="yes" SupportsWarnings="yes" SupportsInformationals="yes" />
+      <ServiceInstall Id="LauncherService" Name="y2-remote-launcher" DisplayName="y2-remote launcher"
+                      Description="y2-remote: starts the helpers of the console session"
+                      Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes">
+        <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
+        <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                            ThirdFailureActionType="restart" ResetPeriodInDays="1" RestartServiceDelayInSeconds="5" />
+      </ServiceInstall>
+      <ServiceControl Id="LauncherControl" Name="y2-remote-launcher" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+    </Component>
+
+    <!-- Creates %ProgramData%\y2-remote\gateway with its access rights, or checks an existing one (it is refused, not
+         repaired, if another account may have prepared it; the installation then fails and is rolled back) -->
+    <CustomAction Id="ServiceLayout" FileRef="GatewayExe" ExeCommand="service-layout"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="ServiceLayout" After="InstallFiles" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

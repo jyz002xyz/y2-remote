@@ -291,3 +291,12 @@ jobs:
           path: ${{ runner.temp }}/bin/
           if-no-files-found: error
           retention-days: 7
+      # The installer (unsigned): two versions, so that an update is tested too. The runner is thrown away afterwards
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          ./packaging/windows/build-msi.ps1 -Version 0.0.1-ci
+          ./packaging/windows/build-msi.ps1 -Version 0.0.2-ci
+      - name: Install, update and remove it
+        shell: pwsh
+        run: ./packaging/windows/test-msi.ps1 -Msi dist/y2-remote_0.0.1-ci_amd64.msi -Update dist/y2-remote_0.0.2-ci_amd64.msi -Disposable

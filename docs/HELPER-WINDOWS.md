@@ -126,7 +126,7 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
   (UIPI). Options: (a) mark the user helper `uiAccess="true"` (requires an Authenticode signature trusted by the
   machine and installation under `%ProgramFiles%`), (b) accept the limitation (the UAC prompt itself is on the secure
   desktop and works), (c) let the secure helper also handle the Default desktop (more code as SYSTEM).
-  **Decision (D9): (b)**, documented for users. `uiAccess` and (c) are compared again with the signing decision (D8)
+  **Decision (D9): (b)**, documented for users; later replaced by D25 (below)
   - **Scope (checked on a Windows 11 VM, 2026-12-20)**: the limitation is wider than "elevated windows do not get
     input". **While an elevated window is in the foreground, Windows drops everything the user helper injects,
     wherever it is aimed**: clicks on the taskbar or on other windows and pointer moves included. `SendInput` still
@@ -180,8 +180,7 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
     - Considered and not chosen: `uiAccess`, either through the manifest (a trusted signature and `%ProgramFiles%`)
       or by the launcher setting `TokenUIAccess` on the user helper's token (needs `SeTcbPrivilege`, which the
       launcher has; not documented by Microsoft for this). It would avoid the switch, but makes the user helper a way
-      for other programs of the same user to drive elevated windows (around UAC). Whether the launcher can set the
-      flag is to be tried on the test machine when D8 is decided
+      for other programs of the same user to drive elevated windows (around UAC). Not used (decision, 2026-12-23)
 - Keyboard layout: the user helper reports `host_layout` from the foreground thread's layout (`GetKeyboardLayout`,
   language 0x0411 with the Japanese keyboard type → `jp`, otherwise `us` or the layout name). A layout named neither
   way is checked by what its keys type (`ToUnicodeEx`, without changing the keyboard state): if every letter, digit
@@ -315,13 +314,24 @@ Conditions (the same rules as `y2-capture`):
 
 ## 10. Distribution and signing
 
-- **MSI** built with the WiX Toolset: installs to `%ProgramFiles%\y2-remote`, registers the two services (with
-  recovery actions and the required-privileges list), creates `%ProgramData%\y2-remote` with its DACLs, adds a firewall
-  rule for the gateway (inbound TCP/UDP on its ports, limited to the gateway executable), and sets the SAS policy
-- **Code signing**: unsigned installers and executables trigger SmartScreen warnings, and `uiAccess` (if chosen) requires a
-  trusted signature. For tests, a self-signed certificate imported into the test VM's machine store is enough. For
-  releases, an Authenticode certificate (OV or a cloud signing service; keys must be in hardware). **Decision (D8):
-  deferred**; the owner decides before the first Windows release
+- **MSI** (`packaging/windows/`, built with WiX Toolset 5 by `build-msi.ps1`):
+  - installs to `%ProgramFiles%\y2-remote` and registers the two services, with recovery actions, and for the gateway
+    its own account, the required-privileges list and the restricted service SID
+  - creates `%ProgramData%\y2-remote` with its access rights (`gateway.exe service-layout`). An existing directory that
+    does not pass the checks is refused, and the installation is rolled back
+  - adds two firewall rules (inbound UDP and TCP) for the gateway executable, from the addresses of the tailnet only
+  - an update replaces the programs and starts the services again; if it fails, the old version is put back
+  - removing y2-remote keeps `%ProgramData%\y2-remote` (configuration, passkeys, audit log). To remove these too, delete
+    the directory as an administrator
+  - settings go into `%ProgramData%\y2-remote\gateway.conf`, written by an administrator
+    ([CONFIGURATION.md](CONFIGURATION.md)); the only option on the service's command line is the web directory
+  - it does not set the SAS policy: Ctrl+Alt+Del is not implemented
+  - it does not check the Windows version; only Windows 11 (x64) is supported
+  - CI builds it, and installs, updates and removes it on the runner (`test-msi.ps1`)
+- **Code signing**: the first version is an unsigned trial version (**decision D8, 2026-12-23**), so Windows shows a
+  SmartScreen warning. Check the download with `SHA256SUMS` and `gh attestation verify`. `build-msi.ps1` calls a signing
+  script for the executables and the installer if one is given (`Y2_SIGN_SCRIPT`)
+- `uiAccess` is not used (**decision, 2026-12-23**)
 
 ## 11. The physical screen
 
