@@ -196,6 +196,24 @@ if ((status == 0)); then
   else
     echo "  ✔ [clipboard] no clipboard content or file names in the gateway log and the audit log"
   fi
+  # Input diagnostics (added 2026-12-22): "Save diagnostics" kept the kinds of the last events (0600, next to the audit
+  # log), never what was typed (zq7diag is typed right before saving, the others earlier in the test)
+  diagf=$tmp/state/y2-remote/diag.jsonl
+  if [[ ! -f $diagf ]]; then
+    echo "  ✘ [diag] no diagnostics file" >&2
+    status=1
+  elif [[ $(stat -c %a "$diagf") != 600 ]]; then
+    echo "  ✘ [diag] the diagnostics file is not 0600" >&2
+    status=1
+  elif ! grep -qE '"type":"(beforeinput|keydown)"' "$diagf" || ! grep -qE '"server_web":"[0-9a-f]{8}"' "$diagf"; then
+    echo "  ✘ [diag] the diagnostics file has no events or no web version" >&2
+    status=1
+  elif grep -qE 'zq7diag|日本|abc' "$diagf"; then
+    echo "  ✘ [diag] the diagnostics file contains typed text" >&2
+    status=1
+  else
+    echo "  ✔ [diag] the diagnostics file (0600) has the events and the web version, and no typed text"
+  fi
   # Disconnect reasons (added 2026-12-15): client_connected / client_disconnected in the audit log come in pairs, and
   # the reasons of the "Reconnect" button, leaving the page (reload) and stopping the gateway (TERM) are recorded
   echo "--- connection records in the audit log (start, end, reason, duration)"

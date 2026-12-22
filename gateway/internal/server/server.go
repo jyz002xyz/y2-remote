@@ -30,6 +30,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/auth"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/diag"
 	gwipc "github.com/jyz002xyz/y2-remote/gateway/internal/ipc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
@@ -229,13 +230,15 @@ func MakePlan(cfg Config) (*Plan, error) {
 
 // Server is the gateway itself.
 type Server struct {
-	cfg   Config
-	plan  *Plan
-	log   *slog.Logger
-	certs *tlscert.Reloader // only when listening with TLS
-	auth  *auth.Service
-	audit *audit.Log
-	admin *admin.Server
+	webVer webVersionCache // the fingerprint of the served web files (webversion.go)
+	diag   *diag.Store     // input diagnostics (POST /api/diag; nil: not kept)
+	cfg    Config
+	plan   *Plan
+	log    *slog.Logger
+	certs  *tlscert.Reloader // only when listening with TLS
+	auth   *auth.Service
+	audit  *audit.Log
+	admin  *admin.Server
 
 	engine *rtc.Engine
 	link   helperLink
@@ -338,6 +341,10 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		}
 		s.ownAudit = true
 		closers = append(closers, func() { s.audit.Close() })
+	}
+	// Input diagnostics ("Save diagnostics" in the HUD) are kept next to the audit log (internal/diag)
+	if p := s.audit.Path(); p != "" {
+		s.diag = diag.NewStore(filepath.Dir(p))
 	}
 
 	if cfg.CredDir == "" {
@@ -526,6 +533,7 @@ func (s *Server) Run(ctx context.Context) error {
 	for _, l := range lns[1:] {
 		also = append(also, l.Addr().String())
 	}
+	s.logWebVersion()
 	s.log.Info("listening",
 		"listen", scheme+"://"+ln.Addr().String()+"/",
 		"also_listening", also,
@@ -682,6 +690,7 @@ func (s *Server) Handler() http.Handler {
 	s.auth.Register(mux)
 	mux.HandleFunc("POST /api/settings/confirm", s.auth.Post(s.handleSettings(false)))
 	mux.HandleFunc("POST /api/settings/revert", s.auth.Post(s.handleSettings(true)))
+	mux.HandleFunc("POST /api/diag", s.auth.Post(s.handleDiag))
 	mux.HandleFunc("GET /ws", s.handleWS)
 	// Navigations cannot carry the session binding, so pages are chosen by the cookie alone. They contain no data;
 	// the app page asks /api/session (which needs the binding) and goes back to the login page if that fails

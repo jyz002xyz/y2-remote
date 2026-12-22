@@ -1,0 +1,155 @@
+package diag
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// Typed text never reaches the file: not as a key, not as data, not as a result; events in the key-input field and in
+// a secure scene keep only their kind.
+func TestCleanKeepsNoText(t *testing.T) {
+	req := Request{
+		Page: Page{Web: "0badf00d", Platform: "linux-wayland", Layout: "jp", UserAgent: "Mozilla/5.0 (iPhone)"},
+		Events: []Event{
+			{At: 1, Type: "keydown", Code: "Digit2", Key: "@", Target: "sink", Result: "keydown Digit2"},
+			{At: 2, Type: "keydown", Code: "", Key: "Process", K229: true, Composing: true, Target: "sink", Result: "keydown (composing)"},
+			{At: 3, Type: "beforeinput", InputType: "insertText", DataLen: 1, Target: "sink", Result: "beforeinput insertText"},
+			{At: 4, Type: "keydown", Code: "KeyH", Key: "hunter2", Target: "keyfield", Result: "keydown KeyH"},
+			{At: 5, Type: "keydown", Code: "KeyP", Key: "Shift", Target: "sink", Secure: true, Result: "keydown KeyP"},
+			{At: 6, Type: "paste", Target: "sink"},
+			{At: 7, Type: "input", InputType: "insertText", Target: "sink", Result: "input 日本語 secret"},
+			{At: 8, Type: "keydown", Code: "KeyA", Key: "Password1", Target: "sink"},
+		},
+	}
+	page, evs, dropped := Clean(req)
+	if page != req.Page {
+		t.Fatalf("page: %+v", page)
+	}
+	if dropped != 1 || len(evs) != 7 {
+		t.Fatalf("dropped %d, kept %d", dropped, len(evs))
+	}
+	if evs[0].Key != "" || evs[0].Code != "Digit2" || evs[0].Result != "keydown Digit2" {
+		t.Fatalf("a character key was kept or the code lost: %+v", evs[0])
+	}
+	if evs[1].Key != "Process" || !evs[1].K229 || !evs[1].Composing {
+		t.Fatalf("a key name or the flags were lost: %+v", evs[1])
+	}
+	if evs[2].DataLen != 1 || evs[2].InputType != "insertText" {
+		t.Fatalf("beforeinput: %+v", evs[2])
+	}
+	if (evs[3] != Event{At: 4, Type: "keydown", Target: "keyfield"}) {
+		t.Fatalf("the key-input field kept more than the kind: %+v", evs[3])
+	}
+	if (evs[4] != Event{At: 5, Type: "keydown", Target: "sink", Secure: true}) {
+		t.Fatalf("a secure scene kept more than the kind: %+v", evs[4])
+	}
+	if evs[5].Result != "" {
+		t.Fatalf("a result with text was kept: %+v", evs[5])
+	}
+	// A word sent as a "key" is not a key name: left out
+	if evs[6].Key != "" || evs[6].Code != "KeyA" {
+		t.Fatalf("a word was kept as a key: %+v", evs[6])
+	}
+	b, _ := json.Marshal(evs)
+	for _, s := range []string{"@", "hunter2", "日本語", "secret", "KeyH", "KeyP", "Password1"} {
+		if bytes.Contains(b, []byte(s)) {
+			t.Fatalf("%q reached the kept events: %s", s, b)
+		}
+	}
+}
+
+func TestCleanLimitsAndBadPage(t *testing.T) {
+	var evs []Event
+	for i := 0; i < MaxEvents+5; i++ {
+		evs = append(evs, Event{At: float64(i), Type: "keyup", Code: "KeyA"})
+	}
+	page, kept, dropped := Clean(Request{Page: Page{Web: "../etc", Platform: "Linux Wayland", Layout: "jp\n", UserAgent: "a\tb"}, Events: evs})
+	if (page != Page{}) {
+		t.Fatalf("a malformed page was kept: %+v", page)
+	}
+	if len(kept) != MaxEvents || dropped != 5 || kept[0].At != 5 {
+		t.Fatalf("kept %d (first at %v), dropped %d", len(kept), kept[0].At, dropped)
+	}
+}
+
+func TestStoreLimitsAndMode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s := NewStore(dir)
+	for i := 0; i < MaxBatches+4; i++ {
+		n, err := s.Save(Request{Events: []Event{{Type: "keydown", Code: "KeyA", Target: "sink"}}}, "ref", "12345678")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Fatalf("kept %d events", n)
+		}
+	}
+	b, err := os.ReadFile(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) != MaxBatches {
+		t.Fatalf("%d lines, want %d", len(lines), MaxBatches)
+	}
+	var first Batch
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil || first.ServerWeb != "12345678" || first.Session != "ref" {
+		t.Fatalf("line: %s (%v)", lines[0], err)
+	}
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(s.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("mode %v", fi.Mode().Perm())
+		}
+	}
+
+	// Big batches: the file stays under MaxBytes
+	big := make([]Event, MaxEvents)
+	for i := range big {
+		big[i] = Event{Type: "keydown", Code: "KeyA", Target: "sink", Result: strings.Repeat("x", 120)}
+	}
+	for i := 0; i < 80; i++ {
+		if _, err := s.Save(Request{Events: big}, "ref", "12345678"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fi, err := os.Stat(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > MaxBytes {
+		t.Fatalf("size %d over %d", fi.Size(), MaxBytes)
+	}
+}
+
+// A symbolic link in place of the file is refused, not followed.
+func TestStoreRefusesLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need a privilege on Windows")
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(target, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStore(dir).Save(Request{Events: []Event{{Type: "keyup"}}}, "ref", ""); err == nil {
+		t.Fatal("saved through a symbolic link")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "x\n" {
+		t.Fatalf("the link's target changed: %q", b)
+	}
+}

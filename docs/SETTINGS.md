@@ -210,6 +210,16 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the
     trackpad instead of typing
+- Page version: `/api/session` carries `web_version`, a short fingerprint of the content of the web files the gateway serves
+  (also logged at start as `web files ... web_version=`). The Status tab shows the version the page was loaded with ("Page").
+  Reconnecting does not load the page again, so each later connection asks again; when the server's files changed, the row
+  shows both versions and a notice asks for a reload
+- Input diagnostics: "Save diagnostics" in the Status tab sends the last 20 keyboard and input events to the gateway
+  (`POST /api/diag`), which keeps them in `diag.jsonl` next to the audit log (at most 30 saves and 256 KiB, the oldest dropped
+  first; 0600 on Linux and macOS; on Windows readable by the gateway's account, SYSTEM and administrators). Kept: the kind,
+  `code`, the key's name only for named keys (Shift, Process), the IME flags, the input type, how many characters an event
+  carried, what the client did with it, and the page's and server's web versions. Never kept: typed characters, inserted
+  text, clipboard content. Events in the key-input field or during a secure scene keep only their kind
 - Values stored on a device (localStorage) are per Origin. After the listen port changes, the new URL has no stored values, so the server defaults apply
 - Session cookies are not separated by port, but sessions are lost when the gateway restarts, so you log in again with your passkey at the new URL
   (passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes)

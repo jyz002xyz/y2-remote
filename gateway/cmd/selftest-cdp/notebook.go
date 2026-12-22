@@ -244,10 +244,40 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {
 		return err
 	}
-	return expect(ctx, lines, []check{
+	if err := expect(ctx, lines, []check{
 		{"[notebook] the HUD switch turned off", regexp.MustCompile(`^SELFTEST notebook switch=false$`)},
 		{"[notebook] back to the usual layout", regexp.MustCompile(`^SELFTEST notebook off$`)},
-	})
+	}); err != nil {
+		return err
+	}
+	return runDiagSave(ctx, cdp, lines)
+}
+
+// DiagSecret is typed into the input field before "Save diagnostics"; selftest-chrome.sh checks that the gateway's
+// diagnostics file does not contain it (the diagnostics keep the kinds of events, never the text).
+const DiagSecret = "zq7diag"
+
+// runDiagSave types DiagSecret (and a key), then presses "Save diagnostics" in the Status tab (added 2026-12-22).
+func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
+	if _, err := evaluate(ctx, cdp, `document.getElementById('sink').focus(), 'ok'`); err != nil {
+		return err
+	}
+	if _, err := cdp.call(ctx, "Input.insertText", map[string]any{"text": DiagSecret}); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[diag] the text was sent as TEXT", regexp.MustCompile(`^SELFTEST echo TEXT .*` + DiagSecret)}}); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `document.activeElement.blur(), 'ok'`); err != nil {
+		return err
+	}
+	if err := openHudTab(ctx, cdp, "status"); err != nil {
+		return err
+	}
+	if err := tapElement(ctx, cdp, "diag-save"); err != nil {
+		return err
+	}
+	return expect(ctx, lines, []check{{"[diag] \"Save diagnostics\" kept the last events on the gateway", regexp.MustCompile(`^SELFTEST diag saved events=([1-9]|1[0-9]|20)$`)}})
 }
 
 // notebookInput checks what the bottom part sends (at the first size).

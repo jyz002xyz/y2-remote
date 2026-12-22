@@ -99,7 +99,9 @@
     <!-- Status: the numbers behind the status line, and reconnecting (re-establishes the WebRTC connection without
          reloading the page) -->
     <div id="tab-status" class="tab" role="tabpanel" data-tab="status" aria-labelledby="tab-btn-status">
-      <div class="acts"><button id="reconnect" type="button" data-i18n>Reconnect</button></div>
+      <!-- "Save diagnostics": the kinds of the last keyboard events (never what was typed) go to the gateway's state
+           folder for the owner's checks -->
+      <div class="acts"><button id="reconnect" type="button" data-i18n>Reconnect</button> <button id="diag-save" type="button" data-i18n>Save diagnostics</button></div>
       <div><span class="label" data-i18n>Video</span> <span id="st-fps">– fps</span> <span id="st-size"></span></div>
       <div><span class="label" data-i18n>Host</span> <span id="st-platform">–</span></div>
       <div><span class="label" data-i18n>Input</span> <span id="st-focus">–</span></div>
@@ -108,6 +110,8 @@
       <div><span class="label" data-i18n>Playback</span> <span id="st-play">–</span></div>
       <div><span class="label" data-i18n>Keys</span> <span id="st-kbd">–</span></div>
       <div><span class="label" data-i18n>Layout</span> <span id="st-layout">–</span></div>
+      <!-- The version of the web files this page was loaded with (and the server's, when it has newer ones) -->
+      <div><span class="label" data-i18n>Page</span> <span id="st-web">–</span></div>
       <div id="st-echo" class="echo"></div>
     </div>
 

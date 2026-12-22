@@ -1420,6 +1420,20 @@ func runLifecycle(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := openHudTab(ctx, cdp, "status"); err != nil {
 		return err
 	}
+	// The web version (2026-12-22): the page shows the version it was loaded with. On this reconnect the server is
+	// taken to report another one (the web files were updated while the page stayed open): a notice asks for a reload
+	loaded, err := evaluate(ctx, cdp, `window.__y2SelftestWebVersion('0badf00d')`)
+	if err != nil {
+		return err
+	}
+	shown, err := evaluate(ctx, cdp, `document.getElementById('st-web').textContent`)
+	if err != nil {
+		return err
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{8}$`).MatchString(loaded) || shown != loaded {
+		return fmt.Errorf("[web version] the page was loaded with %q and shows %q", loaded, shown)
+	}
+	fmt.Printf("  ✔ [web version] the Status tab shows the version the page was loaded with (%s)\n", loaded)
 	if err := tapElement(ctx, cdp, "reconnect"); err != nil {
 		return err
 	}
@@ -1440,12 +1454,24 @@ func runLifecycle(ctx context.Context, cdp *client, lines <-chan string) error {
 		{"[reconnect] the input channel opened again", regexp.MustCompile(`^SELFTEST channel open input`)},
 		{"[reconnect] WebRTC connected again", regexp.MustCompile(`^SELFTEST state=connected`)},
 		{"[reconnect] requested a new picture (keyframe)", regexp.MustCompile(`^SELFTEST keyframe_request reason=connected$`)},
+		{"[web version] the newer files on the server were noticed on reconnecting", regexp.MustCompile(`^SELFTEST web version changed loaded=` + loaded + ` server=0badf00d$`)},
 	})
 	if err != nil {
 		return err
 	}
 	if strings.HasSuffix(got[0], "connect_retry") {
 		fmt.Println("  ! [reconnect] the first attempt failed and the client's automatic retry connected (connect_retry)")
+	}
+	note, err := evaluate(ctx, cdp, `(() => { const t = document.getElementById('toast'); return (t.hidden ? '' : t.textContent) + ' | ' + document.getElementById('st-web').textContent; })()`)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(note, "Reload the page") && !strings.Contains(note, "読み込み直して") || !strings.Contains(note, "0badf00d") {
+		return fmt.Errorf("[web version] no reload notice or no server version in the Status tab: %q", note)
+	}
+	fmt.Printf("  ✔ [web version] the notice and the Status tab: %s\n", note)
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestWebVersion('')`); err != nil {
+		return err
 	}
 	if err := expect(ctx, lines, []check{{"[reconnect] received video", regexp.MustCompile(`^SELFTEST fps=([1-9][0-9]*\.[0-9]) `)}}); err != nil {
 		return err

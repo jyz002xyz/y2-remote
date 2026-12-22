@@ -27,7 +27,7 @@
   const ui = {
     conn: $('st-conn'), fps: $('st-fps'), size: $('st-size'), drop: $('st-drop'),
     platform: $('st-platform'), focus: $('st-focus'), echo: $('st-echo'), sent: $('st-sent'),
-    kbd: $('st-kbd'), tm: $('st-tm'), alert: $('st-alert'), layout: $('st-layout'),
+    kbd: $('st-kbd'), tm: $('st-tm'), alert: $('st-alert'), layout: $('st-layout'), web: $('st-web'),
   };
   const tmRow = $('tm-row');
   const tmToggle = $('tm-toggle');
@@ -109,7 +109,42 @@
 
   setStatus(ui.conn, msg('Not connected'));
 
+  // ---- The web version (2026-12-22) ----
+  // The gateway sends a fingerprint of the web files it serves (web_version in /api/session). The page keeps the one it
+  // was loaded with and shows it in the Status tab ("Page"). Reconnecting does not load the JavaScript again, so each
+  // later connection asks again: if the server's files changed, the page is older than them and a notice asks for a
+  // reload (once per new version)
+  const WEB_VERSION_RE = /^[0-9a-f]{8}$/;
+  let webLoaded = '';  // the version this page was loaded with
+  let webNoticed = ''; // the newer version a notice was shown for
+  let webFake = '';    // selftest: the version the server is taken to report on later connections
+  function noteWebVersion(v, later) {
+    if (later && webFake) v = webFake;
+    if (typeof v !== 'string' || !WEB_VERSION_RE.test(v)) return;
+    if (!webLoaded) {
+      webLoaded = v;
+      I.setText(ui.web, v);
+      if (selftest) console.log('SELFTEST web version ' + v);
+      return;
+    }
+    if (v === webLoaded) return;
+    I.setText(ui.web, msg('{loaded} (server: {server})', { loaded: webLoaded, server: v }));
+    ui.web.className = 'warn';
+    if (webNoticed === v) return;
+    webNoticed = v;
+    showToast(msg('A newer page is available. Reload the page.'), 10000, 'web');
+    if (selftest) console.log(`SELFTEST web version changed loaded=${webLoaded} server=${v}`);
+  }
+  async function checkWebVersion() {
+    try {
+      const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers() });
+      const s = await r.json();
+      if (s.authenticated) noteWebVersion(s.web_version, true);
+    } catch (_) { /* checked again on the next connection */ }
+  }
+
   function connect(reason) {
+    if (reason && reason !== 'initial') checkWebVersion();
     clearTimeout(retryTimer);
     retryTimer = null;
     teardown();
@@ -1711,6 +1746,52 @@
   }
   sink.addEventListener('focus', resetSink);
 
+  // ---- Input diagnostics (2026-12-22) ----
+  // The last DIAG_EVENTS keyboard and input events are kept in memory: their kind, code, a key's name only when it
+  // names a key (Shift, Process; never a character), the IME flags, the input type, how many characters they carried
+  // (never the characters) and what the page did with them (the Keys row's text, in English). "Save diagnostics" in
+  // the Status tab sends them to the gateway, which keeps them for the owner's checks (POST /api/diag; the gateway
+  // cleans them again). Events in the key-input field or while the host shows a secure scene keep only their kind
+  const DIAG_EVENTS = 20;
+  let diagEvents = [];
+  let diagLast = null;
+  function diagRecord(ev) {
+    const target = ev.target === sink ? 'sink' : ev.target === kf.input ? 'keyfield' : 'other';
+    const secure = typeof scene === 'string' && scene !== 'normal';
+    const r = { at: Math.round(performance.now()), type: ev.type, target, secure };
+    if (!secure && target !== 'keyfield') {
+      if (typeof ev.code === 'string') r.code = ev.code;
+      if (typeof ev.key === 'string' && ev.key.length > 1 && /^[A-Z][A-Za-z0-9]+$/.test(ev.key)) r.key = ev.key;
+      if (ev.isComposing) r.composing = true;
+      if (ev.keyCode === 229) r.k229 = true;
+      if (typeof ev.inputType === 'string') r.input_type = ev.inputType;
+      if (typeof ev.data === 'string') r.data_len = [...ev.data].length;
+    }
+    diagEvents.push(r);
+    if (diagEvents.length > DIAG_EVENTS) diagEvents = diagEvents.slice(-DIAG_EVENTS);
+    diagLast = r;
+  }
+  for (const t of ['keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend']) {
+    document.addEventListener(t, (ev) => attempt('diag', () => diagRecord(ev)), true); // before the handlers below
+  }
+  async function saveDiagnostics() {
+    const body = {
+      page: { web: webLoaded, platform: hostPlatform, layout: window.Y2KeyInput.hostLayout(), user_agent: navigator.userAgent.slice(0, 200) },
+      events: diagEvents,
+    };
+    try {
+      const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+      const res = await r.json();
+      if (!r.ok || !res.ok) throw new Error(res.error || String(r.status));
+      showToast(msg('Diagnostics saved ({count} events)', { count: res.events }), 4000, 'diag');
+      if (selftest) console.log('SELFTEST diag saved events=' + res.events);
+    } catch (e) {
+      showToast(msg('Could not save the diagnostics'), 4000, 'diag');
+      if (selftest) console.log('SELFTEST diag failed ' + e);
+    }
+  }
+  $('diag-save').addEventListener('click', (ev) => { ev.stopPropagation(); saveDiagnostics(); });
+
   // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real
   // devices, e.g. "keydown Digit2 (composing) → beforeinput insertText" in a nested client; never the typed characters).
   // desc is a message or a plain string; the selftest log is English
@@ -1720,6 +1801,7 @@
     ui.kbd.textContent = keyEvents.length ? keyEvents.map((d) => I.text(d)).join(' → ') : '–';
   }
   function noteKeyEvent(desc) {
+    if (diagLast && !diagLast.result && !diagLast.secure && diagLast.target !== 'keyfield') diagLast.result = I.text(desc, true).slice(0, 120);
     keyEvents.push(desc);
     if (keyEvents.length > KEY_EVENTS_SHOWN) keyEvents = keyEvents.slice(-KEY_EVENTS_SHOWN);
     showKeyEvents();
@@ -2849,6 +2931,8 @@
         layout: hud.dataset.layout || '', docked: keyrow.classList.contains('docked') });
     };
     // Where the notice is, with what it must stay clear of (M-11, 2026-12-22)
+    // The web version: v is what the server is taken to report on later connections ('' for the real one)
+    window.__y2SelftestWebVersion = (v) => { webFake = v || ''; return webLoaded; };
     window.__y2SelftestToast = () => {
       placeToast();
       const r = (el) => { if (el.hidden || el.getClientRects().length === 0) return null; const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
@@ -3069,6 +3153,7 @@
       else if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
       applyClientDefaults(s.client_defaults);
       showSettingsTrial(s.settings_trial);
+      noteWebVersion(s.web_version, false);
     } catch (_) {
       disableSelftest(); /* keep the defaults */
     }
