@@ -99,7 +99,7 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `UMask=0077`, and for the gateway also `MemoryDenyWriteExecute=`).
   File system sandboxing (`ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`) is an optional drop-in for each
   unit, because in a user unit it needs unprivileged user namespaces, which some distributions restrict (the service
-  would then fail to start with status 226/NAMESPACE):
+  would then fail to start with status 226/NAMESPACE). Run this in the source tree, or in `/usr/share/doc/y2-remote` when installed from the package:
 
   ```sh
   mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
@@ -198,3 +198,50 @@ allow-host = host1.rd.example.net
 
 The steps to run the helper inside a GDM headless session, without using the screen in front of the machine, are in [contrib/system/README.md](../contrib/system/README.md).
 Installing the package alone does not apply them. Read the contents and run only what you need as root.
+
+## 7. Files, updating and removing
+
+### What is where
+
+| Place | Contents | `apt remove` | `apt purge` |
+|---|---|---|---|
+| `/usr/bin/y2-remote-gateway`, `y2-remotectl`, `y2-remote-settings`, `/usr/libexec/y2-remote/`, `/usr/share/y2-remote/`, `/usr/share/doc/y2-remote/`, the user units | The programs | removed | removed |
+| `/etc/y2-remote/gateway.conf`, `helper.conf` | System configuration | kept | removed |
+| `/etc/y2-remote/tls/`, the system group `y2-remote-tls` | TLS certificate and private key | kept | kept |
+| `~/.config/y2-remote/` | Your configuration, and the registered passkeys (`credentials/`) | kept | kept |
+| `~/.local/state/y2-remote/` | Audit log, a pending settings change, and input diagnostics (only what you sent with "Save diagnostics") | kept | kept |
+| `~/.config/systemd/user/y2-remote-*.service.d/` | Your drop-ins (section 2) | kept | kept |
+| `~/Downloads/y2-remote/` | Files received through clipboard sharing | kept | kept |
+| `$XDG_RUNTIME_DIR/y2-remote/` | Sockets (gone after logging out) | kept | kept |
+
+The scripts in contrib/system change more places, listed in [contrib/system/README.md](../contrib/system/README.md) with how to undo each.
+
+### Updating
+
+Install the .deb of the new version. The running gateway and helper are not restarted, because they belong to your user session. Restart them yourself
+(connected devices are disconnected). Until then the old gateway goes on running with the new web page, and the page may show a notice instead of the screen:
+
+```sh
+systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+```
+
+### Removing
+
+```sh
+# 1. As your own user: stop the services
+systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service
+# 2. Undo what you set up outside the package (only what you used; before removing the package, which contains the scripts)
+sudo tailscale serve --https=443 off
+sudo bash /usr/share/y2-remote/contrib/system/teardown-headless-session.sh "$USER"
+loginctl disable-linger            # if nothing else of yours needs it
+# 3. Remove the package (purge also removes /etc/y2-remote/*.conf)
+sudo apt purge y2-remote
+# 4. Remove your data. This deletes the registered passkeys and the audit log for good
+rm -r ~/.config/y2-remote ~/.local/state/y2-remote
+rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
+# 5. If you placed a certificate: remove it and the group
+sudo rm -r /etc/y2-remote && sudo groupdel y2-remote-tls
+```
+
+The passkeys saved on your devices stay there: delete them in each device's password manager. Per-device settings and learned words are kept in
+the device's browser: delete them with the browser's data for the page.

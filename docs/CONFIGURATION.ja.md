@@ -97,7 +97,8 @@ systemctl --user enable y2-remote-helper.service   # グラフィカルなセッ
 - どちらのユニットも、どのユーザーのサービスマネージャーでも効く設定で自分を制限します（`NoNewPrivileges=`、
   `RestrictAddressFamilies=`、`SystemCallArchitectures=`、`UMask=0077`。ゲートウェイは `MemoryDenyWriteExecute=` も）。
   ファイルシステムの隔離（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=`）は、ユニットごとに選んで入れる drop-in です。
-  ユーザーユニットでは非特権のユーザー名前空間が要り、それを制限しているディストリビューションがあるためです（そこでは状態 226/NAMESPACE で起動できなくなります）：
+  ユーザーユニットでは非特権のユーザー名前空間が要り、それを制限しているディストリビューションがあるためです（そこでは状態 226/NAMESPACE で起動できなくなります）。
+  次のコマンドは、ソースのディレクトリで実行します。パッケージで入れたときは `/usr/share/doc/y2-remote` で実行します：
 
   ```sh
   mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
@@ -197,3 +198,50 @@ allow-host = host1.rd.example.net
 
 機械の前の画面を使わずに、GDM のヘッドレスセッションの中でヘルパーを動かすための手順は、[contrib/system/README.ja.md](../contrib/system/README.ja.md) にあります。
 パッケージを入れただけでは適用されません。内容を読んで、必要なものだけを root で実行してください。
+
+## 7. ファイルの場所・更新・削除
+
+### 何がどこにあるか
+
+| 場所 | 中身 | `apt remove` | `apt purge` |
+|---|---|---|---|
+| `/usr/bin/y2-remote-gateway`・`y2-remotectl`・`y2-remote-settings`、`/usr/libexec/y2-remote/`、`/usr/share/y2-remote/`、`/usr/share/doc/y2-remote/`、ユーザーユニット | プログラム | 消える | 消える |
+| `/etc/y2-remote/gateway.conf`・`helper.conf` | システムの設定 | 残る | 消える |
+| `/etc/y2-remote/tls/`、システムグループ `y2-remote-tls` | TLS の証明書と秘密鍵 | 残る | 残る |
+| `~/.config/y2-remote/` | 自分の設定と、登録したパスキー（`credentials/`） | 残る | 残る |
+| `~/.local/state/y2-remote/` | 監査ログ、確定待ちの設定の変更、入力の診断（「診断を控える」で送ったものだけ） | 残る | 残る |
+| `~/.config/systemd/user/y2-remote-*.service.d/` | 自分で置いたドロップイン（2 章） | 残る | 残る |
+| `~/Downloads/y2-remote/` | クリップボードの共有で受け取ったファイル | 残る | 残る |
+| `$XDG_RUNTIME_DIR/y2-remote/` | ソケット（ログアウトすると消える） | 残る | 残る |
+
+contrib/system のスクリプトが変える場所と戻し方は、[contrib/system/README.ja.md](../contrib/system/README.ja.md) にあります。
+
+### 更新
+
+新しい版の .deb を入れます。動いているゲートウェイとヘルパーは自分のユーザーのセッションのものなので、自動では起動し直しません。自分で起動し直します
+（接続中の端末は切れます）。それまでは、新しい web ページと古いゲートウェイの組み合わせになり、画面の代わりに知らせが出ることがあります：
+
+```sh
+systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+```
+
+### 削除
+
+```sh
+# 1. 自分のユーザーで：サービスを止める
+systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service
+# 2. パッケージの外で設定したものを戻す（使ったものだけ。スクリプトはパッケージの中にあるので、パッケージを消す前に行う）
+sudo tailscale serve --https=443 off
+sudo bash /usr/share/y2-remote/contrib/system/teardown-headless-session.sh "$USER"
+loginctl disable-linger            # ほかに必要なものがなければ
+# 3. パッケージを消す（purge は /etc/y2-remote/*.conf も消す）
+sudo apt purge y2-remote
+# 4. 自分のデータを消す。登録したパスキーと監査ログは元に戻せない
+rm -r ~/.config/y2-remote ~/.local/state/y2-remote
+rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
+# 5. 証明書を置いたとき：証明書とグループを消す
+sudo rm -r /etc/y2-remote && sudo groupdel y2-remote-tls
+```
+
+端末に保存されたパスキーは残ります。それぞれの端末のパスワードの管理で消します。端末ごとの設定と学習した語は端末のブラウザの中にあるので、
+ブラウザで、そのページのデータを消します。

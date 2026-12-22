@@ -92,15 +92,28 @@ done
 for f in ./usr/share/y2-remote/web/index.html ./usr/share/y2-remote/web/app.js ./usr/lib/systemd/user/y2-remote-gateway.service \
   ./usr/lib/systemd/user/y2-remote-helper.service ./etc/y2-remote/gateway.conf ./etc/y2-remote/helper.conf \
   ./usr/share/doc/y2-remote/LICENSE ./usr/share/doc/y2-remote/NOTICE ./usr/share/doc/y2-remote/THIRD_PARTY_LICENSES.md \
-  ./usr/share/doc/y2-remote/CONFIGURATION.md ./usr/share/y2-remote/contrib/system/setup-headless-session.sh \
+  ./usr/share/doc/y2-remote/docs/CONFIGURATION.md ./usr/share/y2-remote/contrib/system/setup-headless-session.sh \
   ./usr/share/y2-remote/contrib/system/README.md ./usr/share/y2-remote/contrib/system/systemd/y2-remote-headless-resume@.service \
   ./usr/share/y2-remote/settings/y2remote_settings/app.py ./usr/share/y2-remote/settings/y2remote_settings/protocol.py \
   ./usr/share/y2-remote/settings/y2remote_settings/model.py ./usr/share/y2-remote/settings/y2remote_settings/__init__.py \
   ./usr/share/y2-remote/settings/y2remote_settings/i18n.py ./usr/share/y2-remote/settings/y2remote_settings/pofile.py \
   ./usr/share/locale/ja/LC_MESSAGES/y2-remote-settings.mo \
-  ./usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop ./usr/share/doc/y2-remote/SETTINGS.md; do
+  ./usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop ./usr/share/doc/y2-remote/docs/SETTINGS.md \
+  ./usr/share/doc/y2-remote/deploy/systemd-user/y2-remote-gateway-sandbox.conf; do
   grep -qE "^-rw-r--r-- root/root .* $f$" "$work/list" && ok "$f (0644 root)" || ng "$f is missing or has the wrong permissions"
 done
+# Every relative link in the installed documents leads to an installed file, and the paths named in the samples exist
+doc=$work/x/usr/share/doc/y2-remote
+broken=$(find "$doc" -name '*.md' | while read -r f; do
+  grep -oE '\]\([^) ]+\)' "$f" | sed -e 's/^](//' -e 's/)$//' -e 's/#.*//' | sort -u | while read -r l; do
+    case $l in '' | *://* | mailto:*) continue ;; esac
+    [[ -e $(dirname "$f")/$l ]] || echo "${f#"$doc"/} -> $l"
+  done
+done)
+[[ -z $broken ]] && ok "the links between the installed documents work" || ng "broken links in the installed documents: $broken"
+while read -r p; do
+  [[ -f $work/x$p ]] && ok "$p, named in the sample configuration, is installed" || ng "$p, named in the sample configuration, is not installed"
+done < <(grep -ohE '/usr/share/doc/y2-remote/[A-Za-z0-9./-]+\.md' packaging/*.conf | sort -u)
 grep -q 'web/test' "$work/list" && ng "the web tests are in the package" || ok "the web tests are not in the package"
 # Scripts that change the system configuration are installed non-executable (the user picks one and runs it with bash)
 grep -E 'contrib/system/.*\.sh$' "$work/list" | grep -q '^-rwx' && ng "the contrib scripts are executable" || ok "the contrib scripts are 0644 (run them explicitly with bash)"
@@ -142,8 +155,12 @@ if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$work/x/usr/share/applications/io.github.jyz002xyz.Y2RemoteSettings.desktop" && ok "the .desktop passes desktop-file-validate" || ng "the .desktop validation"
 fi
 env "${envs[@]}" "$work/x/usr/bin/y2-remotectl" --help | grep -q 'config set' && ok "y2-remotectl runs" || ng "y2-remotectl"
-# The post-install script changes no system configuration (headless sessions etc.) and enables no unit
-grep -v '^ *#' "$work/ctl/postinst" | grep -qE 'systemctl|enable|logind|gdm|loginctl' && ng "postinst changes the system configuration" || ok "postinst only creates the group and the certificate directory"
+# The post-install script changes no system configuration (headless sessions etc.) and enables no unit (it may print
+# such commands). After an update, and only then, it says that the services need a restart
+says() { sed -n '/^# On an update/,$p' "$work/ctl/postinst" | sh -s -- "$@" | grep -c 'try-restart' || true; }
+[[ $(says configure 0.1.0) == 1 && $(says configure) == 0 && $(says 2) == 1 && $(says 1) == 0 ]] &&
+  ok "postinst asks for a restart after an update only" || ng "postinst: the note about restarting"
+grep -vE '^ *(#|echo )' "$work/ctl/postinst" | grep -qE 'systemctl|enable|logind|gdm|loginctl' && ng "postinst changes the system configuration" || ok "postinst only creates the group and the certificate directory"
 # y2-capture's libraries
 ldd "$work/x/usr/libexec/y2-remote/y2-capture" | grep -q 'not found' && ng "a library of y2-capture is not found" || ok "every library of y2-capture is found"
 

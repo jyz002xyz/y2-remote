@@ -24,6 +24,7 @@ GOFLAGS_BUILD := -trimpath -buildvcs=false
 LDFLAGS := -s -w
 
 PKG_WEB := /usr/share/y2-remote/web
+PKG_DOC := /usr/share/doc/y2-remote
 ROOT := dist/root
 
 .PHONY: all build capture test test-go test-web test-gui test-capture test-scripts selftest check-version stage deb rpm licenses clean
@@ -116,9 +117,12 @@ stage: check-version
 			-e 's|@IS_HEADLESS@|/usr/libexec/y2-remote/is-headless-session|g' \
 			deploy/systemd-user/$$u.service > $(ROOT)/usr/lib/systemd/user/$$u.service; \
 	done
-	install -m 0644 README.md README.ja.md SECURITY.md SECURITY.ja.md LICENSE NOTICE THIRD_PARTY_LICENSES.md \
-		docs/CONFIGURATION.md docs/CONFIGURATION.ja.md docs/ARCHITECTURE.md docs/ARCHITECTURE.ja.md \
-		docs/IPC.md docs/IPC.ja.md docs/SETTINGS.md docs/SETTINGS.ja.md $(ROOT)/usr/share/doc/y2-remote/
+	# The documents keep the layout of the repository, so that the links between them and the commands in them work
+	install -m 0644 README.md README.ja.md SECURITY.md SECURITY.ja.md LICENSE NOTICE THIRD_PARTY_LICENSES.md $(ROOT)$(PKG_DOC)/
+	install -d $(ROOT)$(PKG_DOC)/docs $(ROOT)$(PKG_DOC)/contrib/system $(ROOT)$(PKG_DOC)/deploy/systemd-user
+	for f in docs/*.md; do case $$f in docs/upstream-report-*) ;; *) install -m 0644 "$$f" $(ROOT)$(PKG_DOC)/docs/ ;; esac; done
+	install -m 0644 contrib/system/README.md contrib/system/README.ja.md $(ROOT)$(PKG_DOC)/contrib/system/
+	install -m 0644 deploy/systemd-user/*-sandbox.conf $(ROOT)$(PKG_DOC)/deploy/systemd-user/
 	# Owned by root with 0755 (directories and executables) and 0644, whatever the umask of the working directory
 	chmod -R u=rwX,go=rX $(ROOT)
 

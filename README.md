@@ -13,7 +13,15 @@ A remote desktop for GNOME (Wayland) that you operate from nothing but a web bro
 - Can run inside a GDM headless session, so nothing shows on the machine's physical screen (optional)
 - Idle connections are disconnected automatically (30 minutes by default)
 
-It is designed to be used by the single owner of the host, inside a closed network such as Tailscale.
+It is designed to be used by the single owner of the host, inside a closed network.
+
+## How devices reach the host
+
+- **The idea**: y2-remote concentrates on the remote desktop itself. Making a device able to reach the host over the network is left to
+  other software made for that, of which Tailscale is the best-known example. Where devices can already reach the host directly,
+  y2-remote alone should be enough
+- **This version**: the gateway listens only on the machine itself (loopback) and on the machine's Tailscale address. **From another
+  device it can be used only through Tailscale.** It does not work over a plain LAN or another VPN, even if the device can reach the host
 
 Languages: the browser client, the settings app and `y2-remotectl` are shown in English by default and in Japanese for a Japanese
 browser or locale (the browser client can also be switched in the Settings tab of the HUD; see [docs/SETTINGS.md](docs/SETTINGS.md)).
@@ -31,11 +39,11 @@ Logs and the audit log are always in English.
 | | Status |
 |---|---|
 | Ubuntu 26.04 LTS (GNOME 50, GDM 50, PipeWire 1.6, GStreamer 1.28) | **Supported** — verified; this is the development and test environment. A .deb is provided |
-| Current Fedora (GNOME) | **Testing (unverified)** — an .rpm is built but has not been tested. H.264 requires RPM Fusion: Fedora's official repositories have no H.264 encoder, so you need `gstreamer1-plugin-x264` from RPM Fusion or a VA-API driver with H.264 encoding |
+| Current Fedora (GNOME) | **Unverified**, and no package is provided. `make rpm` builds an .rpm from source, but nobody has tested it. H.264 requires RPM Fusion: Fedora's official repositories have no H.264 encoder, so you need `gstreamer1-plugin-x264` from RPM Fusion or a VA-API driver with H.264 encoding |
 | Other GNOME (Wayland) distributions | Expected to work when built from source (unverified). Uses the Mutter ScreenCast / RemoteDesktop APIs, PipeWire, and GStreamer |
 | Headless session | Requires GDM's `gnome-headless-session@.service` (verified with GDM 50). Not available on GDM versions without this unit; sharing the regular desktop still works |
 | Non-GNOME desktops (KDE Plasma, wlroots-based, etc.), X11 sessions | **Not supported** (the Mutter APIs are used directly) |
-| macOS host | Not implemented |
+| Windows and macOS hosts | In progress; no package is provided yet |
 | Clients | Chrome, Edge, Firefox (desktop); Safari on iPhone/iPad. Passkey support is required |
 
 ## Installation (packages)
@@ -56,35 +64,70 @@ What gets installed:
 - The system group `y2-remote-tls` and the certificate directory `/etc/y2-remote/tls/` (0750)
 - Optional scripts that change system settings, in `/usr/share/y2-remote/contrib/system/` (**not run**)
 
-A signed apt/dnf repository for updates is planned. Until then, reinstall from Releases to update.
-
-## Initial setup
-
-See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for details.
-
-1. Choose a setup and, if needed, write it to `~/.config/y2-remote/gateway.conf` (or `/etc/y2-remote/gateway.conf`)
-   - **Local** (a browser on the same machine): no configuration needed. Open `http://localhost:8443/`
-   - **serve**: `tailscale serve` terminates TLS. Put the MagicDNS name in `rp-id` and `allow-host`
-   - **Direct TLS**: set `listen = tailscale:8443` and place a certificate for your own domain in `/etc/y2-remote/tls/`
-2. Enable the user units
-
-   ```sh
-   systemctl --user enable --now y2-remote-gateway.service
-   systemctl --user enable --now y2-remote-helper.service
-   loginctl enable-linger      # to keep them running while you are logged out
-   ```
-
-   By default the helper runs only inside a GDM headless session. To use it on your regular desktop,
-   remove that condition as described in [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
-
-## Registering a passkey
+To update, install the .deb of the new version the same way, then restart the services as your own user (connected devices are disconnected):
 
 ```sh
-y2-remote-gateway enroll --admin --label phone
+systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
 ```
 
-Open the printed `https://…/enroll#token=…` URL (single use, valid for 10 minutes) in the browser of the device you want to register, and create a passkey.
-From then on, open that URL's host to log in. Administrators can list and delete passkeys at `/admin`.
+What y2-remote keeps where, and how to remove it: [docs/CONFIGURATION.md, section 7](docs/CONFIGURATION.md#7-files-updating-and-removing).
+
+## First steps
+
+The shortest way to operate the desktop you normally use from a phone or another computer. You need Tailscale on this machine and on the device,
+with [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled in your tailnet.
+Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.net` with this machine's name, shown by `tailscale status --peers=false --json | grep DNSName` (without the final dot).
+
+1. Create the configuration file. The gateway refuses a file that others can write to, so make it private
+
+   ```sh
+   mkdir -p ~/.config/y2-remote && touch ~/.config/y2-remote/gateway.conf
+   chmod 0700 ~/.config/y2-remote && chmod 0600 ~/.config/y2-remote/gateway.conf
+   ```
+
+   Write this in it:
+
+   ```ini
+   ice-ip = tailscale
+   rp-id = host1.tailnet-example.ts.net
+   allow-host = host1.tailnet-example.ts.net
+   ```
+
+2. Decide which screen to share. Without this step the helper runs only inside a GDM headless session, and you would see no picture
+   - **The desktop you normally use**: what you do remotely is visible on the machine's own screen
+
+     ```sh
+     mkdir -p ~/.config/systemd/user/y2-remote-helper.service.d
+     printf '[Service]\nExecCondition=\n' > ~/.config/systemd/user/y2-remote-helper.service.d/seat0.conf
+     systemctl --user daemon-reload
+     ```
+
+   - **A headless session**, which nobody sees on the machine's screen: leave the helper as it is and follow [contrib/system/README.md](contrib/system/README.md)
+3. Start the services
+
+   ```sh
+   systemctl --user enable --now y2-remote-gateway.service y2-remote-helper.service
+   ```
+
+4. Let Tailscale provide HTTPS, inside your tailnet only (do not use `tailscale funnel`, which exposes it to the internet)
+
+   ```sh
+   sudo tailscale serve --bg --https=443 http://127.0.0.1:8443
+   ```
+
+5. Register a passkey
+
+   ```sh
+   y2-remote-gateway enroll --admin --label phone
+   ```
+
+   Open the printed `https://…/enroll#token=…` URL (single use, valid for 10 minutes) in the browser of the device you want to register, and create a passkey
+6. From then on, open `https://host1.tailnet-example.ts.net/` and log in. Administrators can list and delete passkeys at `/admin`
+
+If it does not work, look at `journalctl --user -u y2-remote-gateway -u y2-remote-helper`.
+To keep the gateway running while you are logged out, run `loginctl enable-linger`.
+
+Other setups (a browser on the same machine without Tailscale, or a certificate for your own domain) and all settings are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Building from source
 
@@ -113,8 +156,8 @@ make selftest           # end-to-end test with headless Chrome and the mock help
 ./scripts/selftest-helper-linux.sh   # tests helper-linux in a real GNOME session (sends no input)
 ```
 
-Packages: `make deb VERSION=0.1.0` (requires [nfpm](https://nfpm.goreleaser.com/)). Release .deb and .rpm files are built by GitHub Actions,
-each inside a container of its distribution ([.github/workflows/release.yml](.github/workflows/release.yml)).
+Packages: `make deb VERSION=0.1.0` (requires [nfpm](https://nfpm.goreleaser.com/)). The .deb of a release is built by GitHub Actions
+inside an Ubuntu container ([release.yml](https://github.com/jyz002xyz/y2-remote/blob/main/.github/workflows/release.yml)).
 
 ## Documentation
 
