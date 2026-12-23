@@ -270,3 +270,16 @@ final class PasteboardTests: XCTestCase {
         XCTAssertEqual(pb.string(forType: .string), "theirs")
     }
 }
+
+final class DisplayPowerTests: XCTestCase {
+    func testKeepsTheDisplayOnUntilReleased() {
+        let p = DisplayPower()
+        XCTAssertFalse(p.held)
+        XCTAssertTrue(p.keepOn())
+        XCTAssertTrue(p.keepOn(), "a second call keeps the same assertion")
+        XCTAssertTrue(p.held)
+        p.release()
+        p.release()
+        XCTAssertFalse(p.held)
+    }
+}

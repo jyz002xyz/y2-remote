@@ -53,6 +53,10 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
   `keyframe_request` → `kVTEncodeFrameOptionKey_ForceKeyFrame`. Hardware encoding is used when available
 - Output is AVCC; the helper converts it to Annex-B and puts SPS/PPS in front of every IDR, as IPC requires.
   `pts_us` comes from the sample's presentation time
+- While sharing, the helper keeps the display on (`PreventUserIdleDisplaySleep`), and at the start it turns the display
+  on if it is off (D21). ScreenCaptureKit does not list a display that is off, and a capture ends when its display goes
+  off; if someone turns it off during sharing, the gateway reconnects and it comes on again. With the lid closed and no
+  other display there is no picture. Locking the Mac is not held off
 - Display choice: the main display by default (like `-monitor primary`); an option selects another display by ID
 - **macOS 15 and later (verify):** apps that capture the screen without the system picker are asked again periodically
   ("… is requesting to bypass the system private window picker"). For unattended use this prompt appears on the host's
@@ -241,7 +245,9 @@ everything that does not need it is prepared, so that signing can start at any t
 - **Signing and notarization**: `build-pkg.sh` signs with the Developer ID identities and notarizes if it is given them;
   the release workflow does so when the repository has the secrets (named in `release.yml`) and skips it otherwise
 - Without them the programs are signed ad hoc. macOS then refuses a downloaded package until the user allows it in
-  System Settings → Privacy & Security, and Screen Recording and Accessibility must be granted again after every update
+  System Settings → Privacy & Security, and Screen Recording and Accessibility must be granted again after every update:
+  the old entry stays in both lists, switched on, but has no effect. Remove it with `−` and add Y2RemoteHelper again.
+  With one signing certificate for all versions the permissions stay (checked on macOS 27.3 with a self-made one)
 - A Homebrew cask needs a notarized app (Homebrew is phasing out casks that fail Gatekeeper)
 
 ## 11. Security rules on macOS

@@ -11,6 +11,8 @@ macOS then asks for two permissions. In System Settings > Privacy & Security, al
 
 When the screen is shown for the first time, macOS may also ask whether Y2RemoteHelper may bypass the private window picker. Allow that too.
 
+After an update, if the picture or the input does not work although Y2RemoteHelper is switched on in both lists: select it in each list, remove it with the - button, and allow it again. macOS keeps the old entry, which no longer matches the updated program.
+
 To remove y2-remote:
 
     ~/Applications/y2-remote/y2-remote-agents uninstall

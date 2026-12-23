@@ -20,6 +20,7 @@ final class CaptureSession {
     private var log: Logger { env.log }
     private let conn: IPCConnection
     private let capturer = ScreenCapturer()
+    private let power = DisplayPower()
     private var encoder: H264Encoder?
     private var injector: InputInjector?
     private var bounds = CGRect.zero
@@ -66,6 +67,13 @@ final class CaptureSession {
         if !SystemState.hasInputPermission(prompt: false) {
             log.warn("the permission to control the Mac is not granted; input is not injected (System Settings > Privacy & Security)",
                      ["pane": SystemState.inputPermissionPane()])
+        }
+        // Keep the display on while sharing, and turn it on first: a display that is off cannot be captured (D21)
+        if !power.keepOn() { log.warn("cannot keep the display on while sharing the screen") }
+        let wanted = SystemState.displayID(preferred: env.options.display)
+        let wasOff = DisplayPower.isOff(wanted)
+        if wasOff {
+            log.info("the display is off; turning it on", ["on": DisplayPower.wake(wanted)])
         }
         let displayID = SystemState.displayID(preferred: env.options.display)
 
@@ -121,9 +129,20 @@ final class CaptureSession {
 
         // The encoder must exist before the first frame; the capture size is known only after start, so frames that
         // arrive before the encoder is set are dropped (enc.value is nil)
-        try capturer.start(ScreenCapturer.Settings(displayID: displayID, maxWidth: env.options.maxWidth,
-                                                   fps: env.options.fps,
-                                                   showsCursor: cursorMode == CursorMode.embedded))
+        let settings = ScreenCapturer.Settings(displayID: displayID, maxWidth: env.options.maxWidth,
+                                               fps: env.options.fps,
+                                               showsCursor: cursorMode == CursorMode.embedded)
+        // A display that was just turned on can be missing from ScreenCaptureKit's list for a moment
+        var tries = wasOff ? 10 : 1
+        while true {
+            do {
+                try capturer.start(settings)
+                break
+            } catch CaptureError.noDisplay where tries > 1 {
+                tries -= 1
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+        }
         bounds = capturer.bounds
         videoWidth = capturer.width
         videoHeight = capturer.height
@@ -309,6 +328,7 @@ final class CaptureSession {
         frameLock.unlock()
         e?.invalidate()
         out.sync {}
+        power.release()
         return r
     }
 }

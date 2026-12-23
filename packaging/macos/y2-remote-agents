@@ -78,6 +78,7 @@ start)
 	echo "started; allow Y2RemoteHelper in System Settings > Privacy & Security under both:"
 	echo "  Screen & System Audio Recording"
 	echo "  System & App Protection Override (Accessibility on macOS 26 and earlier)"
+	echo "If it is already on in a list but does not work (after an update), remove it there with - and add it again."
 	;;
 stop) stop ;;
 status)
