@@ -4017,7 +4017,12 @@
           minFont: Math.min(...[...padButtons.values()].map((b) => parseFloat(getComputedStyle(b).fontSize))) };
       }
       keys = [...padButtons.values()].map((b) => ({ id: b._key.id, code: b._key.code || '', kind: b._key.kind, shift: !!b._key.shift, label: b._key.kind === 'key' ? I.text(b._key.label) : '' }));
-      return JSON.stringify({ wrong, keys, ...sizes });
+      // where the letters are (the Japanese input must not move them)
+      const letters = [...padButtons.values()].filter((b) => /^k-Key[A-Z]$/.test(b.dataset.id)).map((b) => {
+        const r = b.getBoundingClientRect();
+        return [b.dataset.id.slice(5), r.left, r.top, r.width, r.height].map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join(' ');
+      }).join(', ');
+      return JSON.stringify({ wrong, keys, letters, space: padButtons.get('k-Space').getBoundingClientRect().width, ...sizes });
     };
     // The suggestion strip's state (E1): the dictionary, the words shown, why it is off, what is learned and stored
     window.__y2SelftestSuggest = () => {

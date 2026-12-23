@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,6 +29,8 @@ type bigPage struct {
 	Wrong                                 []string
 	Keys                                  []bigKey
 	Letter, MinW, RowH, Kbd, Pad, MinFont float64
+	Letters                               string // where each letter is
+	Space                                 float64
 }
 
 // bigKeysOnly (-big-keys): on the touch page, only the checks of this file (scripts/selftest-bigkeys.sh runs them
@@ -88,6 +91,7 @@ func bigKeysFit(ctx context.Context, cdp *client, lines <-chan string, name, fil
 	for _, h := range []struct{ platform, layout string }{{"linux-wayland", "jp"}, {"linux-wayland", "us"}, {"windows", "jp"},
 		{"windows", "us"}, {"macos", "jp"}, {"macos", "us"}} {
 		for _, page := range bigPages {
+			letters := ""
 			for _, ja := range []bool{false, true} {
 				p, err := drawBig(ctx, cdp, h.platform, h.layout, page, ja)
 				if err != nil {
@@ -109,6 +113,13 @@ func bigKeysFit(ctx context.Context, cdp *client, lines <-chan string, name, fil
 				}
 				if page == "abc" {
 					letter = math.Min(letter, p.Letter)
+					if strings.Count(p.Letters, ",") != 25 || (ja && p.Letters != letters) {
+						return fmt.Errorf("[big] %s %s %s: the letters with the Japanese input are at %s, without it at %s", name, h.platform, h.layout, p.Letters, letters)
+					}
+					letters = p.Letters
+				}
+				if p.Space < 2*p.MinW {
+					return fmt.Errorf("[big] %s %s %s, page %s, Japanese %v: Space is %.1f px wide, less than two keys of %.1f", name, h.platform, h.layout, page, ja, p.Space, p.MinW)
 				}
 				minW, rowH, font, pad = math.Min(minW, p.MinW), math.Min(rowH, p.RowH), math.Min(font, p.MinFont), p.Pad
 			}
@@ -117,7 +128,7 @@ func bigKeysFit(ctx context.Context, cdp *client, lines <-chan string, name, fil
 	if _, err := evaluate(ctx, cdp, `window.__y2SelftestBig(null)`); err != nil {
 		return err
 	}
-	fmt.Printf("  ✔ [big] %s: four pages for 3 OSes, jp and us, with and without the Japanese input: nothing cut, outside, covered or scrolling; letter %.1f px wide, narrowest key %.1f, keys %.1f high, smallest label %.1f, trackpad %.0f\n",
+	fmt.Printf("  ✔ [big] %s: four pages for 3 OSes, jp and us, with and without the Japanese input: nothing cut, outside, covered or scrolling, and the 26 letters at the same places with the Japanese input as without; letter %.1f px wide, narrowest key %.1f, keys %.1f high, smallest label %.1f, trackpad %.0f\n",
 		name, letter, minW, rowH, font, pad)
 	return nil
 }
@@ -243,7 +254,8 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 
 	// 1. Every key of every page, touched once
-	for _, h := range []struct{ platform, layout string }{{"linux-wayland", "jp"}, {"windows", "us"}, {"macos", "jp"}} {
+	for _, h := range []struct{ platform, layout string }{{"linux-wayland", "jp"}, {"linux-wayland", "us"},
+		{"windows", "jp"}, {"windows", "us"}, {"macos", "jp"}, {"macos", "us"}} {
 		count := 0
 		for _, page := range bigPages {
 			p, err := drawBig(ctx, cdp, h.platform, h.layout, page, false)
@@ -414,7 +426,26 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// 6. The Japanese input: the long vowel mark beside L, the brackets on the digits' page, the labels; nothing is sent
+	// 6. The Japanese input: the long vowel mark in the bottom row, the brackets on the digits' page, the labels;
+	// nothing is sent. The letters stay where they are when it is switched on, and when a password field stops it
+	places := func() (string, error) {
+		return str(`[...document.querySelectorAll('#nb-kbd button[data-id^="k-Key"]')].map((b) => { const r = b.getBoundingClientRect(); return [b.dataset.id, r.left, r.top, r.width, r.height].join(); }).join(' ')`)
+	}
+	before, err := places()
+	if err != nil {
+		return err
+	}
+	same := func(name string) error {
+		now, err := places()
+		if err != nil {
+			return err
+		}
+		if strings.Count(now, "k-Key") != 26 || now != before {
+			return fmt.Errorf("[big] %s: the letters moved: %s, before %s", name, now, before)
+		}
+		fmt.Printf("  ✔ [big] %s: the letters did not move\n", name)
+		return nil
+	}
 	if err := tap("ja"); err != nil {
 		return err
 	}
@@ -424,8 +455,24 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 	labels := func(ids ...string) (string, error) {
 		return str(fmt.Sprintf(`%s.map((id) => { const b = document.querySelector('#nb-kbd button[data-id="' + id + '"]'); return b ? b.textContent : '?'; }).join('')`, mustJSON(ids)))
 	}
-	if got, err := labels("s-Minus", "k-Comma", "k-Period"); err != nil || got != "ー、。" {
+	if got, err := labels("long", "k-Comma", "k-Period"); err != nil || got != "ー、。" {
 		return fmt.Errorf("[big] the punctuation keys show %q (%v), want ー、。", got, err)
+	}
+	if err := same("the Japanese input switched on"); err != nil {
+		return err
+	}
+	if err := want("ko-hi- composes: nothing is sent", "", func() error {
+		return tap("k-KeyK", "k-KeyO", "long", "k-KeyH", "k-KeyI", "long")
+	}); err != nil {
+		return err
+	}
+	if _, err := waitJa(ctx, cdp, "[big] the reading is こーひー, and コーヒー is a candidate", func(s jaState) bool {
+		return s.Reading == "こーひー" && s.Fresh && slices.Contains(s.Cands, "コーヒー")
+	}); err != nil {
+		return err
+	}
+	if err := want("Esc drops it", "", func() error { return tap("k-Escape") }); err != nil {
+		return err
 	}
 	brackets := []string{"s-BracketRight", "s-Backslash"} // on jp
 	if v, err := str(`window.Y2KeyInput.hostLayout()`); err != nil {
@@ -434,7 +481,7 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 		brackets = []string{"s-BracketLeft", "s-BracketRight"}
 	}
 	if err := want("romaji, the brackets and the punctuation compose: nothing is sent", "", func() error {
-		return tap("p-num", brackets[0], "p-abc", "k-KeyK", "k-KeyA", "s-Minus", "p-num", brackets[1], "p-abc", "k-Period")
+		return tap("p-num", brackets[0], "p-abc", "k-KeyK", "k-KeyA", "long", "p-num", brackets[1], "p-abc", "k-Period")
 	}); err != nil {
 		return err
 	}
@@ -463,8 +510,14 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	time.Sleep(100 * time.Millisecond)
-	if got, err := labels("s-Minus", "k-Comma", "k-Period"); err != nil || got != "-,." {
+	if got, err := labels("long", "k-Comma", "k-Period"); err != nil || got != "-,." {
 		return fmt.Errorf("[big] in a password field the punctuation keys show %q (%v), want -,.", got, err)
+	}
+	if err := same("the Japanese input stopped by a password field"); err != nil {
+		return err
+	}
+	if err := want("the key of the long vowel mark types - there", press("Minus"), func() error { return tap("long") }); err != nil {
+		return err
 	}
 	if err := want("a password field: 7 and - go as keys", press("Digit7")+", "+press("Minus"), func() error { return tap("p-num", "k-Digit7", "s-Minus", "p-abc") }); err != nil {
 		return err

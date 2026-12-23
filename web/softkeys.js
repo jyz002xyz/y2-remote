@@ -272,8 +272,8 @@
   // bigKeys returns the rows of the big-key layout (2026-12-24): five rows of BIG_UNITS keys, the letters on one page
   // and the digits, the symbols and the function keys on others, so that a key is half as wide again as in padKeys.
   //   page 'abc' (letters), 'num' (digits and the usual symbols), 'sym' (the other symbols), 'fn' (F1 to F12, the
-  //   navigation, input source and sound keys); ja: the Japanese input is on (- at the end of the A row, for the long
-  //   vowel mark, and the switch to the 12 keys)
+  //   navigation, input source and sound keys); ja: the Japanese input is on (- in the bottom row, for the long vowel
+  //   mark, and the switch to the 12 keys; the rows above are the same)
   // Every page has the same top row (Esc, Tab, the modifiers, the arrows, the Fn page) and Shift, Backspace, Space and
   // Enter at the same places, so a modifier can be combined with any key of any page. Kinds besides those of padKeys:
   // 'page' (page: the one to show; app.js) and 'gap' (no key: a finger there hits the key beside it, near). A symbol is
@@ -321,13 +321,17 @@
       else ime = [{ id: 'k-ime', combo: ['MetaLeft', 'Space'], label: msg('Input source'), w: 5, kind: 'key' }];
       rows = [f.slice(0, 10), [...f.slice(10), ...nav(), sound[0], sound[3]], [mod('shift', { w: 1.5 }), ...ime, sound[1], sound[2], bs]];
     } else {
-      rows = [letters('QWERTYUIOP'), ja ? [...letters('ASDFGHJKL'), sym('-')] : [gap('k-KeyA'), ...letters('ASDFGHJKL'), gap('k-KeyL')],
+      // (the same with the Japanese input: the letters do not move when it is switched on or off)
+      rows = [letters('QWERTYUIOP'), [gap('k-KeyA'), ...letters('ASDFGHJKL'), gap('k-KeyL')],
         [mod('shift', { w: 1.5 }), ...letters('ZXCVBNM'), bs]];
     }
     const other = page === 'num' || page === 'sym' || page === 'fn';
     const bottom = [other && page !== 'fn' ? to('abc', 'ABC', 1.5) : to('num', '123', 1.5), { id: 'ja', label: '\u3042', w: 1, kind: 'ja' }];
     if (ja) bottom.push({ id: 'layout', label: '12', w: 1, kind: 'layout' });
-    bottom.push(k('Comma'), k('Space', ja ? 2 : 3, { label: '' }), k('Period'), { id: 'ios', label: '\u2328', w: 1, kind: 'ios' }, enter(1.5));
+    // With the Japanese input on, the long vowel mark has the place of the device's keyboard, which is on the Fn page
+    // then: Space stays two keys wide, and the 12 keys, in use far more often, stay on every page
+    const last = ja && page !== 'fn' ? { ...sym('-'), id: 'long' } : { id: 'ios', label: '\u2328', w: 1, kind: 'ios' };
+    bottom.push(k('Comma'), k('Space', ja ? 2 : 3, { label: '' }), k('Period'), last, enter(1.5));
     return [top, ...rows, bottom];
   }
 

@@ -221,8 +221,9 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       and the arrows stay in the top row of every page, and Shift, Backspace, Space and Enter in their places; a modifier
       stays on when the page changes (Ctrl, 123, 1 is Ctrl+1). A page stays until another is chosen; a finger that slides
       from a page key to a key and lifts there types that one key and returns. Symbols are sent as the keys of the host's
-      layout. With the Japanese input on, the long vowel mark is right of L, 、 and 。 beside Space, and 「」 on 123. The
-      choice is kept on the device, one for windows narrower than 600 px and one for wider ones (a folding phone has both)
+      layout. With the Japanese input on, only the bottom row changes: 、 and 。 are beside Space, and the long vowel mark is
+      left of Enter in place of ⌨ (which is on the Fn page then); 「」 are on 123. The choice is kept on the device, one for
+      windows narrower than 600 px and one for wider ones (a folding phone has both)
   - The trackpad moves the pointer by how far the fingers slide. One finger: tap = left click, tap then touch again and slide = drag;
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the

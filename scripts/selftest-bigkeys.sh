@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Checks the big keys of the client's own keyboard in headless Chrome (gateway/cmd/selftest-cdp/bigkeys.go) with a
 # gateway and a mock helper of its own: temporary directories as XDG_*, separate ports (18483/18484 by default).
-# selftest-chrome.sh runs it beside its other checks; it also runs alone, in about a minute.
+# selftest-chrome.sh runs it beside its other checks; it also runs alone, in about two minutes.
 #
-# Usage: ./scripts/selftest-bigkeys.sh [time limit in seconds (default 200)]
+# Usage: ./scripts/selftest-bigkeys.sh [time limit in seconds (default 330)]
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them. Y2_HUD_SHOTS=DIR keeps screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib/test-sandbox.sh
 y2_sandbox_init
-secs=${1:-200}
+secs=${1:-330}
 port=${Y2_SELFTEST_BIG_PORT:-18483}
 
 chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)

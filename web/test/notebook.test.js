@@ -212,19 +212,25 @@ test('big keys: every key of the full keyboard is on some page; the modifiers, E
       for (const c of ['Escape', 'Tab', 'ControlLeft', 'AltLeft', 'MetaLeft', 'ShiftLeft', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'Backspace', 'Space', 'Enter', 'Comma', 'Period']) {
         assert.equal(codes.filter((x) => x === c).length >= 1, true, `${p} ${l}: ${c}`);
       }
-      for (const kind of ['ja', 'ios', 'page']) assert.ok(flat(rows).some((k) => k.kind === kind));
+      for (const kind of ['ja', 'page']) assert.ok(flat(rows).some((k) => k.kind === kind));
+      // the device's own keyboard: with the Japanese input on, on the Fn page only
+      assert.equal(flat(rows).some((k) => k.kind === 'ios'), !ja || rows === pages[3]);
       // the letters are one touch away
       if (rows !== pages[0]) assert.ok(flat(rows).some((k) => k.page === 'abc'));
     }
   });
 });
 
-test('big keys: the A row is half a key in, or full with - for the Japanese input', () => {
+test('big keys: the A row is half a key in; the Japanese input changes the bottom row only', () => {
   const en = SK.bigKeys('windows', 'jp', KC.SYMBOLS, 'abc', false)[2];
   assert.deepEqual([en[0], en[10]].map((k) => [k.kind, k.near, k.w]), [['gap', 'k-KeyA', 0.5], ['gap', 'k-KeyL', 0.5]]);
-  const ja = SK.bigKeys('windows', 'jp', KC.SYMBOLS, 'abc', true);
-  assert.deepEqual([ja[2][0].code, ja[2][9].label], ['KeyA', '-']);
-  assert.ok(flat(ja).some((k) => k.kind === 'layout'));
+  for (const p of ['windows', 'linux-wayland', 'macos']) for (const l of ['us', 'jp']) for (const page of PAGES) {
+    const [off, on] = [false, true].map((ja) => SK.bigKeys(p, l, KC.SYMBOLS, page, ja));
+    assert.deepEqual(JSON.parse(JSON.stringify(on.slice(0, 4))), JSON.parse(JSON.stringify(off.slice(0, 4))));
+    assert.deepEqual(on[4].map((k) => k.id), [off[4][0].id, 'ja', 'layout', 'k-Comma', 'k-Space', 'k-Period', page === 'fn' ? 'ios' : 'long', 'k-Enter']);
+    assert.ok(on[4][4].w >= 2);
+    if (page !== 'fn') assert.deepEqual([on[4][6].code, on[4][6].shift], KC.SYMBOLS[l]['-']);
+  }
 });
 
 test('big keys: five rows, higher than the six of the full keyboard; the choice is kept for narrow and wide windows', () => {
