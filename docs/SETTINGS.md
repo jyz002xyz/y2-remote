@@ -215,6 +215,14 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     - The rows from the digits to Z are staggered as on a real keyboard (each 15 keys wide; A a quarter of a key right of Q,
       Z half a key right of A), and F and J carry a mark, so that the fingers find the home position. The key left of A is a
       second Ctrl: the same modifier as the one at the bottom left. On jp, Enter is one key over two rows
+    - Big keys: "Keys" in the Settings tab, or A+ / A− at the right of the suggestion strip, switches between the full
+      keyboard (the default) and big keys: ten to a row, in five rows, on four pages (letters; 123: digits and symbols; #+=:
+      the other symbols and Home, End and the like; Fn: F1 to F12, the input source and the volume). Esc, Tab, the modifiers
+      and the arrows stay in the top row of every page, and Shift, Backspace, Space and Enter in their places; a modifier
+      stays on when the page changes (Ctrl, 123, 1 is Ctrl+1). A page stays until another is chosen; a finger that slides
+      from a page key to a key and lifts there types that one key and returns. Symbols are sent as the keys of the host's
+      layout. With the Japanese input on, the long vowel mark is right of L, 、 and 。 beside Space, and 「」 on 123. The
+      choice is kept on the device, one for windows narrower than 600 px and one for wider ones (a folding phone has both)
   - The trackpad moves the pointer by how far the fingers slide. One finger: tap = left click, tap then touch again and slide = drag;
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the

@@ -193,7 +193,10 @@
   // the ids of keySet (they share the modifier state machine with the key row).
   const REPEAT_CODES = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Enter', 'Tab']);
   const PAD_UNITS = 15;
-  function padKeys(platform, layout, symbols) {
+
+  // keyMaker makes the keys of both layouts (padKeys, bigKeys) for a host: k(code, w, extra), mod(id, o),
+  // enter(w, extra); labels: code -> [plain, shifted]
+  function keyMaker(platform, layout, symbols) {
     const os = osOf(platform);
     const jp = layout === 'jp';
     const table = (symbols && symbols[jp ? 'jp' : 'us']) || {};
@@ -213,13 +216,6 @@
     };
     const letters = (s) => [...s].map((c) => k('Key' + c));
     const digits = () => [...'1234567890'].map((d) => k('Digit' + d));
-    const fn = [];
-    for (let i = 1; i <= 12; i++) fn.push(k('F' + i, 1, { label: 'F' + i }));
-    const row0 = [k('Escape', 1.2, { label: 'Esc' }), ...fn,
-      k('AudioVolumeMute', 1, { label: '\u{1F507}' }), k('AudioVolumeDown', 1, { label: '\u{1F509}' }),
-      k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
-    const bs = k('Backspace', jp ? 1 : 2, { label: os === 'macos' ? '\u232B' : 'BS' });
-    const tab = k('Tab', 1.5, { label: 'Tab' });
     // tall: the key reaches down into the next row, where it is this wide (the right edges are in line)
     const enter = (w, extra) => k('Enter', w, { label: os === 'macos' ? '\u21A9' : 'Enter', ...extra });
     // o: { w, right (the right Shift), home (the Ctrl left of A) }: another key of the same modifier
@@ -228,6 +224,18 @@
       const tail = o && o.right ? '-r' : o && o.home ? '-a' : '';
       return { id: 'm-' + id + tail, mod: id, code: m[1], label: m[2], w: (o && o.w) || 1.3, kind: 'mod' };
     };
+    return { os, jp, table, labels, k, letters, digits, enter, mod };
+  }
+
+  function padKeys(platform, layout, symbols) {
+    const { os, jp, k, letters, digits, enter, mod } = keyMaker(platform, layout, symbols);
+    const fn = [];
+    for (let i = 1; i <= 12; i++) fn.push(k('F' + i, 1, { label: 'F' + i }));
+    const row0 = [k('Escape', 1.2, { label: 'Esc' }), ...fn,
+      k('AudioVolumeMute', 1, { label: '\u{1F507}' }), k('AudioVolumeDown', 1, { label: '\u{1F509}' }),
+      k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
+    const bs = k('Backspace', jp ? 1 : 2, { label: os === 'macos' ? '\u232B' : 'BS' });
+    const tab = k('Tab', 1.5, { label: 'Tab' });
     const ctrl = mod('ctrl', { w: 1.75, home: true });
     let row1, row2, row3, row4;
     if (jp) {
@@ -259,6 +267,68 @@
     row5.push({ id: 'layout', label: '12', w: 1, kind: 'layout' }, { id: 'ios', label: '\u2328', w: 1.2, kind: 'ios' },
       k('ArrowLeft', 1, { label: '\u2190' }), k('ArrowDown', 1, { label: '\u2193' }), k('ArrowUp', 1, { label: '\u2191' }), k('ArrowRight', 1, { label: '\u2192' }));
     return [row0, row1, row2, row3, row4, row5];
+  }
+
+  // bigKeys returns the rows of the big-key layout (2026-12-24): five rows of BIG_UNITS keys, the letters on one page
+  // and the digits, the symbols and the function keys on others, so that a key is half as wide again as in padKeys.
+  //   page 'abc' (letters), 'num' (digits and the usual symbols), 'sym' (the other symbols), 'fn' (F1 to F12, the
+  //   navigation, input source and sound keys); ja: the Japanese input is on (- at the end of the A row, for the long
+  //   vowel mark, and the switch to the 12 keys)
+  // Every page has the same top row (Esc, Tab, the modifiers, the arrows, the Fn page) and Shift, Backspace, Space and
+  // Enter at the same places, so a modifier can be combined with any key of any page. Kinds besides those of padKeys:
+  // 'page' (page: the one to show; app.js) and 'gap' (no key: a finger there hits the key beside it, near). A symbol is
+  // sent as its key on the host's layout, with Shift when it needs it (shift: true).
+  const BIG_UNITS = 10;
+  // All of ASCII's symbols are on the two pages together; , and . are in the bottom row of every page
+  const BIG_NUM = ['-/:;()[]@$', '\'"?!_|'];
+  const BIG_SYM = ['#%&*+=^~`\\', '{}<>'];
+  function bigKeys(platform, layout, symbols, page, ja) {
+    const { os, jp, table, labels, k, letters, digits, enter, mod } = keyMaker(platform, layout, symbols);
+    const sym = (ch, w) => {
+      const [code, shift] = table[ch];
+      const id = 's-' + code + (shift ? '-s' : '');
+      // (with Shift on, a key without it types its other character; one with it stays the same)
+      return { id, code, label: ch, shiftLabel: shift ? ch : (labels[code][1] || ch), shift, w: w || 1, kind: 'key', repeat: false };
+    };
+    const syms = (s) => [...s].map((ch) => sym(ch));
+    const to = (p, label, w) => ({ id: 'p-' + p, page: p, label, w, kind: 'page' });
+    const gap = (near) => ({ id: 'g-' + near, near, w: 0.5, kind: 'gap' });
+    const nav = () => [k('Home', 1, { label: 'Home' }), k('End', 1, { label: 'End' }), k('PageUp', 1, { label: 'PgUp' }),
+      k('PageDown', 1, { label: 'PgDn' }), k('Insert', 1, { label: 'Ins' }), k('Delete', 1, { label: os === 'macos' ? '\u2326' : 'Del' })];
+    const bs = k('Backspace', 1.5, { label: os === 'macos' ? '\u232B' : 'BS' });
+    const mods = MODS[os].filter((m) => m[0] !== 'shift').map((m) => mod(m[0], { w: 1 }));
+    const top = [k('Escape', 1, { label: 'Esc' }), k('Tab', 1, { label: 'Tab' }), ...mods,
+      k('ArrowLeft', 1, { label: '\u2190' }), k('ArrowDown', 1, { label: '\u2193' }), k('ArrowUp', 1, { label: '\u2191' }), k('ArrowRight', 1, { label: '\u2192' }),
+      page === 'fn' ? to('abc', 'ABC', 1) : to('fn', 'Fn', 1)];
+    let rows;
+    if (page === 'num') {
+      rows = [digits(), syms(BIG_NUM[0]), [mod('shift', { w: 1.25 }), to('sym', '#+=', 1.25), ...syms(BIG_NUM[1]), bs]];
+    } else if (page === 'sym') {
+      // the navigation keys fill the page; the third row repeats what is often typed together with these
+      rows = [syms(BIG_SYM[0]), [...syms(BIG_SYM[1]), ...nav()], [mod('shift', { w: 1.25 }), to('num', '123', 1.25), ...syms('-/:_|"'), bs]];
+    } else if (page === 'fn') {
+      const f = [];
+      for (let i = 1; i <= 12; i++) f.push(k('F' + i, 1, { label: 'F' + i }));
+      const sound = [k('AudioVolumeMute', 1, { label: '\u{1F507}' }), k('AudioVolumeDown', 1, { label: '\u{1F509}' }),
+        k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
+      // the input source keys (as in padKeys), over the five units that are left
+      let ime;
+      if (os === 'macos') ime = [k('Lang2', 2.5, { label: msg('Eisu') }), k('Lang1', 2.5, { label: msg('Kana') })];
+      else if (jp) {
+        ime = [k('Backquote', 1.25, { label: msg('Han/Zen') }), k('NonConvert', 1.25, { label: msg('Muhenkan') }),
+          k('Convert', 1.25, { label: msg('Henkan') }), k('KanaMode', 1.25, { label: msg('Kana') })];
+      } else if (os === 'windows') ime = [{ id: 'k-ime', combo: ['AltLeft', 'Backquote'], label: 'Alt+`', w: 5, kind: 'key' }];
+      else ime = [{ id: 'k-ime', combo: ['MetaLeft', 'Space'], label: msg('Input source'), w: 5, kind: 'key' }];
+      rows = [f.slice(0, 10), [...f.slice(10), ...nav(), sound[0], sound[3]], [mod('shift', { w: 1.5 }), ...ime, sound[1], sound[2], bs]];
+    } else {
+      rows = [letters('QWERTYUIOP'), ja ? [...letters('ASDFGHJKL'), sym('-')] : [gap('k-KeyA'), ...letters('ASDFGHJKL'), gap('k-KeyL')],
+        [mod('shift', { w: 1.5 }), ...letters('ZXCVBNM'), bs]];
+    }
+    const other = page === 'num' || page === 'sym' || page === 'fn';
+    const bottom = [other && page !== 'fn' ? to('abc', 'ABC', 1.5) : to('num', '123', 1.5), { id: 'ja', label: '\u3042', w: 1, kind: 'ja' }];
+    if (ja) bottom.push({ id: 'layout', label: '12', w: 1, kind: 'layout' });
+    bottom.push(k('Comma'), k('Space', ja ? 2 : 3, { label: '' }), k('Period'), { id: 'ios', label: '\u2328', w: 1, kind: 'ios' }, enter(1.5));
+    return [top, ...rows, bottom];
   }
 
   // tallKeyPath is the outline (an SVG path) of a key over two rows, a box of w x h px whose bottom left is cut out: the
@@ -296,6 +366,8 @@
   //   { t: 'alone', key }         a modifier held long
   //   { t: 'gesture', ids }       these fingers are a gesture now (their keys were dropped)
   //   { t: 'press', key, on }     a key is shown pressed or not (for drawing)
+  // A page key (kind 'page', bigKeys) also tells where it was touched and lifted (x, y with 'press' and 'key'), and
+  // { t: 'cancel', key } when its finger was taken away.
   const GESTURE_MS = 100, REPEAT_DELAY_MS = 400, REPEAT_MS = 50;
   // (of FUTO's recorded swipes 99.9 % are longer than both)
   const SWIPE_START = 0.8, SWIPE_MIN_PX = 24, SWIPE_MIN_MS = 100;
@@ -315,7 +387,7 @@
       if (key && touches.size === 0 && opts.swipe) p.size = opts.swipe(key);
       if (p.size) p.path = [{ x: p.x0, y: p.y0 }];
       touches.set(id, p);
-      if (key) emit({ t: 'press', key, on: true });
+      if (key) emit(key.kind === 'page' ? { t: 'press', key, on: true, x: p.x0, y: p.y0 } : { t: 'press', key, on: true });
       // three or more fingers that all touched within GESTURE_MS: a gesture
       const live = [...touches.entries()].filter(([, q]) => !q.done);
       if (live.length >= 3 && t - Math.min(...live.map(([, q]) => q.t)) <= GESTURE_MS) {
@@ -355,6 +427,7 @@
       }
       if (p.key) emit({ t: 'press', key: p.key, on: false });
       if (p.done || p.repeated || !p.key) return;
+      if (p.key.kind === 'page') { emit({ t: 'key', key: p.key, x, y }); return; } // where it lifted: a slide (app.js)
       emit(p.key.flick ? { t: 'key', key: p.key, dir: p.dir } : { t: 'key', key: p.key });
     }
     function move(id, x, y) {
@@ -384,6 +457,7 @@
       stop(p);
       if (p.swiping) emit({ t: 'swipe', phase: 'cancel', key: p.key });
       else if (p.key) emit({ t: 'press', key: p.key, on: false });
+      if (p.key && p.key.kind === 'page') emit({ t: 'cancel', key: p.key });
     }
     function reset() { for (const id of [...touches.keys()]) cancel(id); }
     return { down, move, up, cancel, reset, size: () => touches.size };
@@ -405,7 +479,7 @@
 
   const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
     SWIPE_START, SWIPE_MIN_PX, SWIPE_MIN_MS, osOf, keySet, createMods, charKey,
-    PAD_UNITS, padKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
+    PAD_UNITS, padKeys, BIG_UNITS, bigKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2SoftKeys = api;
 })(typeof window !== 'undefined' ? window : this);

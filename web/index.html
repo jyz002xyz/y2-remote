@@ -36,6 +36,8 @@
     <button id="nb-en" type="button" tabindex="-1" aria-pressed="true">EN</button>
     <button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button>
     <button id="nb-more" type="button" tabindex="-1" aria-label="More candidates" data-i18n-attr="aria-label" hidden>…</button>
+    <!-- Between the full keyboard and the big keys (the "Keys" setting; web/softkeys.js bigKeys): A+ or A− -->
+    <button id="nb-size" type="button" tabindex="-1"></button>
   </div>
   <div id="nb-kbd" role="group" aria-label="Keyboard" data-i18n-attr="aria-label"></div>
   <div id="nb-pad" role="group" aria-label="Trackpad" data-i18n-attr="aria-label"></div>
@@ -187,6 +189,11 @@
         <select id="nb-ratio" aria-label="Video share" data-i18n-attr="aria-label">
           <option value="0.5">50%</option><option value="0.55">55%</option><option value="0.6">60%</option><option value="0.65">65%</option>
         </select> <span id="st-nb">–</span></div>
+      <!-- The keys of the own keyboard, kept for narrow and for wide windows (a folding phone is both) -->
+      <div class="set nbkeys"><span class="label" data-i18n>Keys</span>
+        <select id="nb-keys" aria-label="Keys" data-i18n-attr="aria-label">
+          <option value="full" data-i18n>Full keyboard</option><option value="big" data-i18n>Big keys</option>
+        </select> <span id="st-nbkeys">–</span></div>
       <!-- Words used on the own keyboard, counted on this device only (off unless turned on) -->
       <div class="set sug"><span class="label" data-i18n>Suggestions</span>
         <label><input id="sug-learn" type="checkbox"> <span data-i18n>Learn words</span></label>

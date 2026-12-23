@@ -273,12 +273,19 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := padHomeRow(ctx, cdp, lines, "390x844 with the HUD switch", "390x844"); err != nil {
 		return err
 	}
-	// one of two windows side by side on an unfolded screen, then back
+	// one of two windows side by side on an unfolded screen, a window of 669 px, then back
 	if err := setFold(ctx, cdp, 470, 736, 0); err != nil {
 		return err
 	}
 	time.Sleep(300 * time.Millisecond)
 	if err := padHomeRow(ctx, cdp, lines, "470x736 (side by side) with the HUD switch", "470x736"); err != nil {
+		return err
+	}
+	if err := setFold(ctx, cdp, 669, 869, 0); err != nil {
+		return err
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err := padHomeRow(ctx, cdp, lines, "669x869 with the HUD switch", "669x869"); err != nil {
 		return err
 	}
 	if err := setFold(ctx, cdp, 390, 844, 0); err != nil {
