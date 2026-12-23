@@ -41,6 +41,7 @@ public enum Capability {
     public static let windowCapture = "window_capture"
     public static let textInput = "text_input"
     public static let clipboard = "clipboard"
+    public static let clipboardFiles = "clipboard_files"
     public static let inputEcho = "input_echo"
     public static let captureOnDemand = "capture_on_demand"
     public static let textMethodSelect = "text_method_select"

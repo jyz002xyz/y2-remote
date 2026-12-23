@@ -49,6 +49,11 @@ plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Inf
 plutil -replace CFBundleVersion -string "$build" "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 cp "$repo/ipc/keychars/keychars.json" "$app/Contents/Resources/keychars.json"
+for l in en ja; do
+	mkdir -p "$app/Contents/Resources/$l.lproj"
+	cp "$here/Resources/$l.lproj/InfoPlist.strings" "$app/Contents/Resources/$l.lproj/InfoPlist.strings"
+	plutil -lint "$app/Contents/Resources/$l.lproj/InfoPlist.strings"
+done
 plutil -lint "$app/Contents/Info.plist"
 plutil -lint "$here/Resources/helper.entitlements"
 

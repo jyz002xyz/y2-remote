@@ -24,8 +24,6 @@ final class GatewaySession {
     // Committed text (set_text_method / text_method)
     private let methods: [String]
     private var method: String
-    /// The change count of our last committed-text write to the pasteboard (cleared on stop, D12).
-    private var clipboardWrite: Int?
     /// The layout from CONTROL host_layout (the gateway's host-layout setting); nil means the detected one.
     private var hostLayout: String?
 
@@ -34,6 +32,11 @@ final class GatewaySession {
     private var scene = Scene.normal  // guarded by sceneLock
     private var counter = InputCounter()  // guarded by sceneLock
     private var sceneTimer: DispatchSourceTimer?
+
+    // Clipboard sharing
+    private var clip: ClipShare?  // guarded by sceneLock; only while sharing the screen
+    /// The last clip_policy, kept across screen sharing periods.
+    private var clipPolicy: ClipControl?
 
     init(stream: UnixStream, env: HelperEnv) {
         self.stream = stream
@@ -62,7 +65,8 @@ final class GatewaySession {
 
     private static let capabilities = [
         Capability.textInput, Capability.captureOnDemand, Capability.textMethodSelect, Capability.cursorMetadata,
-        Capability.secureInput, Capability.inputCounts, Capability.captureRecreate,
+        Capability.secureInput, Capability.inputCounts, Capability.captureRecreate, Capability.clipboard,
+        Capability.clipboardFiles,
     ]
 
     func serve() {
@@ -130,9 +134,11 @@ final class GatewaySession {
             handleKey(k)
         case .text(let t):
             handleText(t)
-        case .clipControl, .clipData:
-            // The clipboard capability is not declared yet, so the gateway does not send these
-            log.debug("clipboard message ignored (clipboard sharing is not implemented on macOS yet)")
+        case .clipControl(let c):
+            if c.kind == Clip.policy { clipPolicy = c }
+            currentClip?.handle(m)
+        case .clipData:
+            currentClip?.handle(m)
         default:
             break  // the other types cannot come from the gateway (rejected by recv)
         }
@@ -159,6 +165,7 @@ final class GatewaySession {
                 send(.control(Control(kind: ControlKind.scrollPref, natural: natural)))
                 cp.sendCursorMode()
                 startSceneTimer()
+                startClipboard()
             } catch {
                 log.error("cannot start the screen sharing session", ["err": error])
             }
@@ -215,17 +222,46 @@ final class GatewaySession {
             log.warn("text input method: clipboard (the clipboard content is overwritten on every paste)")
         } else {
             log.info("text input method: keyevent (the clipboard is not used)")
-            clearClipboard(why: "switched back to keyevent")
+            clearClipboard(why: "switched back to keyevent", all: false)
         }
     }
 
-    /// Clears the pasteboard if it still holds what was written for committed text (never anything else, D12).
-    private func clearClipboard(why: String) {
-        guard let cc = clipboardWrite else { return }
-        clipboardWrite = nil
-        if env.clipboard.clearIfUnchanged(since: cc) {
-            log.info("cleared the clipboard written for committed text", ["when": why])
+    /// Clears the pasteboard if it still holds what y2-remote wrote (never anything else, D12): committed text, and
+    /// with all also content from the client.
+    private func clearClipboard(why: String, all: Bool) {
+        if env.clipboard.clearOwned(all: all) {
+            log.info("cleared the clipboard written by y2-remote", ["when": why])
         }
+    }
+
+    // MARK: Clipboard sharing
+
+    private var currentClip: ClipShare? {
+        sceneLock.lock()
+        defer { sceneLock.unlock() }
+        return clip
+    }
+
+    /// Starts clipboard sharing for this screen sharing period (after startSceneTimer, which reads the scene). The host
+    /// clipboard is not read at any other time.
+    private func startClipboard() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/y2-remote").path
+        sceneLock.lock()
+        let cs = ClipShare(host: env.clipboard, dir: dir, scene: scene, log: log,
+                           send: { [weak self] m in self?.send(m) })
+        clip = cs
+        sceneLock.unlock()
+        log.info("clipboard sharing started", ["pasteboard_access": env.clipboard.accessBehavior])
+        if let p = clipPolicy { cs.handle(.clipControl(p)) }
+        cs.start()
+    }
+
+    private func stopClipboard() {
+        sceneLock.lock()
+        let cs = clip
+        clip = nil
+        sceneLock.unlock()
+        cs?.close()
     }
 
     // MARK: Scenes
@@ -239,6 +275,7 @@ final class GatewaySession {
         if s != scene {
             scene = s
             counter.sceneChanged(to: s)
+            clip?.setScene(s)
             log.info("input scene changed", ["scene": s])
             send(.control(Control(kind: ControlKind.inputScene, scene: s)))
         }
@@ -324,13 +361,14 @@ final class GatewaySession {
             count(text: t.text, method: TextMethod.keyEvent)
         case .normal:
             if env.options.debug { log.debug("TEXT", ["seq": t.seq]) }
-            if method == TextMethod.clipboard {
-                clipboardWrite = env.clipboard.writeText(t.text, transient: true)
+            if method == TextMethod.clipboard && env.clipboard.writeCommitted(t.text) {
                 cp.paste()
+                count(text: t.text, method: method)
             } else {
+                // Also when the clipboard is busy (macOS is asking the user about it)
                 cp.typeText(t.text)
+                count(text: t.text, method: TextMethod.keyEvent)
             }
-            count(text: t.text, method: method)
         }
     }
 
@@ -367,7 +405,8 @@ final class GatewaySession {
                                                      "released_buttons": r.buttons])
         }
         capture = nil
-        clearClipboard(why: "stopping screen sharing")
+        stopClipboard()
+        clearClipboard(why: "stopping screen sharing", all: true)
         method = methods[0]
         log.info("screen sharing session stopped")
     }

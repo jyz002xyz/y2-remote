@@ -1,0 +1,4 @@
+/* The reasons macOS shows when it asks about access to a folder (English: Info.plist). */
+"NSDesktopFolderUsageDescription" = "このフォルダーでコピーしたファイルを、y2-remote で接続している端末に送るために使います。";
+"NSDocumentsFolderUsageDescription" = "このフォルダーでコピーしたファイルを、y2-remote で接続している端末に送るために使います。";
+"NSDownloadsFolderUsageDescription" = "接続している端末から受け取ったファイルを「y2-remote」フォルダーに保存し、このフォルダーでコピーしたファイルを送るために使います。";

@@ -176,28 +176,47 @@ final class PasteboardTests: XCTestCase {
 
     func testTextRoundTripAndMarker() {
         let a = PasteboardAccess(pb)
-        XCTAssertEqual(a.summary(), ClipboardSummary(kind: nil, secret: false, ownWrite: false))
-        let n = a.writeText("こんにちは", transient: false)
-        XCTAssertEqual(a.changeCount, n)
-        XCTAssertEqual(a.readText(), "こんにちは")
-        XCTAssertEqual(a.summary(), ClipboardSummary(kind: "text", secret: false, ownWrite: true))
+        XCTAssertEqual(a.look()?.summary, ClipboardSummary(kind: nil, secret: false, ownWrite: false))
+        XCTAssertTrue(a.put(text: Array("こんにちは".utf8)))
+        XCTAssertEqual(pb.string(forType: .string), "こんにちは")
+        XCTAssertEqual(a.look()?.summary, ClipboardSummary(kind: "text", secret: false, ownWrite: true))
+        XCTAssertEqual(read(a, "text"), .data(Array("こんにちは".utf8)))
     }
 
-    func testTransientTextIsSecret() {
+    /// Reads the current content.
+    private func read(_ a: PasteboardAccess, _ kind: String, limit: Int64 = 1 << 20) -> HostContent? {
+        a.clipCount.flatMap { a.read(kind: kind, limit: limit, count: $0) }
+    }
+
+    func testCommittedTextIsSecret() {
         let a = PasteboardAccess(pb)
-        a.writeText("x", transient: true)
-        XCTAssertEqual(a.summary(), ClipboardSummary(kind: nil, secret: true, ownWrite: true))
+        XCTAssertTrue(a.writeCommitted("x"))
+        XCTAssertEqual(pb.string(forType: .string), "x")
+        XCTAssertEqual(a.look()?.summary, ClipboardSummary(kind: nil, secret: true, ownWrite: true))
+    }
+
+    func testReadLimitAndChange() {
+        let a = PasteboardAccess(pb)
+        pb.clearContents()
+        pb.setString("12345", forType: .string)
+        XCTAssertEqual(read(a, "text", limit: 4), .tooLarge)
+        XCTAssertEqual(read(a, "text", limit: 5), .data(Array("12345".utf8)))
+        XCTAssertEqual(read(a, "image"), .nothing)
+        XCTAssertEqual(read(a, "file"), .nothing)
+        let n = pb.changeCount
+        pb.clearContents()
+        XCTAssertNil(a.read(kind: "text", limit: 100, count: n), "changed since")
     }
 
     func testForeignContentIsNotOwn() {
         let a = PasteboardAccess(pb)
         pb.clearContents()
         pb.setString("other", forType: .string)
-        XCTAssertEqual(a.summary(), ClipboardSummary(kind: "text", secret: false, ownWrite: false))
+        XCTAssertEqual(a.look()?.summary, ClipboardSummary(kind: "text", secret: false, ownWrite: false))
         pb.clearContents()
         pb.setString("secret", forType: .string)
         pb.setData(Data(), forType: NSPasteboard.PasteboardType(PasteboardTypes.concealed))
-        XCTAssertEqual(a.summary().secret, true)
+        XCTAssertEqual(a.look()?.summary.secret, true)
     }
 
     func testPNG() throws {
@@ -206,10 +225,16 @@ final class PasteboardTests: XCTestCase {
         let ctx = CGContext(data: nil, width: 4, height: 3, bitsPerComponent: 8, bytesPerRow: 16, space: space,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let png = try XCTUnwrap(pngData(ctx.makeImage()!))
-        a.writePNG(png)
-        XCTAssertEqual(a.summary().kind, "image")
-        XCTAssertTrue(a.summary().ownWrite)
-        XCTAssertEqual(a.readPNG(), png)
+        XCTAssertTrue(a.put(png: png))
+        XCTAssertEqual(a.look()?.summary, ClipboardSummary(kind: "image", secret: false, ownWrite: true))
+        XCTAssertEqual(read(a, "image"), .data(png))
+        // An application that offers only TIFF
+        let tiff = try XCTUnwrap(NSBitmapImageRep(data: Data(png))?.tiffRepresentation)
+        pb.clearContents()
+        pb.setData(tiff, forType: .tiff)
+        XCTAssertEqual(a.look()?.summary.kind, "image")
+        guard case .data(let converted) = read(a, "image") else { return XCTFail("not converted") }
+        XCTAssertTrue(validPNG(converted))
     }
 
     func testFileURLs() throws {
@@ -219,22 +244,29 @@ final class PasteboardTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let f = dir.appendingPathComponent("a.txt")
         XCTAssertTrue(FileManager.default.createFile(atPath: f.path, contents: Data("x".utf8)))
-        a.writeFileURLs([f])
-        XCTAssertEqual(a.summary().kind, "file")
-        XCTAssertTrue(a.summary().ownWrite)
-        XCTAssertEqual(a.readFileURLs().map { $0.resolvingSymlinksInPath().path }, [f.resolvingSymlinksInPath().path])
+        let g = dir.appendingPathComponent("写真 1.txt")
+        XCTAssertTrue(FileManager.default.createFile(atPath: g.path, contents: Data("y".utf8)))
+        XCTAssertTrue(a.put(files: [f.path, g.path]))
+        XCTAssertEqual(a.look()?.summary, ClipboardSummary(kind: "file", secret: false, ownWrite: true))
+        guard case .files(let paths) = read(a, "file") else { return XCTFail("no files") }
+        XCTAssertEqual(paths.map { ($0 as NSString).lastPathComponent }, ["a.txt", "写真 1.txt"])
+        XCTAssertEqual(paths.map { regularFileSize($0) }, [1, 1])
     }
 
     func testClearOnlyIfUnchanged() {
         let a = PasteboardAccess(pb)
-        let n = a.writeText("mine", transient: false)
-        XCTAssertTrue(a.clearIfUnchanged(since: n))
-        XCTAssertNil(a.readText())
+        XCTAssertFalse(a.clearOwned(all: true), "nothing written")
+        XCTAssertTrue(a.put(text: Array("mine".utf8)))
+        XCTAssertFalse(a.clearOwned(all: false), "not committed text")
+        XCTAssertTrue(a.clearOwned(all: true))
+        XCTAssertNil(pb.string(forType: .string))
+        XCTAssertTrue(a.writeCommitted("mine"))
+        XCTAssertTrue(a.clearOwned(all: false))
         // Someone else copied after our write: never cleared (D12)
-        let m = a.writeText("mine", transient: false)
+        XCTAssertTrue(a.put(text: Array("mine".utf8)))
         pb.clearContents()
         pb.setString("theirs", forType: .string)
-        XCTAssertFalse(a.clearIfUnchanged(since: m))
-        XCTAssertEqual(a.readText(), "theirs")
+        XCTAssertFalse(a.clearOwned(all: true))
+        XCTAssertEqual(pb.string(forType: .string), "theirs")
     }
 }

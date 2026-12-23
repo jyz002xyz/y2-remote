@@ -24,6 +24,12 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>To send files you copied in this folder to the device connected with y2-remote.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>To send files you copied in this folder to the device connected with y2-remote.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>To save files sent from the connected device in the "y2-remote" folder, and to send files you copied in this folder.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>y2-remote contributors</string>
 	<key>NSSupportsAutomaticTermination</key>
