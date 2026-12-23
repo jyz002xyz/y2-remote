@@ -213,6 +213,18 @@ body.input-active #video {
   font: 15px/1 system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: clip;
   touch-action: none;
 }
+/* The rows from the digits to Z: every key on the same scale (--u: its width, of 15 units to a row; the gap is the
+   keys' margin), so that the letters stand against each other as on a real keyboard */
+.nb-row.units { gap: 0; padding: 1.5px; }
+.nb-row.units button { flex: 0 1 calc(var(--u) * 100% / 15 - 3px); margin: 0 1.5px; }
+/* The marks of the home position */
+.nb-row button[data-id=k-KeyF], .nb-row button[data-id=k-KeyJ] { position: relative; }
+.nb-row button[data-id=k-KeyF]::after, .nb-row button[data-id=k-KeyJ]::after {
+  content: ''; position: absolute; left: 50%; bottom: 3px; width: 10px; height: 2px; margin-left: -5px;
+  border-radius: 1px; background: #bbb;
+}
+/* A label too long for one line of its key (app.js fitPadLabels) */
+.nb-row button.wrap { white-space: normal; overflow-wrap: anywhere; }
 .nb-row.fn button { font-size: 11px; background: #222; }
 .nb-row button.mod, .nb-row button.ios { font-size: 12px; background: #333; }
 .nb-row button.down { background: #4a6fa5; border-color: #9cf; }

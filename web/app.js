@@ -2557,6 +2557,7 @@
   const PAD_ACCEL_MAX = 2.5;
   let padRows = null;        // Y2SoftKeys.padKeys
   let padSig = '';
+  let padFit = '';           // the size the labels were fitted to (fitPadLabels)
   const padButtons = new Map(); // key id -> button element
   const padTouches = new Map(); // pointer id -> 'kbd' | 'pad' (a keyboard finger becomes 'pad' in a G2 gesture)
 
@@ -2637,6 +2638,7 @@
     sugEl.style.height = p.strip.height + 'px';
     nbKbd.style.height = p.keyboard.height + 'px';
     nbKbd.style.setProperty('--row-h', p.keyboard.rowH + 'px');
+    fitPadLabels();
     const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} strip=${p.strip.height} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
     if (state !== hudState) {
       hudState = state;
@@ -2669,7 +2671,8 @@
     padButtons.clear();
     padRows.forEach((row, i) => {
       const r = document.createElement('div');
-      r.className = 'nb-row' + (flick ? ' flick' : i === 0 ? ' fn' : '');
+      const units = !flick && i >= 1 && i <= 4; // the digits to Z, on one scale (padKeys)
+      r.className = 'nb-row' + (flick ? ' flick' : i === 0 ? ' fn' : units ? ' units' : '');
       for (const k of row) {
         if (k.kind === 'layout' && !flick && mode !== 'qwerty-ja') continue; // the 12-key switch: Japanese only
         const b = document.createElement('button');
@@ -2677,7 +2680,8 @@
         b.tabIndex = -1; // keys are pressed with fingers; the focus stays where it is
         b.dataset.id = k.id;
         b.className = k.kind;
-        b.style.flexGrow = String(k.w);
+        if (units) b.style.setProperty('--u', String(k.w));
+        else b.style.flexGrow = String(k.w);
         b.textContent = padLabel(k);
         if (k.kind === 'ios') b.setAttribute('aria-label', I.t('iOS keyboard'));
         if (k.code === 'Space') b.setAttribute('aria-label', 'Space');
@@ -2692,6 +2696,42 @@
     });
     showPadMods();
     if (jaHook) jaHook.showKey();
+    padFit = '';
+    fitPadLabels();
+  }
+
+  // The label of a key and the room for it: [label width, label height, room across, room down]
+  const padRange = document.createRange();
+  function padLabelRoom(b) {
+    padRange.selectNodeContents(b);
+    const t = padRange.getBoundingClientRect();
+    return [t.width, t.height, b.clientWidth - 2, b.clientHeight]; // (2: its padding)
+  }
+
+  // fitPadLabels makes the labels fit their keys: smaller, down to PAD_LABEL_MIN on one line, then on two lines.
+  // Done again when the keys were drawn again or have another size
+  const PAD_LABEL_MIN = 9, PAD_LABEL_WRAP_MIN = 6;
+  function fitPadLabels() {
+    if (!nbActive || nbEl.hidden) return;
+    const sig = nbKbd.clientWidth + 'x' + nbKbd.style.getPropertyValue('--row-h');
+    if (sig === padFit) return;
+    padFit = sig;
+    for (const b of padButtons.values()) {
+      b.style.fontSize = '';
+      b.classList.remove('wrap');
+      const base = parseFloat(getComputedStyle(b).fontSize);
+      const [w, , room] = padLabelRoom(b);
+      if (w <= room) continue;
+      const size = Math.floor(2 * base * room / w) / 2;
+      const one = [...b.textContent].length < 2; // a wide sign (the Mac's Backspace)
+      if (size >= PAD_LABEL_MIN || one) { b.style.fontSize = size + 'px'; continue; }
+      b.classList.add('wrap');
+      for (let s = base; s >= PAD_LABEL_WRAP_MIN; s -= 0.5) {
+        b.style.fontSize = s + 'px';
+        const [w2, h2, rw, rh] = padLabelRoom(b);
+        if (w2 <= rw && h2 <= Math.min(rh, 2.6 * s)) break;
+      }
+    }
   }
 
   // Modifier states (shared with the key row) and the labels that change with Shift
@@ -2962,18 +3002,16 @@
   // where the letter keys are now
   function swipeKeyboard() {
     const keys = {};
-    let w = 0, n = 0;
     const rows = {};
     for (const [id, b] of padButtons) {
       const m = /^k-Key([A-Z])$/.exec(id);
       if (!m) continue;
       const r = b.getBoundingClientRect();
       keys[m[1].toLowerCase()] = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      w += r.width;
-      n++;
     }
     for (const c of ['q', 'a', 'z']) rows[c] = keys[c] ? keys[c].y : 0;
-    return { keys, w: n ? w / n : 0, h: (rows.z - rows.q) / 2 };
+    // one key across, its gap included
+    return { keys, w: keys.p && keys.q ? (keys.p.x - keys.q.x) / 9 : 0, h: (rows.z - rows.q) / 2 };
   }
 
   function onSwipe(a) {
@@ -3770,6 +3808,34 @@
         w: window.innerWidth, h: window.innerHeight, x: ptr.x, y: ptr.y, vidW: video.videoWidth, vidH: video.videoHeight,
         saR: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--y2-sa-right')) || 0,
         saB: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--y2-sa-bottom')) || 0 });
+    };
+    // Draws the own keyboard for a platform and a layout (null: the host's own again) at the size of the window now and
+    // tells how its rows stand against each other (in keys), the margins and the labels that do not fit in English or in
+    // Japanese (the language it leaves on)
+    let padWas = null;
+    window.__y2SelftestPad = (platform, layout) => {
+      if (!padWas) padWas = [hostPlatform, window.Y2KeyInput.hostLayout(), I.lang()];
+      hostPlatform = platform === null ? padWas[0] : platform;
+      window.Y2KeyInput.setHostLayout(platform === null ? padWas[1] : layout);
+      const cut = [];
+      for (const l of platform === null ? [padWas[2]] : ['en', 'ja']) {
+        I.setLang(l);
+        renderPadKeys();
+        for (const b of padButtons.values()) {
+          const [w, h, rw, rh] = padLabelRoom(b);
+          if (w > rw + 0.5 || h > rh + 0.5) cut.push(l + ' ' + b.dataset.id);
+        }
+      }
+      if (platform === null) padWas = null;
+      const x = (id) => { const b = padButtons.get(id).getBoundingClientRect(); return b.left + b.width / 2; };
+      const unit = (x('k-KeyP') - x('k-KeyQ')) / 9;
+      const rows = [...nbKbd.children].map((r) => [r.firstChild.getBoundingClientRect().left,
+        window.innerWidth - r.lastChild.getBoundingClientRect().right]);
+      return JSON.stringify({ unit, oneQ: (x('k-KeyQ') - x('k-Digit1')) / unit, qa: (x('k-KeyA') - x('k-KeyQ')) / unit,
+        az: (x('k-KeyZ') - x('k-KeyA')) / unit, keyW: padButtons.get('k-KeyF').getBoundingClientRect().width, cut,
+        minL: Math.min(...rows.map((r) => r[0])), minR: Math.min(...rows.map((r) => r[1])),
+        minFont: Math.min(...[...padButtons.values()].map((b) => parseFloat(getComputedStyle(b).fontSize))),
+        marks: ['F', 'J'].filter((c) => getComputedStyle(padButtons.get('k-Key' + c), '::after').width === '10px').length });
     };
     // The suggestion strip's state (E1): the dictionary, the words shown, why it is off, what is learned and stored
     window.__y2SelftestSuggest = () => {

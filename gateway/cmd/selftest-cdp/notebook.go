@@ -208,6 +208,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := flickSizeCheck(ctx, cdp, name); err != nil {
 			return err
 		}
+		if err := padHomeRow(ctx, cdp, name, fmt.Sprintf("%dx%d", s.w, s.h)); err != nil {
+			return err
+		}
 		if hudShots != "" {
 			if err := os.MkdirAll(hudShots, 0o700); err != nil {
 				return err
@@ -267,6 +270,21 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := flickSizeCheck(ctx, cdp, "390x844 with the HUD switch"); err != nil {
 		return err
 	}
+	if err := padHomeRow(ctx, cdp, "390x844 with the HUD switch", "390x844"); err != nil {
+		return err
+	}
+	// one of two windows side by side on an unfolded screen, then back
+	if err := setFold(ctx, cdp, 470, 736, 0); err != nil {
+		return err
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err := padHomeRow(ctx, cdp, "470x736 (side by side) with the HUD switch", "470x736"); err != nil {
+		return err
+	}
+	if err := setFold(ctx, cdp, 390, 844, 0); err != nil {
+		return err
+	}
+	time.Sleep(300 * time.Millisecond)
 	if err := notebookSafeArea(ctx, cdp); err != nil {
 		return err
 	}
@@ -346,6 +364,34 @@ func notebookInput(ctx context.Context, cdp *client, lines <-chan string) error 
 		return err
 	}
 	if err := expect(ctx, lines, []check{{"[notebook] Ctrl+C reached the mock", keyEcho("KeyC", "down", "ctrl")}}); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 200*time.Millisecond)
+	// The Ctrl left of A is the same modifier: tapped, both keys show it; after C both are off again
+	both := `[...document.querySelectorAll('#nb-kbd button[data-id^=m-ctrl]')].map((b) => b.dataset.state).join()`
+	bothCtrl := func(want string) error {
+		v, err := evaluate(ctx, cdp, both)
+		if err == nil && v != want {
+			err = fmt.Errorf("[notebook] the two Ctrl keys show %q, want %q", v, want)
+		}
+		return err
+	}
+	if err := tapPadKey(ctx, cdp, "m-ctrl-a"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] the Ctrl left of A tapped: once", regexp.MustCompile(`^SELFTEST notebook mod ctrl once$`)}}); err != nil {
+		return err
+	}
+	if err := bothCtrl("once,once"); err != nil {
+		return err
+	}
+	if err := tapPadKey(ctx, cdp, "k-KeyC"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[notebook] Ctrl+C with the Ctrl left of A reached the mock", keyEcho("KeyC", "down", "ctrl")}}); err != nil {
+		return err
+	}
+	if err := bothCtrl("off,off"); err != nil {
 		return err
 	}
 	drainLines(ctx, lines, 200*time.Millisecond)

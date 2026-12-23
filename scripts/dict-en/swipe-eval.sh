@@ -5,7 +5,7 @@
 # in the repository. The weights in web/swipe.js were chosen on the dev split, not on these.
 #
 # The swipes were made on phones, on a keyboard of 422x170 px or so with the usual staggered rows; the own keyboard is
-# wider, its rows are lower and its middle row starts further left, so real use will differ.
+# wider and its rows are lower, so real use will differ.
 #
 # Usage: scripts/dict-en/swipe-eval.sh [STEP]   (STEP: every STEP-th swipe; default 1, about 40 seconds)
 set -euo pipefail

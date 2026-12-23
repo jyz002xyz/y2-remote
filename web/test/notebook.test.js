@@ -112,7 +112,7 @@ test('us keyboard: labels from the layout, Shift labels, the OS modifiers', () =
   assert.equal(byCode(rows, 'Quote').shiftLabel, '"');
   assert.equal(byCode(rows, 'IntlYen'), undefined);
   const mods = flat(rows).filter((k) => k.kind === 'mod').map((k) => k.label);
-  assert.deepEqual(mods, ['Shift', 'Shift', 'Ctrl', 'Win', 'Alt']);
+  assert.deepEqual(mods, ['Ctrl', 'Shift', 'Shift', 'Ctrl', 'Win', 'Alt']);
   assert.deepEqual(flat(rows).find((k) => k.id === 'k-ime').combo, ['AltLeft', 'Backquote']);
   assert.ok(flat(rows).some((k) => k.kind === 'ios'));
   assert.equal(byCode(rows, 'Backspace').repeat, true);
@@ -133,8 +133,31 @@ test('jp keyboard: the JIS keys and their labels', () => {
 test('macOS keyboard: the Mac modifier marks, Eisu and Kana', () => {
   const rows = SK.padKeys('macos', 'us', KC.SYMBOLS);
   const mods = flat(rows).filter((k) => k.kind === 'mod').map((k) => k.mod);
-  assert.deepEqual(mods, ['shift', 'shift', 'ctrl', 'alt', 'meta']);
+  assert.deepEqual(mods, ['ctrl', 'shift', 'shift', 'ctrl', 'alt', 'meta']);
   assert.ok(byCode(rows, 'Lang1') && byCode(rows, 'Lang2'));
+});
+
+test('home position: the rows from the digits to Z stand against each other as on a real keyboard', () => {
+  for (const p of ['windows', 'linux-wayland', 'macos']) {
+    for (const l of ['us', 'jp']) {
+      const rows = SK.padKeys(p, l, KC.SYMBOLS);
+      const at = {}; // id -> its middle, in units
+      for (const row of rows.slice(1, 5)) {
+        let x = 0;
+        for (const k of row) { at[k.id] = x + k.w / 2; x += k.w; }
+        assert.equal(x, SK.PAD_UNITS, `${p} ${l}`);
+      }
+      assert.equal(at['k-KeyQ'] - at['k-Digit1'], 0.5);
+      assert.equal(at['k-KeyA'] - at['k-KeyQ'], 0.25);
+      assert.equal(at['k-KeyZ'] - at['k-KeyA'], 0.5);
+      // the Ctrl left of A is another key of the same modifier as the one at the bottom left
+      const ctrl = flat(rows).filter((k) => k.mod === 'ctrl');
+      assert.deepEqual(ctrl.map((k) => k.id), ['m-ctrl-a', 'm-ctrl']);
+      assert.equal(ctrl[0].code, ctrl[1].code);
+      assert.equal(new Set(flat(rows).map((k) => k.id)).size, flat(rows).length); // no id twice (Enter in jp)
+      assert.equal(flat(rows).filter((k) => k.code === 'Enter').length, l === 'jp' ? 2 : 1);
+    }
+  }
 });
 
 test('every key has a code or a combination that the KEY message takes', () => {

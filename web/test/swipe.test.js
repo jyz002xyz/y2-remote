@@ -14,10 +14,10 @@ const dictDir = path.join(__dirname, '..', 'dict');
 const dict = SG.parseDict(fs.readFileSync(path.join(dictDir, fs.readdirSync(dictDir).find((f) => /^en\.[0-9a-f]{16}\.txt$/.test(f))), 'utf8'));
 const index = SW.buildIndex(dict);
 
-// the own keyboard's rows (US layout): Tab 1.5 keys wide before Q, A at the left edge, Shift 2 keys before Z
+// the own keyboard's rows: Tab 1.5 keys wide before Q, Ctrl 1.75 before A, Shift 2.25 before Z
 const W = 60, H = 42;
 const kb = { keys: {}, w: W, h: H };
-[['qwertyuiop', 1.5], ['asdfghjkl', 0], ['zxcvbnm', 2]].forEach(([r, x0], y) => {
+[['qwertyuiop', 1.5], ['asdfghjkl', 1.75], ['zxcvbnm', 2.25]].forEach(([r, x0], y) => {
   [...r].forEach((c, x) => { kb.keys[c] = { x: (x0 + x + 0.5) * W, y: 200 + (y + 0.5) * H }; });
 });
 

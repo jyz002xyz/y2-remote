@@ -97,6 +97,7 @@
     'More keys': 'ほかのキー',
     'Back to the first keys': '最初のキーに戻る',
     'Hankaku/Zenkaku': '半角/全角',
+    'Han/Zen': '半/全',
     'Eisu': '英数',
     'Kana': 'かな',
     'Input source': '入力切替',

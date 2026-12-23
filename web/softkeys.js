@@ -186,10 +186,13 @@
   // or the HUD switch): [[key...] x 6]. A key is
   //   { id, code, label, shiftLabel?, w, kind: 'key' | 'mod' | 'ios' | 'ja' | 'layout', repeat? }  (combination keys:
   //   combo instead of code; 'ios', 'ja' and 'layout' are handled by app.js and send nothing themselves)
-  // w is its width relative to the other keys of its row (each row fills the width). Labels follow the host's layout
+  // w is its width relative to the other keys of its row (each row fills the width). The rows from the digits to Z are
+  // PAD_UNITS wide each and drawn on that common scale, so that the letters stand against each other as on a real
+  // keyboard (home position, 2026-12-23): A 0.25 keys right of Q, Z 0.5 right of A. Labels follow the host's layout
   // (us or jp; symbols from symbols = Y2KeyChars.SYMBOLS) and OS (modifier names, the input source key). Modifiers have
   // the ids of keySet (they share the modifier state machine with the key row).
   const REPEAT_CODES = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Enter', 'Tab']);
+  const PAD_UNITS = 15;
   function padKeys(platform, layout, symbols) {
     const os = osOf(platform);
     const jp = layout === 'jp';
@@ -215,24 +218,28 @@
     const row0 = [k('Escape', 1.2, { label: 'Esc' }), ...fn,
       k('AudioVolumeMute', 1, { label: '\u{1F507}' }), k('AudioVolumeDown', 1, { label: '\u{1F509}' }),
       k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
-    const bs = k('Backspace', 1.5, { label: os === 'macos' ? '\u232B' : 'BS' });
+    const bs = k('Backspace', jp ? 1 : 2, { label: os === 'macos' ? '\u232B' : 'BS' });
     const tab = k('Tab', 1.5, { label: 'Tab' });
-    const enter = k('Enter', 1.8, { label: os === 'macos' ? '\u21A9' : 'Enter' });
-    const mod = (id, w) => {
+    const enter = (w, extra) => k('Enter', w, { label: os === 'macos' ? '\u21A9' : 'Enter', ...extra });
+    // o: { w, right (the right Shift), home (the Ctrl left of A) }: another key of the same modifier
+    const mod = (id, o) => {
       const m = MODS[os].find((x) => x[0] === id);
-      return { id: 'm-' + id + (w && w.right ? '-r' : ''), mod: id, code: m[1], label: m[2], w: (w && w.w) || 1.3, kind: 'mod' };
+      const tail = o && o.right ? '-r' : o && o.home ? '-a' : '';
+      return { id: 'm-' + id + tail, mod: id, code: m[1], label: m[2], w: (o && o.w) || 1.3, kind: 'mod' };
     };
+    const ctrl = mod('ctrl', { w: 1.75, home: true });
     let row1, row2, row3, row4;
     if (jp) {
-      row1 = [k('Backquote', 1, { label: msg('Hankaku/Zenkaku') }), ...digits(), k('Minus'), k('Equal'), k('IntlYen'), bs];
-      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight')];
-      row3 = [...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), k('Backslash'), enter];
-      row4 = [mod('shift', { w: 1.6 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), k('IntlRo'), mod('shift', { w: 1.6, right: true })];
+      // Enter is two keys, one above the other: each stays in its row, and either half types Enter
+      row1 = [k('Backquote', 1, { label: msg('Han/Zen') }), ...digits(), k('Minus'), k('Equal'), k('IntlYen'), bs];
+      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight'), enter(1.5, { id: 'k-Enter-up' })];
+      row3 = [ctrl, ...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), k('Backslash'), enter(1.25)];
+      row4 = [mod('shift', { w: 2.25 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), k('IntlRo'), mod('shift', { w: 1.75, right: true })];
     } else {
       row1 = [k('Backquote'), ...digits(), k('Minus'), k('Equal'), bs];
-      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight'), k('Backslash')];
-      row3 = [...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), enter];
-      row4 = [mod('shift', { w: 2 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), mod('shift', { w: 2, right: true })];
+      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight'), k('Backslash', 1.5)];
+      row3 = [ctrl, ...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), enter(2.25)];
+      row4 = [mod('shift', { w: 2.25 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), mod('shift', { w: 2.75, right: true })];
     }
     // The bottom row: the Japanese input switch (J1; app.js), the OS's modifiers, the input source key(s), Space, the
     // switch to the iOS keyboard, the arrows
@@ -382,7 +389,7 @@
 
   const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
     SWIPE_START, SWIPE_MIN_PX, SWIPE_MIN_MS, osOf, keySet, createMods, charKey,
-    padKeys, createKeyPad, swipeKeys, notices };
+    PAD_UNITS, padKeys, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2SoftKeys = api;
 })(typeof window !== 'undefined' ? window : this);
