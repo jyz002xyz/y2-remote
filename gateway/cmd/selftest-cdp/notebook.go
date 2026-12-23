@@ -208,7 +208,7 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := flickSizeCheck(ctx, cdp, name); err != nil {
 			return err
 		}
-		if err := padHomeRow(ctx, cdp, name, fmt.Sprintf("%dx%d", s.w, s.h)); err != nil {
+		if err := padHomeRow(ctx, cdp, lines, name, fmt.Sprintf("%dx%d", s.w, s.h)); err != nil {
 			return err
 		}
 		if hudShots != "" {
@@ -270,7 +270,7 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := flickSizeCheck(ctx, cdp, "390x844 with the HUD switch"); err != nil {
 		return err
 	}
-	if err := padHomeRow(ctx, cdp, "390x844 with the HUD switch", "390x844"); err != nil {
+	if err := padHomeRow(ctx, cdp, lines, "390x844 with the HUD switch", "390x844"); err != nil {
 		return err
 	}
 	// one of two windows side by side on an unfolded screen, then back
@@ -278,7 +278,7 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	time.Sleep(300 * time.Millisecond)
-	if err := padHomeRow(ctx, cdp, "470x736 (side by side) with the HUD switch", "470x736"); err != nil {
+	if err := padHomeRow(ctx, cdp, lines, "470x736 (side by side) with the HUD switch", "470x736"); err != nil {
 		return err
 	}
 	if err := setFold(ctx, cdp, 390, 844, 0); err != nil {

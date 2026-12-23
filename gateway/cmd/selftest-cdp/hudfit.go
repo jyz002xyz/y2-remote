@@ -93,7 +93,10 @@ func openHudTab(ctx context.Context, cdp *client, t string) error {
 		return err
 	}
 	if got != t {
-		return fmt.Errorf("[HUD tabs] tapping the %s tab shows %q", t, got)
+		at, _ := evaluate(ctx, cdp, `['hud-more', 'tab-btn-`+t+`'].map((id) => { const r = document.getElementById(id).getBoundingClientRect();
+		  const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		  return id + ' at ' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' under ' + (e ? e.id || e.tagName : 'nothing'); }).join('; ')`)
+		return fmt.Errorf("[HUD tabs] tapping the %s tab shows %q (details closed before: %s; %s)", t, got, closed, at)
 	}
 	return nil
 }

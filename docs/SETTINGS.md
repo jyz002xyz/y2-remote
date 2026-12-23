@@ -214,7 +214,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     (for Japanese and other input with the device's IME); the layout returns when that keyboard closes
     - The rows from the digits to Z are staggered as on a real keyboard (each 15 keys wide; A a quarter of a key right of Q,
       Z half a key right of A), and F and J carry a mark, so that the fingers find the home position. The key left of A is a
-      second Ctrl: the same modifier as the one at the bottom left. On jp, Enter is two keys, one above the other
+      second Ctrl: the same modifier as the one at the bottom left. On jp, Enter is one key over two rows
   - The trackpad moves the pointer by how far the fingers slide. One finger: tap = left click, tap then touch again and slide = drag;
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the

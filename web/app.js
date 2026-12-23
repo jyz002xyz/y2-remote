@@ -2679,7 +2679,7 @@
         b.type = 'button';
         b.tabIndex = -1; // keys are pressed with fingers; the focus stays where it is
         b.dataset.id = k.id;
-        b.className = k.kind;
+        b.className = k.kind + (k.tall ? ' tall' : '');
         if (units) b.style.setProperty('--u', String(k.w));
         else b.style.flexGrow = String(k.w);
         b.textContent = padLabel(k);
@@ -2705,7 +2705,23 @@
   function padLabelRoom(b) {
     padRange.selectNodeContents(b);
     const t = padRange.getBoundingClientRect();
-    return [t.width, t.height, b.clientWidth - 2, b.clientHeight]; // (2: its padding)
+    // (2: its padding; a tall key's label stands in the column that runs through both rows)
+    return [t.width, t.height, b.clientWidth - 2 - (b._key.tall ? b._notch + 2 : 0), b.clientHeight];
+  }
+
+  // The outline of the keys over two rows, from their size now
+  const PAD_GAP = 3, PAD_RADIUS = 5; // px (style.css: .nb-row)
+  function shapeTallKeys() {
+    for (const b of padButtons.values()) {
+      const k = b._key;
+      if (!k.tall) continue;
+      const r = b.getBoundingClientRect();
+      b._notch = (r.width + PAD_GAP) * (1 - k.tall / k.w);
+      const path = (inset) => `path("${window.Y2SoftKeys.tallKeyPath(r.width, r.height, (r.height - PAD_GAP) / 2, b._notch, PAD_RADIUS, inset)}")`;
+      b.style.setProperty('--notch', b._notch + 'px');
+      b.style.setProperty('--shape', path(0));
+      b.style.setProperty('--face', path(1));
+    }
   }
 
   // fitPadLabels makes the labels fit their keys: smaller, down to PAD_LABEL_MIN on one line, then on two lines.
@@ -2716,6 +2732,7 @@
     const sig = nbKbd.clientWidth + 'x' + nbKbd.style.getPropertyValue('--row-h');
     if (sig === padFit) return;
     padFit = sig;
+    shapeTallKeys();
     for (const b of padButtons.values()) {
       b.style.fontSize = '';
       b.classList.remove('wrap');
@@ -3831,7 +3848,23 @@
       const unit = (x('k-KeyP') - x('k-KeyQ')) / 9;
       const rows = [...nbKbd.children].map((r) => [r.firstChild.getBoundingClientRect().left,
         window.innerWidth - r.lastChild.getBoundingClientRect().right]);
-      return JSON.stringify({ unit, oneQ: (x('k-KeyQ') - x('k-Digit1')) / unit, qa: (x('k-KeyA') - x('k-KeyQ')) / unit,
+      // Enter over two rows (jp): points on it (its left end above, its lower part, the gap between the rows, its notch)
+      // and which key a finger hits there; the keys beside it that it covers somewhere
+      const hit = (px, py) => { const b = (document.elementFromPoint(px, py) || nbKbd).closest('#nb-kbd button'); return b ? b.dataset.id : ''; };
+      const ent = padButtons.get('k-Enter');
+      let tall = null;
+      if (ent._key.tall) {
+        const r = ent.getBoundingClientRect();
+        const h1 = (r.height - PAD_GAP) / 2, mid = r.left + (ent._notch + r.width) / 2;
+        const at = { up: [r.left + 3, r.top + h1 / 2], low: [mid, r.bottom - h1 / 2], gap: [mid, r.top + r.height / 2], notch: [r.left + ent._notch / 4, r.bottom - h1 / 2] };
+        const covered = [];
+        for (const id of ['k-BracketRight', 'k-Backslash', 'k-Backspace', 'm-shift-r']) {
+          const q = padButtons.get(id).getBoundingClientRect();
+          for (const px of [q.left + 2, q.right - 2]) for (const py of [q.top + 2, q.bottom - 2]) if (hit(px, py) !== id) covered.push(id);
+        }
+        tall = { at, hits: Object.fromEntries(Object.entries(at).map(([n, p]) => [n, hit(...p)])), covered };
+      }
+      return JSON.stringify({ tall, enters: [...padButtons.values()].filter((b) => b._key.code === 'Enter').length, unit, oneQ: (x('k-KeyQ') - x('k-Digit1')) / unit, qa: (x('k-KeyA') - x('k-KeyQ')) / unit,
         az: (x('k-KeyZ') - x('k-KeyA')) / unit, keyW: padButtons.get('k-KeyF').getBoundingClientRect().width, cut,
         minL: Math.min(...rows.map((r) => r[0])), minR: Math.min(...rows.map((r) => r[1])),
         minFont: Math.min(...[...padButtons.values()].map((b) => parseFloat(getComputedStyle(b).fontSize))),

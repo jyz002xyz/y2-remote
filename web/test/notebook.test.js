@@ -145,6 +145,8 @@ test('home position: the rows from the digits to Z stand against each other as o
       for (const row of rows.slice(1, 5)) {
         let x = 0;
         for (const k of row) { at[k.id] = x + k.w / 2; x += k.w; }
+        // the A row on jp ends with the lower part of Enter, a key of the Q row
+        if (l === 'jp' && row === rows[3]) x += rows[2][rows[2].length - 1].tall;
         assert.equal(x, SK.PAD_UNITS, `${p} ${l}`);
       }
       assert.equal(at['k-KeyQ'] - at['k-Digit1'], 0.5);
@@ -154,10 +156,21 @@ test('home position: the rows from the digits to Z stand against each other as o
       const ctrl = flat(rows).filter((k) => k.mod === 'ctrl');
       assert.deepEqual(ctrl.map((k) => k.id), ['m-ctrl-a', 'm-ctrl']);
       assert.equal(ctrl[0].code, ctrl[1].code);
-      assert.equal(new Set(flat(rows).map((k) => k.id)).size, flat(rows).length); // no id twice (Enter in jp)
-      assert.equal(flat(rows).filter((k) => k.code === 'Enter').length, l === 'jp' ? 2 : 1);
+      assert.equal(new Set(flat(rows).map((k) => k.id)).size, flat(rows).length); // no id twice
+      const enter = flat(rows).filter((k) => k.code === 'Enter');
+      assert.deepEqual(enter.map((k) => [k.id, k.w, k.tall]), [l === 'jp' ? ['k-Enter', 1.5, 1.25] : ['k-Enter', 2.25, undefined]]);
     }
   }
+});
+
+test('the outline of a key over two rows: one closed line, all its corners round, also when the notch is narrow', () => {
+  assert.equal(SK.tallKeyPath(80, 85, 41, 14, 5, 0),
+    'M5 0H75A5 5 0 0 1 80 5V80A5 5 0 0 1 75 85H19A5 5 0 0 1 14 80V46A5 5 0 0 0 9 41H5A5 5 0 0 1 0 36V5A5 5 0 0 1 5 0Z');
+  // the inner edge of a border of 1 px: every line 1 px inside
+  assert.equal(SK.tallKeyPath(80, 85, 41, 14, 5, 1),
+    'M5 1H75A4 4 0 0 1 79 5V80A4 4 0 0 1 75 84H19A4 4 0 0 1 15 80V46A6 6 0 0 0 9 40H5A4 4 0 0 1 1 36V5A4 4 0 0 1 5 1Z');
+  // a notch of 6 px: its two corners are 3 px and meet
+  assert.match(SK.tallKeyPath(36, 49, 23, 6, 5, 0), /V26A3 3 0 0 0 3 23H3A3 3 0 0 1 0 20V5/);
 });
 
 test('every key has a code or a combination that the KEY message takes', () => {

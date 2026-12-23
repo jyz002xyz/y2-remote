@@ -220,6 +220,7 @@
       k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
     const bs = k('Backspace', jp ? 1 : 2, { label: os === 'macos' ? '\u232B' : 'BS' });
     const tab = k('Tab', 1.5, { label: 'Tab' });
+    // tall: the key reaches down into the next row, where it is this wide (the right edges are in line)
     const enter = (w, extra) => k('Enter', w, { label: os === 'macos' ? '\u21A9' : 'Enter', ...extra });
     // o: { w, right (the right Shift), home (the Ctrl left of A) }: another key of the same modifier
     const mod = (id, o) => {
@@ -230,10 +231,10 @@
     const ctrl = mod('ctrl', { w: 1.75, home: true });
     let row1, row2, row3, row4;
     if (jp) {
-      // Enter is two keys, one above the other: each stays in its row, and either half types Enter
+      // Enter is one key over two rows: it belongs to the Q row and also fills the end of the A row (tall)
       row1 = [k('Backquote', 1, { label: msg('Han/Zen') }), ...digits(), k('Minus'), k('Equal'), k('IntlYen'), bs];
-      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight'), enter(1.5, { id: 'k-Enter-up' })];
-      row3 = [ctrl, ...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), k('Backslash'), enter(1.25)];
+      row2 = [tab, ...letters('QWERTYUIOP'), k('BracketLeft'), k('BracketRight'), enter(1.5, { tall: 1.25 })];
+      row3 = [ctrl, ...letters('ASDFGHJKL'), k('Semicolon'), k('Quote'), k('Backslash')];
       row4 = [mod('shift', { w: 2.25 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), k('IntlRo'), mod('shift', { w: 1.75, right: true })];
     } else {
       row1 = [k('Backquote'), ...digits(), k('Minus'), k('Equal'), bs];
@@ -258,6 +259,21 @@
     row5.push({ id: 'layout', label: '12', w: 1, kind: 'layout' }, { id: 'ios', label: '\u2328', w: 1.2, kind: 'ios' },
       k('ArrowLeft', 1, { label: '\u2190' }), k('ArrowDown', 1, { label: '\u2193' }), k('ArrowUp', 1, { label: '\u2191' }), k('ArrowRight', 1, { label: '\u2192' }));
     return [row0, row1, row2, row3, row4, row5];
+  }
+
+  // tallKeyPath is the outline (an SVG path) of a key over two rows, a box of w x h px whose bottom left is cut out: the
+  // cut is notch px wide and starts h1 px from the top. r: the radius of the corners; inset: this far inside the outline
+  // (the border's inner edge). A narrow notch has smaller corners, so that its two fit into it
+  function tallKeyPath(w, h, h1, notch, r, inset) {
+    const d = inset || 0;
+    const q = Math.min(r, notch / 2);
+    const n = (v) => String(Math.round(v * 100) / 100);
+    const arc = (rad, sweep, x, y) => `A${n(rad)} ${n(rad)} 0 0 ${sweep} ${n(x)} ${n(y)}`;
+    const c = Math.max(0, r - d), e = Math.max(0, q - d), v = q + d; // corners; the one above the notch; the notch's own
+    const R = w - d, B = h - d, S = h1 - d, N = notch + d;
+    return `M${n(d + c)} ${n(d)}H${n(R - c)}${arc(c, 1, R, d + c)}V${n(B - c)}${arc(c, 1, R - c, B)}` +
+      `H${n(N + c)}${arc(c, 1, N, B - c)}V${n(S + v)}${arc(v, 0, N - v, S)}` +
+      `H${n(d + e)}${arc(e, 1, d, S - e)}V${n(d + c)}${arc(c, 1, d + c, d)}Z`;
   }
 
   // createKeyPad tells key taps from multi-finger gestures on the own keyboard (G2): a key is sent when its finger
@@ -389,7 +405,7 @@
 
   const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
     SWIPE_START, SWIPE_MIN_PX, SWIPE_MIN_MS, osOf, keySet, createMods, charKey,
-    PAD_UNITS, padKeys, createKeyPad, swipeKeys, notices };
+    PAD_UNITS, padKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2SoftKeys = api;
 })(typeof window !== 'undefined' ? window : this);

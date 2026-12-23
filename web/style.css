@@ -228,6 +228,16 @@ body.input-active #video {
 .nb-row.fn button { font-size: 11px; background: #222; }
 .nb-row button.mod, .nb-row button.ios { font-size: 12px; background: #333; }
 .nb-row button.down { background: #4a6fa5; border-color: #9cf; }
+/* A key over two rows (Enter on jp). app.js shapeTallKeys sets its outline (--shape, which also cuts what a finger hits)
+   and the inner edge of its border (--face): the button is the border, ::before the face in it */
+.nb-row.units button.tall {
+  position: relative; z-index: 1; align-self: flex-start; height: calc(2 * var(--row-h, 36px) - 3px);
+  padding: 0 2px 0 calc(var(--notch, 0px) + 2px); border: 0; border-radius: 0; background: #555; clip-path: var(--shape);
+  box-shadow: 0 0 0 1px #555; /* the box is painted on whole pixels, the outline is not: no edge of it may stay unpainted */
+}
+.nb-row button.tall::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #2b2b2b; clip-path: var(--face); }
+.nb-row.units button.tall.down { background: #9cf; box-shadow: 0 0 0 1px #9cf; }
+.nb-row button.tall.down::before { background: #4a6fa5; }
 .nb-row button.mod[data-state=once] { background: #2f5f8f; border-color: #6af; }
 .nb-row button.mod[data-state=locked] { background: #3a8; border-color: #bfe; box-shadow: inset 0 0 0 2px #bfe; }
 #nb-pad {
