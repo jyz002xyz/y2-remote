@@ -48,6 +48,7 @@ public enum Capability {
     public static let secureInput = "secure_input"
     public static let inputCounts = "input_counts"
     public static let secureDesktop = "secure_desktop"
+    public static let captureRecreate = "capture_recreate"
 }
 
 /// CONTROL kinds.
@@ -71,11 +72,12 @@ public enum ControlKind {
     public static let inputCountsRequest = "input_counts_request"
     public static let inputCounts = "input_counts"
     public static let desktop = "desktop"
+    public static let captureClosed = "capture_closed"
 
     /// Kinds the helper may send.
     public static let fromHelper: Set<String> = [
         videoInfo, inputEcho, textMethod, scrollPref, cursorMode, imeReverted, inputScene, secureInputRefused,
-        inputCounts, desktop,
+        inputCounts, desktop, captureClosed,
     ]
     /// Kinds the gateway may send.
     public static let fromGateway: Set<String> = [
@@ -90,6 +92,12 @@ public enum Scene {
     public static let password = "password"
     public static let unknown = "unknown"
     public static func isScene(_ s: String) -> Bool { s == normal || s == locked || s == password || s == unknown }
+}
+
+/// Reasons of CONTROL capture_closed.
+public enum CaptureClosed {
+    public static let external = "external"
+    public static let repeated = "repeated"
 }
 
 public enum HostLayout {

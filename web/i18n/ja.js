@@ -73,6 +73,7 @@
     'drawn into the video': '映像に描き込む',
     '{mode} (this host cannot switch)': '{mode}（このホストでは切り替えられません）',
     'Clipboard': 'クリップボード',
+    'Direct input': '直接入力',
     '{name} (IBus is not available)': '{name}（IBus は使えません）',
     'Switch to {name}': '{name}に切り替え',
     'Cannot switch': '切り替え不可',

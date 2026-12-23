@@ -613,11 +613,17 @@
 
   // ---------------- How committed text is entered ----------------
   // ibus: through the input method (default). clipboard: put it on the clipboard and paste it (it overwrites the
-  // clipboard, so a warning is always shown). Switching is a request to the helper; the display changes only with the
-  // helper's notice (text_method)
+  // clipboard, so a warning is always shown). keyevent: direct input (the default on macOS and Windows). Switching is a
+  // request to the helper; the display changes only with the helper's notice (text_method)
 
-  const TM_NAMES = { ibus: 'IBus', clipboard: msg('Clipboard') };
+  const TM_NAMES = { ibus: 'IBus', keyevent: msg('Direct input'), clipboard: msg('Clipboard') };
   let textMethod = null; // { method, methods }
+
+  // The method the button switches to: the clipboard, or from the clipboard the helper's own method
+  function otherTextMethod(m) {
+    if (m.method !== 'clipboard') return 'clipboard';
+    return m.methods.includes('keyevent') ? 'keyevent' : 'ibus';
+  }
 
   function showTextMethod(m) {
     textMethod = m && Array.isArray(m.methods) && TM_NAMES[m.method] ? m : null;
@@ -625,7 +631,7 @@
     const clip = !!textMethod && textMethod.method === 'clipboard';
     tmWarning.hidden = !clip;
     if (!textMethod) return;
-    const other = textMethod.method === 'ibus' ? 'clipboard' : 'ibus';
+    const other = otherTextMethod(textMethod);
     const canSwitch = textMethod.methods.includes(other);
     const name = TM_NAMES[textMethod.method];
     setStatus(ui.tm, !canSwitch && clip ? msg('{name} (IBus is not available)', { name }) : name, clip ? 'warn' : '');
@@ -655,7 +661,7 @@
     ev.stopPropagation();
     tmToggle.blur(); // with the focus left on the button, Space or Enter on a physical keyboard would press it
     if (!textMethod || tmToggle.disabled) return;
-    requestTextMethod(textMethod.method === 'ibus' ? 'clipboard' : 'ibus');
+    requestTextMethod(otherTextMethod(textMethod));
   });
 
   // ---------------- Received fps ----------------

@@ -113,6 +113,19 @@ final class SecureInputTests: XCTestCase {
         ])
     }
 
+    func testExternalCloses() {
+        var c = ExternalCloses()
+        XCTAssertFalse(c.blocked(at: 0))
+        XCTAssertFalse(c.record(at: 10))
+        XCTAssertFalse(c.record(at: 20))
+        XCTAssertFalse(c.record(at: 311), "the first one is older than the window")
+        XCTAssertFalse(c.blocked(at: 312))
+        XCTAssertTrue(c.record(at: 315))
+        XCTAssertTrue(c.blocked(at: 614))
+        XCTAssertFalse(c.blocked(at: 615))
+        XCTAssertFalse(c.record(at: 616), "counting starts again")
+    }
+
     func testInputPermissionPaneName() {
         XCTAssertEqual(inputPermissionPaneName(major: 15, minor: 7), "Accessibility")
         XCTAssertEqual(inputPermissionPaneName(major: 26, minor: 6), "Accessibility")

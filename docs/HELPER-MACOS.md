@@ -39,7 +39,7 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
   Optional hardening **(verify)**: also check the peer's code signature from its audit token
   (`SecCodeCreateWithAuditToken` → designated requirement of the gateway). Useful once both are signed with Developer ID
 - HELLO: `platform` = `macos`; capabilities `text_input`, `capture_on_demand`, `text_method_select`,
-  `cursor_metadata` (and `clipboard` once implemented); `host_layout` = `us` or `jp` (section 5)
+  `cursor_metadata`, `secure_input`, `input_counts`, `capture_recreate` (and `clipboard` once implemented); `host_layout` = `us` or `jp` (section 5)
 
 ## 3. Screen capture and encoding
 

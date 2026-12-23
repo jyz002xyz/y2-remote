@@ -42,14 +42,19 @@ final class CaptureSession {
     private var moves = HostMoves()  // guarded by movesLock
     private var poller: CursorPoller?
 
-    private init(env: HelperEnv, conn: IPCConnection) {
+    /// Called when the user stopped the screen sharing on the Mac (on ScreenCaptureKit's queue; must not block).
+    private let onUserStop: (CaptureSession) -> Void
+
+    private init(env: HelperEnv, conn: IPCConnection, onUserStop: @escaping (CaptureSession) -> Void) {
         self.env = env
         self.conn = conn
+        self.onUserStop = onUserStop
     }
 
     /// Starts capturing, encoding and injecting. Blocks until the capture runs (call on the receiving thread).
-    static func start(env: HelperEnv, conn: IPCConnection) throws -> CaptureSession {
-        let cs = CaptureSession(env: env, conn: conn)
+    static func start(env: HelperEnv, conn: IPCConnection,
+                      onUserStop: @escaping (CaptureSession) -> Void) throws -> CaptureSession {
+        let cs = CaptureSession(env: env, conn: conn, onUserStop: onUserStop)
         try cs.begin()
         return cs
     }
@@ -104,8 +109,12 @@ final class CaptureSession {
                 try? e.encode(p, pts: CMClockGetTime(CMClockGetHostTimeClock()))
             }
         }
-        capturer.onStop = { [weak self] s in
+        capturer.onStop = { [weak self] s, byUser in
             guard let self = self else { return }
+            if byUser {
+                self.onUserStop(self)
+                return
+            }
             self.log.warn("screen capture stopped; closing the connection (the gateway reconnects)", ["err": s])
             self.conn.close()
         }

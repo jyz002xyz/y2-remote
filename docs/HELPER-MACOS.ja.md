@@ -39,7 +39,7 @@ macOS と Windows に共通の決定は [PLATFORMS.md](PLATFORMS.ja.md) にあ�
   任意の強化 **（要確認）**：相手の監査トークンからコード署名も確かめる
   （`SecCodeCreateWithAuditToken` → ゲートウェイの指定要件（designated requirement））。両方が Developer ID で署名されるようになれば役に立ちます
 - HELLO：`platform` = `macos`、機能は `text_input`、`capture_on_demand`、`text_method_select`、
-  `cursor_metadata`（実装後は `clipboard` も）、`host_layout` = `us` または `jp`（5 章）
+  `cursor_metadata`、`secure_input`、`input_counts`、`capture_recreate`（実装後は `clipboard` も）、`host_layout` = `us` または `jp`（5 章）
 
 ## 3. 画面の取得とエンコード
 

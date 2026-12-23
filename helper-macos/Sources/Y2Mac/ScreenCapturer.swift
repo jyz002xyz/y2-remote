@@ -48,8 +48,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     public var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
     /// The screen did not change (no new frame); used to answer keyframe requests with the last frame.
     public var onIdle: (() -> Void)?
-    /// The stream stopped by itself (an error, or the display went away).
-    public var onStop: ((String) -> Void)?
+    /// The stream stopped by itself (an error, or the display went away), or the user stopped it on the Mac (true: the
+    /// stop button of the screen sharing item in the menu bar).
+    public var onStop: ((String, Bool) -> Void)?
 
     public private(set) var width = 0
     public private(set) var height = 0
@@ -148,6 +149,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: SCStreamDelegate
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        onStop?("\(error)")
+        let e = error as NSError
+        onStop?("\(error)", e.domain == SCStreamErrorDomain && e.code == SCStreamError.Code.userStopped.rawValue)
     }
 }

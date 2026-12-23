@@ -15,7 +15,9 @@ final class GatewaySession {
     private let env: HelperEnv
     private var log: Logger { env.log }
     private var conn: IPCConnection?
-    private var capture: CaptureSession?
+    /// Held while a message is handled, and while the user's stop on the Mac ends the capture on another thread.
+    private let captureLock = NSLock()
+    private var capture: CaptureSession?  // guarded by captureLock
     private let closeLock = NSLock()
     private var closing = false
 
@@ -60,7 +62,7 @@ final class GatewaySession {
 
     private static let capabilities = [
         Capability.textInput, Capability.captureOnDemand, Capability.textMethodSelect, Capability.cursorMetadata,
-        Capability.secureInput, Capability.inputCounts,
+        Capability.secureInput, Capability.inputCounts, Capability.captureRecreate,
     ]
 
     func serve() {
@@ -78,6 +80,8 @@ final class GatewaySession {
         log.info("gateway connected (screen sharing does not start until a client connects)")
         defer { log.info("gateway connection ended") }
         defer {
+            captureLock.lock()
+            defer { captureLock.unlock() }
             if capture != nil {
                 stopCapture(reason: isClosing ? "shutdown" : "ipc_disconnect")
             }
@@ -109,6 +113,8 @@ final class GatewaySession {
     // MARK: Messages
 
     private func handle(_ m: Message) {
+        captureLock.lock()
+        defer { captureLock.unlock() }
         switch m {
         case .control(let c):
             handleControl(c)
@@ -136,9 +142,16 @@ final class GatewaySession {
         switch c.kind {
         case ControlKind.captureStart:
             guard capture == nil, let conn = conn else { return }
+            if env.externalCloses.blocked {
+                log.warn("screen sharing start refused (it was stopped on the Mac repeatedly)")
+                send(.control(Control(kind: ControlKind.captureClosed, reason: CaptureClosed.repeated)))
+                return
+            }
             log.info("screen sharing start requested (a client connected)")
             do {
-                let cp = try CaptureSession.start(env: env, conn: conn)
+                let cp = try CaptureSession.start(env: env, conn: conn, onUserStop: { [weak self] cs in
+                    DispatchQueue.global(qos: .userInitiated).async { self?.stoppedByUser(cs) }
+                })
                 capture = cp
                 sendTextMethod()
                 let natural = SystemState.naturalScrolling()
@@ -328,6 +341,23 @@ final class GatewaySession {
     }
 
     // MARK: Stop
+
+    /// The user stopped the screen sharing on the Mac (D18): it stays stopped, and the gateway tells the client. The
+    /// next capture_start (a client connects again) starts it again.
+    private func stoppedByUser(_ cs: CaptureSession) {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        guard capture === cs else { return }
+        log.warn("screen sharing was stopped on the Mac")
+        stopCapture(reason: "external")
+        let limited = env.externalCloses.record()
+        if limited {
+            log.warn("screen sharing was stopped repeatedly; it does not start again for a while",
+                     ["seconds": Int(ExternalCloses.window)])
+        }
+        send(.control(Control(kind: ControlKind.captureClosed,
+                              reason: limited ? CaptureClosed.repeated : CaptureClosed.external)))
+    }
 
     private func stopCapture(reason: String) {
         stopSceneTimer()

@@ -6,6 +6,24 @@ import Y2Core
 import Y2IPC
 import Y2Mac
 
+/// ExternalCloses for use from any thread, with the system's uptime as the clock.
+final class LockedExternalCloses {
+    private let lock = NSLock()
+    private var closes = ExternalCloses()
+
+    func record() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return closes.record(at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    var blocked: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return closes.blocked(at: ProcessInfo.processInfo.systemUptime)
+    }
+}
+
 /// What every session shares.
 final class HelperEnv {
     let options: HelperOptions
@@ -18,6 +36,8 @@ final class HelperEnv {
     let keyboardType: Int64
     let doubleClickInterval: TimeInterval
     let clipboard: ClipboardAccess
+    /// How often the user stopped the screen sharing on the Mac; kept across gateway connections.
+    let externalCloses = LockedExternalCloses()
 
     init(options: HelperOptions, log: Logger, keychars: KeyChars?, layout: String, layoutFrom: String,
          keyboardType: Int64, doubleClickInterval: TimeInterval, clipboard: ClipboardAccess) {
