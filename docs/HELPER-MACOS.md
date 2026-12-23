@@ -39,7 +39,7 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
   Optional hardening **(verify)**: also check the peer's code signature from its audit token
   (`SecCodeCreateWithAuditToken` → designated requirement of the gateway). Useful once both are signed with Developer ID
 - HELLO: `platform` = `macos`; capabilities `text_input`, `capture_on_demand`, `text_method_select`,
-  `cursor_metadata`, `secure_input`, `input_counts`, `capture_recreate` (and `clipboard` once implemented); `host_layout` = `us` or `jp` (section 5)
+  `cursor_metadata`, `secure_input`, `input_counts`, `capture_recreate`, `clipboard`, `clipboard_files`; `host_layout` = `us` or `jp` (section 5)
 
 ## 3. Screen capture and encoding
 
@@ -108,7 +108,7 @@ Linux inserts committed text through IBus (an engine that commits the text). Opt
 |---|---|---|---|
 | A. Unicode key events | `CGEventKeyboardSetUnicodeString` on a key-down/up pair (up to 20 UTF-16 units per event; longer text is split) | No installation; works in most Cocoa apps | When a Japanese input method is active it may treat the events as keystrokes **(verify)**: the helper then switches the input source to ABC/US with `TISSelectInputSource` while inserting and restores it (like the IBus engine switch). Some apps (terminals, Java, some Electron apps) may handle it differently |
 | B. Own input method | An InputMethodKit bundle installed in `~/Library/Input Methods`; the helper hands text to it (XPC) and it calls `insertText` on the client | The same path as real Japanese input; works wherever input methods work | The user must enable it once in System Settings; a second bundle to sign and maintain; switching to it programmatically |
-| C. Clipboard and ⌘V | The existing `clipboard` method | Works almost everywhere | Overwrites the clipboard (restored afterwards, CLIPBOARD.md) |
+| C. Clipboard and ⌘V | The existing `clipboard` method | Works almost everywhere | Overwrites the clipboard |
 
 Decision (D2): **A with C as the fallback**; B may be evaluated after real-device tests.
 IPC's text methods are named after the Linux mechanism (`ibus`, `clipboard`); A gets its own name, `keyevent`, added to

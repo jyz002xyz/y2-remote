@@ -39,7 +39,7 @@ macOS と Windows に共通の決定は [PLATFORMS.md](PLATFORMS.ja.md) にあ�
   任意の強化 **（要確認）**：相手の監査トークンからコード署名も確かめる
   （`SecCodeCreateWithAuditToken` → ゲートウェイの指定要件（designated requirement））。両方が Developer ID で署名されるようになれば役に立ちます
 - HELLO：`platform` = `macos`、機能は `text_input`、`capture_on_demand`、`text_method_select`、
-  `cursor_metadata`、`secure_input`、`input_counts`、`capture_recreate`（実装後は `clipboard` も）、`host_layout` = `us` または `jp`（5 章）
+  `cursor_metadata`、`secure_input`、`input_counts`、`capture_recreate`、`clipboard`、`clipboard_files`、`host_layout` = `us` または `jp`（5 章）
 
 ## 3. 画面の取得とエンコード
 
@@ -107,7 +107,7 @@ Linux では、確定文字列を IBus（文字列を確定するエンジン）
 |---|---|---|---|
 | A. Unicode のキーイベント | キーの押下と解放の組に `CGEventKeyboardSetUnicodeString`（1 イベントにつき UTF-16 で 20 単位まで。長い文字列は分ける） | インストール不要。ほとんどの Cocoa のアプリで動く | 日本語の入力メソッドが有効なとき、イベントをキー入力として扱うおそれがある **（要確認）**：その場合ヘルパーは、入れている間だけ `TISSelectInputSource` で入力ソースを ABC/US に切り替え、後で戻す（IBus のエンジンの切り替えと同じ）。アプリによっては（ターミナル、Java、一部の Electron のアプリ）扱いが違うおそれがある |
 | B. 独自の入力メソッド | `~/Library/Input Methods` に入れる InputMethodKit のバンドル。ヘルパーが文字列を（XPC で）渡し、入力メソッドがクライアントの `insertText` を呼ぶ | 本物の日本語入力と同じ経路。入力メソッドが動くところならどこでも動く | 利用者がシステム設定で一度有効にする必要がある。署名と保守の対象のバンドルが 1 つ増える。プログラムからの切り替え |
-| C. クリップボードと ⌘V | 既存の `clipboard` 方式 | ほぼどこでも動く | クリップボードを上書きする（後で戻す。CLIPBOARD.md） |
+| C. クリップボードと ⌘V | 既存の `clipboard` 方式 | ほぼどこでも動く | クリップボードを上書きする |
 
 決定（D2）：**A、代わりの手段として C**。B は実機での試験の後に評価することがあります。
 IPC の文字列の入れ方の名前は Linux の仕組みにちなんでいます（`ibus`、`clipboard`）。A には独自の名前 `keyevent` を付け、

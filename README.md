@@ -167,7 +167,7 @@ inside an Ubuntu container ([release.yml](https://github.com/jyz002xyz/y2-remote
 - [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
 - macOS and Windows (in progress, not usable yet): [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and
   differences), [docs/HELPER-MACOS.md](docs/HELPER-MACOS.md), [docs/HELPER-WINDOWS.md](docs/HELPER-WINDOWS.md)
-- [docs/CLIPBOARD.md](docs/CLIPBOARD.md): clipboard sharing (implemented on Linux, designed for macOS and Windows)
+- [docs/CLIPBOARD.md](docs/CLIPBOARD.md): clipboard sharing (Linux, macOS; text and images on Windows)
 - [docs/SECURE-INPUT.md](docs/SECURE-INPUT.md): secure input on the lock screen and in password fields (implemented on
   Linux, designed for macOS and Windows)
 - [SECURITY.md](SECURITY.md): threat model and how to report vulnerabilities

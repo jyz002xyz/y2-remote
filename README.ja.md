@@ -165,7 +165,7 @@ Ubuntu のコンテナの中で作ります（[release.yml](https://github.com/j
 - [docs/IPC.ja.md](docs/IPC.ja.md)：ゲートウェイとヘルパーの間の IPC の仕様
 - macOS と Windows（作業中、まだ使えません）：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決定事項と OS ごとの差）、
   [docs/HELPER-MACOS.ja.md](docs/HELPER-MACOS.ja.md)、[docs/HELPER-WINDOWS.ja.md](docs/HELPER-WINDOWS.ja.md)
-- [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux は実装済み、macOS と Windows は設計のみ）
+- [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux、macOS。Windows は文字と画像）
 - [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面とパスワードの欄での安全な入力（Linux は実装済み、macOS と
   Windows は設計のみ）
 - [SECURITY.ja.md](SECURITY.ja.md)：脅威モデルと、脆弱性の報告の方法
