@@ -18,7 +18,7 @@ macOS と Windows に共通の決定は [PLATFORMS.md](PLATFORMS.ja.md) にあ�
 | 部品 | 言語 | 権限 |
 |---|---|---|
 | ゲートウェイ | Go（Linux と同じコード。cgo なし） | ネットワークだけ。TCC の権限なし |
-| helper-macos（`Y2RemoteHelper.app`） | Swift、システムのフレームワークだけ（サードパーティのパッケージなし） | TCC：画面収録とシステムオーディオ録音（Screen & System Audio Recording）、アクセシビリティ（Accessibility） |
+| helper-macos（`Y2RemoteHelper.app`） | Swift、システムのフレームワークだけ（サードパーティのパッケージなし） | TCC：画面収録とシステムオーディオ録音（Screen & System Audio Recording）、Mac の操作の許可（macOS の版で名前が違う。5 章） |
 
 - TCC は権限をコード署名の識別子に与えるため、ヘルパーは署名付きの**アプリのバンドル**（`LSUIElement`、Dock のアイコンなし）にします。
   素のコマンドラインのバイナリは、起動したもの（たとえばターミナル）の権限を引き継いでしまいます
@@ -70,7 +70,13 @@ macOS と Windows に共通の決定は [PLATFORMS.md](PLATFORMS.ja.md) にあ�
 
 ## 5. 入力
 
-- `CGEvent.post(tap: .cghidEventTap)` で注入します。アクセシビリティの権限が要ります
+- `CGEvent.post(tap: .cghidEventTap)` で注入します。Mac を操作する許可が要ります。システム設定の「プライバシーとセキュリティ」での名前は、
+  macOS 26 までは**アクセシビリティ**、27.0 から 27.2 は「Device Control and Data Access」（報道による）、27.3 からは
+  **システムとアプリの保護の上書き**（System & App Protection Override）です。27.3 の「アクセシビリティ」は支援技術のアプリ専用です
+  （[Apple](https://support.apple.com/ja-jp/149699)）。27.3 で確かめたこと：許可するときにパスワードか Touch ID を求められ、
+  ヘルパーを起動し直さなくても、すぐに入力が効きます
+- 27.3 では、選んだアプリだけに限り、アプリごとに「最初に確認」か「いつでも」を選ぶこともできます。遠隔操作には、すべてのアプリの
+  許可が要ります。アプリごとの許可で注入したイベントが通るかは、確かめていません **（要確認）**
 - **座標**：正規化した値（0..1）→ 取得しているディスプレイのグローバル座標（ポイント）での枠：
   `x = frame.minX + nx × frame.width`、`y = frame.minY + ny × frame.height`（CoreGraphics のグローバル座標、原点は
   メインのディスプレイの左上）。Retina の倍率が関わるのは取得（ピクセル）だけで、入力（ポイント）には関わりません
@@ -78,18 +84,19 @@ macOS と Windows に共通の決定は [PLATFORMS.md](PLATFORMS.ja.md) にあ�
   `kCGMouseEventClickState` が要ります。ヘルパーが自分でクリックを数えます（同じボタンで、システムのダブルクリックの間隔以内、
   かつ前のクリックから数ポイント以内）
 - ドラッグ：ボタンを押している間の移動は、`mouseMoved` ではなく `leftMouseDragged` などで送ります
-- **ホイール**：`CGEvent(scrollWheelEvent2Source:units: .pixel, …)`。既定では 1 ノッチ（120）≈ 10 ピクセル（設定で変えられる）
+- **ホイール**：`CGEvent(scrollWheelEvent2Source:units: .pixel, …)`。既定では 1 ノッチ（120）＝ 80 ポイント
+  （`-wheel-pixels` で変えられる）。クライアントは映像の 100 ピクセルごとに 1 ノッチを送るので、中身が指についてきます
 - **キー**：W3C の `code` → macOS の仮想キーコード（`kVK_*`）の表。修飾キーは `flagsChanged` で送り、
   ヘルパーはすべてのイベントに修飾キーのフラグを付けます。JIS のキー：`IntlYen` → `kVK_JIS_Yen`、`IntlRo` → `kVK_JIS_Underscore`、
   `Lang1` → `kVK_JIS_Kana`、`Lang2` → `kVK_JIS_Eisu`。Meta ↔ Command（クライアントが送るとおり）
 - **キーボードの種類と配列**：仮想キーコードから出る文字は、今のキーボードの配列**と**キーボードの種類（ANSI、ISO、JIS）で決まります。
   ヘルパーは、キーボードの種類が JIS のとき（`KBGetLayoutType(LMGetKbdType()) == kKeyboardJIS`）は `host_layout` = `jp`、
   それ以外は `us` と知らせ、注入するキーのイベントに同じキーボードの種類（`kCGKeyboardEventKeyboardType`）を設定して、
-  結果が知らせた配列と合うようにします **（要確認）**
-- **Mac の JIS キーボードは、PC の JIS キーボードと `\`・`_`・`¥` の位置が違います**：共通の表 `ipc/keychars`（`jp`）は
-  PC（xkb）の配列に従い、`\` は「ろ」のキー、`_` は Shift＋「ろ」です。一方 Mac の JIS キーボードでは、「ろ」のキーは Shift なしで
-  `_` を打ち、円記号のキーは `¥`（入力ソースの設定によっては `\`）を打ちます。これらの位置は実機で確かめる必要があります
-  **（要確認）**。違っていれば、ヘルパーには `jp` の項目の Mac 版が要ります
+  結果が知らせた配列と合うようにします（JIS キーボードの MacBook Air、macOS 27.3 で確認）
+- **Mac の JIS キーボードが PC の JIS キーボードと違うのは `\` だけです**：共通の表 `ipc/keychars`（`jp`）は PC（xkb）の配列に従い、
+  `\` は「ろ」のキーです。Mac では、「ろ」のキーは Shift があってもなくても `_`、円記号のキーは `¥` と `|` で、`\` は Option＋円記号です
+  （macOS 27.3 で確認）。ヘルパーがパスワードの欄に打つときと、クライアントのキー入力の欄では、Mac の `\` に Option＋円記号を使います。
+  クライアントの自前のキーボードも、この 2 つのキーの文字を Mac に合わせます
 - `release_all`：Linux と同じく、ヘルパーが押したすべてのキーとボタンの解放を送ります
 
 ## 6. 確定文字列（日本語）

@@ -58,8 +58,9 @@ final class CaptureSession {
         if !SystemState.hasScreenCapturePermission() {
             log.warn("Screen Recording permission is not granted (System Settings > Privacy & Security)")
         }
-        if !SystemState.hasAccessibilityPermission(prompt: false) {
-            log.warn("Accessibility permission is not granted; input is not injected (System Settings > Privacy & Security)")
+        if !SystemState.hasInputPermission(prompt: false) {
+            log.warn("the permission to control the Mac is not granted; input is not injected (System Settings > Privacy & Security)",
+                     ["pane": SystemState.inputPermissionPane()])
         }
         let displayID = SystemState.displayID(preferred: env.options.display)
 
@@ -207,7 +208,7 @@ final class CaptureSession {
 
     func key(vk: UInt16, down: Bool) { injector?.key(vk: vk, down: down) }
     func isPressed(vk: UInt16) -> Bool { injector?.isPressed(vk: vk) ?? false }
-    func tap(vk: UInt16, shift: Bool) { injector?.tap(vk: vk, shift: shift) }
+    func tap(_ p: KeyPress) { injector?.tap(vk: p.vk, shift: p.shift, option: p.option) }
     func paste() { injector?.paste() }
 
     /// Types committed text as Unicode key events (Return and Tab as keys).

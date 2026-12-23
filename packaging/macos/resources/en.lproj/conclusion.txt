@@ -4,7 +4,12 @@ To start it now and at every login, run in Terminal:
 
     ~/Applications/y2-remote/y2-remote-agents start
 
-Then allow "y2-remote helper" under Screen Recording and under Accessibility in System Settings > Privacy & Security.
+macOS then asks for two permissions. In System Settings > Privacy & Security, allow Y2RemoteHelper under both:
+
+    Screen & System Audio Recording
+    System & App Protection Override (Accessibility on macOS 26 and earlier)
+
+When the screen is shown for the first time, macOS may also ask whether Y2RemoteHelper may bypass the private window picker. Allow that too.
 
 To remove y2-remote:
 

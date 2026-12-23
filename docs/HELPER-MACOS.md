@@ -18,7 +18,7 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
 | Component | Language | Privileges |
 |---|---|---|
 | gateway | Go (the same code as on Linux; no cgo) | Network only. No TCC permissions |
-| helper-macos (`Y2RemoteHelper.app`) | Swift, system frameworks only (no third-party packages) | TCC: Screen & System Audio Recording, Accessibility |
+| helper-macos (`Y2RemoteHelper.app`) | Swift, system frameworks only (no third-party packages) | TCC: Screen & System Audio Recording, and controlling the Mac (its name depends on the macOS version, section 5) |
 
 - The helper is a signed **app bundle** (`LSUIElement`, no Dock icon) because TCC grants permissions to a code-signing
   identity. A bare command-line binary would inherit the permissions of whatever launched it (for example Terminal)
@@ -70,7 +70,13 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
 
 ## 5. Input
 
-- Injected with `CGEvent.post(tap: .cghidEventTap)`; requires the Accessibility permission
+- Injected with `CGEvent.post(tap: .cghidEventTap)`; requires the permission to control the Mac. System Settings →
+  Privacy & Security lists it as **Accessibility** up to macOS 26, as "Device Control and Data Access" on 27.0 to 27.2
+  (according to press reports), and as **System & App Protection Override** from 27.3, where Accessibility is reserved
+  for assistive technology ([Apple](https://support.apple.com/en-gb/149699)). Checked on 27.3: granting it asks for the
+  password or Touch ID, and input works at once, without starting the helper again
+- 27.3 can also limit the permission to chosen apps, each with "Ask First" or "At Any Time". Remote control needs all
+  apps ("Bypass System Protections"); whether the per-app form lets posted events through is not checked **(verify)**
 - **Coordinates**: normalized (0..1) → the captured display's frame in global coordinates (points):
   `x = frame.minX + nx × frame.width`, `y = frame.minY + ny × frame.height` (CoreGraphics global space, origin at the
   top-left of the main display). The Retina scale factor matters only for capture (pixels), not for input (points)
@@ -78,18 +84,20 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
   `kCGMouseEventClickState`: the helper counts clicks itself (same button, within the system double-click interval and a
   few points of the previous click)
 - Drags: while a button is held, motion is posted as `leftMouseDragged` etc., not `mouseMoved`
-- **Wheel**: `CGEvent(scrollWheelEvent2Source:units: .pixel, …)`; 1 notch (120) ≈ 10 pixels by default (configurable)
+- **Wheel**: `CGEvent(scrollWheelEvent2Source:units: .pixel, …)`; 1 notch (120) = 80 points by
+  default (`-wheel-pixels`), so that the content follows the finger (the client sends a notch per 100 video pixels)
 - **Keys**: W3C `code` → macOS virtual key code (`kVK_*`) table. Modifier keys are posted as `flagsChanged` and the
   helper keeps the modifier flags on every event. JIS keys: `IntlYen` → `kVK_JIS_Yen`, `IntlRo` → `kVK_JIS_Underscore`,
   `Lang1` → `kVK_JIS_Kana`, `Lang2` → `kVK_JIS_Eisu`. Meta ↔ Command (as the client sends it)
 - **Keyboard type and layout**: the character a virtual key code produces depends on the current keyboard layout **and**
   the keyboard type (ANSI, ISO, JIS). The helper reports `host_layout` = `jp` when the keyboard type is JIS
   (`KBGetLayoutType(LMGetKbdType()) == kKeyboardJIS`), otherwise `us`, and sets the same keyboard type
-  (`kCGKeyboardEventKeyboardType`) on injected key events so that the result matches the reported layout **(verify)**
-- **Mac JIS keyboards differ from PC JIS keyboards** for `\`, `_` and `¥`: the shared table `ipc/keychars` (`jp`)
-  follows the PC (xkb) layout, where `\` is the Ro key and `_` is Shift+Ro, while on a Mac JIS keyboard the Ro key
-  types `_` without Shift and the Yen key types `¥` (or `\`, depending on the input source setting). These positions
-  must be checked on the device **(verify)**; if they differ, the helper needs a Mac variant of the `jp` entries
+  (`kCGKeyboardEventKeyboardType`) on injected key events so that the result matches the reported layout (checked
+  on a MacBook Air with a JIS keyboard, macOS 27.3)
+- **Mac JIS keyboards differ from PC JIS keyboards** for `\` only: the shared table `ipc/keychars` (`jp`) follows the PC
+  (xkb) layout, where `\` is the Ro key. On a Mac the Ro key types `_` with and without Shift, the Yen key `¥` and `|`,
+  and `\` is Option+Yen (checked on macOS 27.3). The helper's keystrokes for password fields and the client's key-input
+  field use Option+Yen for `\` on a Mac; the client's own keyboard labels the two keys accordingly
 - `release_all`: posts releases for every key and button the helper has pressed, as on Linux
 
 ## 6. Committed text (Japanese)

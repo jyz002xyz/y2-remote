@@ -4,7 +4,8 @@
 // capture_start and capture_stop captures the main display (ScreenCaptureKit), encodes it (VideoToolbox H.264) and
 // injects input (CGEvent). Committed text is typed as Unicode key events (keyevent) or pasted (clipboard); in password
 // fields (Secure Event Input) it is typed as keystrokes on the host layout; while the screen is locked input is refused
-// (D5). It runs as an LSUIElement app (no Dock icon) so that TCC grants Screen Recording and Accessibility to the app.
+// (D5). It runs as an LSUIElement app (no Dock icon) so that TCC grants the permissions (screen
+// recording, controlling the Mac) to the app.
 
 import AppKit
 import Foundation
@@ -67,8 +68,9 @@ enum HelperApp {
             log.warn("Screen Recording permission is not granted; asking (System Settings > Privacy & Security)")
             _ = SystemState.requestScreenCapturePermission()
         }
-        if !SystemState.hasAccessibilityPermission(prompt: true) {
-            log.warn("Accessibility permission is not granted; asking (System Settings > Privacy & Security)")
+        if !SystemState.hasInputPermission(prompt: true) {
+            log.warn("the permission to control the Mac is not granted; asking (System Settings > Privacy & Security)",
+                     ["pane": SystemState.inputPermissionPane()])
         }
 
         let env = HelperEnv(options: o, log: log, keychars: table, layout: layout.layout, layoutFrom: layout.from,

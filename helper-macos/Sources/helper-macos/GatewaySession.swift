@@ -299,7 +299,7 @@ final class GatewaySession {
                 return
             }
             for p in presses {
-                cp.tap(vk: p.vk, shift: p.shift)
+                cp.tap(p)
             }
             sceneLock.lock()
             counter.secureInput()

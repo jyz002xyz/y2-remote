@@ -178,7 +178,8 @@
   function charKey(text, layout, charToKey) {
     const chars = [...(text || '')];
     if (chars.length !== 1) return null;
-    try { return charToKey(chars[0], layout); } catch (_) { return null; }
+    // A character that itself needs Option (the backslash on a Mac's JIS keyboard) is not combined with other modifiers
+    try { const k = charToKey(chars[0], layout); return k && !k.alt ? k : null; } catch (_) { return null; }
   }
 
   // ---- The own keyboard of the notebook layout (Duo stage 2, 2026-12-22) ----
@@ -203,6 +204,11 @@
       if (ch === ' ') continue;
       labels[code] = labels[code] || [null, null];
       labels[code][shift ? 1 : 0] = ch;
+    }
+    if (jp && os === 'macos') {
+      // What these two keys type on a Mac's JIS keyboard
+      labels.IntlRo = ['_', '_'];
+      labels.IntlYen = ['\u00a5', '|'];
     }
     const k = (code, w, extra) => {
       let label = code, shiftLabel;

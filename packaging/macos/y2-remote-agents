@@ -75,7 +75,9 @@ in_use() {
 case ${1:-} in
 start)
 	start
-	echo "started; the helper needs Screen Recording and Accessibility in System Settings > Privacy & Security"
+	echo "started; allow Y2RemoteHelper in System Settings > Privacy & Security under both:"
+	echo "  Screen & System Audio Recording"
+	echo "  System & App Protection Override (Accessibility on macOS 26 and earlier)"
 	;;
 stop) stop ;;
 status)

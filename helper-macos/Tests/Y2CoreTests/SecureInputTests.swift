@@ -113,12 +113,20 @@ final class SecureInputTests: XCTestCase {
         ])
     }
 
+    func testInputPermissionPaneName() {
+        XCTAssertEqual(inputPermissionPaneName(major: 15, minor: 7), "Accessibility")
+        XCTAssertEqual(inputPermissionPaneName(major: 26, minor: 6), "Accessibility")
+        XCTAssertEqual(inputPermissionPaneName(major: 27, minor: 0), "Device Control and Data Access")
+        XCTAssertEqual(inputPermissionPaneName(major: 27, minor: 3), "System & App Protection Override")
+        XCTAssertEqual(inputPermissionPaneName(major: 28, minor: 0), "System & App Protection Override")
+    }
+
     func testKeystrokesJIS() throws {
         let t = try KeyChars(contentsOf: repoKeyCharsURL())
         let got = try XCTUnwrap(secureKeystrokes("@=_\\|:~]", layout: "jp", table: t))
         XCTAssertEqual(got, [
             KeyPress(vk: VK.ansiLeftBracket, shift: false), KeyPress(vk: VK.ansiMinus, shift: true),
-            KeyPress(vk: VK.jisUnderscore, shift: true), KeyPress(vk: VK.jisUnderscore, shift: false),
+            KeyPress(vk: VK.jisUnderscore, shift: true), KeyPress(vk: VK.jisYen, shift: false, option: true),
             KeyPress(vk: VK.jisYen, shift: true), KeyPress(vk: VK.ansiQuote, shift: false),
             KeyPress(vk: VK.ansiEqual, shift: true), KeyPress(vk: VK.ansiBackslash, shift: false),
         ])

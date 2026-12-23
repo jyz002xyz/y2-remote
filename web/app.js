@@ -458,6 +458,7 @@
     if (m.type === 'helper') {
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
+        if (window.Y2KeyInput) window.Y2KeyInput.setHostPlatform(hostPlatform);
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
         helperState = 'up';
         updateSummary();

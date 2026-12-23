@@ -123,34 +123,43 @@ public final class InputInjector {
             post(e)
             return
         }
+        var again = false
         if down {
-            pressedKeys.insert(vk)
+            again = !pressedKeys.insert(vk).inserted  // the client's key repeat
         } else {
             pressedKeys.remove(vk)
         }
-        if let e = keyEvent(vk, down: down, flags: mods.flags(for: vk)) { post(e) }
+        if let e = keyEvent(vk, down: down, flags: mods.flags(for: vk)) {
+            if again { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            post(e)
+        }
     }
 
     /// Whether a non-modifier key is currently pressed by the helper.
     public func isPressed(vk: UInt16) -> Bool { pressedKeys.contains(vk) || mods.heldKeys.contains(vk) }
 
-    /// Types one key with or without Shift (secure input keystrokes and Return/Tab of committed text). Only Shift is
-    /// held for it: modifiers the client holds are not applied, so that the character matches the table.
-    public func tap(vk: UInt16, shift: Bool) {
-        var f = EventFlag.nonCoalesced | ModifierState.keyFlags(vk)
-        if shift {
-            f |= EventFlag.shift | EventFlag.deviceLeftShift
-            if let e = keyEvent(VK.shift, down: true, flags: EventFlag.nonCoalesced | EventFlag.shift
-                | EventFlag.deviceLeftShift) {
+    /// Types one key with or without Shift and Option (secure input keystrokes and Return/Tab of committed text). Only
+    /// these are held for it: modifiers the client holds are not applied, so that the character matches the table.
+    public func tap(vk: UInt16, shift: Bool, option: Bool = false) {
+        var held = EventFlag.nonCoalesced
+        var pressed: [(vk: UInt16, before: UInt64)] = []
+        for (on, mod, flag) in [(shift, VK.shift, EventFlag.shift | EventFlag.deviceLeftShift),
+                                (option, VK.option, EventFlag.alternate | EventFlag.deviceLeftAlternate)] where on {
+            pressed.append((vk: mod, before: held))
+            held |= flag
+            if let e = keyEvent(mod, down: true, flags: held) {
                 e.type = .flagsChanged
                 post(e)
             }
         }
+        let f = held | ModifierState.keyFlags(vk)
         if let e = keyEvent(vk, down: true, flags: f) { post(e) }
         if let e = keyEvent(vk, down: false, flags: f) { post(e) }
-        if shift, let e = keyEvent(VK.shift, down: false, flags: EventFlag.nonCoalesced) {
-            e.type = .flagsChanged
-            post(e)
+        for m in pressed.reversed() {
+            if let e = keyEvent(m.vk, down: false, flags: m.before) {
+                e.type = .flagsChanged
+                post(e)
+            }
         }
     }
 

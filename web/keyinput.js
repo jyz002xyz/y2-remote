@@ -40,10 +40,17 @@
   // the excess is silently dropped). One character is at most 4 events (Shift down, key down, key up, Shift up)
   const INTERVAL_MS = 15;
 
-  // charToKey turns one character into { code, shift }; null when it cannot be typed
+  // The helper's platform ('macos', 'windows', 'linux-...'), set with setHostPlatform (web/app.js)
+  let HOST_PLATFORM = '';
+  function setHostPlatform(platform) { HOST_PLATFORM = platform; }
+
+  // charToKey turns one character into { code, shift } (and alt: true when Option is needed); null when it cannot be
+  // typed. The table is that of Windows and Linux. A Mac's JIS keyboard differs in one key: Ro types "_" with and
+  // without Shift, and the backslash is Option and the Yen key
   function charToKey(ch, layout) {
     const sym = SYMBOLS[layout];
     if (!sym) throw new Error('unknown keyboard layout: ' + layout);
+    if (ch === '\\' && layout === 'jp' && HOST_PLATFORM === 'macos') return { code: 'IntlYen', shift: false, alt: true };
     if (/^[a-z]$/.test(ch)) return { code: 'Key' + ch.toUpperCase(), shift: false };
     if (/^[A-Z]$/.test(ch)) return { code: 'Key' + ch, shift: true };
     if (/^[0-9]$/.test(ch)) return { code: 'Digit' + ch, shift: false };
@@ -67,15 +74,17 @@
   }
 
   // keyEvents turns a list of keys into KEYs in press/release order ({ code, down, mods }).
-  // A character that needs Shift is wrapped in ShiftLeft down -> key down, key up -> ShiftLeft up. enter adds Enter
+  // A character that needs Shift is wrapped in ShiftLeft down -> key down, key up -> ShiftLeft up (AltLeft for one that
+  // needs Option; none needs both). enter adds Enter
   function keyEvents(keys, enter) {
     const out = [];
     for (const k of keys) {
-      const m = k.shift ? 1 : 0;
-      if (k.shift) out.push({ code: 'ShiftLeft', down: true, mods: 1 });
+      const m = k.alt ? 4 : k.shift ? 1 : 0;
+      const mod = k.alt ? 'AltLeft' : 'ShiftLeft';
+      if (m) out.push({ code: mod, down: true, mods: m });
       out.push({ code: k.code, down: true, mods: m });
       out.push({ code: k.code, down: false, mods: m });
-      if (k.shift) out.push({ code: 'ShiftLeft', down: false, mods: 0 });
+      if (m) out.push({ code: mod, down: false, mods: 0 });
     }
     if (enter) {
       out.push({ code: 'Enter', down: true, mods: 0 });
@@ -134,7 +143,7 @@
     if (/^Numpad/.test(ev.code || '')) return null;
     if (key === ' ' && ev.code === 'Space') return null; // Shift+Space and the like keep their meaning as keys
     const k = charToKey(key, layout);
-    if (k && k.code === ev.code && k.shift === !!ev.shiftKey) return null;
+    if (k && !k.alt && k.code === ev.code && k.shift === !!ev.shiftKey) return null;
     return key;
   }
 
@@ -194,7 +203,7 @@
   }
 
   const api = {
-    SYMBOLS, setHostLayout, hostLayout, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText,
+    SYMBOLS, setHostLayout, hostLayout, setHostPlatform, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText,
     SCENES, sceneNotice, refusedNotice, captureClosedNotice, NO_VIDEO_MS, noVideo, noVideoNotice,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

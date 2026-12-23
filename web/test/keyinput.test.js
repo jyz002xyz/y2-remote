@@ -438,6 +438,37 @@ test('app.js handles input_blocked', () => {
   assert.match(html, /<div id="input-blocked" role="alert" hidden><\/div>/);
 });
 
+test('a Mac with a JIS keyboard: the backslash is Option and the Yen key, not the Ro key', () => {
+  const S = require('../softkeys.js');
+  const label = (platform, layout, code) => {
+    const b = S.padKeys(platform, layout, K.SYMBOLS).flat().find((k) => k.code === code);
+    return b && [b.label, b.shiftLabel];
+  };
+  try {
+    for (const [platform, layout] of [['windows', 'jp'], ['linux-wayland', 'jp'], ['macos', 'us']]) {
+      K.setHostPlatform(platform);
+      assert.ok(!K.charToKey('\\', layout).alt, `${platform} ${layout}`);
+    }
+    K.setHostPlatform('macos');
+    assert.deepEqual(K.charToKey('\\', 'jp'), { code: 'IntlYen', shift: false, alt: true });
+    assert.deepEqual(K.charToKey('_', 'jp'), { code: 'IntlRo', shift: true });
+    assert.deepEqual(K.keyEvents(K.toKeys('\\', 'jp').keys, false), [
+      { code: 'AltLeft', down: true, mods: 4 }, { code: 'IntlYen', down: true, mods: 4 },
+      { code: 'IntlYen', down: false, mods: 4 }, { code: 'AltLeft', down: false, mods: 0 }]);
+    // A PC's JIS keyboard: its Ro key without Shift is meant as a backslash, so the character is sent
+    const ro = { key: '\\', code: 'IntlRo', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };
+    assert.equal(K.keyAsText(ro, 'jp'), '\\');
+    assert.equal(S.charKey('\\', 'jp', K.charToKey), null);
+    assert.deepEqual(label('macos', 'jp', 'IntlRo'), ['_', '_']);
+    assert.deepEqual(label('macos', 'jp', 'IntlYen'), ['\u00a5', '|']);
+    assert.deepEqual(label('windows', 'jp', 'IntlRo'), ['\\', '_']);
+  } finally {
+    K.setHostPlatform('');
+  }
+  const src = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  assert.match(src, /setHostPlatform\(hostPlatform\)/);
+});
+
 test('index.html loads keychars.js before keyinput.js', () => {
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   const a = html.indexOf('src="/keychars.js"');

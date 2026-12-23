@@ -44,14 +44,24 @@ public func route(scene: String) -> InputRoute {
 /// Whether input in this scene must never be counted or logged (only as secure_input_sends).
 public func isSecureScene(_ scene: String) -> Bool { scene == Scene.locked || scene == Scene.password }
 
+/// The pane in System Settings > Privacy & Security that lists the apps allowed to control the Mac (English name). macOS
+/// 27 renamed it, and 27.3 split it: Accessibility is there again, but only for assistive technology.
+public func inputPermissionPaneName(major: Int, minor: Int) -> String {
+    if major < 27 { return "Accessibility" }
+    if major == 27 && minor < 3 { return "Device Control and Data Access" }
+    return "System & App Protection Override"
+}
+
 /// One step of typing a committed text as keystrokes.
 public struct KeyPress: Equatable {
     public let vk: UInt16
     public let shift: Bool
+    public let option: Bool
 
-    public init(vk: UInt16, shift: Bool) {
+    public init(vk: UInt16, shift: Bool, option: Bool = false) {
         self.vk = vk
         self.shift = shift
+        self.option = option
     }
 }
 
@@ -66,6 +76,10 @@ public func secureKeystrokes(_ text: String, layout: String, table: KeyChars) ->
             out.append(KeyPress(vk: VK.returnKey, shift: false))
         case 0x09:
             out.append(KeyPress(vk: VK.tab, shift: false))
+        case 0x5C where layout == "jp":
+            // The shared table has the backslash on the Ro key, as on Windows and Linux. On a Mac's JIS keyboard that
+            // key types "_" with and without Shift; Option and the Yen key type the backslash (checked on macOS 27.3)
+            out.append(KeyPress(vk: VK.jisYen, shift: false, option: true))
         default:
             guard let k = table.lookup(layout: layout, r), let vk = KeyMap.virtualKey(k.code) else { return nil }
             out.append(KeyPress(vk: vk, shift: k.shift))

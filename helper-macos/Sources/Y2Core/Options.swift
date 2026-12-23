@@ -10,8 +10,9 @@ public struct HelperOptions: Equatable {
     /// Widths above this are scaled down (keeping the aspect ratio); 0 means no limit.
     public var maxWidth = 1920
     public var bitrateKbps = 4000
-    /// Pixels scrolled per wheel notch (120).
-    public var wheelPixels = 10.0
+    /// Pixels (points on screen) scrolled per wheel notch (120). The client sends one notch per 100 pixels of the video,
+    /// which are about 80 points on a Retina display captured 1920 wide: the content follows the finger.
+    public var wheelPixels = 80.0
     /// auto (keyevent, with clipboard selectable), keyevent (never the clipboard) or clipboard.
     public var textMethod = "auto"
     /// The character table for secure input (ipc/keychars/keychars.json); empty means the copy in the app bundle.
@@ -28,7 +29,7 @@ public struct HelperOptions: Equatable {
           -fps N             video frames per second, 1-60 (default 30)
           -max-width N       scale down wider displays to N pixels, 0 for no limit, otherwise 320-7680 (default 1920)
           -bitrate KBPS      H.264 target bit rate in kbit/s, 100-100000 (default 4000)
-          -wheel-pixels N    pixels per wheel notch, 1-200 (default 10)
+          -wheel-pixels N    pixels per wheel notch, 1-200 (default 80)
           -text-method M     auto, keyevent or clipboard (default auto: keyevent, clipboard selectable)
           -keychars PATH     character table for password fields (default: keychars.json in the app bundle)
           -debug             debug logs (input types and key names of non-character keys; never text)

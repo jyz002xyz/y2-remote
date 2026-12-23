@@ -66,10 +66,17 @@ public enum SystemState {
     @discardableResult
     public static func requestScreenCapturePermission() -> Bool { CGRequestScreenCaptureAccess() }
 
-    /// Accessibility permission (TCC), optionally showing the system prompt.
-    public static func hasAccessibilityPermission(prompt: Bool) -> Bool {
+    /// The permission to control the Mac (TCC), which posting events needs, optionally showing the system prompt.
+    /// System Settings lists it under a different name depending on the macOS version (inputPermissionPane).
+    public static func hasInputPermission(prompt: Bool) -> Bool {
         let opts = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
         return AXIsProcessTrustedWithOptions(opts)
+    }
+
+    /// The name of the pane in System Settings > Privacy & Security that holds hasInputPermission on this macOS.
+    public static func inputPermissionPane() -> String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return inputPermissionPaneName(major: v.majorVersion, minor: v.minorVersion)
     }
 
     /// The display to capture: the given ID if it exists, otherwise the main display.
