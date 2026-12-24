@@ -128,10 +128,12 @@ tail -n +1 -f "$tmp/cdp.log" --pid "$cdp_pid" &
 tail_pid=$!
 term_checked=0
 mock_ra_before=0
+mock_lines_before=0
 for _ in $(seq 1 $((secs * 5))); do
   if grep -q '^SELFTEST-CDP checks done' "$tmp/cdp.log"; then
     echo "--- sending TERM to the gateway (Chrome stays connected)"
     mock_ra_before=$(grep -c 'release_all received' "$tmp/mock.log" || true)
+    mock_lines_before=$(wc -l <"$tmp/mock.log")
     kill -TERM "$gw_pid"
     for _ in $(seq 1 50); do kill -0 "$gw_pid" 2>/dev/null || break; sleep 0.1; done
     term_checked=1
@@ -162,9 +164,15 @@ if ((status == 0)); then
       fi
     done
     grep -E 'release_all sent' <<<"$after" | sed -E 's/.*(reason=("[^"]*"|[^ ]+)).*/    release_all reason: \1/'
+    mock_after=$(tail -n "+$((mock_lines_before + 1))" "$tmp/mock.log")
     if (($(grep -c 'release_all received' "$tmp/mock.log" || true) > mock_ra_before)); then
       echo "  ✔ [TERM] the mock received release_all (before IPC closed)"
+    elif grep -qE 'video output stopped.*(broken pipe|connection reset)' <<<"$mock_after" && grep -q '^RELEASE_ALL (IPC closed)' <<<"$mock_after"; then
+      # The gateway closed right after sending it, and the mock was just sending a picture: a failed send closes its
+      # side before the rest is read (ipc/conn.go), and a helper then releases everything by itself
+      echo "  ✔ [TERM] the mock released everything when IPC closed (it was sending a picture at that moment)"
     else
+      head -n 20 <<<"$mock_after" >&2
       echo "  ✘ [TERM] the mock did not receive release_all" >&2
       status=1
     fi
