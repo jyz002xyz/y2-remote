@@ -2674,6 +2674,41 @@
     queueLayout();
   });
 
+  // The keys: 'full' (the full keyboard, the default) or 'big' (the letters, the digits and symbols, and the function
+  // keys on pages; softkeys.js bigKeys), chosen in the settings or with the A+ / A− key of the strip and kept on the
+  // device for narrow and for wide windows (Y2Layout.widthClass)
+  const nbKeysSel = $('nb-keys');
+  const nbKeysStatus = $('st-nbkeys');
+  const nbSize = $('nb-size');
+  const NB_KEYS_KEY = 'y2-remote.notebook.keys.'; // + narrow | wide
+  const nbKeys = { narrow: 'full', wide: 'full' };
+  let bigPage = 'abc';   // the page of the big keys: 'abc' | 'num' | 'sym' | 'fn'
+  let bigFrom = null;    // a finger is on a page key: the page shown before it
+  let padBig = false;    // the big keys are drawn
+  try {
+    for (const c of Object.keys(nbKeys)) if (localStorage.getItem(NB_KEYS_KEY + c) === 'big') nbKeys[c] = 'big';
+  } catch (_) { /* private mode */ }
+  const nbWidth = () => window.Y2Layout.widthClass(window.innerWidth);
+  function showKeysChoice() {
+    const big = nbKeys[nbWidth()] === 'big';
+    nbKeysSel.value = big ? 'big' : 'full';
+    I.setText(nbKeysStatus, nbWidth() === 'wide' ? msg('(wide window)') : msg('(narrow window)'));
+    nbSize.textContent = big ? 'A\u2212' : 'A+';
+    nbSize.setAttribute('aria-label', big ? I.t('Full keyboard') : I.t('Big keys'));
+  }
+  function chooseKeys(v) {
+    nbKeys[nbWidth()] = v;
+    try { localStorage.setItem(NB_KEYS_KEY + nbWidth(), v); } catch (_) { /* private mode */ }
+    bigPage = 'abc';
+    showKeysChoice();
+    queueLayout();
+    if (selftest) console.log(`SELFTEST notebook keys=${v} width=${nbWidth()}`);
+  }
+  nbKeysSel.addEventListener('change', () => chooseKeys(nbKeysSel.value === 'big' ? 'big' : 'full'));
+  nbSize.addEventListener('pointerdown', (ev) => ev.preventDefault());
+  nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(nbKeys[nbWidth()] === 'big' ? 'full' : 'big')));
+  showKeysChoice();
+
   function notebookSplit() {
     const vp = window.viewport;
     const segs = vp && vp.segments ? Array.from(vp.segments) : null;
@@ -2692,6 +2727,8 @@
       padTouches.clear();
       keyPad.reset();
       trackpad.reset();
+      bigPage = 'abc';
+      bigFrom = null;
       if (!split && softMods && softMods.heldBits()) releaseAll('notebook layout left');
       if (selftest) console.log('SELFTEST notebook ' + (split ? 'on source=' + split.source : 'off'));
       if (sugRefresh) sugRefresh();
@@ -2699,6 +2736,7 @@
   }
 
   function layoutNotebook(split) {
+    showKeysChoice();
     if (padSig !== padWant()) renderPadKeys();
     const open = !hudDetails.hidden;
     hud.dataset.layout = 'notebook';
@@ -2713,7 +2751,7 @@
     nbEl.classList.toggle('nb-full', portrait);
     // the top part is no higher than the video (manual split); the rest goes to the keyboard and the trackpad
     split = window.Y2Layout.fitStage(split, window.innerWidth, videoAspect());
-    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H);
+    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H, padBig);
     for (const [el, r] of [[stage, p.stage]]) {
       el.style.left = r.left + 'px';
       el.style.top = r.top + 'px';
@@ -2740,38 +2778,55 @@
   }
 
   // ---- the own keyboard ----
+  // What the Japanese input makes of these keys, shown on the big keys while it is in use (web/romaji.js)
+  const JA_PUNCT = { ',': '\u3001', '.': '\u3002', '-': '\u30fc', '[': '\u300c', ']': '\u300d', '/': '\u30fb' };
   function padLabel(k) {
     const shifted = softMods && softMods.state('shift') !== 'off' && k.shiftLabel;
-    return I.text(shifted ? k.shiftLabel : k.label);
+    const l = shifted ? k.shiftLabel : k.label;
+    if (padBig && k.kind === 'key' && JA_PUNCT[l] && jaHook && jaHook.active()) return JA_PUNCT[l];
+    return I.text(l);
   }
 
-  // which keys to draw: the 12-key layout while the Japanese input uses it (J2), else the QWERTY keys (the 12-key
-  // switch shown only while the Japanese input is on)
+  // which keys to draw: the 12-key layout while the Japanese input uses it (J2), else the big keys (their page) or the
+  // full keyboard (the 12-key switch shown only while the Japanese input is on)
   function padWant() {
     const mode = jaHook ? jaHook.padMode() : 'qwerty';
-    return keyrowSig + '|' + mode;
+    return keyrowSig + '|' + mode + (mode !== 'flick' && nbKeys[nbWidth()] === 'big' ? '|big ' + bigPage : '');
   }
 
   function renderPadKeys() {
     padSig = padWant();
     const mode = jaHook ? jaHook.padMode() : 'qwerty';
     const flick = mode === 'flick';
+    const big = !flick && nbKeys[nbWidth()] === 'big';
+    if (big !== padBig) { padBig = big; queueLayout(); } // the rows have another height
+    const symbols = window.Y2KeyChars && window.Y2KeyChars.SYMBOLS;
     padRows = flick ? window.Y2Flick.rows()
-      : window.Y2SoftKeys.padKeys(hostPlatform, window.Y2KeyInput.hostLayout(), window.Y2KeyChars && window.Y2KeyChars.SYMBOLS);
+      : big ? window.Y2SoftKeys.bigKeys(hostPlatform, window.Y2KeyInput.hostLayout(), symbols, bigPage, mode === 'qwerty-ja')
+        : window.Y2SoftKeys.padKeys(hostPlatform, window.Y2KeyInput.hostLayout(), symbols);
     nbKbd.textContent = '';
     nbKbd.classList.toggle('flick', flick);
+    nbKbd.classList.toggle('big', big);
     padButtons.clear();
     padRows.forEach((row, i) => {
       const r = document.createElement('div');
-      const units = !flick && i >= 1 && i <= 4; // the digits to Z, on one scale (padKeys)
-      r.className = 'nb-row' + (flick ? ' flick' : i === 0 ? ' fn' : units ? ' units' : '');
+      const units = big || (!flick && i >= 1 && i <= 4); // the digits to Z, on one scale (padKeys); all of the big keys
+      r.className = 'nb-row' + (flick ? ' flick' : units ? ' units' : i === 0 ? ' fn' : '');
       for (const k of row) {
         if (k.kind === 'layout' && !flick && mode !== 'qwerty-ja') continue; // the 12-key switch: Japanese only
+        if (k.kind === 'gap') {
+          const g = document.createElement('span');
+          g.className = 'gap';
+          g.dataset.near = k.near;
+          g.style.setProperty('--u', String(k.w));
+          r.appendChild(g);
+          continue;
+        }
         const b = document.createElement('button');
         b.type = 'button';
         b.tabIndex = -1; // keys are pressed with fingers; the focus stays where it is
         b.dataset.id = k.id;
-        b.className = k.kind + (k.tall ? ' tall' : '');
+        b.className = k.kind + (k.tall ? ' tall' : '') + (big && k.kind === 'key' && (i === 0 || [...I.text(k.label)].length > 1) ? ' small' : '');
         if (units) b.style.setProperty('--u', String(k.w));
         else b.style.flexGrow = String(k.w);
         b.textContent = padLabel(k);
@@ -2860,9 +2915,37 @@
   function sendPadKey(k, src) {
     if (!softMods) return;
     if (k.combo) sendSoft(softMods.combo(k.combo), src);
-    else sendSoft(softMods.press(k.code, false), src);
+    else sendSoft(softMods.press(k.code, !!k.shift), src);
     showModStates();
     showPadMods();
+  }
+
+  // The pages of the big keys. A page key shows its page as soon as it is touched. Lifted there, the page stays;
+  // lifted after sliding to a key, that key is typed and the page before it comes back (one digit or symbol without a
+  // second tap). Swipe typing starts on letters only, so the two do not meet. The modifiers stay as they are.
+  const PAGE_SLIDE_PX = 24;
+  let bigTouch = null; // where the finger touched the page key
+  function showBigPage(p) {
+    bigPage = p;
+    renderPadKeys();
+    if (selftest) console.log('SELFTEST notebook page=' + p);
+  }
+  function pageKeyUp(a) {
+    const from = bigFrom;
+    bigFrom = null;
+    if (a.x === undefined || !bigTouch || Math.hypot(a.x - bigTouch.x, a.y - bigTouch.y) < PAGE_SLIDE_PX) return;
+    const b = (document.elementFromPoint(a.x, a.y) || nbEl).closest('#nb-kbd button');
+    if (!b || b._key.kind !== 'key') return;
+    padTyped(b._key);
+    if (from) showBigPage(from);
+  }
+
+  // a key of the own keyboard that sends itself
+  function padTyped(k) {
+    if (jaHook && jaHook.key(k)) return;
+    sugBeforeKey(k);
+    sendPadKey(k, 'notebook');
+    sugShow();
   }
 
   // The guide of a flick key (J2): its kana in a cross over the key while the finger is on it, the one the finger
@@ -2904,6 +2987,11 @@
       case 'press': {
         const b = padButtons.get(a.key.id);
         if (b) b.classList.toggle('down', a.on);
+        if (a.key.kind === 'page' && a.on) {
+          bigFrom = bigPage;
+          bigTouch = { x: a.x, y: a.y };
+          showBigPage(a.key.page);
+        }
         if (a.key.flick) {
           if (a.on) showFlickGuide(a.key, 'c');
           else flickGuide.hidden = true;
@@ -2915,6 +3003,7 @@
         if (selftest) console.log('SELFTEST flick dir=' + a.dir);
         break;
       case 'key':
+        if (a.key.kind === 'page') { pageKeyUp(a); break; }
         if (jaHook && jaHook.key(a.key, a.dir)) break; // the Japanese input took it (J1, J2)
         if (a.key.kind === 'mod') {
           sendSoft(softMods.tap(a.key.mod), 'notebook');
@@ -2947,7 +3036,11 @@
         showPadMods();
         sugShow();
         break;
+      case 'cancel': // the finger on a page key was taken away: the page stays
+        bigFrom = null;
+        break;
       case 'gesture':
+        if (bigFrom) { showBigPage(bigFrom); bigFrom = null; } // one of them had touched a page key
         // the fingers are a trackpad gesture now: hand them over with their current positions
         for (const id of a.ids) {
           padTouches.set(id, 'pad');
@@ -3287,6 +3380,7 @@
   let jaSending = false;
   const JA_FLICK_KEY = 'y2-remote.ja-flick'; // '1': the 12-key layout (J2)
   let jaFlick = false;
+  let jaLabels = false;    // whether the big keys were labelled for the Japanese input
   try {
     jaOn = localStorage.getItem(JA_KEY) === '1';
     jaFlick = localStorage.getItem(JA_FLICK_KEY) === '1';
@@ -3549,6 +3643,8 @@
   function jaShow() {
     const why = jaStopReason();
     jaSyncPad();
+    if (padBig && jaLabels !== (why === '')) showPadMods(); // the punctuation keys' labels (padLabel)
+    jaLabels = why === '';
     if (why !== '') {
       if (jaComposing()) jaDrop();
       jaRead.hidden = true;
@@ -3675,7 +3771,9 @@
   // ---- fingers on the bottom part ----
   const padPoints = new Map(); // pointer id -> { x, y } (the latest position, for a G2 hand-over)
   function padKeyAt(ev) {
-    const b = ev.target && ev.target.closest ? ev.target.closest('#nb-kbd button') : null;
+    const t = ev.target && ev.target.closest ? ev.target : null;
+    const gap = t && t.closest('#nb-kbd .gap'); // beside A and L of the big keys: theirs
+    const b = gap ? padButtons.get(gap.dataset.near) : t && t.closest('#nb-kbd button');
     return b ? b._key : null;
   }
   nbEl.addEventListener('pointerdown', (ev) => {
@@ -3963,6 +4061,62 @@
         minL: Math.min(...rows.map((r) => r[0])), minR: Math.min(...rows.map((r) => r[1])),
         minFont: Math.min(...[...padButtons.values()].map((b) => parseFloat(getComputedStyle(b).fontSize))),
         marks: ['F', 'J'].filter((c) => getComputedStyle(padButtons.get('k-Key' + c), '::after').width === '10px').length });
+    };
+    // Draws the big keys (a page, for a platform and a layout; null: the host's own again) at the size of the window now
+    // and tells what is wrong with them, the keys and what they type, and the widths of the letters and of all keys.
+    let bigWas = null;
+    window.__y2SelftestBig = (platform, layout, page, ja) => {
+      const c = nbWidth();
+      if (!bigWas) bigWas = [hostPlatform, window.Y2KeyInput.hostLayout(), I.lang(), nbKeys[c], c, jaOn];
+      if (platform === null) {
+        [hostPlatform] = bigWas;
+        window.Y2KeyInput.setHostLayout(bigWas[1]);
+        I.setLang(bigWas[2]);
+        nbKeys[bigWas[4]] = bigWas[3];
+        jaOn = bigWas[5];
+        bigWas = null;
+        bigPage = 'abc';
+        renderPadKeys();
+        layoutHud();
+        return 'ok';
+      }
+      hostPlatform = platform;
+      window.Y2KeyInput.setHostLayout(layout);
+      nbKeys[c] = 'big';
+      bigPage = page;
+      jaOn = ja;
+      const wrong = [];
+      let keys = [], sizes = null;
+      for (const l of ['en', 'ja']) {
+        I.setLang(l);
+        renderPadKeys();
+        layoutHud();
+        const kb = nbKbd.getBoundingClientRect();
+        for (const b of padButtons.values()) {
+          const [w, h, rw, rh] = padLabelRoom(b);
+          if (w > rw + 0.5 || h > rh + 0.5) wrong.push(`${l} ${b.dataset.id}: label cut`);
+          const r = b.getBoundingClientRect();
+          if (r.left < kb.left + 1 || r.right > kb.right - 1 || r.top < kb.top || r.bottom > kb.bottom + 0.5) wrong.push(`${l} ${b.dataset.id}: outside`);
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (!hit || hit.closest('#nb-kbd button') !== b) wrong.push(`${l} ${b.dataset.id}: covered`);
+        }
+        const rows = [...nbKbd.children].map((r) => r.lastChild.getBoundingClientRect().right - r.firstChild.getBoundingClientRect().left);
+        if (Math.max(...rows) - Math.min(...rows) > 4) wrong.push(l + ' the rows have different widths');
+        const all = [...padButtons.values()].map((b) => b.getBoundingClientRect());
+        const pad = nbPad.getBoundingClientRect();
+        const se = document.scrollingElement;
+        if (se.scrollHeight > se.clientHeight + 1 || se.scrollWidth > se.clientWidth + 1) wrong.push(l + ' the page scrolls');
+        const q = padButtons.get('k-KeyQ');
+        sizes = { letter: q ? q.getBoundingClientRect().width : 0, minW: Math.min(...all.map((r) => r.width)), rowH: all[0].height, kbd: kb.height, pad: pad.height,
+          minFont: Math.min(...[...padButtons.values()].map((b) => parseFloat(getComputedStyle(b).fontSize))) };
+      }
+      keys = [...padButtons.values()].map((b) => ({ id: b._key.id, code: b._key.code || '', kind: b._key.kind, shift: !!b._key.shift, label: b._key.kind === 'key' ? I.text(b._key.label) : '' }));
+      // where the letters are (the Japanese input must not move them)
+      const letters = [...padButtons.values()].filter((b) => /^k-Key[A-Z]$/.test(b.dataset.id)).map((b) => {
+        const r = b.getBoundingClientRect();
+        return [b.dataset.id.slice(5), r.left, r.top, r.width, r.height].map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join(' ');
+      }).join(', ');
+      return JSON.stringify({ wrong, keys, letters, space: padButtons.get('k-Space').getBoundingClientRect().width, ...sizes });
     };
     // The suggestion strip's state (E1): the dictionary, the words shown, why it is off, what is learned and stored
     window.__y2SelftestSuggest = () => {

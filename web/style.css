@@ -182,6 +182,7 @@ body.input-active #video {
 #nb-sug button.sug.sel { box-shadow: inset 0 0 0 2px #5af; }
 #nb-sug button.sug.part { text-decoration: underline dotted; }
 #nb-sug #nb-more { flex: 0 0 auto; width: 30px; }
+#nb-sug #nb-size { flex: 0 0 auto; width: 34px; font-size: 13px; background: #333; }
 /* Swipe typing (E2): the finger's path */
 #nb-trace { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 30; pointer-events: none; }
 #nb-trace polyline { fill: none; stroke: #5af; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; }
@@ -219,7 +220,16 @@ body.input-active #video {
 /* The rows from the digits to Z: every key on the same scale (--u: its width, of 15 units to a row; the gap is the
    keys' margin), so that the letters stand against each other as on a real keyboard */
 .nb-row.units { gap: 0; padding: 1.5px; }
-.nb-row.units button { flex: 0 1 calc(var(--u) * 100% / 15 - 3px); margin: 0 1.5px; }
+.nb-row.units button { flex: 0 1 calc(var(--u) * 100% / var(--units, 15) - 3px); margin: 0 1.5px; }
+/* The big-key layout (softkeys.js bigKeys): every row is on a scale of 10. A gap takes the finger for the key beside it */
+#nb-kbd.big { --units: 10; }
+.nb-row.units .gap { flex: 0 1 calc(var(--u) * 100% / var(--units, 15)); }
+#nb-kbd.big .nb-row button.key { font-size: 21px; }
+#nb-kbd.big .nb-row button.small { font-size: 13px; background: #222; }
+#nb-kbd.big .nb-row button.mod, #nb-kbd.big .nb-row button.page { font-size: 13px; background: #333; }
+#nb-kbd.big .nb-row button.mod[data-state=once] { background: #2f5f8f; }
+#nb-kbd.big .nb-row button.mod[data-state=locked] { background: #3a8; }
+#nb-kbd.big .nb-row button.down { background: #4a6fa5; }
 /* The marks of the home position */
 .nb-row button[data-id=k-KeyF], .nb-row button[data-id=k-KeyJ] { position: relative; }
 .nb-row button[data-id=k-KeyF]::after, .nb-row button[data-id=k-KeyJ]::after {
