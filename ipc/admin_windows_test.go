@@ -141,8 +141,14 @@ func TestServiceAdminPipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if _, err := ListenSameUser(ServiceAdminPipe); err == nil {
-		t.Fatal("a second listener on the service admin pipe was allowed")
+	// A second listener gets no client while the first one holds the name (TestServiceAdminPipeTaken)
+	if l2, err := ListenSameUser(ServiceAdminPipe); err == nil {
+		c, err := l2.Accept()
+		l2.Close()
+		if err == nil {
+			c.Close()
+			t.Fatal("a second listener on the service admin pipe was allowed")
+		}
 	}
 
 	owner, _ := winacl.DefaultOwner()
