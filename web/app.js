@@ -1656,6 +1656,10 @@
     document.body.classList.toggle('input-active', on);
     setStatus(ui.focus, on ? msg('Active (sending the software keyboard and IME)')
       : msg('Physical keyboard is sent. For text input, use "Keyboard"'), on ? 'ok' : '');
+    showKeyboardButton();
+  }
+  function showKeyboardButton() {
+    const on = document.activeElement === sink || !!nbActive;
     I.setText(kbdBtn, on ? msg('Close keyboard') : msg('Keyboard'));
     kbdBtn.setAttribute('aria-pressed', String(on));
   }
@@ -1668,7 +1672,14 @@
   });
   sink.addEventListener('focus', () => attempt('ime', placeIme));
 
-  // The "Keyboard" button: focus the input field to open the software keyboard (press again to close it).
+  function openIosKeyboard() {
+    kbdBtn.blur();
+    noteKeyboard('ios');
+    attempt('focus', activateInput);
+  }
+
+  // The "Keyboard" button opens the keyboard used last: the own one, or (at first, and where the own one has no room)
+  // the device's, by focusing the input field. Pressed again it closes the one that is open.
   // The default action of pointerdown/mousedown is stopped so that pressing the button does not take the focus away from
   // the input field. For environments where it is lost anyway, open or close according to the state when the press began
   let kbdWasOpen = false;
@@ -1681,12 +1692,9 @@
   kbdBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
     const open = ev.detail === 0 ? document.activeElement === sink : kbdWasOpen; // detail 0 is a click from the keyboard and the like
-    if (open) {
-      sink.blur();
-    } else {
-      kbdBtn.blur();
-      attempt('focus', activateInput);
-    }
+    if (open) sink.blur();
+    else if (nbActive) setOwnKeyboard(false);
+    else if (kbLast !== 'own' || !openOwnKeyboard()) openIosKeyboard();
     if (selftest) console.log('SELFTEST keyboard ' + (document.activeElement === sink ? 'open' : 'closed'));
   });
 
@@ -2508,6 +2516,17 @@
       renderKeyrow();
       if (selftest) console.log('SELFTEST keyrow page ' + keyPage);
     });
+    // Over the device's keyboard: to the own keyboard (its ⌨ key leads back)
+    const own = rowButton('\u21C4\u2328', 'own');
+    own.dataset.id = 'own';
+    own.setAttribute('aria-label', I.t('Own keyboard'));
+    own.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+    own.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!openOwnKeyboard()) showToast(msg('No room for the own keyboard in this window'), TOAST_MS, 'softkey');
+      if (selftest) console.log('SELFTEST keyrow own keyboard=' + nbOn);
+    });
+    keyrow.appendChild(own);
     keyrow.appendChild(more);
     for (const k of keyset.pages[keyPage]) keyrow.appendChild(keyButton(k));
     keyrow.scrollLeft = 0;
@@ -2568,12 +2587,36 @@
   } catch (_) { /* private mode */ }
   nbBox.checked = nbOn;
   nbRatioSel.value = String(nbRatio);
-  nbBox.addEventListener('change', () => {
-    nbOn = nbBox.checked;
-    try { localStorage.setItem(NB_KEY, nbOn ? '1' : '0'); } catch (_) { /* private mode */ }
+  nbBox.addEventListener('change', () => { setOwnKeyboard(nbBox.checked); });
+
+  // The own keyboard and the switch in the settings are one state (nbOn). On two screens (segments) the own keyboard is
+  // there without the switch; closed with a button, it stays away until it is asked for or the split is gone (nbClosed).
+  // The keyboard used last, the own or the device's, is what the "Keyboard" button opens (kept on the device)
+  const KB_LAST_KEY = 'y2-remote.keyboard.last'; // 'own' | 'ios' (the default)
+  let kbLast = 'ios';
+  let nbClosed = false;
+  try { if (localStorage.getItem(KB_LAST_KEY) === 'own') kbLast = 'own'; } catch (_) { /* private mode */ }
+  function noteKeyboard(k) {
+    if (k === kbLast) return;
+    kbLast = k;
+    try { localStorage.setItem(KB_LAST_KEY, k); } catch (_) { /* private mode */ }
+  }
+  function setOwnKeyboard(on) {
+    nbOn = on;
+    nbClosed = !on;
+    nbBox.checked = on;
+    try { localStorage.setItem(NB_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
+    if (on) noteKeyboard('own');
     queueLayout();
-    if (selftest) console.log('SELFTEST notebook switch=' + nbOn);
-  });
+    if (selftest) console.log('SELFTEST notebook switch=' + on);
+  }
+  // openOwnKeyboard shows it, in place of the device's keyboard if that is open. False: this window is too low for it
+  function openOwnKeyboard() {
+    if (!window.Y2Layout.splitOf(viewportSegments(), true, nbRatio, window.innerWidth, window.innerHeight)) return false;
+    setOwnKeyboard(true);
+    if (document.activeElement === sink) sink.blur();
+    return true;
+  }
   nbRatioSel.addEventListener('change', () => {
     const r = parseFloat(nbRatioSel.value);
     if (!(r >= 0.5 && r <= 0.7)) return;
@@ -2584,21 +2627,30 @@
 
   // The keys: 'full' (the full keyboard, the default) or 'big' (the letters, the digits and symbols, and the function
   // keys on pages; softkeys.js bigKeys), chosen in the settings or with the A+ / A− key of the strip and kept on the
-  // device for narrow and for wide windows (Y2Layout.widthClass)
+  // device for narrow and for wide windows (Y2Layout.widthClass). Not chosen yet for one of them (null): as in the other
   const nbKeysSel = $('nb-keys');
   const nbKeysStatus = $('st-nbkeys');
   const nbSize = $('nb-size');
   const NB_KEYS_KEY = 'y2-remote.notebook.keys.'; // + narrow | wide
-  const nbKeys = { narrow: 'full', wide: 'full' };
+  const nbKeys = { narrow: null, wide: null };
   let bigPage = 'abc';   // the page of the big keys: 'abc' | 'num' | 'sym' | 'fn'
   let bigFrom = null;    // a finger is on a page key: the page shown before it
   let padBig = false;    // the big keys are drawn
   try {
-    for (const c of Object.keys(nbKeys)) if (localStorage.getItem(NB_KEYS_KEY + c) === 'big') nbKeys[c] = 'big';
+    for (const c of Object.keys(nbKeys)) {
+      const v = localStorage.getItem(NB_KEYS_KEY + c);
+      if (v === 'big' || v === 'full') nbKeys[c] = v;
+    }
   } catch (_) { /* private mode */ }
   const nbWidth = () => window.Y2Layout.widthClass(window.innerWidth);
+  const keysAreBig = () => (nbKeys[nbWidth()] || nbKeys[nbWidth() === 'wide' ? 'narrow' : 'wide']) === 'big';
+  const nbTwelve = $('nb-12');
+  const nbIos = $('nb-ios');
+  for (const b of [nbTwelve, nbIos]) b.addEventListener('pointerdown', (ev) => ev.preventDefault());
+  nbTwelve.addEventListener('click', () => attempt('notebook', () => { if (jaHook) jaHook.key({ kind: 'layout' }); }));
+  nbIos.addEventListener('click', () => attempt('notebook', switchToIosKeyboard));
   function showKeysChoice() {
-    const big = nbKeys[nbWidth()] === 'big';
+    const big = keysAreBig();
     nbKeysSel.value = big ? 'big' : 'full';
     I.setText(nbKeysStatus, nbWidth() === 'wide' ? msg('(wide window)') : msg('(narrow window)'));
     nbSize.textContent = big ? 'A\u2212' : 'A+';
@@ -2614,13 +2666,17 @@
   }
   nbKeysSel.addEventListener('change', () => chooseKeys(nbKeysSel.value === 'big' ? 'big' : 'full'));
   nbSize.addEventListener('pointerdown', (ev) => ev.preventDefault());
-  nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(nbKeys[nbWidth()] === 'big' ? 'full' : 'big')));
+  nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(keysAreBig() ? 'full' : 'big')));
   showKeysChoice();
 
-  function notebookSplit() {
+  function viewportSegments() {
     const vp = window.viewport;
-    const segs = vp && vp.segments ? Array.from(vp.segments) : null;
-    return window.Y2Layout.splitOf(segs, nbOn, nbRatio, window.innerWidth, window.innerHeight);
+    return vp && vp.segments ? Array.from(vp.segments) : null;
+  }
+  function notebookSplit() {
+    const split = window.Y2Layout.splitOf(viewportSegments(), nbOn, nbRatio, window.innerWidth, window.innerHeight);
+    if (!split) nbClosed = false; // folded again, it is there by itself
+    return nbClosed ? null : split;
   }
 
   // showNotebook shows or hides the bottom part. Leaving it releases anything held (fingers on the keyboard or the
@@ -2640,6 +2696,7 @@
       if (!split && softMods && softMods.heldBits()) releaseAll('notebook layout left');
       if (selftest) console.log('SELFTEST notebook ' + (split ? 'on source=' + split.source : 'off'));
       if (sugRefresh) sugRefresh();
+      showKeyboardButton();
     }
   }
 
@@ -2699,18 +2756,21 @@
   // full keyboard (the 12-key switch shown only while the Japanese input is on)
   function padWant() {
     const mode = jaHook ? jaHook.padMode() : 'qwerty';
-    return keyrowSig + '|' + mode + (mode !== 'flick' && nbKeys[nbWidth()] === 'big' ? '|big ' + bigPage : '');
+    return keyrowSig + '|' + mode + (mode !== 'flick' && keysAreBig() ? '|big ' + bigPage : '');
   }
 
   function renderPadKeys() {
     padSig = padWant();
     const mode = jaHook ? jaHook.padMode() : 'qwerty';
     const flick = mode === 'flick';
-    const big = !flick && nbKeys[nbWidth()] === 'big';
+    const big = !flick && keysAreBig();
     if (big !== padBig) { padBig = big; queueLayout(); } // the rows have another height
+    // The big keys leave the switches to the 12 keys and to the device's keyboard to the strip (Space stays wide)
+    nbTwelve.hidden = !(big && mode === 'qwerty-ja');
+    nbIos.hidden = !big;
     const symbols = window.Y2KeyChars && window.Y2KeyChars.SYMBOLS;
     padRows = flick ? window.Y2Flick.rows()
-      : big ? window.Y2SoftKeys.bigKeys(hostPlatform, window.Y2KeyInput.hostLayout(), symbols, bigPage, mode === 'qwerty-ja')
+      : big ? window.Y2SoftKeys.bigKeys(hostPlatform, window.Y2KeyInput.hostLayout(), symbols, bigPage)
         : window.Y2SoftKeys.padKeys(hostPlatform, window.Y2KeyInput.hostLayout(), symbols);
     nbKbd.textContent = '';
     nbKbd.classList.toggle('flick', flick);
@@ -3634,7 +3694,9 @@
       showModStates();
       showPadMods();
     }
-    kbdBtn.click();
+    // One keyboard at a time: the switch goes off with it. On two screens the own one is back when the device's closes
+    if (nbOn) { setOwnKeyboard(false); nbClosed = false; }
+    openIosKeyboard();
     if (selftest) console.log('SELFTEST notebook ios keyboard');
   }
 
@@ -4006,7 +4068,15 @@
           const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           if (!hit || hit.closest('#nb-kbd button') !== b) wrong.push(`${l} ${b.dataset.id}: covered`);
         }
-        const rows = [...nbKbd.children].map((r) => r.lastChild.getBoundingClientRect().right - r.firstChild.getBoundingClientRect().left);
+        // (Enter also fills the end of the last row)
+        const end = padButtons.get('k-Enter').getBoundingClientRect();
+        const rows = [...nbKbd.children].map((r) => (r === nbKbd.lastChild ? end : r.lastChild.getBoundingClientRect()).right - r.firstChild.getBoundingClientRect().left);
+        const beside = padButtons.get('long').getBoundingClientRect();
+        if (Math.abs(end.bottom - beside.bottom) > 1 || end.left < beside.right || end.left - beside.right > 4) wrong.push(l + ' Enter does not end the last row');
+        for (const b of [nbIos, nbSize, ...(ja ? [nbTwelve] : [])]) {
+          const r = b.getBoundingClientRect();
+          if (r.width < 30 || r.right > window.innerWidth) wrong.push(`${l} ${b.id}: not on the strip`);
+        }
         if (Math.max(...rows) - Math.min(...rows) > 4) wrong.push(l + ' the rows have different widths');
         const all = [...padButtons.values()].map((b) => b.getBoundingClientRect());
         const pad = nbPad.getBoundingClientRect();

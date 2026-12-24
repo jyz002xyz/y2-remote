@@ -36,8 +36,12 @@
     <button id="nb-en" type="button" tabindex="-1" aria-pressed="true">EN</button>
     <button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button>
     <button id="nb-more" type="button" tabindex="-1" aria-label="More candidates" data-i18n-attr="aria-label" hidden>…</button>
-    <!-- Between the full keyboard and the big keys (the "Keys" setting; web/softkeys.js bigKeys): A+ or A− -->
-    <button id="nb-size" type="button" tabindex="-1"></button>
+    <!-- With the big keys: to the 12 keys (while the Japanese input is on) and to the device's keyboard. Then between the
+         full keyboard and the big keys (the "Keys" setting; web/softkeys.js bigKeys): A+ or A−. In a narrow
+         window all three give their room to the candidates while a reading is composed (style.css) -->
+    <button id="nb-12" class="tool" type="button" tabindex="-1" aria-label="12-key layout" data-i18n-attr="aria-label" hidden>12</button>
+    <button id="nb-ios" class="tool" type="button" tabindex="-1" aria-label="iOS keyboard" data-i18n-attr="aria-label" hidden>⌨</button>
+    <button id="nb-size" class="tool" type="button" tabindex="-1"></button>
   </div>
   <div id="nb-kbd" role="group" aria-label="Keyboard" data-i18n-attr="aria-label"></div>
   <div id="nb-pad" role="group" aria-label="Trackpad" data-i18n-attr="aria-label"></div>

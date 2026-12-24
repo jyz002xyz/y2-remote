@@ -113,6 +113,8 @@
     'Keyboard + trackpad': 'キーボード＋パッド',
     'Full keyboard': '本物の並び',
     'Big keys': '大きいキー',
+    'Own keyboard': '自前のキーボード',
+    'No room for the own keyboard in this window': 'この画面には自前のキーボードを出す高さがありません',
     '(narrow window)': '（狭い画面）',
     '(wide window)': '（広い画面）',
     'Suggestions': '候補',

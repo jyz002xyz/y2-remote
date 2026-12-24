@@ -497,7 +497,6 @@ func notebookInput(ctx context.Context, cdp *client, lines <-chan string) error 
 	}
 	if err := expect(ctx, lines, []check{
 		{"[notebook] the ⌨ key switched to the iOS keyboard", regexp.MustCompile(`^SELFTEST notebook ios keyboard$`)},
-		{"[notebook] the input field took the focus", regexp.MustCompile(`^SELFTEST keyboard open$`)},
 	}); err != nil {
 		return err
 	}

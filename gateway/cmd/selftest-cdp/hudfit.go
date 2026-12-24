@@ -187,11 +187,10 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 		time.Sleep(300 * time.Millisecond)
 		visH := s.h
 		if s.kbH > 0 {
-			// The keyboard button focuses the input field; then a shorter visible area, as the iOS keyboard makes
-			if focused, _ := evaluate(ctx, cdp, `String(document.activeElement === document.getElementById('sink'))`); focused != "true" {
-				if err := tapElement(ctx, cdp, "kbd-toggle"); err != nil {
-					return err
-				}
+			// The input field takes the focus (the keyboard button would open the keyboard used last: the checks before
+			// used the own one); then a shorter visible area, as the iOS keyboard makes
+			if _, err := evaluate(ctx, cdp, `document.getElementById('sink').focus(), 'ok'`); err != nil {
+				return err
 			}
 			if _, err := evaluate(ctx, cdp, fmt.Sprintf(`window.__y2SelftestKeyboard(%d)`, s.kbH)); err != nil {
 				return err

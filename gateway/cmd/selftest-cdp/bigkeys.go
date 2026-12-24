@@ -65,6 +65,9 @@ func runBigKeys(ctx context.Context, cdp *client, lines <-chan string) error {
 			}
 		}
 	}
+	if err := keyboardButton(ctx, cdp, lines); err != nil {
+		return err
+	}
 	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {
 		return err
 	}
@@ -492,10 +495,10 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	// the 12 keys and back
-	if err := tap("layout"); err != nil {
+	if err := tapElement(ctx, cdp, "nb-12"); err != nil {
 		return err
 	}
-	if _, err := waitJa(ctx, cdp, "[big] 12: the kana keys", func(s jaState) bool { return s.Mode == "flick" && s.FlickRows == 4 && s.KbdBottom <= s.InnerH }); err != nil {
+	if _, err := waitJa(ctx, cdp, "[big] 12 on the strip: the kana keys", func(s jaState) bool { return s.Mode == "flick" && s.FlickRows == 4 && s.KbdBottom <= s.InnerH }); err != nil {
 		return err
 	}
 	if err := tap("layout"); err != nil {
@@ -519,7 +522,7 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := want("the key of the long vowel mark types - there", press("Minus"), func() error { return tap("long") }); err != nil {
 		return err
 	}
-	if err := want("a password field: 7 and - go as keys", press("Digit7")+", "+press("Minus"), func() error { return tap("p-num", "k-Digit7", "s-Minus", "p-abc") }); err != nil {
+	if err := want("a password field: 7 and - go as keys", press("Digit7")+", "+press("Minus"), func() error { return tap("p-num", "k-Digit7", "long", "p-abc") }); err != nil {
 		return err
 	}
 	if err := js(`window.__y2SelftestControl({type: 'input_scene', scene: 'normal'}), 'ok'`); err != nil {
@@ -550,6 +553,140 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	drainLines(ctx, lines, 200*time.Millisecond)
 	return nil
+}
+
+// keyboardButton checks the "Keyboard" button of the HUD (2026-12-24): it opens the keyboard used last and closes the
+// one that is open; ⌨ on the strip and ⇄⌨ on the key row switch between the two; the big keys follow from the wide
+// window to the narrow one while nothing is chosen there. It starts with a window of 669x869, the own keyboard shown by
+// the switch, and leaves the switch on in 390x844.
+func keyboardButton(ctx context.Context, cdp *client, lines <-chan string) error {
+	type state struct {
+		On, Shown, Ios, Pressed, Big bool
+		Last                         string
+	}
+	is := func(name string, want state) error {
+		var got state
+		for range 20 {
+			v, err := evaluate(ctx, cdp, `JSON.stringify({on: document.getElementById('nb-on').checked, shown: !document.getElementById('nb').hidden,
+			  ios: document.activeElement === document.getElementById('sink'), pressed: document.getElementById('kbd-toggle').getAttribute('aria-pressed') === 'true',
+			  big: !!document.querySelector('#nb-kbd button[data-id=p-num]'), last: localStorage.getItem('y2-remote.keyboard.last') || ''})`)
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(v), &got); err != nil {
+				return fmt.Errorf("[keyboard button] %s: %s", name, v)
+			}
+			if got == want {
+				fmt.Printf("  ✔ [keyboard button] %s\n", name)
+				return nil
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return fmt.Errorf("[keyboard button] %s: %+v, want %+v", name, got, want)
+	}
+	press := func(id string) error {
+		defer drainLines(ctx, lines, 150*time.Millisecond)
+		return tapElement(ctx, cdp, id)
+	}
+	size := func(w, h, fold int) error {
+		if err := setFold(ctx, cdp, w, h, fold); err != nil {
+			return err
+		}
+		drainLines(ctx, lines, 300*time.Millisecond)
+		return nil
+	}
+	js := func(expr string) error { _, err := evaluate(ctx, cdp, expr); return err }
+	if err := js(`document.getElementById('nb-size').click(), 'ok'`); err != nil { // the big keys, chosen in the wide window
+		return err
+	}
+	if err := size(390, 844, 0); err != nil {
+		return err
+	}
+	own := state{On: true, Shown: true, Pressed: true, Big: true, Last: "own"}
+	if err := is("the big keys chosen in a wide window are there in the narrow one too", own); err != nil {
+		return err
+	}
+	if err := press("nb-ios"); err != nil {
+		return err
+	}
+	ios := state{Ios: true, Pressed: true, Big: true, Last: "ios"}
+	if err := is("⌨ on the strip: the device's keyboard, the switch goes off", ios); err != nil {
+		return err
+	}
+	if err := js(`window.__y2SelftestKeyboard(320)`); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 200*time.Millisecond)
+	if err := tapRowButton(ctx, cdp, "own", 60*time.Millisecond); err != nil {
+		return err
+	}
+	if err := js(`window.__y2SelftestKeyboard(0)`); err != nil {
+		return err
+	}
+	if err := is("⇄⌨ on the key row: back to the own one", own); err != nil {
+		return err
+	}
+	closed := state{Big: true, Last: "own"}
+	if err := press("kbd-toggle"); err != nil {
+		return err
+	}
+	if err := is("the button closes the own one", closed); err != nil {
+		return err
+	}
+	if err := press("kbd-toggle"); err != nil {
+		return err
+	}
+	if err := is("pressed again it opens the own one, used last", own); err != nil {
+		return err
+	}
+	if err := press("kbd-toggle"); err != nil {
+		return err
+	}
+	if err := size(844, 390, 0); err != nil {
+		return err
+	}
+	if err := press("kbd-toggle"); err != nil {
+		return err
+	}
+	if err := is("a phone held sideways has no room for it: the device's keyboard", ios); err != nil {
+		return err
+	}
+	if err := press("kbd-toggle"); err != nil {
+		return err
+	}
+	if err := is("and the button closes that", state{Big: true, Last: "ios"}); err != nil {
+		return err
+	}
+	// folded: there by itself, without the switch
+	if err := size(816, 902, 451); err != nil {
+		return err
+	}
+	if err := is("folded: the own keyboard by itself", state{Shown: true, Pressed: true, Big: true, Last: "ios"}); err != nil {
+		return err
+	}
+	if err := press("kbd-toggle"); err != nil {
+		return err
+	}
+	if err := is("folded: the button closes it", state{Big: true, Last: "ios"}); err != nil {
+		return err
+	}
+	if err := size(816, 902, 0); err != nil {
+		return err
+	}
+	if err := size(816, 902, 451); err != nil {
+		return err
+	}
+	if err := is("unfolded and folded again: it is back", state{Shown: true, Pressed: true, Big: true, Last: "ios"}); err != nil {
+		return err
+	}
+	if err := size(390, 844, 0); err != nil {
+		return err
+	}
+	if err := js(`document.getElementById('nb-on').click(), 'ok'`); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 200*time.Millisecond)
+	return is("the switch in the settings opens the same", own)
 }
 
 func mustJSON(v any) string {

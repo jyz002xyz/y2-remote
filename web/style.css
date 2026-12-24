@@ -179,7 +179,11 @@ body.input-active #video {
 #nb-sug button.sug.sel { box-shadow: inset 0 0 0 2px #5af; }
 #nb-sug button.sug.part { text-decoration: underline dotted; }
 #nb-sug #nb-more { flex: 0 0 auto; width: 30px; }
-#nb-sug #nb-size { flex: 0 0 auto; width: 34px; font-size: 13px; background: #333; }
+#nb-sug .tool { flex: 0 0 auto; width: 34px; font-size: 13px; background: #333; }
+#nb-sug .tool[hidden] { display: none; }
+#nb-sug #nb-ios { font-size: 18px; }
+/* (in a narrow window the candidates of a reading need the room) */
+@media (max-width: 599px) { #nb-sug:has(#nb-read:not([hidden])) .tool { display: none; } }
 /* Swipe typing (E2): the finger's path */
 #nb-trace { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 30; pointer-events: none; }
 #nb-trace polyline { fill: none; stroke: #5af; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; }
@@ -248,6 +252,10 @@ body.input-active #video {
 .nb-row button.tall::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #2b2b2b; clip-path: var(--face); }
 .nb-row.units button.tall.down { background: #9cf; box-shadow: 0 0 0 1px #9cf; }
 .nb-row button.tall.down::before { background: #4a6fa5; }
+/* (over the colours of the big keys above: a tall key's background is its border) */
+#nb-kbd.big .nb-row button.tall { background: #555; }
+#nb-kbd.big .nb-row button.tall.down { background: #9cf; }
+#nb-kbd.big .nb-row button.tall:not(.down)::before { background: #222; }
 .nb-row button.mod[data-state=once] { background: #2f5f8f; border-color: #6af; }
 .nb-row button.mod[data-state=locked] { background: #3a8; border-color: #bfe; box-shadow: inset 0 0 0 2px #bfe; }
 #nb-pad {

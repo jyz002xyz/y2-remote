@@ -272,17 +272,19 @@
   // bigKeys returns the rows of the big-key layout (2026-12-24): five rows of BIG_UNITS keys, the letters on one page
   // and the digits, the symbols and the function keys on others, so that a key is half as wide again as in padKeys.
   //   page 'abc' (letters), 'num' (digits and the usual symbols), 'sym' (the other symbols), 'fn' (F1 to F12, the
-  //   navigation, input source and sound keys); ja: the Japanese input is on (- in the bottom row, for the long vowel
-  //   mark, and the switch to the 12 keys; the rows above are the same)
-  // Every page has the same top row (Esc, Tab, the modifiers, the arrows, the Fn page) and Shift, Backspace, Space and
-  // Enter at the same places, so a modifier can be combined with any key of any page. Kinds besides those of padKeys:
-  // 'page' (page: the one to show; app.js) and 'gap' (no key: a finger there hits the key beside it, near). A symbol is
-  // sent as its key on the host's layout, with Shift when it needs it (shift: true).
+  //   navigation, input source and sound keys)
+  // Every page has the same top row (Esc, Tab, the modifiers, the arrows, Backspace) and Shift, Fn, Space, , . - and
+  // Enter at the same places, so a modifier can be combined with any key of any page. Enter is one key over the last two
+  // rows, at their right end. Nothing changes its place with the Japanese input (- types the long vowel mark then); the
+  // switches to the 12 keys and to the device's keyboard are in the strip above (app.js). Kinds besides those of
+  // padKeys: 'page' (page: the one to show; app.js) and 'gap' (no key: a finger there hits the key beside it, near). A
+  // symbol is sent as its key on the host's layout, with Shift when it needs it (shift: true).
   const BIG_UNITS = 10;
-  // All of ASCII's symbols are on the two pages together; , and . are in the bottom row of every page
+  const BIG_ENTER = 1.5; // Enter's width: the bottom row is this much shorter
+  // All of ASCII's symbols are on the two pages together; , . and - are in the bottom row of every page
   const BIG_NUM = ['-/:;()[]@$', '\'"?!_|'];
   const BIG_SYM = ['#%&*+=^~`\\', '{}<>'];
-  function bigKeys(platform, layout, symbols, page, ja) {
+  function bigKeys(platform, layout, symbols, page) {
     const { os, jp, table, labels, k, letters, digits, enter, mod } = keyMaker(platform, layout, symbols);
     const sym = (ch, w) => {
       const [code, shift] = table[ch];
@@ -295,17 +297,18 @@
     const gap = (near) => ({ id: 'g-' + near, near, w: 0.5, kind: 'gap' });
     const nav = () => [k('Home', 1, { label: 'Home' }), k('End', 1, { label: 'End' }), k('PageUp', 1, { label: 'PgUp' }),
       k('PageDown', 1, { label: 'PgDn' }), k('Insert', 1, { label: 'Ins' }), k('Delete', 1, { label: os === 'macos' ? '\u2326' : 'Del' })];
-    const bs = k('Backspace', 1.5, { label: os === 'macos' ? '\u232B' : 'BS' });
+    const shift = mod('shift', { w: 1.5 });
+    const ent = enter(BIG_ENTER, { tall: BIG_ENTER });
     const mods = MODS[os].filter((m) => m[0] !== 'shift').map((m) => mod(m[0], { w: 1 }));
     const top = [k('Escape', 1, { label: 'Esc' }), k('Tab', 1, { label: 'Tab' }), ...mods,
       k('ArrowLeft', 1, { label: '\u2190' }), k('ArrowDown', 1, { label: '\u2193' }), k('ArrowUp', 1, { label: '\u2191' }), k('ArrowRight', 1, { label: '\u2192' }),
-      page === 'fn' ? to('abc', 'ABC', 1) : to('fn', 'Fn', 1)];
+      k('Backspace', 1, { label: os === 'macos' ? '\u232B' : 'BS' })];
     let rows;
     if (page === 'num') {
-      rows = [digits(), syms(BIG_NUM[0]), [mod('shift', { w: 1.25 }), to('sym', '#+=', 1.25), ...syms(BIG_NUM[1]), bs]];
+      rows = [digits(), syms(BIG_NUM[0]), [shift, to('sym', '#+=', 1), ...syms(BIG_NUM[1]), ent]];
     } else if (page === 'sym') {
       // the navigation keys fill the page; the third row repeats what is often typed together with these
-      rows = [syms(BIG_SYM[0]), [...syms(BIG_SYM[1]), ...nav()], [mod('shift', { w: 1.25 }), to('num', '123', 1.25), ...syms('-/:_|"'), bs]];
+      rows = [syms(BIG_SYM[0]), [...syms(BIG_SYM[1]), ...nav()], [shift, to('num', '123', 1), ...syms('-/:_|"'), ent]];
     } else if (page === 'fn') {
       const f = [];
       for (let i = 1; i <= 12; i++) f.push(k('F' + i, 1, { label: 'F' + i }));
@@ -319,27 +322,29 @@
           k('Convert', 1.25, { label: msg('Henkan') }), k('KanaMode', 1.25, { label: msg('Kana') })];
       } else if (os === 'windows') ime = [{ id: 'k-ime', combo: ['AltLeft', 'Backquote'], label: 'Alt+`', w: 5, kind: 'key' }];
       else ime = [{ id: 'k-ime', combo: ['MetaLeft', 'Space'], label: msg('Input source'), w: 5, kind: 'key' }];
-      rows = [f.slice(0, 10), [...f.slice(10), ...nav(), sound[0], sound[3]], [mod('shift', { w: 1.5 }), ...ime, sound[1], sound[2], bs]];
+      rows = [f.slice(0, 10), [...f.slice(10), ...nav(), sound[0], sound[3]], [shift, ...ime, sound[1], sound[2], ent]];
     } else {
-      // (the same with the Japanese input: the letters do not move when it is switched on or off)
       rows = [letters('QWERTYUIOP'), [gap('k-KeyA'), ...letters('ASDFGHJKL'), gap('k-KeyL')],
-        [mod('shift', { w: 1.5 }), ...letters('ZXCVBNM'), bs]];
+        [shift, ...letters('ZXCVBNM'), ent]];
     }
-    const other = page === 'num' || page === 'sym' || page === 'fn';
-    const bottom = [other && page !== 'fn' ? to('abc', 'ABC', 1.5) : to('num', '123', 1.5), { id: 'ja', label: '\u3042', w: 1, kind: 'ja' }];
-    if (ja) bottom.push({ id: 'layout', label: '12', w: 1, kind: 'layout' });
-    // With the Japanese input on, the long vowel mark has the place of the device's keyboard, which is on the Fn page
-    // then: Space stays two keys wide, and the 12 keys, in use far more often, stay on every page
-    const last = ja && page !== 'fn' ? { ...sym('-'), id: 'long' } : { id: 'ios', label: '\u2328', w: 1, kind: 'ios' };
-    bottom.push(k('Comma'), k('Space', ja ? 2 : 3, { label: '' }), k('Period'), last, enter(1.5));
+    // The first two keys lead to the pages not shown; the one in use leads back to the letters
+    const bottom = [page === 'num' || page === 'sym' ? to('abc', 'ABC', 1) : to('num', '123', 1),
+      page === 'fn' ? to('abc', 'ABC', 1) : to('fn', 'Fn', 1), { id: 'ja', label: '\u3042', w: 1, kind: 'ja' },
+      k('Comma'), k('Space', 2.5, { label: '' }), k('Period'), { ...sym('-'), id: 'long' }];
     return [top, ...rows, bottom];
   }
 
   // tallKeyPath is the outline (an SVG path) of a key over two rows, a box of w x h px whose bottom left is cut out: the
   // cut is notch px wide and starts h1 px from the top. r: the radius of the corners; inset: this far inside the outline
-  // (the border's inner edge). A narrow notch has smaller corners, so that its two fit into it
+  // (the border's inner edge). A narrow notch has smaller corners, so that its two fit into it; none (0): a plain box
   function tallKeyPath(w, h, h1, notch, r, inset) {
     const d = inset || 0;
+    if (!(notch > 0)) {
+      const c = Math.max(0, r - d), R = w - d, B = h - d;
+      const m = (v) => String(Math.round(v * 100) / 100);
+      const a = (x, y) => `A${m(c)} ${m(c)} 0 0 1 ${m(x)} ${m(y)}`;
+      return `M${m(d + c)} ${m(d)}H${m(R - c)}${a(R, d + c)}V${m(B - c)}${a(R - c, B)}H${m(d + c)}${a(d, B - c)}V${m(d + c)}${a(d + c, d)}Z`;
+    }
     const q = Math.min(r, notch / 2);
     const n = (v) => String(Math.round(v * 100) / 100);
     const arc = (rad, sweep, x, y) => `A${n(rad)} ${n(rad)} 0 0 ${sweep} ${n(x)} ${n(y)}`;

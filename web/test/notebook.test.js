@@ -167,16 +167,16 @@ test('home position: the rows from the digits to Z stand against each other as o
 
 const PAGES = ['abc', 'num', 'sym', 'fn'];
 function eachBig(f) {
-  for (const p of ['windows', 'linux-wayland', 'macos']) for (const l of ['us', 'jp']) for (const ja of [false, true]) {
-    f(p, l, ja, PAGES.map((page) => SK.bigKeys(p, l, KC.SYMBOLS, page, ja)));
+  for (const p of ['windows', 'linux-wayland', 'macos']) for (const l of ['us', 'jp']) {
+    f(p, l, PAGES.map((page) => SK.bigKeys(p, l, KC.SYMBOLS, page)));
   }
 }
 
-test('big keys: every page has five rows of ten keys, no id twice, and the letters are one key wide', () => {
-  eachBig((p, l, ja, pages) => {
+test('big keys: every page has five rows of ten keys (Enter fills the end of the last), no id twice, and the letters are one key wide', () => {
+  eachBig((p, l, pages) => {
     for (const rows of pages) {
       assert.equal(rows.length, 5);
-      for (const r of rows) assert.equal(r.reduce((a, k) => a + k.w, 0), SK.BIG_UNITS, `${p} ${l} ${ja}`);
+      rows.forEach((r, i) => assert.equal(r.reduce((a, k) => a + k.w, 0), SK.BIG_UNITS - (i === 4 ? 1.5 : 0), `${p} ${l}`));
       assert.equal(new Set(flat(rows).map((k) => k.id)).size, flat(rows).length);
     }
     for (const k of flat(pages[0])) if (/^Key/.test(k.code || '')) assert.equal(k.w, 1);
@@ -185,7 +185,7 @@ test('big keys: every page has five rows of ten keys, no id twice, and the lette
 });
 
 test('big keys: every printable ASCII character is there and is sent as its key on the host layout', () => {
-  eachBig((p, l, ja, pages) => {
+  eachBig((p, l, pages) => {
     const all = flat(pages.map(flat));
     for (const [ch, [code, shift]] of Object.entries(KC.SYMBOLS[l])) {
       if (ch === ' ') continue;
@@ -200,7 +200,7 @@ test('big keys: every printable ASCII character is there and is sent as its key 
 });
 
 test('big keys: every key of the full keyboard is on some page; the modifiers, Esc, Tab, the arrows, Backspace, Space and Enter on all', () => {
-  eachBig((p, l, ja, pages) => {
+  eachBig((p, l, pages) => {
     // (a key of the full keyboard with symbols only is there as its characters: above)
     const have = new Set(flat(pages.map(flat)).map((k) => k.code || (k.combo || []).join('+')));
     for (const k of flat(SK.padKeys(p, l, KC.SYMBOLS))) {
@@ -213,24 +213,45 @@ test('big keys: every key of the full keyboard is on some page; the modifiers, E
         assert.equal(codes.filter((x) => x === c).length >= 1, true, `${p} ${l}: ${c}`);
       }
       for (const kind of ['ja', 'page']) assert.ok(flat(rows).some((k) => k.kind === kind));
-      // the device's own keyboard: with the Japanese input on, on the Fn page only
-      assert.equal(flat(rows).some((k) => k.kind === 'ios'), !ja || rows === pages[3]);
+      // the switches to the device's keyboard and to the 12 keys are in the strip
+      assert.ok(!flat(rows).some((k) => k.kind === 'ios' || k.kind === 'layout'));
       // the letters are one touch away
       if (rows !== pages[0]) assert.ok(flat(rows).some((k) => k.page === 'abc'));
     }
   });
 });
 
-test('big keys: the A row is half a key in; the Japanese input changes the bottom row only', () => {
-  const en = SK.bigKeys('windows', 'jp', KC.SYMBOLS, 'abc', false)[2];
+test('big keys: the A row is half a key in; the keys around the letters are at the same places on every page', () => {
+  const en = SK.bigKeys('windows', 'jp', KC.SYMBOLS, 'abc')[2];
   assert.deepEqual([en[0], en[10]].map((k) => [k.kind, k.near, k.w]), [['gap', 'k-KeyA', 0.5], ['gap', 'k-KeyL', 0.5]]);
-  for (const p of ['windows', 'linux-wayland', 'macos']) for (const l of ['us', 'jp']) for (const page of PAGES) {
-    const [off, on] = [false, true].map((ja) => SK.bigKeys(p, l, KC.SYMBOLS, page, ja));
-    assert.deepEqual(JSON.parse(JSON.stringify(on.slice(0, 4))), JSON.parse(JSON.stringify(off.slice(0, 4))));
-    assert.deepEqual(on[4].map((k) => k.id), [off[4][0].id, 'ja', 'layout', 'k-Comma', 'k-Space', 'k-Period', page === 'fn' ? 'ios' : 'long', 'k-Enter']);
-    assert.ok(on[4][4].w >= 2);
-    if (page !== 'fn') assert.deepEqual([on[4][6].code, on[4][6].shift], KC.SYMBOLS[l]['-']);
-  }
+  const place = (rows, id) => {
+    for (const [i, r] of rows.entries()) {
+      let x = 0;
+      for (const k of r) {
+        if (k.id === id) return [i, x, k.w, k.tall];
+        x += k.w;
+      }
+    }
+    return null;
+  };
+  eachBig((p, l, pages) => {
+    pages.forEach((rows, n) => {
+      const same = (a) => JSON.stringify(a) === JSON.stringify(pages[0][0]);
+      assert.ok(same(rows[0]), `${p} ${l} ${PAGES[n]}: the top row`);
+      assert.equal(rows[0][9].code, 'Backspace');
+      for (const id of ['m-shift', 'ja', 'k-Comma', 'k-Space', 'k-Period', 'long', 'k-Enter']) {
+        assert.deepEqual(place(rows, id), place(pages[0], id), `${p} ${l} ${PAGES[n]}: ${id}`);
+      }
+      // Enter: from the third row of letters to the end of the bottom row, one key
+      assert.deepEqual(place(rows, 'k-Enter'), [3, 8.5, 1.5, 1.5]);
+      assert.equal(flat(rows).filter((k) => k.code === 'Enter').length, 1);
+      assert.deepEqual(rows[4].slice(0, 2).map((k) => k.page), [['num', 'fn'], ['abc', 'fn'], ['abc', 'fn'], ['num', 'abc']][n]);
+      assert.equal(rows[4][4].w, 2.5);
+      assert.deepEqual([rows[4][6].code, rows[4][6].shift], KC.SYMBOLS[l]['-']);
+    });
+    // between the digits and the symbols: the same place on both
+    assert.deepEqual(place(pages[1], 'p-sym'), place(pages[2], 'p-num'));
+  });
 });
 
 test('big keys: five rows, higher than the six of the full keyboard; the choice is kept for narrow and wide windows', () => {
@@ -263,6 +284,9 @@ test('the outline of a key over two rows: one closed line, all its corners round
   // the inner edge of a border of 1 px: every line 1 px inside
   assert.equal(SK.tallKeyPath(80, 85, 41, 14, 5, 1),
     'M5 1H75A4 4 0 0 1 79 5V80A4 4 0 0 1 75 84H19A4 4 0 0 1 15 80V46A6 6 0 0 0 9 40H5A4 4 0 0 1 1 36V5A4 4 0 0 1 5 1Z');
+  // no notch (Enter of the big keys): a plain box with four round corners
+  assert.equal(SK.tallKeyPath(60, 85, 41, 0, 5, 0), 'M5 0H55A5 5 0 0 1 60 5V80A5 5 0 0 1 55 85H5A5 5 0 0 1 0 80V5A5 5 0 0 1 5 0Z');
+  assert.equal(SK.tallKeyPath(60, 85, 41, 0, 5, 1), 'M5 1H55A4 4 0 0 1 59 5V80A4 4 0 0 1 55 84H5A4 4 0 0 1 1 80V5A4 4 0 0 1 5 1Z');
   // a notch of 6 px: its two corners are 3 px and meet
   assert.match(SK.tallKeyPath(36, 49, 23, 6, 5, 0), /V26A3 3 0 0 0 3 23H3A3 3 0 0 1 0 20V5/);
 });
