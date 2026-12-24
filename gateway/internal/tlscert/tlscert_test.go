@@ -175,6 +175,49 @@ func TestReloadFailureKeepsOld(t *testing.T) {
 	}
 }
 
+// A replacement is noticed by the file's identity alone, when the modification time and the size stay the same
+func TestReloadSameTimeAndSize(t *testing.T) {
+	a := genPair(t, 1, time.Now().Add(90*24*time.Hour))
+	b := genPair(t, 2, time.Now().Add(90*24*time.Hour))
+	pad := func(p, q []byte) []byte { // to the length of the longer one (text after a PEM block is ignored)
+		return append(p, bytes.Repeat([]byte("\n"), max(len(p), len(q))-len(p))...)
+	}
+	a.cert, b.cert = pad(a.cert, b.cert), pad(b.cert, a.cert)
+	a.key, b.key = pad(a.key, b.key), pad(b.key, a.key)
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	dir := t.TempDir()
+	cp, kp := filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem")
+	put := func(p pair) {
+		t.Helper()
+		replace(t, kp, p.key)
+		replace(t, cp, p.cert)
+		for _, f := range []string{kp, cp} {
+			if err := os.Chtimes(f, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	put(a)
+	r, err := New(cp, kp, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.interval = 0
+	put(b)
+	st, err := statPair(cp, kp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range [][2]os.FileInfo{{r.curStamp.cert, st.cert}, {r.curStamp.key, st.key}} {
+		if !f[0].ModTime().Equal(f[1].ModTime()) || f[0].Size() != f[1].Size() {
+			t.Fatal("the test's files differ in time or size")
+		}
+	}
+	if s := serialOf(t, r); s != 2 {
+		t.Fatalf("want the new pair: %d", s)
+	}
+}
+
 // Checks happen once per interval (files are not read on every handshake)
 func TestCheckInterval(t *testing.T) {
 	a := genPair(t, 1, time.Now().Add(90*24*time.Hour))

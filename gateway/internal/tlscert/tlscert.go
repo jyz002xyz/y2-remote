@@ -116,6 +116,11 @@ func statPair(certPath, keyPath string) (stamp, error) {
 	if err != nil {
 		return stamp{}, err
 	}
+	// On Windows, a FileInfo from os.Stat reads the file's identity from its path only when it is first compared. By
+	// then the file may have been replaced, and the old stamp would take on the identity of the new file. Comparing each
+	// with itself reads it now
+	os.SameFile(c, c)
+	os.SameFile(k, k)
 	return stamp{c, k}, nil
 }
 
