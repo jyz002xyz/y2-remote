@@ -63,7 +63,8 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
   The helper inserts it with `CommitText` as a minimal IBus engine (y2-remote-commit). It switches the global engine only while connected and restores it on disconnect.
   When IBus is unavailable, or when the user chooses it, the text is written to the clipboard and a paste key is sent (a warning is shown on screen)
 - **Key-input field**: a field for sending passwords and the like as key presses instead of committed text. Characters are converted to keys on the host keyboard layout and sent. It never uses the committed-text path
-- Text being composed is only shown on the client's screen and is not sent to the gateway
+- Text being composed is only shown on the client's screen and is not sent to the gateway. The exception is the on-screen
+  keyboard's Japanese conversion, which sends the reading to the gateway to be converted (neither logged nor kept)
 
 ### Keys or characters
 

@@ -258,6 +258,15 @@
     return bytes.length > PNG_SIGNATURE.length && PNG_SIGNATURE.every((b, i) => bytes[i] === b);
   }
 
+  // pngTooBig: the header (IHDR) asks for more pixels than MAX_PIXELS. The browser decodes an image to put it on the
+  // clipboard, and a small file can hold a huge picture (the same limit as ipc/clipshare)
+  const MAX_PIXELS = 100e6;
+  function pngTooBig(bytes) {
+    if (bytes.length < 24) return false;
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return v.getUint32(16) * v.getUint32(20) > MAX_PIXELS;
+  }
+
   // decodeText decodes received text: valid UTF-8 only (otherwise null)
   function decodeText(bytes) {
     try {
@@ -613,7 +622,7 @@
         content = { kind: 'text', text };
       } else if (t.kind === 'image') {
         const b = bytes(0);
-        if (!isPNG(b)) { abortIn('error', true); return; }
+        if (!isPNG(b) || pngTooBig(b)) { abortIn('error', true); return; }
         content = { kind: 'image', blob: makeBlob([b], 'image/png') };
       } else {
         content = { kind: 'file', files: t.items.map((it, i) => ({ name: it.name, blob: makeBlob(t.asm.parts(i), 'application/octet-stream') })) };

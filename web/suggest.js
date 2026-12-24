@@ -145,7 +145,7 @@
     const out = Object.assign({}, learned || {});
     if (typeof word !== 'string' || word.length < 2 || word.length > MAX_WORD || !/^[A-Za-z][A-Za-z']*$/.test(word)) return out;
     const lw = word.toLowerCase();
-    const e = out[lw];
+    const e = Object.hasOwn(out, lw) ? out[lw] : null;
     out[lw] = { w: word, n: Math.min(1e6, (e ? e.n : 0) + 1) };
     const keys = Object.keys(out);
     if (keys.length > LEARN_MAX) {
@@ -178,7 +178,7 @@
   // corrections and completions together
   function suggest(dict, typed, learned) {
     if (!dict || typeof typed !== 'string' || typed.length === 0 || typed.length > MAX_WORD || !/^[A-Za-z][A-Za-z']*$/.test(typed)) return [];
-    learned = learned || {};
+    learned = Object.assign(Object.create(null), learned); // "constructor" is a word, not a property
     const lt = typed.toLowerCase();
     const cands = new Map(); // word -> { word, kind, score }
     const add = (word, kind, score) => {
@@ -267,22 +267,26 @@
   // see the host's text, so a word it does not know about is never touched
   function createTracker() {
     let word = '';
+    let apart = true; // the word began after a space or at the start, not in the middle of other characters
     return {
       word: () => word,
       // a character sent from the own keyboard: letters and apostrophes add to the word; anything else ends it.
-      // Returns the word that ended (for learning) or ''
+      // Returns the word that ended, for learning, or ''. Only a word standing apart in a sentence is returned: with
+      // digits or other symbols next to it, or followed by Enter or Tab, it may be a piece of a password typed where
+      // the host cannot tell (a terminal)
       char(ch) {
         if (typeof ch === 'string' && /^[A-Za-z']$/.test(ch) && (word !== '' || ch !== "'")) {
           if (word.length < MAX_WORD + 1) word += ch;
           return '';
         }
-        const ended = word;
+        const ended = apart && /^[ .,!?;:]$/.test(ch) ? word : '';
         word = '';
+        apart = ch === ' ' || ch === '';
         return ended;
       },
       // Backspace from the own keyboard: one character less (nothing known before the word)
       back() { word = word.slice(0, -1); },
-      clear() { word = ''; },
+      clear() { word = ''; apart = true; },
     };
   }
 

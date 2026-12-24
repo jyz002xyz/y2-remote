@@ -237,7 +237,18 @@ func testPNG() []byte {
 	b = binary.BigEndian.AppendUint32(b, 13)
 	b = append(b, ihdr...)
 	b = binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(ihdr))
+	idat := []byte("IDATxx")
+	b = binary.BigEndian.AppendUint32(b, 2)
+	b = append(b, idat...)
+	b = binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(idat))
 	return append(b, pngEnd...)
+}
+
+// setPNGSize changes the size in the header of a PNG made by testPNG.
+func setPNGSize(b []byte, w, h uint32) {
+	binary.BigEndian.PutUint32(b[16:], w)
+	binary.BigEndian.PutUint32(b[20:], h)
+	binary.BigEndian.PutUint32(b[29:], crc32.ChecksumIEEE(b[12:29]))
 }
 
 func TestTextToHost(t *testing.T) {
@@ -305,6 +316,25 @@ func TestValidPNG(t *testing.T) {
 	bad[25] = 7 // unknown colour type
 	if ValidPNG(bad) {
 		t.Fatal("bad colour type accepted")
+	}
+	for _, c := range []struct {
+		w, h uint32
+		want bool
+	}{{7680, 4320, true}, {10000, 10000, true}, {10001, 10000, false}, {1<<31 - 1, 1<<31 - 1, false}} {
+		b := slices.Clone(p)
+		setPNGSize(b, c.w, c.h)
+		if ValidPNG(b) != c.want {
+			t.Errorf("%dx%d: accepted %v", c.w, c.h, !c.want)
+		}
+	}
+	const idat = 33 // offset of the IDAT chunk
+	if ValidPNG(append(slices.Clone(p[:idat]), pngEnd...)) {
+		t.Error("a PNG without image data accepted")
+	}
+	bad = slices.Clone(p)
+	binary.BigEndian.PutUint32(bad[idat:], 1<<31)
+	if ValidPNG(bad) {
+		t.Error("a chunk longer than the file accepted")
 	}
 }
 

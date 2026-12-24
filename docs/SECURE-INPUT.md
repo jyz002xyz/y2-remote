@@ -41,6 +41,10 @@ When the scene changes (unlocking, moving the focus), the next input uses the no
 scene quietly in the HUD ("Password field: sent as keystrokes", "Lock screen: sent as keystrokes"). The key-input field
 stays as a fallback.
 
+The device does not know about the scene: its on-screen keyboard treats the text as ordinary text, so it may suggest or
+learn it, and a third-party keyboard sees it. The key-input field is a password field for the device too: use it (or the
+own keyboard of the notebook layout) for passwords typed on a phone or tablet.
+
 ### When the scene cannot be determined
 
 | Situation | Handling |

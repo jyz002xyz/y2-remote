@@ -461,6 +461,8 @@ test('host -> client: received content is checked before anything is committed',
   const cases = [
     ['text', [{ size: 2 }], [[0, 0, [0xc3, 0x28]]], 'error'],      // invalid UTF-8
     ['image', [{ size: 9 }], [[0, 0, [0xff, 0xd8, 0xff, 0, 0, 0, 0, 0, 0]]], 'error'], // not a PNG
+    // a PNG header of 65535 x 65535 pixels
+    ['image', [{ size: 24 }], [[0, 0, [...PNG, 0x49, 0x48, 0x44, 0x52, 0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff]]], 'error'],
     ['text', [{ size: 4 }], [[0, 0, [65, 66]]], 'error'],          // ended early
     ['text', [{ size: 2 }], [[0, 1, [65]]], 'error'],              // gap
     ['text', [{ size: 2 }], [[0, 0, [65, 66, 67]]], 'too_large'],  // more than offered

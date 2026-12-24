@@ -34,7 +34,7 @@ const (
 
 // Event is one keyboard or input event as the page reports it.
 type Event struct {
-	At        float64 `json:"at"`                   // milliseconds since the page was loaded
+	At        float64 `json:"at"`                   // milliseconds since the page was loaded, in steps of 100 (not the rhythm of typing)
 	Type      string  `json:"type"`                 // keydown, keyup, beforeinput, input, compositionstart/update/end
 	Code      string  `json:"code,omitempty"`       // KeyboardEvent.code; letter, digit or symbol for a key that enters a character
 	Key       string  `json:"key,omitempty"`        // KeyboardEvent.key, only when it names a key
@@ -261,7 +261,7 @@ func Clean(req Request) (Page, []Event, int) {
 			dropped++
 			continue
 		}
-		c := Event{At: max(0, e.At), Type: e.Type, Target: "other"}
+		c := Event{At: 100 * math.Floor(max(0, e.At)/100), Type: e.Type, Target: "other"}
 		if targets[e.Target] {
 			c.Target = e.Target
 		}

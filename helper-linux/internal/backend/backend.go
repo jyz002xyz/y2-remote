@@ -108,10 +108,10 @@ func TextContent(text string, shared bool) ClipContent {
 	return ClipContent{Types: m, Shared: shared}
 }
 
-// Empty reports whether every type except the marker is empty.
+// Empty reports whether every type except the markers is empty.
 func (c ClipContent) Empty() bool {
 	for t, b := range c.Types {
-		if len(b) > 0 && t != MarkerMIME {
+		if len(b) > 0 && t != MarkerMIME && t != clipshare.MIMESecret {
 			return false
 		}
 	}

@@ -159,7 +159,9 @@ helper has the same logic in Swift (`Y2Core/ClipShare.swift`, `SafeFiles.swift`)
 - Content marked secret by the source is **never sent** to the client (only "clipboard content not shared: marked as
   secret by the application" is shown)
 - On Windows, content written by the helper is marked `CanIncludeInClipboardHistory` = 0 and
-  `CanUploadToCloudClipboard` = 0, so that it does not go to clipboard history or other devices
+  `CanUploadToCloudClipboard` = 0, so that it does not go to clipboard history or other devices. On Linux it carries
+  `x-kde-passwordManagerHint` = `secret`, which clipboard history programs that know the mark skip
+- An image may have at most 100 million pixels, whatever its size in bytes: the program it is pasted into decodes it
 - **While the host is locked** (including Windows' secure desktop) nothing is exchanged: offers are rejected with
   `locked`, changes are not announced, transfers in progress are aborted
 - The helper's own writes are not announced back to the client as a change

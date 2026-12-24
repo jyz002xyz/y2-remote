@@ -97,6 +97,26 @@ test('the word being typed: letters and apostrophes, Backspace, breaks', () => {
   assert.deepEqual(S.replacement('teh', 'the'), { backspaces: 3, text: 'the ' });
 });
 
+test('only words standing apart are returned for learning, not pieces of a password', () => {
+  const learned = (s) => {
+    const t = S.createTracker();
+    // '\n' stands for Enter, which the page passes as ''
+    return [...s].map((c) => t.char(c === '\n' ? '' : c)).filter((w) => w);
+  };
+  assert.deepEqual(learned('see zorblax, then go.'), ['see', 'zorblax', 'then', 'go']);
+  assert.deepEqual(learned('hunter\n'), []); // followed by Enter: an answer to a prompt
+  assert.deepEqual(learned('hunter2 '), []);
+  assert.deepEqual(learned('12hunter '), []);
+  assert.deepEqual(learned('zor#blax-qux '), []);
+  assert.deepEqual(learned('hunter\nthe '), ['the']);
+});
+
+test('a word that is also a property name of every object', () => {
+  const l = S.learn({}, 'constructor');
+  assert.equal(l.constructor.n, 1);
+  assert.ok(S.suggest(S.parseDict('the 100\nconstructed 5\n'), 'constructo', {}).every((c) => typeof c.word === 'string'));
+});
+
 // ---- the quality of the English dictionary ----
 
 function loadDict() {

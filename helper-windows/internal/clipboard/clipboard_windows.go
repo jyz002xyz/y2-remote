@@ -311,17 +311,28 @@ func (w *Win32) Info() (Info, error) {
 		if available(cfHDROP) {
 			info.Kinds = append(info.Kinds, KindFile)
 		}
-		var history *uint32
-		if available(w.fmtHistory) {
-			if b, err := readGlobal(w.fmtHistory, 64); err == nil && len(b) >= 4 {
-				v := binary.LittleEndian.Uint32(b)
-				history = &v
-			}
-		}
-		info.Own, info.Secret = Classify(available(w.fmtOwn), available(w.fmtExclude), history)
+		info.Own, info.Secret = w.classifyNow()
 		return nil
 	})
 	return info, err
+}
+
+// classifyNow reads the markers of the content on the clipboard, which must be open.
+func (w *Win32) classifyNow() (own, secret bool) {
+	var history *uint32
+	if available(w.fmtHistory) {
+		if b, err := readGlobal(w.fmtHistory, 64); err == nil && len(b) >= 4 {
+			v := binary.LittleEndian.Uint32(b)
+			history = &v
+		}
+	}
+	return Classify(available(w.fmtOwn), available(w.fmtExclude), history)
+}
+
+// secretNow reports whether the content is marked secret, with the clipboard open: it may have changed since Info.
+func (w *Win32) secretNow() bool {
+	_, secret := w.classifyNow()
+	return secret
 }
 
 // ReadText reads CF_UNICODETEXT (at most maxBytes of UTF-8).
@@ -332,6 +343,9 @@ func (w *Win32) ReadText(maxBytes int) (string, error) {
 			return err
 		}
 		defer closeClipboard()
+		if w.secretNow() {
+			return ErrNone
+		}
 		b, err := readGlobal(cfUnicodeText, 4*maxBytes+2)
 		if err != nil {
 			return err
@@ -351,6 +365,9 @@ func (w *Win32) ReadPNG(maxBytes int) ([]byte, error) {
 			return err
 		}
 		defer closeClipboard()
+		if w.secretNow() {
+			return ErrNone
+		}
 		var err error
 		out, err = readGlobal(w.fmtPNG, maxBytes)
 		return err

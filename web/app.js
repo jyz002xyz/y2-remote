@@ -36,6 +36,8 @@
   const reconnectBtn = $('reconnect');
   const zoomBtn = $('zoom-reset');
   let touchRec = null; // touch recognizer (created below; web/touch.js)
+  let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
+  let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
   const lowlatBox = $('lowlat');
   const curRow = $('cur-row');
   const curBox = $('cur-local');
@@ -54,19 +56,16 @@
   let imeSinkPos = null;     // current position of the input field {left, top} (not moved while composing)
   const kf = { form: $('kf'), input: $('kf-input'), enter: $('kf-enter'), send: $('kf-send'), status: $('kf-status') };
   // #selftest: self-test that sends input automatically. #selftest-touch: only logs; the actions come from outside (DevTools Protocol)
-  // Only when the gateway runs with -dev-selftest (/api/session says selftest); loadSession turns both off otherwise,
-  // before connecting
-  let selftest = location.hash.startsWith('#selftest');
-  let selftestAuto = location.hash === '#selftest';
-  function disableSelftest() {
-    selftest = selftestAuto = false;
-    delete window.__y2SelftestView;
-    delete window.__y2SelftestIme;
-    delete window.__y2SelftestCursorToggle;
-    delete window.__y2SelftestControl;
-    delete window.__y2SelftestRetry;
-    delete window.__y2SelftestClipRaw;
-    delete window.__y2SelftestClipAuto;
+  // Only when the gateway runs with -dev-selftest: both stay off, and the window functions of the self-test
+  // (selftestSetup) do not exist, until /api/session says selftest (loadSession)
+  let selftest = false;
+  let selftestAuto = false;
+  const selftestSetup = [];
+  function enableSelftest() {
+    if (selftest || !location.hash.startsWith('#selftest')) return;
+    selftest = true;
+    selftestAuto = location.hash === '#selftest';
+    for (const f of selftestSetup) f();
   }
 
   // Static texts (data-i18n) in the current language
@@ -219,6 +218,7 @@
   // the reason would be lost). On page exit (pagehide) we do not wait
   function teardown(closeEvent) {
     releaseAll('disconnect');
+    interrupted = false; // it belonged to the old connection
     hideIdleWarning();
     showInputBlocked(false);
     connectedAt = 0;
@@ -372,6 +372,17 @@
       const s = pc.connectionState;
       setStatus(ui.conn, connLabel(s), s === 'connected' ? 'ok' : (s === 'failed' ? 'bad' : 'warn'));
       if (selftest) console.log('SELFTEST state=' + s);
+      // While interrupted, input would wait in the browser and reach the host later, aimed at an old picture: it is
+      // dropped instead, and the page says that there is no connection
+      if (s === 'disconnected' && !interrupted) {
+        interrupted = true;
+        updateNoVideo(null);
+      } else if (s === 'connected' && interrupted) {
+        interrupted = false;
+        inputDirty = true; // releases that were dropped
+        releaseAll('interrupted');
+        updateNoVideo(null);
+      }
       if (s === 'connected') {
         if (!connectedAt) connectedAt = performance.now();
         offlineSince = 0;
@@ -548,7 +559,7 @@
   curBox.checked = cursorLocal;
   const hostCursor = window.Y2Cursor.create({
     video, overlay: $('host-cursor'),
-    log: selftest ? (s) => console.log('SELFTEST ' + s) : null,
+    log: (s) => { if (selftest) console.log('SELFTEST ' + s); },
   });
   let cursorMode = null;   // { mode, modes } (the helper's notice)
   let cursorAsked = '';    // drawing mode requested on this connection (do not repeat the same request)
@@ -725,6 +736,10 @@
   let inputDirty = false; // whether input was sent since the last release_all
 
   function sendInput(obj) {
+    if (interrupted) {
+      countSent('input', obj.t, false);
+      return false;
+    }
     // a reading being composed is committed before other input (before this one is numbered, so the order holds)
     if (jaHook) jaHook.beforeInput(obj);
     const c = ch.input;
@@ -857,6 +872,7 @@
     ptr.b = 0;
     activePointer = null;
     if (!keepTouch && touchRec) touchRec.reset();
+    if (!keepTouch && padReset) padReset(); // a key held there would go on repeating if its lift never arrives
     ptr.wx = 0;
     ptr.wy = 0;
     if (!inputDirty) return;
@@ -896,7 +912,7 @@
     ptr.moved = false;
     lastMotionAt = performance.now();
     const c = ch.motion;
-    if (c && c.readyState === 'open') {
+    if (c && c.readyState === 'open' && !interrupted) {
       c.send(JSON.stringify({ x: ptr.x, y: ptr.y }));
       countSent('motion', 'motion', true);
     } else {
@@ -1893,6 +1909,8 @@
   }
   function noteKeyEvent(desc) {
     if (diagLast && !diagLast.result && !diagLast.secure && diagLast.target !== 'keyfield') diagLast.result = I.text(desc, true).slice(0, 120);
+    // On the lock screen or in a password field the row says only that a key event came, not which key
+    if (scene !== 'normal') desc = I.text(desc, true).split(' ')[0];
     keyEvents.push(desc);
     if (keyEvents.length > KEY_EVENTS_SHOWN) keyEvents = keyEvents.slice(-KEY_EVENTS_SHOWN);
     showKeyEvents();
@@ -2319,6 +2337,7 @@
     let kind;
     if (!captureClosed && idleClosed) kind = 'idle';
     else if (!captureClosed && replaced) kind = 'replaced';
+    else if (!captureClosed && interrupted) kind = 'offline';
     else if (!captureClosed && !connectedAt) kind = offlineSince && now - offlineSince >= K.NO_VIDEO_MS ? 'offline' : null;
     else {
       const fresh = decoded > coverFrames ? decoded : (video.classList.contains('covered') ? 0 : decoded);
@@ -3836,6 +3855,7 @@
     }
   }
   const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now() });
+  padReset = () => { padTouches.clear(); keyPad.reset(); trackpad.reset(); };
 
   // ---- fingers on the bottom part ----
   const padPoints = new Map(); // pointer id -> { x, y } (the latest position, for a G2 hand-over)
@@ -3988,7 +4008,11 @@
     noteError,
   });
   clipRender = clip.render;
-  if (selftest) {
+  selftestSetup.push(() => {
+    // The state the page started with (it was set up before the self-test was known to be on)
+    console.log(`SELFTEST hud details=${hudDetails.hidden ? 'closed' : 'open'} (restored)`);
+    hudState = ''; // log the position too
+    queueLayout();
     // For selftest-cdp: deliver a control message as if the gateway had sent it (input_scene, secure_input_refused,
     // capture_closed), and send a raw message on the clipboard channel (checks that the gateway enforces the policy)
     window.__y2SelftestControl = (m) => { onControl(m); return 'ok'; };
@@ -4001,7 +4025,7 @@
       return 'sent';
     };
     window.__y2SelftestClipAuto = () => clip.auto;
-  }
+  });
 
   // ---------------- Self-test (#selftest; for checks with a headless browser) ----------------
 
@@ -4035,7 +4059,7 @@
   // Turn the setting "Draw the host cursor locally" off and on again, and check that the helper's drawing mode goes
   // embedded -> client and back while the same connection continues (no input is sent; also used with the real helper:
   // selftest-cdp -cursor-toggle)
-  if (selftest) {
+  selftestSetup.push(() => {
     // Japanese input check (selftest-cdp -ime): set the zoom, and report the positions of the input field, the text being
     // composed and the HUD (never the content)
     window.__y2SelftestView = (s, tx, ty) => {
@@ -4255,7 +4279,7 @@
         console.log('SELFTEST cursor toggle failed ' + e.message);
       }
     };
-  }
+  });
 
   // Host cursor: local mouse movement makes it the CSS cursor, host-side movement draws it on top, turning the setting
   // off switches to drawing into the video (without disconnecting), and turning it on again switches back
@@ -4414,7 +4438,7 @@
     try {
       const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers() });
       const s = await r.json();
-      if (!s.selftest) disableSelftest();
+      if (s.selftest === true) enableSelftest();
       if (!s.authenticated) {
         await backToLogin();
         return false;
@@ -4427,7 +4451,7 @@
       sugSetDicts(s.dicts);
       if (jaHook) jaHook.setAvailable(s.conv === true);
     } catch (_) {
-      disableSelftest(); /* keep the defaults */
+      /* keep the defaults */
     }
     return true;
   }

@@ -42,7 +42,11 @@ func TestCleanKeepsNoText(t *testing.T) {
 	if evs[2].DataLen != 1 || evs[2].InputType != "insertText" {
 		t.Fatalf("beforeinput: %+v", evs[2])
 	}
-	if (evs[3] != Event{At: 4, Type: "keydown", Target: "keyfield"}) {
+	// The times are kept in steps of 100 ms
+	if _, e, _ := Clean(Request{Events: []Event{{At: 1299.7, Type: "keydown", Target: "sink"}}}); len(e) != 1 || e[0].At != 1200 {
+		t.Fatalf("time: %+v", e)
+	}
+	if (evs[3] != Event{At: 0, Type: "keydown", Target: "keyfield"}) {
 		t.Fatalf("the key-input field kept more than the kind: %+v", evs[3])
 	}
 	// evs[3] stands for the event of the secure scene that follows it too
@@ -127,13 +131,13 @@ func TestCleanViews(t *testing.T) {
 func TestCleanLimitsAndBadPage(t *testing.T) {
 	var evs []Event
 	for i := 0; i < MaxEvents+5; i++ {
-		evs = append(evs, Event{At: float64(i), Type: "keyup", Code: "KeyA"})
+		evs = append(evs, Event{At: float64(100 * i), Type: "keyup", Code: "KeyA"})
 	}
 	page, kept, dropped := Clean(Request{Page: Page{Web: "../etc", Platform: "Linux Wayland", Layout: "jp\n", UserAgent: "a\tb"}, Events: evs})
 	if (page != Page{}) {
 		t.Fatalf("a malformed page was kept: %+v", page)
 	}
-	if len(kept) != MaxEvents || dropped != 5 || kept[0].At != 5 {
+	if len(kept) != MaxEvents || dropped != 5 || kept[0].At != 500 {
 		t.Fatalf("kept %d (first at %v), dropped %d", len(kept), kept[0].At, dropped)
 	}
 }

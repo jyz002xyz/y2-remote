@@ -31,8 +31,13 @@ var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 // pngEnd is the IEND chunk every complete PNG ends with.
 var pngEnd = []byte("\x00\x00\x00\x00IEND\xae\x42\x60\x82")
 
+// maxPixels limits the picture an image may hold: the program it is pasted into decodes it, and a small file can
+// describe a huge picture (an 8K screen is 33 million pixels; the same limit as web/clipboard.js).
+const maxPixels = 100_000_000
+
 // ValidPNG checks that b looks like a complete PNG: the signature, a valid IHDR chunk (with its CRC) as the first chunk,
-// and the IEND chunk at the end. It does not decode the image data.
+// chunks that follow each other up to IEND at the end, at least one of them image data, and at most maxPixels. It does
+// not decode the image data.
 func ValidPNG(b []byte) bool {
 	const ihdrEnd = 8 + 8 + 13 + 4
 	if len(b) < ihdrEnd+len(pngEnd) || !bytes.HasPrefix(b, pngSignature) || !bytes.HasSuffix(b, pngEnd) {
@@ -42,7 +47,7 @@ func ValidPNG(b []byte) bool {
 		return false
 	}
 	w, h := binary.BigEndian.Uint32(b[16:20]), binary.BigEndian.Uint32(b[20:24])
-	if w == 0 || h == 0 || w > 1<<31-1 || h > 1<<31-1 {
+	if w == 0 || h == 0 || uint64(w)*uint64(h) > maxPixels {
 		return false
 	}
 	depth, color := b[24], b[25]
@@ -58,7 +63,24 @@ func ValidPNG(b []byte) bool {
 	if !ok || b[26] != 0 || b[27] != 0 || b[28] > 1 {
 		return false
 	}
-	return crc32.ChecksumIEEE(b[12:29]) == binary.BigEndian.Uint32(b[29:33])
+	if crc32.ChecksumIEEE(b[12:29]) != binary.BigEndian.Uint32(b[29:33]) {
+		return false
+	}
+	data := false
+	for rest := b[ihdrEnd:]; len(rest) >= 12; {
+		n := uint64(binary.BigEndian.Uint32(rest[:4]))
+		if n > uint64(len(rest)-12) {
+			return false
+		}
+		switch string(rest[4:8]) {
+		case "IDAT":
+			data = true
+		case "IEND":
+			return data && len(rest) == len(pngEnd)
+		}
+		rest = rest[12+n:]
+	}
+	return false
 }
 
 // ParseFileList reads a file list from the clipboard: text/uri-list (one URI per line, "#" comments) or

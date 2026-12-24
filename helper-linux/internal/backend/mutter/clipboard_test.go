@@ -12,6 +12,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
+	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 )
 
 // MarkerMIMEForTest is the marker type as it appears in owner changes
@@ -46,20 +47,56 @@ func TestParseOwnerChanged(t *testing.T) {
 // Everything y2-remote offers carries the marker type
 func TestMarkerAndMimeList(t *testing.T) {
 	c := WithMarker(backend.TextContent("x", false))
-	if string(c.Types[backend.MarkerMIME]) != "1" {
+	if string(c.Types[backend.MarkerMIME]) != "1" || string(c.Types[clipshare.MIMESecret]) != "secret" {
 		t.Fatal("no marker")
 	}
-	want := append(slices.Clone(backend.TextMIMEs), backend.MarkerMIME)
+	want := append(slices.Clone(backend.TextMIMEs), backend.MarkerMIME, clipshare.MIMESecret)
 	if got := MimeList(c); !slices.Equal(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 	img := WithMarker(backend.ClipContent{Types: map[string][]byte{"image/png": {1}}, Shared: true})
-	if got := MimeList(img); !slices.Equal(got, []string{backend.MarkerMIME, "image/png"}) || !img.Shared {
+	if got := MimeList(img); !slices.Equal(got, []string{backend.MarkerMIME, "image/png", clipshare.MIMESecret}) || !img.Shared {
 		t.Fatalf("image %v", got)
 	}
 	// The marker alone does not count as content
 	if !WithMarker(backend.TextContent("", false)).Empty() {
 		t.Fatal("cleared content is not empty")
+	}
+}
+
+// Content read while the owner changed is dropped: the watcher still knows the types of the owner before
+func TestReadWhileOwnerChanges(t *testing.T) {
+	s := &session{changeCh: make(chan struct{}, 1)}
+	var got [][]string
+	s.watch = func(_ bool, mimes []string) { got = append(got, mimes) }
+	ok := func() ([]byte, error) { return []byte("x"), nil }
+
+	if b, err := s.readCurrent(ok); err != nil || string(b) != "x" {
+		t.Fatalf("no change: %q %v", b, err)
+	}
+	b, err := s.readCurrent(func() ([]byte, error) {
+		s.ownerChanged(false, []string{clipshare.MIMESecret})
+		return []byte("hunter2"), nil
+	})
+	if !errors.Is(err, errOwnerChanged) || b != nil {
+		t.Fatalf("changed while reading: %q %v", b, err)
+	}
+	if _, err := s.readCurrent(func() ([]byte, error) { t.Fatal("read before the watcher knows"); return nil, nil }); !errors.Is(err, errOwnerChanged) {
+		t.Fatalf("changed before reading: %v", err)
+	}
+
+	// However many changes wait, the watcher gets the latest one, and reading works again
+	for range 200 {
+		s.ownerChanged(false, []string{"text/plain"})
+	}
+	s.ownerChanged(false, []string{"last"})
+	close(s.changeCh)
+	s.deliverOwner()
+	if len(got) != 1 || !slices.Equal(got[0], []string{"last"}) {
+		t.Fatalf("delivered %v", got)
+	}
+	if _, err := s.readCurrent(ok); err != nil {
+		t.Fatal(err)
 	}
 }
 

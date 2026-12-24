@@ -116,8 +116,8 @@ while read -r p; do
 done < <(grep -ohE '/usr/share/doc/y2-remote/[A-Za-z0-9./-]+\.md' packaging/*.conf | sort -u)
 grep -q 'web/test' "$work/list" && ng "the web tests are in the package" || ok "the web tests are not in the package"
 grep -q 'contrib/system/test-' "$work/list" && ng "the tests of the contrib scripts are in the package" || ok "the tests of the contrib scripts are not in the package"
-sh "$work/ctl/prerm" upgrade 1 | grep -q . && ng "prerm says something on an update" || ok "prerm is silent on an update"
-sh "$work/ctl/prerm" remove | grep -q 'disable --now' && ok "prerm tells how to stop the services" || ng "prerm does not tell how to stop the services"
+[[ -n $(sh "$work/ctl/prerm" upgrade 1) ]] && ng "prerm says something on an update" || ok "prerm is silent on an update"
+[[ $(sh "$work/ctl/prerm" remove) == *'disable --now'* ]] && ok "prerm tells how to stop the services" || ng "prerm does not tell how to stop the services"
 # Scripts that change the system configuration are installed non-executable (the user picks one and runs it with bash)
 grep -E 'contrib/system/.*\.sh$' "$work/list" | grep -q '^-rwx' && ng "the contrib scripts are executable" || ok "the contrib scripts are 0644 (run them explicitly with bash)"
 # The configuration files are conffiles (not overwritten on upgrade)

@@ -256,7 +256,9 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   - "Learn words" in the Settings tab (off by default) counts the words finished on the own keyboard (letters and
     apostrophes, up to 1000 words, the least used dropped first) in the device's localStorage; a word not in the
     dictionary is suggested after two uses. Nothing of it goes to the gateway or the diagnostics. "Forget learned words"
-    removes them
+    removes them; logging out does not. A word next to a digit or a symbol, or followed by Enter or Tab, is not counted:
+    it may be part of a password typed where the host cannot tell (such as `sudo` in a terminal). Leave the setting off
+    on a device that others use
   - Japanese input: the key at the bottom left of the own keyboard switches between Japanese (あ) and the keys as they are
     (EN; the default, kept on the device). In Japanese, letters typed in romaji make a reading (nn, n' and n before a
     consonant: ん; a doubled consonant: っ; `-` `,` `.`: ー、。), and the strip shows the reading and its candidates in

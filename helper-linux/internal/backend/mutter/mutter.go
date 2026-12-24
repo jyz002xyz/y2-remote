@@ -23,6 +23,7 @@ import (
 
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/dbusutil"
+	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 )
 
 const (
@@ -98,7 +99,7 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to the session bus (check DBUS_SESSION_BUS_ADDRESS): %w", err)
 	}
-	s := &session{conn: conn, log: o.Log, done: make(chan struct{}), ownerCh: make(chan ownerChange, 64)}
+	s := &session{conn: conn, log: o.Log, done: make(chan struct{}), changeCh: make(chan struct{}, 1)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -474,7 +475,8 @@ type session struct {
 	served   chan struct{}       // closed when content has been handed out
 	servedOK bool
 	watch    func(own bool, mimes []string)
-	ownerCh  chan ownerChange // owner changes, delivered to watch in order
+	change   *ownerChange  // the latest owner change, not delivered to watch yet
+	changeCh chan struct{} // tells deliverOwner about change
 
 	stopping  atomic.Bool // we are stopping it ourselves (a Closed arriving after this is not an external stop)
 	closeOnce sync.Once
@@ -533,13 +535,15 @@ func (s *session) SetClipboard(c backend.ClipContent) (<-chan struct{}, error) {
 	return served, nil
 }
 
-// WithMarker returns a copy of c whose types include backend.MarkerMIME (content "1").
+// WithMarker returns a copy of c whose types include backend.MarkerMIME (content "1") and the mark that keeps it out of
+// clipboard histories (they would keep it after the client has disconnected).
 func WithMarker(c backend.ClipContent) backend.ClipContent {
-	m := make(map[string][]byte, len(c.Types)+1)
+	m := make(map[string][]byte, len(c.Types)+2)
 	for k, v := range c.Types {
 		m[k] = v
 	}
 	m[backend.MarkerMIME] = []byte("1")
+	m[clipshare.MIMESecret] = []byte("secret")
 	return backend.ClipContent{Types: m, Shared: c.Shared}
 }
 
@@ -584,11 +588,13 @@ func (s *session) ReadClipboard(ctx context.Context, mime string, limit int64) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
 	defer cancel()
-	var fd dbus.UnixFD
-	if err := s.rd.CallWithContext(ctx, rdSession+".SelectionRead", 0, mime).Store(&fd); err != nil {
-		return nil, fmt.Errorf("SelectionRead: %w", err)
-	}
-	return ReadLimited(ctx, int(fd), limit)
+	return s.readCurrent(func() ([]byte, error) {
+		var fd dbus.UnixFD
+		if err := s.rd.CallWithContext(ctx, rdSession+".SelectionRead", 0, mime).Store(&fd); err != nil {
+			return nil, fmt.Errorf("SelectionRead: %w", err)
+		}
+		return ReadLimited(ctx, int(fd), limit)
+	})
 }
 
 // ReadLimited reads fd (a pipe; closed afterwards) to the end, failing with backend.ErrTooLarge after limit bytes and
@@ -657,7 +663,7 @@ func (s *session) fromMutter(v *dbus.Signal) bool {
 
 // dispatch handles signals from Mutter.
 func (s *session) dispatch(sig chan *dbus.Signal) {
-	defer close(s.ownerCh)
+	defer close(s.changeCh)
 	for v := range sig {
 		if !s.fromMutter(v) {
 			continue
@@ -672,14 +678,7 @@ func (s *session) dispatch(sig chan *dbus.Signal) {
 		case v.Path == s.rdPath && v.Name == rdSession+".SelectionOwnerChanged" && len(v.Body) == 1:
 			opts, _ := v.Body[0].(map[string]dbus.Variant)
 			own, mimes := ParseOwnerChanged(opts)
-			s.mu.Lock()
-			s.owner = own
-			s.mu.Unlock()
-			select {
-			case s.ownerCh <- ownerChange{own, mimes}:
-			default:
-				s.log.Warn("dropped a clipboard owner change (too many pending)")
-			}
+			s.ownerChanged(own, mimes)
 		case v.Path == s.rdPath && v.Name == rdSession+".SelectionTransfer" && len(v.Body) == 2:
 			mime, _ := v.Body[0].(string)
 			serial, _ := v.Body[1].(uint32)
@@ -694,17 +693,54 @@ type ownerChange struct {
 	mimes []string
 }
 
-// deliverOwner calls the watcher for each owner change in order (outside dispatch, so that a slow watcher does not
-// delay SelectionTransfer).
+// ownerChanged records an owner change for deliverOwner. Only the latest one waits: an older one describes content that
+// can no longer be read.
+func (s *session) ownerChanged(own bool, mimes []string) {
+	s.mu.Lock()
+	s.owner = own
+	s.change = &ownerChange{own, mimes}
+	s.mu.Unlock()
+	select {
+	case s.changeCh <- struct{}{}:
+	default:
+	}
+}
+
+// deliverOwner calls the watcher for the latest owner change (outside dispatch, so that a slow watcher does not delay
+// SelectionTransfer).
 func (s *session) deliverOwner() {
-	for c := range s.ownerCh {
+	for range s.changeCh {
 		s.mu.Lock()
-		fn := s.watch
+		fn, c := s.watch, s.change
+		s.change = nil
 		s.mu.Unlock()
-		if fn != nil {
+		if fn != nil && c != nil {
 			fn(c.own, c.mimes)
 		}
 	}
+}
+
+// errOwnerChanged means that the clipboard owner changed and the watcher does not know yet.
+var errOwnerChanged = errors.New("the clipboard owner changed")
+
+// readCurrent calls read unless the watcher has not been told about the present owner yet, and drops what was read if
+// the owner changed meanwhile. The types the watcher knows (with the mark of secret content) belong to the owner it
+// was told about, while SelectionRead reads from the owner at the time of the call.
+func (s *session) readCurrent(read func() ([]byte, error)) ([]byte, error) {
+	changed := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.change != nil
+	}
+	if changed() {
+		return nil, errOwnerChanged
+	}
+	b, err := read()
+	if changed() {
+		clear(b)
+		return nil, errOwnerChanged
+	}
+	return b, err
 }
 
 // ParseOwnerChanged reads the options of SelectionOwnerChanged: "session-is-owner" (b) and "mime-types" (as).
@@ -755,7 +791,8 @@ func (s *session) transfer(mime string, serial uint32) {
 	if err := s.call("SelectionWriteDone", serial, ok); err != nil {
 		s.log.Warn("SelectionWriteDone failed", "err", err)
 	}
-	if ok {
+	// A clipboard history that only looks at a marker has not taken the content
+	if ok && mime != backend.MarkerMIME && mime != clipshare.MIMESecret {
 		s.mu.Lock()
 		if s.served == served && !s.servedOK {
 			s.servedOK = true
