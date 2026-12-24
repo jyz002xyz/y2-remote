@@ -46,6 +46,10 @@ var helloPlatform string
 // helper reports an elevated foreground window; the key itself is handled like any other key; added 2026-12-20)
 var inputBlockedKey string
 
+// captureClosedKey is -capture-closed-key (each press of this key code sends CONTROL capture_closed, as if screen
+// sharing was stopped on the host; the video goes on, so that a client that still shows it is noticed)
+var captureClosedKey string
+
 // naturalScroll is -natural-scroll (the host scroll direction reported with scroll_pref).
 var naturalScroll bool
 
@@ -91,6 +95,7 @@ func main() {
 	flag.BoolVar(&textUndelivered, "text-undelivered", false, "send text_undelivered (no focused text input on the host) each time committed text is received")
 	flag.StringVar(&helloPlatform, "platform", ipc.PlatformMock, "platform to report in HELLO (for tests of what the client shows per host OS: mock, linux-wayland, windows, macos)")
 	flag.StringVar(&inputBlockedKey, "input-blocked-key", "", "each press of this KeyboardEvent.code toggles input_blocked (empty: never sent)")
+	flag.StringVar(&captureClosedKey, "capture-closed-key", "", "each press of this KeyboardEvent.code sends capture_closed, as if screen sharing was stopped on the host (empty: never sent)")
 	flag.BoolVar(&naturalScroll, "natural-scroll", true, "\"natural scrolling\" setting to report with scroll_pref")
 	cursorFlag := flag.String("cursor", "client,embedded", "cursor drawing modes to report (the first is the initial mode; none means cursor_metadata is not declared)")
 	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "interval at which the cursor pretends to move on the host side (0 disables)")
@@ -327,6 +332,10 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 				inputBlocked = !inputBlocked
 				fmt.Printf("INPUT_BLOCKED %t\n", inputBlocked)
 				_ = c.Send(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: new(inputBlocked)})
+			}
+			if v.Down && captureClosedKey != "" && v.Code == captureClosedKey {
+				fmt.Println("CAPTURE_CLOSED")
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedExternal})
 			}
 		case *ipc.Text:
 			if secure {

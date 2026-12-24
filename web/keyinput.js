@@ -180,14 +180,18 @@
     return connectedAt > 0 && now - connectedAt >= NO_VIDEO_MS && !(decoded > 0);
   }
 
-  // Which "no picture" notice to show in the middle of the screen: 'helper' when the gateway reports the helper as not
-  // connected (whether or not a picture came before: it is frozen), 'screen' when the helper is connected and noVideo
-  // holds, null otherwise (not connected for NO_VIDEO_MS yet, the helper's state not known yet, or screen sharing was
-  // stopped on the host, which has its own notice). helper: 'up', 'down' or anything else for unknown
-  function noVideoNotice(connectedAt, now, decoded, helper, captureClosed) {
-    if (captureClosed || !(connectedAt > 0) || now - connectedAt < NO_VIDEO_MS) return null;
+  // Which "no picture" notice to show in the middle of the screen: 'stopped' at once when screen sharing was stopped on
+  // the host, 'helper' when the gateway reports the helper as not connected (whether or not a picture came before: it is
+  // out of date), 'locked' or 'screen' when the helper is connected and noVideo holds ('locked': the last scene reported
+  // is the lock screen), null otherwise (not connected for NO_VIDEO_MS yet, or the helper's state not known yet).
+  // helper: 'up', 'down' or anything else for unknown. After the helper came back on the same connection, connectedAt is
+  // that time and decoded counts the frames since then. The display being off, a withdrawn screen recording permission
+  // and a failed capture cannot be told apart: the helper only logs them, so 'screen' names all of them
+  function noVideoNotice(connectedAt, now, decoded, helper, captureClosed, scene) {
+    if (captureClosed) return 'stopped';
+    if (!(connectedAt > 0) || now - connectedAt < NO_VIDEO_MS) return null;
     if (helper === 'down') return 'helper';
-    if (helper === 'up' && noVideo(connectedAt, now, decoded)) return 'screen';
+    if (helper === 'up' && noVideo(connectedAt, now, decoded)) return scene === 'locked' ? 'locked' : 'screen';
     return null;
   }
 

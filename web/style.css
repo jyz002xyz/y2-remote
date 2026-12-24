@@ -25,6 +25,9 @@ html, body {
   cursor: default;
   outline: none;
 }
+/* A picture that is no longer live (sharing stopped, the connection or the helper is gone) is not shown (app.js,
+   coverPicture). A filter keeps the frames being drawn, so app.js still learns of the first new one */
+#video.covered { filter: brightness(0); }
 
 body.input-active #video {
   box-shadow: inset 0 0 0 2px #3a8;
@@ -179,6 +182,11 @@ body.input-active #video {
 #nb-sug button.sug.sel { box-shadow: inset 0 0 0 2px #5af; }
 #nb-sug button.sug.part { text-decoration: underline dotted; }
 #nb-sug #nb-more { flex: 0 0 auto; width: 30px; }
+#nb-sug .tool { flex: 0 0 auto; width: 34px; font-size: 13px; background: #333; }
+#nb-sug .tool[hidden] { display: none; }
+#nb-sug #nb-ios { font-size: 18px; }
+/* (in a narrow window the candidates of a reading need the room) */
+@media (max-width: 599px) { #nb-sug:has(#nb-read:not([hidden])) .tool { display: none; } }
 /* Swipe typing (E2): the finger's path */
 #nb-trace { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 30; pointer-events: none; }
 #nb-trace polyline { fill: none; stroke: #5af; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; }
@@ -216,7 +224,16 @@ body.input-active #video {
 /* The rows from the digits to Z: every key on the same scale (--u: its width, of 15 units to a row; the gap is the
    keys' margin), so that the letters stand against each other as on a real keyboard */
 .nb-row.units { gap: 0; padding: 1.5px; }
-.nb-row.units button { flex: 0 1 calc(var(--u) * 100% / 15 - 3px); margin: 0 1.5px; }
+.nb-row.units button { flex: 0 1 calc(var(--u) * 100% / var(--units, 15) - 3px); margin: 0 1.5px; }
+/* The big-key layout (softkeys.js bigKeys): every row is on a scale of 10. A gap takes the finger for the key beside it */
+#nb-kbd.big { --units: 10; }
+.nb-row.units .gap { flex: 0 1 calc(var(--u) * 100% / var(--units, 15)); }
+#nb-kbd.big .nb-row button.key { font-size: 21px; }
+#nb-kbd.big .nb-row button.small { font-size: 13px; background: #222; }
+#nb-kbd.big .nb-row button.mod, #nb-kbd.big .nb-row button.page { font-size: 13px; background: #333; }
+#nb-kbd.big .nb-row button.mod[data-state=once] { background: #2f5f8f; }
+#nb-kbd.big .nb-row button.mod[data-state=locked] { background: #3a8; }
+#nb-kbd.big .nb-row button.down { background: #4a6fa5; }
 /* The marks of the home position */
 .nb-row button[data-id=k-KeyF], .nb-row button[data-id=k-KeyJ] { position: relative; }
 .nb-row button[data-id=k-KeyF]::after, .nb-row button[data-id=k-KeyJ]::after {
@@ -238,6 +255,10 @@ body.input-active #video {
 .nb-row button.tall::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #2b2b2b; clip-path: var(--face); }
 .nb-row.units button.tall.down { background: #9cf; box-shadow: 0 0 0 1px #9cf; }
 .nb-row button.tall.down::before { background: #4a6fa5; }
+/* (over the colours of the big keys above: a tall key's background is its border) */
+#nb-kbd.big .nb-row button.tall { background: #555; }
+#nb-kbd.big .nb-row button.tall.down { background: #9cf; }
+#nb-kbd.big .nb-row button.tall:not(.down)::before { background: #222; }
 .nb-row button.mod[data-state=once] { background: #2f5f8f; border-color: #6af; }
 .nb-row button.mod[data-state=locked] { background: #3a8; border-color: #bfe; box-shadow: inset 0 0 0 2px #bfe; }
 #nb-pad {
@@ -545,7 +566,7 @@ html:has(#stage), html:has(#stage) body {
 /* Input does not reach the host (input_blocked): at the top edge under the notices for a while (app.js sets top from
    the visible area), then only a mark in the status line; wrapped to the screen width on a phone */
 #input-blocked { background: rgba(150, 30, 30, 0.95); top: calc(56px + env(safe-area-inset-top)); width: max-content; font-size: 13px; }
-/* No picture since connecting (the host's screen may be off): over the black video, above the input_blocked notice */
+/* No picture, and why (app.js, updateNoVideo): over the black video, above the input_blocked notice */
 #no-video { background: rgba(60, 60, 60, 0.95); top: 35%; transform: translate(-50%, -50%); width: max-content; }
 #toast[hidden], #idle-warn[hidden], #input-blocked[hidden], #no-video[hidden] { display: none; }
 /* Waiting for a settings change to be confirmed (pointer-events restored so that the buttons can be pressed) */

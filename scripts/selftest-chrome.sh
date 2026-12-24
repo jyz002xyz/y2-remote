@@ -61,10 +61,16 @@ CGO_ENABLED=0 go build -o "$bin/gateway" ./gateway/cmd/gateway
 CGO_ENABLED=0 go build -o "$bin/mockhelper" ./mockhelper
 CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
 
+# The big keys of the own keyboard, with a gateway of their own, beside the checks below (its result: at the end)
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-bigkeys.sh >"$tmp/big.log" 2>&1 &
+big_pid=$!
+pids+=("$big_pid")
+
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
-# input_blocked (selftest-cdp checks that the notice is shown and hidden; 2026-12-20)
-env "${envs[@]}" "$bin"/mockhelper -ime-reverted -input-blocked-key F24 >"$tmp/mock.log" 2>&1 &
+# input_blocked (selftest-cdp checks that the notice is shown and hidden; 2026-12-20). -capture-closed-key F23: F23
+# reports that screen sharing was stopped on the host (selftest-cdp checks that it stays stopped until "Reconnect")
+env "${envs[@]}" "$bin"/mockhelper -ime-reverted -input-blocked-key F24 -capture-closed-key F23 >"$tmp/mock.log" 2>&1 &
 pids+=($!)
 # -debug: log the text input path (the src of input messages) to check it. -dev-selftest: let the client run its
 # selftests (#selftest)
@@ -108,7 +114,7 @@ status=0
 #    Then Japanese input (input field position, composition text, the notice when the host input source was switched
 #    back. 2026-12-19)
 # 4. Keep Chrome connected and waiting, send TERM to the gateway and check the shutdown
-gw_pid=${pids[1]}
+gw_pid=${pids[-1]}
 faults=${Y2_TOUCH_FAULTS-capture-throws,buttons-zero}
 # host keyboard layout: -host-layout jp is configured and the mock reports none -> "jp config false"
 # -clipboard: clipboard sharing with the mock (text, image, files both ways, downloads, device restriction, notices in
@@ -605,6 +611,10 @@ for kind in screen helper; do
     wait "${pids[-2]}" 2>/dev/null || true
   fi
 done
+
+echo "=== big keys (ran beside the checks above)"
+wait "$big_pid" || status=1
+cat "$tmp/big.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

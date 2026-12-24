@@ -211,10 +211,26 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   - The keyboard follows the host's platform and keyboard layout (us / jp), including the function keys and the keys for switching the input
     method. A key is sent when the finger lifts; Backspace, the arrows and the like repeat while held. The modifiers work as in the key row
     (a tap applies once, two taps lock, a long press sends the modifier alone). The ⌨ key switches to the device's own software keyboard
-    (for Japanese and other input with the device's IME); the layout returns when that keyboard closes
+    (for Japanese and other input with the device's IME); ⇄⌨ at the start of the key row above that keyboard switches back
+    - The "Keyboard" button of the HUD opens the one used last on this device, this keyboard or the device's (at first the
+      device's), and closes the one that is open. It is the same switch as "Keyboard + trackpad" in the Settings tab. Where the
+      window is too low for this keyboard (a phone held sideways), the button opens the device's. On two screens, this
+      keyboard also returns by itself when the device's closes; closed with the button, it stays away until it is opened
+      or the device is unfolded and folded again
     - The rows from the digits to Z are staggered as on a real keyboard (each 15 keys wide; A a quarter of a key right of Q,
       Z half a key right of A), and F and J carry a mark, so that the fingers find the home position. The key left of A is a
       second Ctrl: the same modifier as the one at the bottom left. On jp, Enter is one key over two rows
+    - Big keys: "Keys" in the Settings tab, or A+ / A− at the right of the suggestion strip, switches between the full
+      keyboard (the default) and big keys: ten to a row, in five rows, on four pages (letters; 123: digits and symbols; #+=:
+      the other symbols and Home, End and the like; Fn: F1 to F12, the input source and the volume). Esc, Tab, the modifiers,
+      the arrows and Backspace stay in the top row of every page, and Shift, the page keys, Space, the punctuation and Enter
+      (one key over the last two rows) in their places; a modifier
+      stays on when the page changes (Ctrl, 123, 1 is Ctrl+1). A page stays until another is chosen; a finger that slides
+      from a page key to a key and lifts there types that one key and returns. Symbols are sent as the keys of the host's
+      layout. With the Japanese input on no key moves: , . and - type 、 。 and the long vowel mark, and 「」 are on 123. ⌨ and
+      12 (while the Japanese input is on) are in the suggestion strip, left of A−. The choice is kept on the device, one for
+      windows narrower than 600 px and one for wider ones (a folding phone has both); until one of them is chosen, it
+      follows the other
   - The trackpad moves the pointer by how far the fingers slide. One finger: tap = left click, tap then touch again and slide = drag;
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the

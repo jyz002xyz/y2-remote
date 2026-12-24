@@ -87,15 +87,22 @@
   // word suggestions (stripH, 0 for none; E1), the keyboard (six rows) and the trackpad under it. Row heights shrink
   // with a low bottom part (KEY_ROW_MIN to KEY_ROW_MAX) so that the trackpad keeps at least PAD_MIN. width is the
   // window's width. Returns rectangles { left, top, width, height }.
-  const KEY_ROW_MIN = 26, KEY_ROW_MAX = 44, PAD_MIN = 80, STRIP_H = 30;
-  function notebookLayout(split, width, barH, stripH) {
+  // big: the big-key layout (five rows, up to BIG_ROW_MAX each).
+  const KEY_ROW_MIN = 26, KEY_ROW_MAX = 44, BIG_ROW_MAX = 54, PAD_MIN = 80, STRIP_H = 30;
+  // The choice between the full keyboard and the big keys is kept for each of these two widths of the window: a folding
+  // phone is both narrow (its outer screen, half of its inner one) and wide, where the full keyboard's keys are big
+  // enough. From WIDE_MIN on, a letter key of the full keyboard is about 38 px or wider
+  const WIDE_MIN = 600;
+  function widthClass(width) { return width >= WIDE_MIN ? 'wide' : 'narrow'; }
+  function notebookLayout(split, width, barH, stripH, big) {
     width = Math.max(0, Math.round(width));
     barH = Math.max(0, Math.round(barH || 0));
     const b = split.bottom;
     stripH = Math.max(0, Math.min(Math.round(stripH || 0), b.height - barH));
     const room = Math.max(0, b.height - barH - stripH);
-    const rowH = Math.max(KEY_ROW_MIN, Math.min(KEY_ROW_MAX, Math.floor((room - PAD_MIN) / 6)));
-    const kbH = Math.min(room, rowH * 6);
+    const rows = big ? 5 : 6;
+    const rowH = Math.max(KEY_ROW_MIN, Math.min(big ? BIG_ROW_MAX : KEY_ROW_MAX, Math.floor((room - PAD_MIN) / rows)));
+    const kbH = Math.min(room, rowH * rows);
     const kbTop = b.top + barH + stripH;
     return {
       stage: { left: 0, top: split.top.top, width, height: split.top.height },
@@ -106,7 +113,8 @@
     };
   }
 
-  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, fitStage, STAGE_MIN, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, PAD_MIN, STRIP_H };
+  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, fitStage, STAGE_MIN, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, BIG_ROW_MAX,
+    PAD_MIN, STRIP_H, WIDE_MIN, widthClass };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Layout = api;
 })(typeof window !== 'undefined' ? window : this);
