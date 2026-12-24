@@ -25,6 +25,14 @@
 <!-- Notices that disappear after a few seconds (e.g. when the host's input source was switched back) and the warning
      before disconnecting for inactivity -->
 <div id="toast" role="status" hidden></div>
+<!-- While the browser asks whether the page may read the clipboard: what to press; and "Try again" when the clipboard
+     could not be read (web/clipboard.js createAsk; placeAsk in app.js keeps it away from the browser's bubble) -->
+<div id="clip-hint" role="status" hidden></div>
+<div id="clip-ask" role="status" hidden>
+  <div id="clip-ask-text"></div>
+  <button type="button" id="clip-ask-retry" data-i18n>Try again</button>
+  <button type="button" id="clip-ask-close" data-i18n>Close</button>
+</div>
 <!-- The bottom part of the notebook layout (Duo stage 2): an own keyboard and a trackpad under the HUD bar, while the
      screen is split in two (two viewport segments, or the "Notebook" switch). app.js sets its top and heights -->
 <div id="nb" hidden>

@@ -98,6 +98,13 @@ Before receiving files the helper checks the free space of the destination (keep
 - **"Paste into terminal"** (HUD): reads the device clipboard like "Send clipboard to host", sends the text and then
   `Ctrl+Shift+V` (`⌘V` on a macOS host). For devices that have no `Ctrl+Shift+V`, such as the iPhone, whose Paste menu
   is followed by `Ctrl+V`
+- **While the browser asks** whether the page may read the clipboard, the page says what to press ("Press "Paste" in the
+  bubble"), away from the button and the bubble. Safari stops the page while its bubble is open, so there the hint comes
+  when the button is touched and the read starts when the finger is lifted. In other browsers it comes when the read
+  takes longer than 0.3 seconds, and never once reading is allowed for the site
+- **If the clipboard could not be read** (the bubble also closes when something else is touched), a message with
+  "Try again" is shown; if it fails again, it tells another way to paste. When Chrome blocks reading for the site, it
+  tells where to allow it
 
 ### Host → client
 

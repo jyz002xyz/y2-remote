@@ -1524,6 +1524,7 @@
       syncTabs();
       layoutHud();
       placeToast(); // the keyboard opened or closed, the HUD moved
+      placeAsk(null);
       markMore();
       queueImePlace(); // when the HUD moves or resizes, move the input field to a place that does not overlap it
     });
@@ -2244,6 +2245,36 @@
       }
     }
   }
+  // What to press while the browser asks about the clipboard, and "Try again" (web/clipboard.js, askPlace). target (one of
+  // the two, just shown) goes away from point, where the button was pressed, and clear of the HUD, the key row, the own
+  // keyboard and notices. Without target (the layout changed) they move only when something covers them or they are
+  // outside the visible area: a button that moves while it is pressed gets no click
+  const askPoints = new Map();
+  function placeAsk(target, point) {
+    if (target) askPoints.set(target, point);
+    const shown = (el) => !el.hidden && el.getClientRects().length > 0;
+    const box = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+    const v = visibleArea();
+    const css = getComputedStyle(document.documentElement);
+    const inset = (side) => parseFloat(css.getPropertyValue('--y2-sa-' + side)) || 0;
+    const w = window.innerWidth, h = window.innerHeight;
+    const vl = v ? v.offsetLeft : 0, vt = v ? v.offsetTop : 0;
+    const area = { l: Math.max(vl, inset('left')), t: Math.max(vt, inset('top')),
+      r: Math.min(v ? vl + v.width : w, w - inset('right')), b: Math.min(v ? vt + v.height : h, h - inset('bottom')) };
+    const avoid = [hud, hudDetails, keyrow, nbEl, toast].filter(shown).map(box);
+    for (const el of [$('clip-ask'), $('clip-hint')]) { // the hint stays clear of the message with "Try again"
+      if (!shown(el)) continue;
+      const b = box(el);
+      const bad = b.l < area.l || b.t < area.t || b.r > area.r || b.b > area.b ||
+        avoid.some((o) => b.l < o.r && o.l < b.r && b.t < o.b && o.t < b.b);
+      if (el === target || (!target && bad)) {
+        const p = window.Y2Clipboard.askPlace({ w: el.offsetWidth, h: el.offsetHeight }, area, askPoints.get(el), avoid, el.id === 'clip-hint');
+        el.style.left = p.left + 'px';
+        el.style.top = p.top + 'px';
+      }
+      avoid.push(box(el));
+    }
+  }
   function showToast(m, ms, tag) {
     const text = I.text(m);
     toastCount = !toast.hidden && text === toastText ? toastCount + 1 : 1;
@@ -2253,6 +2284,7 @@
     else delete toast.dataset.count;
     toast.hidden = false;
     placeToast(); // measured while shown (in the same frame, so it is not drawn elsewhere first)
+    placeAsk(null);
     if (selftest && toastCount > 1) console.log(`SELFTEST notice repeated ${tag} count=${toastCount}`);
     // The self-test measures how long it is shown with the page's clock (not affected by the test side's waits)
     if (selftest) toast.dataset.shownAt = String(performance.now());
@@ -3990,7 +4022,9 @@
       bar: $('clip-bar'), avail: $('clip-avail'), copy: $('clip-copy'), download: $('clip-download'), row: $('clip-row'),
       send: $('clip-send'), sendTerm: $('clip-send-term'), files: $('clip-files'), fileInput: $('clip-file-input'),
       status: $('clip-status'), state: $('clip-state'), device: $('clip-device'),
+      askHint: $('clip-hint'), ask: $('clip-ask'), askText: $('clip-ask-text'), askRetry: $('clip-ask-retry'), askClose: $('clip-ask-close'),
     },
+    placeAsk,
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),
     // not at the HUD's own fields
     isInputTarget: (t) => !t || t === sink || t === video || t === document.body || t === document.documentElement,
@@ -4076,6 +4110,7 @@
       fakeViewport = kbH > 0 ? { offsetLeft: 0, offsetTop: s, width: window.innerWidth, height: window.innerHeight - kbH - s, scale: 1 } : null;
       layoutHud();
       placeToast();
+      placeAsk(null);
       const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
       return JSON.stringify({ stage: r(stage), hud: r(hud), row: keyrow.hidden ? null : r(keyrow), visible: window.innerHeight - Math.max(0, kbH),
         layout: hud.dataset.layout || '', docked: keyrow.classList.contains('docked') });

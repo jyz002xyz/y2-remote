@@ -22,6 +22,7 @@ import (
 //     "Download" (files, into a temporary directory), and the contents are compared
 //   - the device restriction turns a kind off (the client refuses, and the gateway rejects a forged offer)
 //   - the notifications are shown in English and, after switching the HUD language, in Japanese
+//   - what to press while the browser asks about reading the clipboard, and "Try again" after a refusal (clipask.go)
 //   - the secure input scene indicator, the refusal notice and the capture_closed notice (control messages delivered
 //     on the page with __y2SelftestControl, since the mock does not produce them)
 //
@@ -542,6 +543,10 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	if err := setLangSelect(ctx, cdp, "auto"); err != nil {
+		return err
+	}
+	// The hint while the browser asks, and "Try again" (clipask.go)
+	if err := checkClipAsk(ctx, cdp, lines, lang, other); err != nil {
 		return err
 	}
 

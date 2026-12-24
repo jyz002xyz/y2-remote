@@ -318,7 +318,6 @@
       : msg('Host clipboard: {what}', { what: what(a.kind) })),
     secret: () => msg('Host clipboard not shared: marked as secret by the application'),
     nothing: () => msg('Nothing to send: the clipboard of this device has no text, image or files'),
-    readDenied: () => msg('Reading the clipboard of this device was not allowed'),
     sending: (p) => msg('Sending to host… {percent}%', { percent: Math.floor(p * 100) }),
     receiving: (p) => msg('Receiving from host… {percent}%', { percent: Math.floor(p * 100) }),
   };
@@ -785,8 +784,135 @@
     return !!nav.userAgentData; // Chromium only
   }
 
+  // ---------------- Reading this device's clipboard: what to press, and trying again (2026-12-24) ----------------
+  // Browsers ask before a page may read the clipboard: Safari and Firefox with a small "Paste" bubble next to the tap,
+  // Chromium with a question of its own. The page says what to press while the browser waits, and offers "Try again"
+  // when the read failed. Why it failed is not known (pressing beside the bubble looks the same as a refusal)
+
+  const ASK_DELAY_MS = 300;    // a read that needs no question is over by then, so nothing flickers
+  const ASK_REFUSED_MS = 30000; // how long the message with "Try again" stays
+  const ASK_RELEASE_MS = 700;  // the click comes right after the finger is lifted, or not at all
+
+  // askFamily: how this browser asks. Every browser on iPhone and iPad is WebKit
+  function askFamily(n) {
+    if (n && n.userAgentData) return 'chromium';
+    if (n && /\bFirefox\//.test(n.userAgent || '')) return 'firefox';
+    return 'webkit';
+  }
+
+  // askMessage: the text for a state of createAsk. b: { family, touch, mac }
+  function askMessage(state, b) {
+    if (state === 'waiting') {
+      if (b.family === 'chromium') return msg('Choose "Allow" in the browser\'s question about the clipboard');
+      if (b.family === 'firefox') return msg('Press "Paste" in the small menu next to the button');
+      return msg('Press "Paste" in the bubble');
+    }
+    if (state === 'blocked') return msg('The browser blocks reading the clipboard on this site. Allow "Clipboard" in the site settings (the icon at the left of the address), then try again');
+    if (state === 'again') {
+      if (b.touch) return msg('The clipboard could not be read again. Another way: on the Input tab, touch and hold "Send as keystrokes" and paste there (only characters on the keyboard)');
+      return msg('The clipboard could not be read again. Another way: click the remote screen and press {key}', { key: b.mac ? '⌘V' : 'Ctrl+V' });
+    }
+    if (b.family === 'chromium') return msg('The clipboard could not be read. Try again, and choose "Allow" if the browser asks');
+    if (b.family === 'firefox') return msg('The clipboard could not be read. Try again, then press "Paste" in the small menu');
+    return msg('The clipboard could not be read. Try again, then press "Paste"');
+  }
+
+  // createAsk follows the reads. env:
+  //   read() -> promise of the content (called at once, inside the click: a later call would be refused),
+  //   permission() -> promise of 'granted', 'denied', 'prompt' or '' (not known),
+  //   hint(on): what to press, panel(state): the message with "Try again" ('refused', 'again', 'blocked'; '' hides it),
+  //   freezes: the page stops inside read() while the browser asks (WebKit waits for the answer there). Nothing can be
+  //     drawn then, so the hint is shown when the button is touched (press), before the click starts the read
+  //   setTimer(f, ms), clearTimer(h)
+  // run() returns the content, null when the clipboard is empty, or undefined when there is nothing to send
+  function createAsk(env) {
+    let seq = 0;      // the newest read
+    let settled = 0;  // reads up to this one are over (one of them brought the content)
+    let refusals = 0; // in a row
+    let hinted = false;
+    let state = '';
+    let hintTimer = null, panelTimer = null;
+
+    function setHint(on) {
+      if (hintTimer !== null) { env.clearTimer(hintTimer); hintTimer = null; }
+      if (on !== hinted) { hinted = on; env.hint(on); }
+    }
+    function setPanel(s) {
+      if (panelTimer !== null) { env.clearTimer(panelTimer); panelTimer = null; }
+      if (s !== state) { state = s; env.panel(s); }
+      if (s) panelTimer = env.setTimer(() => { panelTimer = null; close(); }, ASK_REFUSED_MS);
+    }
+    function close() { refusals = 0; setPanel(''); }
+    const hintLater =(on, ms) => { hintTimer = env.setTimer(() => { hintTimer = null; setHint(on); }, ms); };
+
+    async function run() {
+      const my = ++seq;
+      setHint(!!env.freezes);
+      let reading;
+      try { reading = Promise.resolve(env.read()); } catch (e) { reading = Promise.reject(e); }
+      setPanel('');
+      if (!env.freezes) {
+        hintLater(true, ASK_DELAY_MS);
+        // Allowed for good: a slow read (a large picture) is not a question
+        env.permission().then((p) => { if (p === 'granted' && my === seq) setHint(false); });
+      }
+      let content;
+      try {
+        content = await reading;
+      } catch (_) {
+        // A second tap can end the first read; only the newest one says so
+        if (my !== seq || my <= settled) return undefined;
+        setHint(false);
+        refusals++;
+        const p = await env.permission();
+        if (my !== seq || my <= settled) return undefined;
+        setPanel(p === 'denied' ? 'blocked' : refusals > 1 ? 'again' : 'refused');
+        return undefined;
+      }
+      if (my <= settled) return undefined; // already sent by another tap
+      settled = seq;
+      refusals = 0;
+      setHint(false);
+      setPanel('');
+      return content;
+    }
+
+    return {
+      run,
+      press() { if (env.freezes) setHint(true); },
+      release() { if (env.freezes && hinted) { setHint(true); hintLater(false, ASK_RELEASE_MS); } }, // no click follows a long press
+      cancel() { if (env.freezes) setHint(false); },
+      close,
+      reset() { setHint(false); close(); },
+    };
+  }
+
+  // askPlace: where the message goes. size { w, h }; area (the visible part) and avoid (the HUD, keyboards, notices) are
+  // { l, t, r, b }; point { x, y } is where the finger was. With asking, it first of all stays clear of the bubble,
+  // which the browser draws around that point and over the page; then of avoid; then it is near the point. Returns
+  // { left, top }
+  const BUBBLE_X = 140, BUBBLE_Y = 90, ASK_GAP = 8;
+  function askPlace(size, area, point, avoid, asking) {
+    const over = (x, y, o) => Math.max(0, Math.min(x + size.w, o.r) - Math.max(x, o.l)) * Math.max(0, Math.min(y + size.h, o.b) - Math.max(y, o.t));
+    const bubble = { l: point.x - BUBBLE_X, r: point.x + BUBBLE_X, t: point.y - BUBBLE_Y, b: point.y + BUBBLE_Y };
+    const minX = area.l + ASK_GAP, maxX = Math.max(minX, area.r - ASK_GAP - size.w);
+    const minY = area.t + ASK_GAP, maxY = Math.max(minY, area.b - ASK_GAP - size.h);
+    let best = null;
+    for (const x of [(minX + maxX) / 2, minX, maxX]) {
+      for (let y = minY; ; y = Math.min(y + 8, maxY)) {
+        const cost = [asking ? over(x, y, bubble) : 0, avoid.reduce((a, o) => a + over(x, y, o), 0),
+          Math.hypot(x + size.w / 2 - point.x, y + size.h / 2 - point.y)];
+        const d = best ? cost.findIndex((c, i) => c !== best.cost[i]) : 0;
+        if (!best || (d >= 0 && cost[d] < best.cost[d])) best = { cost, left: x, top: y };
+        if (y >= maxY) break;
+      }
+    }
+    return { left: Math.round(best.left), top: Math.round(best.top) };
+  }
+
   // createBrowser wires a controller to the page. opts:
-  //   I (Y2I18n), dom ({ bar, avail, copy, download, row, send, files, fileInput, status, state, device }), video,
+  //   I (Y2I18n), dom ({ bar, avail, copy, download, row, send, files, fileInput, status, state, device, askHint,
+  //   ask, askText, askRetry, askClose }), video, placeAsk(el, point) (puts askHint or ask away from the point pressed),
   //   isInputTarget(target) -> bool (where a paste goes to the host), pasteKey() (sends the paste key combination),
   //   notify(message, level), log(line), storage, noteError(where, e),
   //   scene() -> the secure input scene, typeText(text) (a text paste in a secure input scene is typed instead)
@@ -849,6 +975,7 @@
       current = null;
       pendingAuto = null;
       wakeWaiters();
+      ask.reset();
       ctrl.onClose();
     }
 
@@ -920,57 +1047,85 @@
       if (files.length) ctrl.send('file', files.map((f) => ({ data: f, name: f.name }))).catch((e) => opts.noteError('clipboard', e));
     });
 
-    // Reads the device's clipboard (inside the tap: Safari shows its "Paste" confirmation). Returns the content, null
-    // when it is empty, or undefined when the browser refused (the notice is shown)
+    // Reads the device's clipboard. Returns the content or null when it is empty; fails when the browser refuses
     async function readDevice() {
-      let c = null;
-      try {
-        if (nav.clipboard && typeof nav.clipboard.read === 'function') {
-          const items = await nav.clipboard.read();
-          for (const it of items) {
-            const img = it.types.find((t) => /^image\//.test(t));
-            if (img) { c = { kind: 'image', sources: [{ data: await it.getType(img) }] }; break; }
-          }
-          if (!c) {
-            for (const it of items) {
-              if (it.types.includes('text/plain')) {
-                const text = await (await it.getType('text/plain')).text();
-                if (text) c = { kind: 'text', sources: [{ data: new TextEncoder().encode(text) }] };
-                break;
-              }
-            }
-          }
-        } else if (nav.clipboard && typeof nav.clipboard.readText === 'function') {
-          const text = await nav.clipboard.readText();
-          if (text) c = { kind: 'text', sources: [{ data: new TextEncoder().encode(text) }] };
+      if (nav.clipboard && typeof nav.clipboard.read === 'function') {
+        const items = await nav.clipboard.read();
+        for (const it of items) {
+          const img = it.types.find((t) => /^image\//.test(t));
+          if (img) return { kind: 'image', sources: [{ data: await it.getType(img) }] };
         }
-      } catch (e) {
-        opts.notify(notices.readDenied(), 'bad');
-        return undefined;
+        for (const it of items) {
+          if (!it.types.includes('text/plain')) continue;
+          const text = await (await it.getType('text/plain')).text();
+          return text ? { kind: 'text', sources: [{ data: new TextEncoder().encode(text) }] } : null;
+        }
+      } else if (nav.clipboard && typeof nav.clipboard.readText === 'function') {
+        const text = await nav.clipboard.readText();
+        if (text) return { kind: 'text', sources: [{ data: new TextEncoder().encode(text) }] };
       }
-      return c;
+      return null;
     }
 
-    // "Send clipboard to host": the content only (the host application is not told to paste)
-    dom.send.addEventListener('click', async (ev) => {
-      ev.stopPropagation();
-      dom.send.blur();
-      const c = await readDevice();
-      if (c === undefined) return;
-      sendContent(c, null).catch((e) => opts.noteError('clipboard', e));
+    let askPoint = { x: 0, y: 0 }; // where the button was pressed
+    let askAction = null;          // what "Try again" repeats: sends the content that was read
+    const askShow = (el, text, state) => {
+      el.hidden = !state;
+      if (state) {
+        I.setText(text, askMessage(state, {
+          family: askFamily(nav),
+          touch: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches,
+          mac: /^Mac/.test(nav.platform || ''),
+        }));
+        opts.placeAsk(el, askPoint);
+      }
+    };
+    const ask = createAsk({
+      read: readDevice,
+      async permission() {
+        try { return (await nav.permissions.query({ name: 'clipboard-read' })).state; } catch (_) { return ''; }
+      },
+      hint(on) { askShow(dom.askHint, dom.askHint, on ? 'waiting' : ''); opts.log('clip hint ' + (on ? 'shown' : 'hidden')); },
+      panel(state) { askShow(dom.ask, dom.askText, state); opts.log('clip ask ' + (state || 'hidden')); },
+      get freezes() { return askFamily(nav) === 'webkit'; },
+      setTimer: (f, ms) => setTimeout(f, ms),
+      clearTimer: (h) => clearTimeout(h),
     });
+
+    // A button that reads the clipboard inside its click and sends it with action (null: as the last time)
+    function reads(el, action) {
+      el.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation();
+        if (!ev.isPrimary || ev.button !== 0) return;
+        askPoint = { x: ev.clientX, y: ev.clientY };
+        ask.press();
+      });
+      el.addEventListener('pointerup', () => ask.release());
+      for (const t of ['pointercancel', 'pointerleave']) {
+        // Lifting a finger also leaves the button, right after pointerup
+        el.addEventListener(t, (ev) => { if (t === 'pointercancel' || ev.buttons) ask.cancel(); });
+      }
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (ev.detail === 0) { // pressed with a key: no position
+          const r = el.getBoundingClientRect();
+          askPoint = { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+        }
+        if (action) askAction = action;
+        const act = askAction;
+        ask.run().then((c) => (c === undefined ? undefined : sendContent(c, act(c)))).catch((e) => opts.noteError('clipboard', e));
+        el.blur();
+      });
+    }
+    reads(dom.askRetry, null);
+    dom.askClose.addEventListener('click', (ev) => { ev.stopPropagation(); dom.askClose.blur(); ask.close(); });
+
+    // "Send clipboard to host": the content only (the host application is not told to paste)
+    reads(dom.send, () => null);
 
     // "Paste into terminal": sends the text, then the terminals' paste key (Ctrl+Shift+V) to the host. For devices
     // without that key (the iPhone): the default paste sends Ctrl+V, which a Linux terminal does not paste with
-    if (dom.sendTerm) {
-      dom.sendTerm.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        dom.sendTerm.blur();
-        const c = await readDevice();
-        if (c === undefined) return;
-        sendContent(c, c && c.kind === 'text' ? opts.pasteKeyTerminal : null).catch((e) => opts.noteError('clipboard', e));
-      });
-    }
+    if (dom.sendTerm) reads(dom.sendTerm, (c) => (c && c.kind === 'text' ? opts.pasteKeyTerminal : null));
 
     // ---- host -> client ----
 
@@ -1151,7 +1306,7 @@
     KINDS, CHUNK, HEADER, MAX_BUFFERED, LOW_WATER, STALL_MS, DEVICE_KEY, LIMITS,
     validName, validPolicy, parseControl, encodeChunk, parseChunk, effective, checkItems, loadDevice, saveDevice,
     createAssembler, isPNG, decodeText, downloadName, notices, hostState, pasteContent, autoCopySupported, createController,
-    createBrowser,
+    ASK_DELAY_MS, ASK_REFUSED_MS, BUBBLE_X, BUBBLE_Y, askFamily, askMessage, createAsk, askPlace, createBrowser,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Clipboard = api;

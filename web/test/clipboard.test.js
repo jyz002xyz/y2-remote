@@ -595,6 +595,145 @@ test('the host state line: each condition, kinds and counts only', () => {
   }
 });
 
+// ---------------- reading this device's clipboard (createAsk) ----------------
+
+function askEnv(opts) {
+  const e = { seen: [], reads: [], perm: 'prompt', timers: new Map(), next: 1, ...opts,
+    read() { e.seen.push('read'); return new Promise((ok, no) => e.reads.push({ ok, no })); },
+    permission: async () => e.perm,
+    hint(on) { e.seen.push(on ? 'hint' : 'no hint'); },
+    panel(s) { e.seen.push('panel ' + s); },
+    setTimer(f, ms) { const h = e.next++; e.timers.set(h, { f, ms }); return h; },
+    clearTimer(h) { e.timers.delete(h); },
+    fire(ms) { for (const [h, t] of [...e.timers]) if (t.ms === ms) { e.timers.delete(h); t.f(); } },
+    take() { const s = e.seen; e.seen = []; return s; },
+  };
+  return e;
+}
+
+test('reading: the hint waits a moment, and is not shown for a quick or an allowed read', async () => {
+  const e = askEnv();
+  const a = C.createAsk(e);
+  a.press(); // only for browsers that stop the page
+  let p = a.run();
+  assert.deepEqual(e.take(), ['read'], 'the read starts inside the click');
+  e.reads.pop().ok('text');
+  assert.equal(await p, 'text');
+  assert.deepEqual([e.take(), e.timers.size], [[], 0]);
+  p = a.run();
+  await flush();
+  e.fire(C.ASK_DELAY_MS);
+  e.reads.pop().ok(null);
+  assert.equal(await p, null, 'an empty clipboard');
+  assert.deepEqual(e.take(), ['read', 'hint', 'no hint']);
+  e.perm = 'granted';
+  p = a.run();
+  await flush();
+  assert.equal(e.timers.size, 0, 'allowed for good: no hint however slow');
+  e.reads.pop().ok('x');
+  await p;
+  assert.deepEqual(e.take(), ['read']);
+});
+
+test('reading: when the page stops during the question, the hint comes with the press, before the read', async () => {
+  const e = askEnv({ freezes: true });
+  const a = C.createAsk(e);
+  a.press();
+  a.release();
+  const p = a.run();
+  assert.deepEqual(e.take(), ['hint', 'read']);
+  assert.equal(e.timers.size, 0, 'the release does not take the hint away once the click came');
+  e.reads.pop().ok('x');
+  assert.equal(await p, 'x');
+  assert.deepEqual(e.take(), ['no hint']);
+  a.press(); a.cancel();
+  assert.deepEqual(e.take(), ['hint', 'no hint']);
+  a.press(); a.release();
+  for (const t of [...e.timers.values()]) t.f(); // no click followed (a long press)
+  assert.deepEqual(e.take(), ['hint', 'no hint']);
+});
+
+test('reading: refused, refused again, blocked; closing and a successful read start over', async () => {
+  const e = askEnv();
+  const a = C.createAsk(e);
+  const refuse = async (perm) => {
+    e.perm = perm || 'prompt';
+    const p = a.run();
+    e.reads.pop().no(new Error('refused'));
+    assert.equal(await p, undefined);
+    return e.take().filter((s) => s !== 'read');
+  };
+  assert.deepEqual(await refuse(), ['panel refused']);
+  assert.deepEqual(await refuse(), ['panel ', 'panel again']);
+  assert.deepEqual(await refuse('denied'), ['panel ', 'panel blocked']);
+  assert.deepEqual(await refuse(''), ['panel ', 'panel again'], 'the permission is not known');
+  a.close();
+  assert.deepEqual(e.take(), ['panel ']);
+  assert.deepEqual(await refuse(), ['panel refused']);
+  const p = a.run();
+  e.reads.pop().ok('x');
+  await p;
+  e.take();
+  assert.deepEqual(await refuse(), ['panel refused']);
+  e.fire(C.ASK_REFUSED_MS);
+  assert.deepEqual([e.take(), e.timers.size], [['panel '], 0]);
+  e.read = () => { throw new Error('no such function'); };
+  assert.equal(await a.run(), undefined);
+  assert.deepEqual(e.take(), ['panel refused']);
+});
+
+test('reading: of two reads at once, only one is sent and only the newest reports a refusal', async () => {
+  const e = askEnv();
+  const a = C.createAsk(e);
+  const p1 = a.run(), p2 = a.run();
+  e.reads[0].no(new Error('replaced'));
+  assert.equal(await p1, undefined);
+  assert.deepEqual(e.take(), ['read', 'read']);
+  e.reads[1].ok('x');
+  assert.equal(await p2, 'x');
+  const p3 = a.run(), p4 = a.run();
+  e.reads[2].ok('y');
+  assert.equal(await p3, 'y');
+  e.reads[3].ok('y');
+  assert.equal(await p4, undefined, 'already sent');
+  assert.ok(!e.take().some((s) => s.startsWith('panel')));
+});
+
+test('reading: the texts by browser, in both languages', () => {
+  const ja = require('../i18n/ja.js');
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15';
+  assert.equal(C.askFamily({ userAgent: iphone + ' Version/26.0 Mobile Safari/604.1' }), 'webkit');
+  assert.equal(C.askFamily({ userAgent: iphone + ' FxiOS/140.0 Mobile Safari/604.1' }), 'webkit');
+  assert.equal(C.askFamily({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0' }), 'firefox');
+  assert.equal(C.askFamily({ userAgent: 'Chrome', userAgentData: {} }), 'chromium');
+  for (const family of ['webkit', 'firefox', 'chromium']) {
+    for (const state of ['waiting', 'refused', 'again', 'blocked']) {
+      for (const touch of [true, false]) assert.ok(ja[C.askMessage(state, { family, touch }).key], `${family} ${state}`);
+    }
+  }
+  assert.match(I.text(C.askMessage('waiting', { family: 'webkit' }), true), /"Paste"/);
+  assert.match(I.text(C.askMessage('waiting', { family: 'chromium' }), true), /"Allow"/);
+  assert.match(I.text(C.askMessage('again', { family: 'webkit', mac: true }), true), /⌘V/);
+});
+
+test('reading: the message stays clear of the bubble, then of the HUD, inside the visible area', () => {
+  const size = { w: 280, h: 60 };
+  const hit = (p, o) => p.left < o.r && o.l < p.left + size.w && p.top < o.b && o.t < p.top + size.h;
+  for (const [w, h, hud] of [[390, 664, { l: 0, t: 420, r: 390, b: 664 }], [667, 375, { l: 380, t: 8, r: 659, b: 300 }], [1280, 800, { l: 900, t: 8, r: 1272, b: 260 }]]) {
+    const area = { l: 0, t: 0, r: w, b: h };
+    for (let x = hud.l + 20; x < hud.r; x += 40) {
+      for (let y = hud.t + 20; y < hud.b; y += 40) {
+        const p = C.askPlace(size, area, { x, y }, [hud], true);
+        assert.ok(p.left >= 0 && p.top >= 0 && p.left + size.w <= w && p.top + size.h <= h, `${w}x${h} ${x},${y}: outside`);
+        assert.ok(!hit(p, { l: x - C.BUBBLE_X, r: x + C.BUBBLE_X, t: y - C.BUBBLE_Y, b: y + C.BUBBLE_Y }), `${w}x${h} ${x},${y}: under the bubble`);
+        assert.ok(!hit(p, hud), `${w}x${h} ${x},${y}: over the HUD`);
+      }
+    }
+  }
+  // No room at all: still inside
+  assert.deepEqual(C.askPlace(size, { l: 0, t: 0, r: 200, b: 50 }, { x: 10, y: 10 }, []), { left: 8, top: 8 });
+});
+
 test('notifications are translated (English and Japanese)', () => {
   const ja = require('../i18n/ja.js');
   global.Y2I18nCatalog = { ja };
