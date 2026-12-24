@@ -376,9 +376,11 @@
       // dropped instead, and the page says that there is no connection
       if (s === 'disconnected' && !interrupted) {
         interrupted = true;
+        clip.interrupted(true);
         updateNoVideo(null);
       } else if (s === 'connected' && interrupted) {
         interrupted = false;
+        clip.interrupted(false);
         inputDirty = true; // releases that were dropped
         releaseAll('interrupted');
         updateNoVideo(null);

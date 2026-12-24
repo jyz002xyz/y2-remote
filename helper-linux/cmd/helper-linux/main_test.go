@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -178,13 +180,34 @@ func TestStopCaptureClearsClipboard(t *testing.T) {
 		done := make(chan struct{})
 		close(done)
 		cp.cancel, cp.encDone, cp.sess = func() {}, done, s
-		h.stopCapture(cp, endedByHelper, "test")
+		h.stopCapture(cp, endedByHelper, "test", false)
 		want := []string{}
 		if wrote {
 			want = []string{"secret", ""}
 		}
 		if !slices.Equal(s.clip, want) && !(len(want) == 0 && len(s.clip) == 0) {
 			t.Fatalf("wrote %v: clipboard %q", wrote, s.clip)
+		}
+	}
+}
+
+// What was held when screen sharing stops is not logged after input from the key-input field
+func TestStopCaptureLogsNoKeyFieldInput(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		var out bytes.Buffer
+		h := newTestHelper(t, "clipboard", nil, nil)
+		h.log = slog.New(slog.NewTextHandler(&out, nil))
+		s := &fakeSession{}
+		cp := newTestCapture(h, s)
+		if err := cp.in.Key("ShiftLeft", true); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		close(done)
+		cp.cancel, cp.encDone, cp.sess = func() {}, done, s
+		h.stopCapture(cp, endedByHelper, "test", private)
+		if got := strings.Contains(out.String(), "ShiftLeft"); got == private {
+			t.Fatalf("private %v: %s", private, out.String())
 		}
 	}
 }

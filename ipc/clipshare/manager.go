@@ -18,6 +18,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -92,6 +93,10 @@ type Manager struct {
 	foreign []string // MIME types of the current owner if it is another application (nil if y2-remote owns it)
 	gen     uint64   // incremented on every owner change and state change that invalidates a snapshot
 	wg      sync.WaitGroup
+
+	owners   atomic.Int32    // OwnerChanged calls that have not taken mu yet: what is being read may be another owner's
+	readCtx  context.Context // for reading the host clipboard; ended by Close (made by the first read)
+	stopRead context.CancelFunc
 }
 
 func (m *Manager) now() time.Time {
@@ -176,7 +181,9 @@ func (m *Manager) SetScene(paused, locked bool) {
 // owner offers). Content of another
 // owner is read and announced; y2-remote's own writes are not announced.
 func (m *Manager) OwnerChanged(own bool, mimes []string) {
+	m.owners.Add(1) // seen at once, also while another goroutine holds mu (snapshotAndAnnounce)
 	m.mu.Lock()
+	m.owners.Add(-1)
 	m.gen++
 	m.dropSnapLocked()
 	if own {
@@ -264,10 +271,14 @@ func (m *Manager) Tick() {
 }
 
 // Close ends clipboard sharing for this screen sharing period: running transfers are dropped (partial files deleted)
-// and the snapshot is released. Nothing is sent.
+// and the snapshot is released. Nothing is sent. A read of the host clipboard is given up, so that an application that
+// does not answer does not delay what comes next (clearing the clipboard).
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
+	if m.stopRead != nil {
+		m.stopRead()
+	}
 	if m.in != nil {
 		m.abortInLocked("canceled", false)
 	}

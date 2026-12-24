@@ -310,6 +310,7 @@
 
   const notices = {
     sent: (kind, names) => msg('Sent to host: {what}', { what: what(kind, names) }),
+    sentNoKey: (kind) => msg('Sent to the host\'s clipboard ({what}), but not pasted, because the connection was interrupted. Paste it on the host.', { what: what(kind) }),
     copied: (kind) => msg('Copied from host: {what}', { what: what(kind) }),
     downloaded: (names) => msg('Downloaded from host: {names}', { names: names.join(', ') }),
     notSent: (kind, names, reason) => msg('Not sent to the host ({what}): {reason}', { what: what(kind, names), reason: reasonMsg(reason) }),
@@ -385,6 +386,7 @@
     let server = null;               // the server policy (clip_policy), null until received
     let device = loadDevice(env.storage);
     let open = false;
+    let cut = false;                 // the connection is interrupted for now
     let nextId = 1 + Math.floor(Math.random() * (MAX_ID - 1));
     let out = null;                  // client -> host: { id, kind, items, sources, names, state, opts, timer }
     let inb = null;                  // host -> client: { id, kind, state, asm, commit, resolve, timer }
@@ -427,9 +429,10 @@
       clearTimer(t.timer);
       if (ok) {
         const shown = t.kind === 'file' && names && names.length === t.items.length ? names : t.names;
-        env.notify(notices.sent(t.kind, shown), 'ok');
-        log(`clip sent kind=${t.kind}`);
-        if (t.opts.after) t.opts.after();
+        const noKey = t.interrupted && !!t.opts.after;
+        env.notify(noKey ? notices.sentNoKey(t.kind) : notices.sent(t.kind, shown), noKey ? 'warn' : 'ok');
+        log(`clip sent kind=${t.kind}${noKey ? ' without the paste key' : ''}`);
+        if (t.opts.after && !noKey) t.opts.after();
       } else {
         env.notify(notices.notSent(t.kind, t.names, reason), 'bad');
         log(`clip not sent kind=${t.kind} reason=${reason}`);
@@ -471,7 +474,7 @@
       if (r) return fail(r);
       const id = newId();
       return new Promise((resolve) => {
-        out = { id, kind, items, sources, names, state: 'offered', opts, timer: 0, resolve, sent: 0 };
+        out = { id, kind, items, sources, names, state: 'offered', opts, timer: 0, resolve, sent: 0, interrupted: cut };
         out.total = items.reduce((a, it) => a + it.size, 0);
         armOut();
         env.sendJSON({ type: 'clip_offer', id, kind, items });
@@ -709,12 +712,19 @@
     }
 
     function onClose() {
-      open = false;
+      open = cut = false;
       if (out) finishOut(false, 'disconnected');
       if (inb) finishIn(false, 'disconnected');
       server = null;
       avail = null;
       env.changed();
+    }
+
+    // interrupted: the connection stopped for now (on), or is back. What is sent meanwhile may still arrive, but the
+    // paste key is left to the user then: like other input, it must not reach the host long after it was meant
+    function interrupted(on) {
+      cut = on;
+      if (on && out) out.interrupted = true;
     }
 
     // setDevice turns a kind on or off for this device and tells the gateway. A kind the server disabled cannot be
@@ -731,7 +741,7 @@
     }
 
     return {
-      onOpen, onClose, onMessage, send, fetch, setDevice,
+      onOpen, onClose, onMessage, send, fetch, setDevice, interrupted,
       cancel() { abortOut('canceled', true); abortIn('canceled', true); },
       server: () => server,
       device: () => device,
@@ -1299,7 +1309,7 @@
     }
 
     render();
-    return { ctrl, attach, detach, render, auto };
+    return { ctrl, attach, detach, render, auto, interrupted: ctrl.interrupted };
   }
 
   const api = {

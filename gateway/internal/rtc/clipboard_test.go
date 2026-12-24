@@ -21,6 +21,19 @@ func fullPolicy() ipc.ClipPolicy {
 		MaxText: 1 << 20, MaxImage: 32 << 20, MaxFile: 256 << 20, MaxFiles: 20, MaxTotal: 1 << 30, Rate: 8 << 20}
 }
 
+// Text messages on the clipboard channel are limited in number
+func TestClipMessageRate(t *testing.T) {
+	p := testPeer(nopSink{}, InputRate)
+	for i := range ClipMessageBurst {
+		if err := p.handleClip([]byte(`{"type":"clip_abort","id":1,"reason":"canceled"}`), true); errors.Is(err, errClipRate) {
+			t.Fatalf("message %d was refused", i+1)
+		}
+	}
+	if err := p.handleClip([]byte(`{"type":"clip_abort","id":1,"reason":"canceled"}`), true); !errors.Is(err, errClipRate) {
+		t.Fatalf("over the limit: %v", err)
+	}
+}
+
 type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time          { return c.t }

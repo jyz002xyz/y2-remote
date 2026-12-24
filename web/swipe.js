@@ -142,7 +142,7 @@
     const near = (x, y) => letters.map((c) => ({ c, d: dist(keys[c].x - x, keys[c].y - y) })).filter((k) => k.d <= P.reach);
     const starts = near(xy[0], xy[1]), ends = near(xy[xy.length - 2], xy[xy.length - 1]);
 
-    learned = learned || {};
+    learned = Object.assign(Object.create(null), learned); // "constructor" is a word, not a property
     const extra = new Map(); // learned words that are not in the dictionary (used twice or more, as in suggest.js)
     for (const [lw, l] of Object.entries(learned)) if (l.n >= 2) addWord(extra, l.w, lw, Math.min(7, 3.5 + 0.4 * l.n));
 

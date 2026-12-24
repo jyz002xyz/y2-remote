@@ -115,7 +115,7 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 
 - The listen address (`listen`) may only be a loopback IP (127.0.0.1, ::1) or an IP in the Tailscale address ranges (100.64.0.0/10, fd7a:115c:a1e0::/48).
   Because other networks use 100.64.0.0/10 too, such an address must also belong to Tailscale's network interface on this machine.
-  On a Tailscale address, HTTP and ICE accept only peers whose address is in those ranges: an operating system may also accept traffic for the address that arrives on another interface, for example from the LAN.
+  On a Tailscale address, HTTP and ICE accept only peers whose address is in those ranges: an operating system may also accept traffic for the address that arrives on another interface, for example from the LAN. This looks at the peer's address, not at the interface, and is an addition to TLS and the passkey, not a replacement.
   (Devices behind a Tailscale subnet router that does not translate addresses, `--snat-subnet-routes=false`, are refused too.)
   `0.0.0.0`, host names, LAN IPs, etc. cause startup to be refused
 - **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update

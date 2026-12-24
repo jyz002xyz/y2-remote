@@ -23,10 +23,7 @@ func Listen(network, addr string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a, ok := l.Addr().(*net.TCPAddr); ok && IsTailnet(a.IP) {
-		return &filterListener{Listener: l, f: &peerFilter{allow: isTailnetAddr}}, nil
-	}
-	return l, nil
+	return filterTCP(l), nil
 }
 
 // ListenPacket opens a UDP socket with ListenConfig, with the same rule for peers as Listen.
@@ -35,8 +32,5 @@ func ListenPacket(network, addr string) (net.PacketConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u, ok := c.(*net.UDPConn); ok && IsTailnet(u.LocalAddr().(*net.UDPAddr).IP) {
-		return &filterPacketConn{UDPConn: u, f: &peerFilter{allow: isTailnetAddr}}, nil
-	}
-	return c, nil
+	return filterUDP(c, c.LocalAddr()), nil
 }

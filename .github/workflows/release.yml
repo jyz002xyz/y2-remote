@@ -13,7 +13,8 @@ env:
   GOTOOLCHAIN: auto
 jobs:
   # Only version tags are released (v1.2.3, v1.2.3-rc.1): the tag name goes into commands and file names. The commit must
-  # be on main
+  # be on main. (This guards against mistakes. A tagged commit brings its own copy of this file, so who may release is
+  # decided by the repository's rules for v* tags)
   tag:
     permissions:
       contents: read
@@ -205,7 +206,7 @@ jobs:
           cat SHA256SUMS
       # Anyone can check that a package was built by this workflow from this repository:
       #   gh attestation verify <file> --repo jyz002xyz/y2-remote \
-      #     --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml
+      #     --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml --source-ref refs/tags/<tag>
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
@@ -220,7 +221,7 @@ jobs:
           if ((${#msi[@]})); then notes+=" Trial installer for Windows 11 (.msi): it is not signed, so Windows shows a warning."; fi
           pkg=(*.pkg)
           if ((${#pkg[@]})); then notes+=" Package for macOS 14 or later (.pkg)."; fi
-          notes+=" Verify where a file comes from with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml\` (build provenance); SHA256SUMS only shows that a download is complete."
+          notes+=" Verify where a file comes from with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref $GITHUB_REF\` (build provenance); SHA256SUMS only shows that a download is complete."
           # v1.2.3-rc.1 is a pre-release: it must not become the "latest" release
           pre=()
           if [[ $GITHUB_REF_NAME == *-* ]]; then pre=(--prerelease); fi

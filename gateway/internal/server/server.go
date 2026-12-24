@@ -874,7 +874,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		cur := s.cur
 		s.mu.Unlock()
 		if cur != nil && (cur.peer() != nil || s.testToClient != nil) {
-			s.tellStopped(cur.sid, c.Reason, s.sendToClient)
+			s.tellStopped(cur.sid, c.Reason, s.sendArrived(cur))
 		} else {
 			s.sendToClient(captureClosedMsg(c.Reason))
 		}
@@ -952,6 +952,18 @@ func (s *Server) sendToClient(v any) {
 	s.mu.Unlock()
 	if cur != nil && cur.peer() != nil {
 		cur.peer().SendControl(v)
+	}
+}
+
+// sendArrived returns the function that sends to this connection's client and reports when the message arrived.
+func (s *Server) sendArrived(ss *session) func(v any, arrived func()) {
+	return func(v any, arrived func()) {
+		if s.testToClient != nil {
+			s.testToClient(v)
+			arrived()
+		} else if p := ss.peer(); p != nil {
+			p.SendControlArrived(v, arrived)
+		}
 	}
 }
 
@@ -1519,7 +1531,7 @@ func (s *Server) startPeer(ss *session, offer string) error {
 				p.SendControl(inputBlockedMsg(true))
 			}
 			if r := s.stoppedReason(); r != "" {
-				s.tellStopped(ss.sid, r, p.SendControl)
+				s.tellStopped(ss.sid, r, p.SendControlArrived)
 			}
 			s.cursor.controlOpen()
 		},

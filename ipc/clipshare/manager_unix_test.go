@@ -571,6 +571,54 @@ func TestLockedAndPaused(t *testing.T) {
 	expect(t, cs, ipc.ClipControl{Kind: ipc.ClipAvailable, ClipKind: "text", Items: items(7)})
 }
 
+// slowHost calls onRead while the clipboard is being read.
+type slowHost struct {
+	*fakeHost
+	onRead func(ctx context.Context)
+}
+
+func (h *slowHost) ReadClipboard(ctx context.Context, mime string, limit int64) ([]byte, error) {
+	h.onRead(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return h.fakeHost.ReadClipboard(ctx, mime, limit)
+}
+
+// Close does not wait for an application that does not hand over its content: the helper clears the clipboard after it
+func TestCloseEndsRead(t *testing.T) {
+	e := newEnv(t)
+	reading := make(chan struct{})
+	e.m.Host = &slowHost{e.host, func(ctx context.Context) {
+		close(reading)
+		select {
+		case <-ctx.Done():
+		case <-time.After(20 * time.Second):
+			t.Error("the read was not given up")
+		}
+	}}
+	e.host.foreign = map[string][]byte{"text/plain;charset=utf-8": []byte("hunter2")}
+	e.m.SetScene(true, false)
+	e.m.OwnerChanged(false, []string{"text/plain;charset=utf-8"})
+	e.m.SetScene(false, false) // reads in the background
+	<-reading
+	e.m.Close()
+	cs, _ := e.gw.take()
+	expect(t, cs)
+}
+
+// An owner change that waits for the lock counts already: what was read may be the new owner's content, whose mark of
+// secret content is not known yet
+func TestOwnerChangeWhileAnnouncing(t *testing.T) {
+	e := newEnv(t)
+	e.host.foreign = map[string][]byte{"text/plain;charset=utf-8": []byte("hunter2")}
+	e.m.Host = &slowHost{e.host, func(context.Context) { e.m.owners.Add(1) }}
+	e.m.OwnerChanged(false, []string{"text/plain;charset=utf-8"})
+	e.m.owners.Add(-1)
+	cs, _ := e.gw.take()
+	expect(t, cs)
+}
+
 func TestOwnWritesNotAnnounced(t *testing.T) {
 	e := newEnv(t)
 	e.m.OwnerChanged(true, nil)

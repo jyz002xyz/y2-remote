@@ -307,6 +307,27 @@ test('sending text: offer, chunks after accept, end, and the paste key only afte
   }
 });
 
+test('no paste key for content sent while the connection was interrupted', async () => {
+  const { env, ctrl } = started();
+  let pasted = 0;
+  const send = async (before, during) => {
+    before();
+    const p = ctrl.send('text', [{ data: new TextEncoder().encode('x') }], { after: () => pasted++ });
+    const { id } = lastJSON(env);
+    during();
+    ctrl.onMessage(J({ type: 'clip_accept', id }));
+    await flush();
+    ctrl.onMessage(J({ type: 'clip_done', id }));
+    assert.equal(await p, true);
+  };
+  await send(() => {}, () => { ctrl.interrupted(true); ctrl.interrupted(false); });
+  await send(() => ctrl.interrupted(true), () => ctrl.interrupted(false));
+  assert.equal(pasted, 0);
+  assert.match(env.notices.at(-1).en, /not pasted/);
+  await send(() => {}, () => {});
+  assert.equal(pasted, 1);
+});
+
 test('sending a large file: 16 KiB chunks, contiguous offsets, waits while 256 KiB are buffered', async () => {
   const { env, ctrl } = started();
   const size = (1 << 20) + 5000;

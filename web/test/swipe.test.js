@@ -72,6 +72,16 @@ test('learned words: one that is not in the dictionary after two uses; a used on
   assert.equal(words(draw('to'), { [other.toLowerCase()]: { w: other, n: 10 } })[0], other);
 });
 
+test('a word that is also a property name of every object', () => {
+  for (const w of ['constructor', 'valueof']) {
+    const small = SW.buildIndex(SG.parseDict(`${w}\t60\nthe\t100\n`));
+    const [c] = SW.decode(small, draw(w), kb, {});
+    assert.equal(c.word, w);
+    assert.ok(Object.values(c).every((v) => !Number.isNaN(v)), JSON.stringify(c));
+  }
+  assert.equal(words(draw('constructor'))[0], 'constructor');
+});
+
 test('nothing for no path, one place, a missing dictionary or keyboard', () => {
   assert.deepEqual(words([]), []);
   assert.deepEqual(words([{ x: 1, y: 1 }]), []);

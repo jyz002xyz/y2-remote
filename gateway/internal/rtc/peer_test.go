@@ -667,7 +667,7 @@ func TestErrorsDoNotQuoteTheClient(t *testing.T) {
 func TestLastInput(t *testing.T) {
 	p := testPeer(nopSink{}, InputRate)
 	base := time.Now().Add(-time.Hour)
-	p.lastInput.Store(base.UnixNano())
+	p.lastInput.Store(&base)
 	notMoved := func(what string) {
 		t.Helper()
 		if !p.LastInput().Equal(base) {
@@ -687,7 +687,10 @@ func TestLastInput(t *testing.T) {
 	if !p.LastInput().After(base) {
 		t.Fatal("pointer motion did not advance the last input time")
 	}
-	p.lastInput.Store(base.UnixNano())
+	if !strings.Contains(p.LastInput().String(), " m=") { // setting the wall clock must not change the idle time
+		t.Fatal("the last input time has no monotonic reading")
+	}
+	p.lastInput.Store(&base)
 	_ = send(t, p, LabelInput, keyMsg(2, "KeyA", true))
 	if !p.LastInput().After(base) {
 		t.Fatal("key input did not advance the last input time")

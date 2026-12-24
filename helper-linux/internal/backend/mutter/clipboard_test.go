@@ -98,6 +98,18 @@ func TestReadWhileOwnerChanges(t *testing.T) {
 	if _, err := s.readCurrent(ok); err != nil {
 		t.Fatal(err)
 	}
+
+	// A change that was already handed to the watcher during the read counts too
+	b, err = s.readCurrent(func() ([]byte, error) {
+		s.changeCh = make(chan struct{}, 1)
+		s.ownerChanged(false, []string{clipshare.MIMESecret})
+		close(s.changeCh)
+		s.deliverOwner()
+		return []byte("hunter2"), nil
+	})
+	if !errors.Is(err, errOwnerChanged) || b != nil {
+		t.Fatalf("changed and delivered while reading: %q %v", b, err)
+	}
 }
 
 // D12: clear only y2-remote's own content while it is still the owner

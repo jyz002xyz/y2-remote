@@ -257,7 +257,7 @@
   function isKnown(dict, word, learned) {
     const lw = String(word || '').toLowerCase();
     if (dict && dict.byLower.has(lw)) return true;
-    const l = learned && learned[lw];
+    const l = learned && Object.hasOwn(learned, lw) && learned[lw];
     return !!(l && l.n >= LEARN_MIN_COUNT);
   }
 

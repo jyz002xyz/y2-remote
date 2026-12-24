@@ -1,8 +1,14 @@
 package netutil
 
 import (
+	"io/fs"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,6 +47,82 @@ func TestListenLoopbackNotFiltered(t *testing.T) {
 	defer c.Close()
 	if _, ok := c.(*filterPacketConn); ok {
 		t.Error("the loopback UDP socket is filtered")
+	}
+}
+
+// listenerAt is a listener that says it is bound to another address.
+type listenerAt struct {
+	net.Listener
+	addr net.Addr
+}
+
+func (l listenerAt) Addr() net.Addr { return l.addr }
+
+// Sockets on Tailscale's addresses are filtered, and only those
+func TestFilteredAddresses(t *testing.T) {
+	u, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	inside, outside := netip.MustParseAddr("100.100.1.2"), netip.MustParseAddr("192.168.1.2")
+	for s, want := range map[string]bool{
+		"100.64.0.1": true, "::ffff:100.64.0.1": true, "fd7a:115c:a1e0::1": true,
+		"127.0.0.1": false, "192.168.1.2": false, "::1": false, "0.0.0.0": false,
+	} {
+		ip := net.ParseIP(s)
+		l, tcp := filterTCP(listenerAt{addr: &net.TCPAddr{IP: ip}}).(*filterListener)
+		c, udp := filterUDP(u, &net.UDPAddr{IP: ip}).(*filterPacketConn)
+		if tcp != want || udp != want {
+			t.Errorf("%s: filtered TCP %v UDP %v, want %v", s, tcp, udp, want)
+		}
+		if tcp && (!l.f.ok(inside) || l.f.ok(outside)) || udp && (!c.f.ok(inside) || c.f.ok(outside)) {
+			t.Errorf("%s: wrong peers", s)
+		}
+	}
+	// No way around the filter for a library that looks for more methods
+	var c any = filterUDP(u, &net.UDPAddr{IP: net.ParseIP("100.64.0.1")})
+	if _, ok := c.(interface {
+		ReadFromUDPAddrPort([]byte) (int, netip.AddrPort, error)
+	}); ok {
+		t.Error("packets can be read past the filter")
+	}
+	if _, ok := c.(syscall.Conn); ok {
+		t.Error("the socket can be used past the filter")
+	}
+}
+
+// Every listening socket of the gateway goes through this package. (The settings only try whether an address is free.)
+func TestOnlyNetutilListens(t *testing.T) {
+	direct := regexp.MustCompile(`\bnet\.Listen(TCP|UDP|Packet)?\(|\bListenConfig\b|\.ListenAndServe`)
+	n := 0
+	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		p = filepath.ToSlash(p)
+		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		n++
+		switch {
+		case strings.Contains(p, "/internal/netutil/"), strings.Contains(p, "/cmd/selftest-"),
+			strings.HasSuffix(p, "/internal/settings/manager.go"):
+			return nil
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if code, _, _ := strings.Cut(line, "//"); direct.MatchString(code) && !strings.Contains(code, "netutil.") {
+				t.Errorf("%s:%d: opens a listening socket without netutil", p, i+1)
+			}
+		}
+		return nil
+	})
+	if err != nil || n < 50 {
+		t.Fatalf("read %d files: %v", n, err)
 	}
 }
 
@@ -113,7 +195,7 @@ func TestPacketConnDropsOtherPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer u.Close()
-	var c net.PacketConn = &filterPacketConn{UDPConn: u, f: only("127.0.0.3")}
+	var c net.PacketConn = &filterPacketConn{PacketConn: u, u: u, f: only("127.0.0.3")}
 	if _, ok := c.(ice.AddrPortReaderWriter); !ok {
 		t.Error("pion/ice would allocate for each packet")
 	}

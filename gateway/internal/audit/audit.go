@@ -97,22 +97,55 @@ func (l *Log) appendLocked(b []byte) error {
 	if l.closed {
 		return os.ErrClosed
 	}
-	if l.f != nil && l.size > 0 && l.size+int64(len(b)) > l.maxSize {
-		// Closed first: Windows does not rename an open file
-		_ = l.f.Close()
-		l.f = nil
-		if err := os.Rename(l.path, l.path+OldSuffix); err != nil {
-			slog.Warn("cannot start a new audit log file; continuing with the old one", "path", l.path, "err", err)
-		}
+	if err := l.currentLocked(); err != nil {
+		return err
 	}
-	if l.f == nil {
-		if err := l.openLocked(); err != nil {
+	if l.size > 0 && l.size+int64(len(b)) > l.maxSize {
+		if err := l.replaceLocked(int64(len(b))); err != nil {
 			return err
 		}
 	}
-	n, err := l.f.Write(b)
-	l.size += int64(n)
+	_, err := l.f.Write(b)
 	return err
+}
+
+// currentLocked makes l.f the file that is at the path now, and l.size its size. Another gateway with the same state
+// folder may have written to it or replaced it: events written to a file that was replaced twice would be lost.
+func (l *Log) currentLocked() error {
+	if l.f != nil {
+		fi, err := l.f.Stat()
+		if at, perr := os.Lstat(l.path); err == nil && perr == nil && os.SameFile(fi, at) {
+			l.size = fi.Size()
+			return nil
+		}
+		_ = l.f.Close()
+		l.f = nil
+	}
+	return l.openLocked()
+}
+
+// replaceLocked starts a new file if n more bytes do not fit, one gateway at a time.
+func (l *Log) replaceLocked(n int64) error {
+	// Closed first: Windows does not rename an open file
+	_ = l.f.Close()
+	l.f = nil
+	lock, err := fsutil.Lock(l.path+".lock", true)
+	if err != nil {
+		return l.openLocked() // another gateway is doing it, or the next event tries again
+	}
+	defer lock.Close()
+	if err := l.openLocked(); err != nil {
+		return err
+	}
+	if l.size+n <= l.maxSize { // another gateway has done it
+		return nil
+	}
+	_ = l.f.Close()
+	l.f = nil
+	if err := os.Rename(l.path, l.path+OldSuffix); err != nil {
+		slog.Warn("cannot start a new audit log file; continuing with the old one", "path", l.path, "err", err)
+	}
+	return l.openLocked()
 }
 
 func (l *Log) openLocked() error {

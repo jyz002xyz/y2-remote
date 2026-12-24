@@ -84,11 +84,21 @@ func TestStoppedResumes(t *testing.T) {
 	s.mu.Lock()
 	sid := s.cur.sid
 	s.mu.Unlock()
+	// ... and so does one that was sent the message but did not get it, like a phone that is asleep
 	told := ""
-	s.tellStopped(sid, s.stoppedReason(), func(v any) { told, _ = v.(map[string]any)["reason"].(string) })
+	var arrived func()
+	s.tellStopped(sid, s.stoppedReason(), func(v any, f func()) {
+		told, _ = v.(map[string]any)["reason"].(string)
+		arrived = f
+	})
 	if told != ipc.CaptureClosedExternal {
 		t.Fatalf("told %q", told)
 	}
+	dial("?resume=1")
+	if h2.nextControl(t, ipc.CtrlCaptureStart, 300*time.Millisecond) != nil {
+		t.Fatal("capture_start for a client that the message did not reach")
+	}
+	arrived()
 	dial("?resume=1")
 	if h2.nextControl(t, ipc.CtrlCaptureStart, 3*time.Second) == nil {
 		t.Fatal("no capture_start after resume")
@@ -132,7 +142,7 @@ func TestStoppedStaysOverGatewayRestart(t *testing.T) {
 	if r := s.stoppedReason(); r != ipc.CaptureClosedExternal {
 		t.Fatalf("after a restart: %q", r)
 	}
-	s.tellStopped("", s.stoppedReason(), func(any) {})
+	s.tellStopped("", s.stoppedReason(), func(_ any, arrived func()) { arrived() })
 	s.resume(&session{log: s.log})
 	if r := start().stoppedReason(); r != "" {
 		t.Fatalf("after resume and a restart: %q", r)

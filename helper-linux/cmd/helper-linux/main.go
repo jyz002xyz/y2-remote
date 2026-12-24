@@ -688,9 +688,9 @@ func releaseAll(cp *capture, private bool) string {
 // stopCapture stops screen sharing: releases pressed inputs, ends clipboard sharing, clears the clipboard if
 // y2-remote's content is still there (D12), stops the encoder, restores the IBus engine and closes the Mutter session.
 // (The clipboard comes before what can take long, so that it is also cleared when the helper is being stopped.)
-// by and reason only say who ended it and why (no content).
-func (h *helper) stopCapture(cp *capture, by, reason string) {
-	h.log.Info("released all pressed inputs", "reason", reason, "released", releaseAll(cp, false))
+// by and reason only say who ended it and why (no content). private: the last input came from the key-input field.
+func (h *helper) stopCapture(cp *capture, by, reason string, private bool) {
+	h.log.Info("released all pressed inputs", "reason", reason, "released", releaseAll(cp, private))
 	cp.cancel()
 	if cp.clip != nil {
 		cp.sess.WatchClipboard(nil)
@@ -782,7 +782,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			if ctx.Err() != nil {
 				reason = "shutdown"
 			}
-			h.stopCapture(cp, endedByHelper, reason)
+			h.stopCapture(cp, endedByHelper, reason, l.keyField)
 		}
 	}()
 
@@ -819,7 +819,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			}
 			return
 		case <-closedOutside:
-			h.endClosedOutside(c, cp)
+			h.endClosedOutside(l, cp)
 			cp = nil
 			continue
 		}
@@ -848,7 +848,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 				}
 			case ctl.Kind == ipc.CtrlCaptureStop && cp != nil:
 				h.log.Info("screen sharing stop requested (no client left)")
-				h.stopCapture(cp, endedByHelper, "capture_stop")
+				h.stopCapture(cp, endedByHelper, "capture_stop", l.keyField)
 				cp = nil
 			}
 			continue
@@ -886,8 +886,8 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 // endClosedOutside ends a screen sharing period whose session was closed from outside: the same cleanup as a normal
 // stop, then capture_closed to the gateway. The helper keeps running; the next capture_start creates a new session,
 // unless the limit of external closes was reached.
-func (h *helper) endClosedOutside(c *ipc.Conn, cp *capture) {
-	h.stopCapture(cp, endedByExternal, "session_closed")
+func (h *helper) endClosedOutside(l *link, cp *capture) {
+	h.stopCapture(cp, endedByExternal, "session_closed", l.keyField)
 	limited, closes := h.recordExternalClose()
 	reason := ipc.CaptureClosedExternal
 	if limited {
@@ -895,7 +895,7 @@ func (h *helper) endClosedOutside(c *ipc.Conn, cp *capture) {
 		h.log.Warn("screen sharing closed from outside repeatedly; not recreating for a while",
 			"closes", closes, "window", externalCloseWindow.String())
 	}
-	if err := c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason}); err != nil {
+	if err := l.send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason}); err != nil {
 		h.log.Debug("cannot send capture_closed", "err", err)
 	}
 }

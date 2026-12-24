@@ -48,19 +48,22 @@ func (m *Manager) dropSnapLocked() {
 }
 
 // snapshotAndAnnounce reads the content offered by another owner and announces it (clip_available), unless the
-// state changed meanwhile (gen).
+// state changed meanwhile (gen) or is about to (owners: that call announces the new owner's content itself).
 func (m *Manager) snapshotAndAnnounce(gen uint64, mimes []string) {
 	m.mu.Lock()
-	if m.policy == nil {
+	if m.policy == nil || m.closed {
 		m.mu.Unlock()
 		return
 	}
-	pol := *m.policy
+	if m.readCtx == nil {
+		m.readCtx, m.stopRead = context.WithCancel(context.Background())
+	}
+	ctx, pol := m.readCtx, *m.policy
 	m.mu.Unlock()
-	s := m.takeSnapshot(&pol, mimes)
+	s := m.takeSnapshot(ctx, &pol, mimes)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if gen != m.gen || !m.canAnnounceLocked() {
+	if gen != m.gen || m.owners.Load() != 0 || !m.canAnnounceLocked() {
 		s.release()
 		return
 	}
@@ -86,7 +89,7 @@ func naturalKind(mimes []string) string {
 }
 
 // takeSnapshot reads the offered content of the kind the types represent, within the policy's limits.
-func (m *Manager) takeSnapshot(pol *ipc.ClipPolicy, mimes []string) *snapshot {
+func (m *Manager) takeSnapshot(ctx context.Context, pol *ipc.ClipPolicy, mimes []string) *snapshot {
 	if slices.Contains(mimes, MIMESecret) {
 		return &snapshot{secret: true}
 	}
@@ -94,7 +97,6 @@ func (m *Manager) takeSnapshot(pol *ipc.ClipPolicy, mimes []string) *snapshot {
 	if kind == "" || !pol.Allows(false, kind) {
 		return &snapshot{}
 	}
-	ctx := context.Background()
 	read := func(order []string, limit int64) ([]byte, bool, bool) {
 		for _, t := range order {
 			if !slices.Contains(mimes, t) {

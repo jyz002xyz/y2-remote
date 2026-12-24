@@ -114,7 +114,10 @@ test('only words standing apart are returned for learning, not pieces of a passw
 test('a word that is also a property name of every object', () => {
   const l = S.learn({}, 'constructor');
   assert.equal(l.constructor.n, 1);
-  assert.ok(S.suggest(S.parseDict('the 100\nconstructed 5\n'), 'constructo', {}).every((c) => typeof c.word === 'string'));
+  assert.equal(S.suggest(S.parseDict('the\t100\nconstructed\t5\n'), 'constructe', {})[0].word, 'constructed');
+  // in the dictionary, its place does not depend on what every object has
+  assert.equal(S.suggest(S.parseDict('constructor\t60\nconstructors\t50\n'), 'constructo', {})[0].word, 'constructor');
+  assert.equal(S.isKnown(S.parseDict('the\t100\n'), 'constructor', {}), false);
 });
 
 // ---- the quality of the English dictionary ----

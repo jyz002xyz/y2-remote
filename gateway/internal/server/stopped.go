@@ -54,7 +54,7 @@ func (s *Server) setStopped(reason string) (was string) {
 	s.mu.Lock()
 	was = s.stopped
 	s.stopped = reason
-	s.stoppedTold = nil
+	s.stoppedTold = map[string]bool{}
 	s.mu.Unlock()
 	if s.stoppedPath() == "" || (was == "") == (reason == "") {
 		return was
@@ -94,15 +94,20 @@ func (s *Server) saveStoppedLocked(warn bool) {
 	})
 }
 
-// tellStopped tells a client that sharing was stopped on the host, and remembers which login session was told.
-func (s *Server) tellStopped(sid, reason string, send func(v any)) {
+// tellStopped tells a client that sharing was stopped on the host, and remembers which login session was told once send
+// reports that the message arrived: a phone that went to sleep a moment ago still counts as connected.
+func (s *Server) tellStopped(sid, reason string, send func(v any, arrived func())) {
 	s.mu.Lock()
 	if s.stoppedTold == nil {
 		s.stoppedTold = map[string]bool{}
 	}
-	s.stoppedTold[sid] = true
+	told := s.stoppedTold // setStopped starts a new map: arriving late does not count for the next time it is stopped
 	s.mu.Unlock()
-	send(captureClosedMsg(reason))
+	send(captureClosedMsg(reason), func() {
+		s.mu.Lock()
+		told[sid] = true
+		s.mu.Unlock()
+	})
 }
 
 func (s *Server) stoppedReason() string {

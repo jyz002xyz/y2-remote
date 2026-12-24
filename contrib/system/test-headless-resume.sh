@@ -2,7 +2,7 @@
 # Unit tests for contrib/system/headless-resume.sh (the decision to resume the headless session) and
 # scripts/is-headless-session.sh (the decision to start helper-linux). logind (loginctl) and systemctl are faked; the
 # real system is not touched.
-# Usage: ./contrib/system/test-headless-resume.sh
+# Usage: ./contrib/system/test-headless-resume.sh (not as root)
 set -uo pipefail
 export Y2_RESUME_TEST=1
 cd "$(dirname "$0")/../.." || exit 1
@@ -202,6 +202,19 @@ LOGINCTL="$tmp/loginctl" SYSTEMCTL="$tmp/systemctl" STATE_DIR="$FAKE/state" SETT
 rc=$?
 if [[ $rc == 2 ]] && [[ $(starts) == 0 ]]; then echo "ok   an invalid user name is rejected"; else
   echo "FAIL invalid user name: exit code $rc" >&2
+  fail=1
+fi
+
+# The overrides are ignored without Y2_RESUME_TEST=1 and as root. (Only that line of the script is run: without the
+# overrides the rest would look at the real system. Root is played by another variable in place of EUID)
+guard=$(grep -m1 '^\[\[ .*Y2_RESUME_TEST' "$root/contrib/system/headless-resume.sh")
+overrides_after() { # $1=EUID, $2=Y2_RESUME_TEST
+  fake_uid=$1 Y2_RESUME_TEST=$2 SYSTEMCTL=fake STATE_DIR=fake bash -c "${guard//EUID/fake_uid}"'; echo "${SYSTEMCTL:-}${STATE_DIR:-}"'
+}
+if [[ $guard == *EUID* && $(overrides_after 1000 1) == fakefake && -z $(overrides_after 0 1) && -z $(overrides_after 1000 "") ]]; then
+  echo "ok   the overrides are for tests only"
+else
+  echo "FAIL the overrides are used outside the tests" >&2
   fail=1
 fi
 

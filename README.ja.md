@@ -52,9 +52,10 @@ GNOME（Wayland）のデスクトップを、ブラウザだけで操作する�
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS   # 最後まで取れているか
 # このリポジトリのリリースの workflow で作られたか（入れ替えを見つけるのはこちら）。
-# gh は GitHub のコマンドの道具：sudo apt install gh の後に gh auth login
+# gh は GitHub のコマンドの道具（入れた後に gh auth login）。Ubuntu 26.04 に付属の版（2.46）は古くて使えないので、
+# GitHub の案内で入れる：https://github.com/cli/cli/blob/trunk/docs/install_linux.md
 gh attestation verify y2-remote_<版>_amd64.deb --repo jyz002xyz/y2-remote \
-  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml
+  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml --source-ref refs/tags/v<版>
 sudo apt install ./y2-remote_<版>_amd64.deb
 ```
 

@@ -218,10 +218,10 @@ type Peer struct {
 	logAt     map[string]time.Time
 	counts    InputCounts // counts of input sent to the helper (guarded by mu)
 
-	// lastInput is the time (UnixNano) of the last input from the client (a parseable message on the motion or
-	// input channel). Used to decide the idle disconnect (server idle). Input dropped by the rate limit still
-	// counts as activity
-	lastInput atomic.Int64
+	// lastInput is the time (with the monotonic clock) of the last input from the client (a parseable message on the
+	// motion or input channel). Used to decide the idle disconnect (server idle). Input dropped by the rate limit
+	// still counts as activity
+	lastInput atomic.Pointer[time.Time]
 
 	// clip follows clipboard transfers (clipboard.go). clipDone is closed when the peer closes (stops the stall
 	// check); clipSleep waits for the pacing of client -> host chunks (replaced in tests)
@@ -403,6 +403,23 @@ func (p *Peer) AddCandidate(c webrtc.ICECandidateInit) error {
 // SendControl sends JSON to the client on the control channel (dropped if it is not open).
 func (p *Peer) SendControl(v any) { p.sendJSON(LabelControl, v) }
 
+// SendControlArrived is SendControl that calls arrived once the client's device has acknowledged the message (never if
+// it was dropped or the connection ends before).
+func (p *Peer) SendControlArrived(v any, arrived func()) {
+	dc := p.sendJSON(LabelControl, v)
+	if dc == nil {
+		return
+	}
+	// The buffered amount counts what was sent and not acknowledged yet, so at 0 the message has arrived. The handler
+	// is set after sending: an earlier 0 would say nothing about it
+	var once sync.Once
+	dc.SetBufferedAmountLowThreshold(0)
+	dc.OnBufferedAmountLow(func() { once.Do(arrived) })
+	if dc.BufferedAmount() == 0 {
+		once.Do(arrived)
+	}
+}
+
 // SendCursor sends JSON to the client on the cursor channel (dropped if it is not open).
 func (p *Peer) SendCursor(v any) { p.sendJSON(LabelCursor, v) }
 
@@ -410,22 +427,26 @@ func (p *Peer) SendCursor(v any) { p.sendJSON(LabelCursor, v) }
 // dropped.
 const maxNoticeBuffered = 4 << 20
 
-func (p *Peer) sendJSON(label string, v any) {
+// sendJSON returns the channel the message was sent on, or nil if it was dropped.
+func (p *Peer) sendJSON(label string, v any) *webrtc.DataChannel {
 	p.mu.Lock()
 	dc := p.channels[label]
 	p.mu.Unlock()
 	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
-		return
+		return nil
 	}
 	// Normally nothing waits here. A client that does not read must not make the gateway hold ever more messages
 	if dc.BufferedAmount() > maxNoticeBuffered {
-		return
+		return nil
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return
+		return nil
 	}
-	_ = dc.SendText(string(b))
+	if err := dc.SendText(string(b)); err != nil {
+		return nil
+	}
+	return dc
 }
 
 // Stats returns the drop and error statistics.
@@ -451,8 +472,8 @@ func (p *Peer) InputCounts() InputCounts {
 // LastInput returns the time of the last input from the client (including pointer motion), or the zero time if there
 // has been none.
 func (p *Peer) LastInput() time.Time {
-	if n := p.lastInput.Load(); n != 0 {
-		return time.Unix(0, n)
+	if t := p.lastInput.Load(); t != nil {
+		return *t
 	}
 	return time.Time{}
 }
@@ -680,7 +701,8 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 	if (label == LabelMotion || label == LabelInput) && !isReleaseAll(m) {
 		// For the idle disconnect decision (content is not inspected). release_all is not counted because the
 		// client sends it automatically, e.g. when the page is hidden
-		p.lastInput.Store(time.Now().UnixNano())
+		now := time.Now()
+		p.lastInput.Store(&now)
 	}
 	helperCounts := p.hooks.HelperCounts != nil && p.hooks.HelperCounts()
 	if meta.Src != "" && !isKeyField(meta.Src) && !(helperCounts && isKeyOrText(m)) {

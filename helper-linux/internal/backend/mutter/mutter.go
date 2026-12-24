@@ -476,6 +476,7 @@ type session struct {
 	servedOK bool
 	watch    func(own bool, mimes []string)
 	change   *ownerChange  // the latest owner change, not delivered to watch yet
+	changes  uint64        // counts the owner changes (readCurrent)
 	changeCh chan struct{} // tells deliverOwner about change
 
 	stopping  atomic.Bool // we are stopping it ourselves (a Closed arriving after this is not an external stop)
@@ -699,6 +700,7 @@ func (s *session) ownerChanged(own bool, mimes []string) {
 	s.mu.Lock()
 	s.owner = own
 	s.change = &ownerChange{own, mimes}
+	s.changes++
 	s.mu.Unlock()
 	select {
 	case s.changeCh <- struct{}{}:
@@ -725,18 +727,20 @@ var errOwnerChanged = errors.New("the clipboard owner changed")
 
 // readCurrent calls read unless the watcher has not been told about the present owner yet, and drops what was read if
 // the owner changed meanwhile. The types the watcher knows (with the mark of secret content) belong to the owner it
-// was told about, while SelectionRead reads from the owner at the time of the call.
+// was told about, while SelectionRead reads from the owner at the time of the call. (The number of changes is compared
+// too: one that came during the read may have been handed to the watcher already.)
 func (s *session) readCurrent(read func() ([]byte, error)) ([]byte, error) {
-	changed := func() bool {
+	state := func() (waiting bool, changes uint64) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.change != nil
+		return s.change != nil, s.changes
 	}
-	if changed() {
+	waiting, before := state()
+	if waiting {
 		return nil, errOwnerChanged
 	}
 	b, err := read()
-	if changed() {
+	if _, after := state(); after != before {
 		clear(b)
 		return nil, errOwnerChanged
 	}

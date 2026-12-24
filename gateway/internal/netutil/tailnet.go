@@ -32,7 +32,8 @@ func isTailnetAddr(a netip.Addr) bool {
 
 // peerFilter decides which peers a socket on a Tailscale address accepts. Binding to the address is not enough to be
 // reachable through Tailscale only: an operating system may also accept packets for it that arrive on another
-// interface (Linux does), so a device on the same LAN could reach it with a route to this machine.
+// interface (Linux does), so a device on the same LAN could reach it with a route to this machine. Only the peer's
+// address is looked at, not the interface: TLS and the passkey do not rely on this filter.
 type peerFilter struct {
 	allow func(netip.Addr) bool
 
@@ -56,6 +57,23 @@ func (f *peerFilter) ok(from netip.Addr) bool {
 	return false
 }
 
+// filterTCP returns l, or on a Tailscale address l with the filter.
+func filterTCP(l net.Listener) net.Listener {
+	if a, ok := l.Addr().(*net.TCPAddr); ok && IsTailnet(a.IP) {
+		return &filterListener{Listener: l, f: &peerFilter{allow: isTailnetAddr}}
+	}
+	return l
+}
+
+// filterUDP returns c, or on a Tailscale address (local) c with the filter.
+func filterUDP(c net.PacketConn, local net.Addr) net.PacketConn {
+	u, isUDP := c.(*net.UDPConn)
+	if a, ok := local.(*net.UDPAddr); ok && isUDP && IsTailnet(a.IP) {
+		return &filterPacketConn{PacketConn: u, u: u, f: &peerFilter{allow: isTailnetAddr}}
+	}
+	return c
+}
+
 // filterListener closes connections from peers that the filter refuses.
 type filterListener struct {
 	net.Listener
@@ -76,15 +94,17 @@ func (l *filterListener) Accept() (net.Conn, error) {
 }
 
 // filterPacketConn drops packets from peers that the filter refuses. ReadFromAddrPort and WriteToAddrPort are the
-// interface that pion/ice uses to avoid an allocation per packet.
+// interface that pion/ice uses to avoid an allocation per packet. The other methods of *net.UDPConn, which would read
+// and write past the filter, are not available.
 type filterPacketConn struct {
-	*net.UDPConn
-	f *peerFilter
+	net.PacketConn // u
+	u              *net.UDPConn
+	f              *peerFilter
 }
 
 func (c *filterPacketConn) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
 	for {
-		n, a, err := c.UDPConn.ReadFromUDPAddrPort(b)
+		n, a, err := c.u.ReadFromUDPAddrPort(b)
 		if err != nil || c.f.ok(a.Addr()) {
 			return n, a, err
 		}
@@ -105,7 +125,7 @@ func (c *filterPacketConn) WriteToAddrPort(b []byte, a netip.AddrPort) (int, err
 	if !c.f.allow(a.Addr().Unmap().WithZone("")) {
 		return len(b), nil
 	}
-	return c.UDPConn.WriteToUDPAddrPort(b, a)
+	return c.u.WriteToUDPAddrPort(b, a)
 }
 
 func (c *filterPacketConn) WriteTo(b []byte, a net.Addr) (int, error) {

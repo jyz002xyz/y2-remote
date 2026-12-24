@@ -3,6 +3,7 @@ package audit
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -88,6 +89,37 @@ func TestAuditSizeLimit(t *testing.T) {
 	}
 	if n := last(path + OldSuffix); n >= 99 || n < 50 {
 		t.Fatalf("the last event in the file before is %v", n)
+	}
+}
+
+// Two gateways may write to the same file: when one replaces it, no event of the other one is lost
+func TestAuditSharedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	open := func() *Log {
+		l, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		l.maxSize = 2000
+		return l
+	}
+	busy, quiet := open(), open()
+	for i := range 100 {
+		busy.Write("busy", map[string]any{"n": i})
+		if i%20 == 19 {
+			quiet.Write("quiet", map[string]any{"n": i})
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(b), `"quiet"`) {
+				t.Fatalf("event %d of the quiet gateway is not in the file", i)
+			}
+			if !strings.Contains(string(b), fmt.Sprintf(`"n":%d`, i)) || len(b) > 2000 {
+				t.Fatalf("%d bytes", len(b))
+			}
+		}
 	}
 }
 

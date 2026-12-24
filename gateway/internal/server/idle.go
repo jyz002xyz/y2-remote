@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/gateway/internal/auth"
 )
 
 // Idle disconnect (added 2026-12-19). When there is no input from the client (including pointer movement;
@@ -83,7 +85,7 @@ func (w *idleWatch) step(now, last time.Time) (act idleAction, remaining time.Du
 	if w.timeout <= 0 {
 		return idleNone, 0
 	}
-	idle := now.Sub(last)
+	idle := auth.Elapsed(now, last)
 	switch {
 	case idle >= w.timeout:
 		return idleExpire, 0

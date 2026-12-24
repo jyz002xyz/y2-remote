@@ -54,9 +54,10 @@ Download the .deb (Ubuntu 26.04) from [Releases](https://github.com/jyz002xyz/y2
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS   # the download is complete
 # built by this repository's release workflow (this is the check that finds an exchanged file).
-# gh is GitHub's command-line tool: sudo apt install gh, then gh auth login
+# gh is GitHub's command-line tool (then: gh auth login). The one in Ubuntu 26.04 (2.46) is too old for this; install
+# it from GitHub: https://github.com/cli/cli/blob/trunk/docs/install_linux.md
 gh attestation verify y2-remote_<version>_amd64.deb --repo jyz002xyz/y2-remote \
-  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml
+  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml --source-ref refs/tags/v<version>
 sudo apt install ./y2-remote_<version>_amd64.deb
 ```
 
