@@ -397,9 +397,26 @@ gateway's own counting.
 |---|---|---|---|
 | `capture_closed` | helper → gateway | `reason` (required): `external`, `repeated` | The screen sharing session was closed from outside (for example the stop button in GNOME's top bar); the helper keeps running. `external`: the next `capture_start` creates a new session. `repeated`: it was closed repeatedly and the helper refuses `capture_start` for a while |
 
-The gateway passes `{"type":"capture_closed","reason":...}` to the client and logs the reason only. It marks the capture
-as not running: the next client connection sends `capture_start` again, even when it replaces a connected client
-(the number of clients never reached zero). A client that stays connected does not restart capturing by itself.
+The gateway passes `{"type":"capture_closed","reason":...}` to the client and logs the reason only. **Sharing then stays
+stopped until someone presses "Reconnect" on a client** (a connection to `/ws?resume=1`); where in doubt, nothing is shown:
+
+| What happens | Sharing | Why |
+|---|---|---|
+| The client's page stays open | Stays stopped | Someone at the host stopped it |
+| The helper starts again or reconnects | Stays stopped | Nobody asked for it |
+| The gateway starts again | Stays stopped | The state is kept in `sharing-stopped` next to the audit log. If the gateway cannot tell, it takes sharing as stopped |
+| The page connects again by itself, or is reloaded | Stays stopped | Not a decision to share again. The gateway sends `capture_closed` when the control channel opens, so the page says why |
+| Another device or browser connects | Stays stopped | Its user may not know that sharing was stopped; the page says so |
+| "Reconnect" is pressed, on any client | Starts again | An explicit request. With `repeated`, the helper may still refuse and report `capture_closed` again |
+
+While sharing is stopped the gateway sends no `capture_start` and passes no video on, whatever the helper sends. The audit
+log records `sharing_stopped` (`reason`) and `sharing_resumed` (`session`, `conn`, `remote`). `/ws?resume=1` also asks the
+helper again when no picture has come since capturing was asked for (its start may have failed).
+
+The client covers the picture as soon as it is no longer live (sharing stopped, the helper gone, the connection ended)
+and shows it again with the first new frame. In its place it says why: stopped on the host, the helper is not connected,
+the host is locked, or not connected to the gateway. The display being off, a withdrawn permission and a failed capture
+share one text, because the helper reports none of them.
 
 ### 9.4 Windows and macOS: platform `windows`, text method `keyevent`, capability `secure_desktop`
 

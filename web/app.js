@@ -64,6 +64,7 @@
     delete window.__y2SelftestIme;
     delete window.__y2SelftestCursorToggle;
     delete window.__y2SelftestControl;
+    delete window.__y2SelftestRetry;
     delete window.__y2SelftestClipRaw;
     delete window.__y2SelftestClipAuto;
   }
@@ -152,7 +153,8 @@
     showTextMethod(null); // switching lasts only for the session; a new connection waits for the helper's notice
     setStatus(ui.conn, msg('Connecting to signaling…'), 'warn');
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws`, window.Y2Session.wsProtocols());
+    // Only the "Reconnect" button asks for sharing that was stopped on the host to start again (docs/IPC.md section 9.3)
+    ws = new WebSocket(`${proto}//${location.host}/ws${reason === 'reconnect' ? '?resume=1' : ''}`, window.Y2Session.wsProtocols());
     ws.onopen = startPeer;
     // Signaling messages are handled one at a time, in arrival order (an answer is applied before the candidates that
     // follow it). Candidates that arrive before the answer are held until it is applied (onSignal)
@@ -163,6 +165,7 @@
       chain = chain.then(() => onSignal(m));
     };
     ws.onclose = async () => {
+      if (!offlineSince) offlineSince = performance.now();
       teardown();
       if (idleClosed) {
         // The gateway also ended the login session, so "Reconnect" goes back to the login page (passkey)
@@ -220,7 +223,8 @@
     showInputBlocked(false);
     connectedAt = 0;
     helperState = ''; // the next connection gets its own report
-    showNoVideo(null);
+    coverPicture(0); // the next connection counts its frames from 0
+    updateNoVideo(null);
     clip.detach(); // running transfers end; nothing partial is kept
     showScene(null);
     if (closeEvent) sendClientEvent(closeEvent);
@@ -308,8 +312,9 @@
     try { localStorage.setItem(LOWLAT_KEY, lowLatency ? '1' : '0'); } catch (_) { /* keep working with the in-memory value */ }
     lowlatBox.blur();
     if (selftest) console.log('SELFTEST lowlat ' + (lowLatency ? 1 : 0));
-    // playout-delay is negotiated when connecting, so re-establish the connection
-    reconnectBtn.click();
+    // playout-delay is negotiated when connecting, so re-establish the connection (not while sharing is stopped on the
+    // host: "Reconnect" would start it again)
+    if (!captureClosed) reconnectBtn.click();
   });
 
   async function startPeer() {
@@ -358,6 +363,7 @@
       applyJitterTarget(ev.receiver);
       video.srcObject = ev.streams[0] || new MediaStream([ev.track]);
       video.play().catch(() => {});
+      watchFrames();
     };
     pc.onicecandidate = (ev) => {
       if (ev.candidate) send({ type: 'candidate', candidate: ev.candidate.toJSON() });
@@ -368,6 +374,7 @@
       if (selftest) console.log('SELFTEST state=' + s);
       if (s === 'connected') {
         if (!connectedAt) connectedAt = performance.now();
+        offlineSince = 0;
         const t = pc.getTransceivers()[0];
         if (t && t.currentDirection === 'stopped') {
           // H.264 could not be negotiated (e.g. Firefox without the OpenH264 plugin)
@@ -459,6 +466,7 @@
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
+        if (helperState === 'down') awaitNewPicture();
         helperState = 'up';
         updateSummary();
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
@@ -477,6 +485,7 @@
         showScene(null);
         showInputBlocked(false);
         helperState = 'down'; // the middle of the screen says so after NO_VIDEO_MS (the bar above may be hidden)
+        coverPicture(Infinity);
         updateSummary();
         resetCursor();
         I.setText(ui.size, '');
@@ -674,7 +683,7 @@
   let lastDecoded = null;
   let lastTs = 0;
   setInterval(async () => {
-    if (!pc) { I.setText(ui.fps, '– fps'); sumFps = null; updateSummary(); return; }
+    if (!pc) { I.setText(ui.fps, '– fps'); sumFps = null; updateSummary(); updateNoVideo(null); return; }
     if (videoRejected) return;
     const stats = await pc.getStats();
     let decoded = null;
@@ -693,8 +702,9 @@
         lastTs = r.timestamp;
       }
     });
-    if (pc && connectedAt) {
-      showNoVideo(window.Y2KeyInput.noVideoNotice(connectedAt, performance.now(), decoded, helperState, captureClosed));
+    if (pc) {
+      showNewPicture(decoded);
+      updateNoVideo(decoded);
     }
   }, 1000);
 
@@ -2241,15 +2251,95 @@
     if (selftest) console.log('SELFTEST notice ime shown');
   }
 
-  // ---- No picture (keyinput.js noVideoNotice; checked with the received-fps statistics every second) ----
-  // kind: 'screen' (connected, the helper is there, no frame decoded), 'helper' (the helper is not connected) or null
-  let noVideoKind = null;
+  // ---- An old picture is not left on the screen ----
+  // When sharing is stopped, the helper leaves or the connection ends, the video element would keep the last frame, which
+  // may show what must not stay visible. It is covered until a new frame has been decoded: more than coverFrames frames
+  // on this connection (Infinity: not until the helper is back and the frames so far were counted, awaitNewPicture)
+  let coverFrames = 0;
+  let newPictureSince = 0; // when the helper came back on this connection (0: it did not leave)
+  function coverPicture(frames) {
+    coverFrames = frames;
+    if (!frames) newPictureSince = 0;
+    if (video.classList.contains('covered')) return;
+    video.classList.add('covered');
+    if (selftest) console.log('SELFTEST picture covered');
+  }
+
+  async function decodedFrames(p) {
+    let n = 0;
+    (await p.getStats()).forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'video') n = r.framesDecoded || 0; });
+    return n;
+  }
+
+  async function awaitNewPicture() {
+    const p = pc;
+    if (!p) return;
+    newPictureSince = performance.now();
+    const n = await decodedFrames(p);
+    if (p !== pc || helperState !== 'up' || captureClosed) return;
+    coverFrames = n;
+    watchFrames();
+  }
+
+  function showNewPicture(decoded) {
+    if (captureClosed || helperState !== 'up' || !(decoded > coverFrames) || !video.classList.contains('covered')) return;
+    video.classList.remove('covered');
+    if (selftest) console.log('SELFTEST picture shown');
+  }
+
+  // Uncover at the first new frame instead of at the next check of the statistics (once a second)
+  let watching = false;
+  function watchFrames() {
+    if (watching || !video.requestVideoFrameCallback) return;
+    watching = true;
+    video.requestVideoFrameCallback(async () => {
+      watching = false;
+      const p = pc;
+      if (!p || !video.classList.contains('covered')) return;
+      const n = await decodedFrames(p).catch(() => 0);
+      if (p === pc) showNewPicture(n);
+      if (video.classList.contains('covered')) watchFrames();
+    });
+  }
+
+  // ---- No picture, and why (checked with the received-fps statistics every second) ----
+  // decoded: frames decoded on this connection (null: not known). Not connected: the reason why this page does not
+  // connect by itself, or 'offline' when connecting again has not worked for NO_VIDEO_MS. Otherwise
+  // Y2KeyInput.noVideoNotice
+  let offlineSince = 0; // performance.now() when the connection was lost (0: connected, or not tried yet)
+  function updateNoVideo(decoded) {
+    const K = window.Y2KeyInput, now = performance.now();
+    let kind;
+    if (!captureClosed && idleClosed) kind = 'idle';
+    else if (!captureClosed && replaced) kind = 'replaced';
+    else if (!captureClosed && !connectedAt) kind = offlineSince && now - offlineSince >= K.NO_VIDEO_MS ? 'offline' : null;
+    else {
+      const fresh = decoded > coverFrames ? decoded : (video.classList.contains('covered') ? 0 : decoded);
+      kind = K.noVideoNotice(helperState === 'up' ? Math.max(connectedAt, newPictureSince) : connectedAt, now, fresh, helperState, captureClosed, scene);
+    }
+    showNoVideo(kind);
+  }
+
+  let noVideoKind = null, noVideoText = null;
   function showNoVideo(kind) {
-    if (kind === noVideoKind) return;
+    let text = null;
+    switch (kind) {
+      case 'stopped': text = captureClosed; break;
+      case 'screen': text = msg('No picture from the computer: its screen may be off, screen recording may not be allowed, or capturing failed. Check the computer, then press "Reconnect"'); break;
+      case 'locked': text = msg('No picture from the computer: it is locked. Unlock it at the computer, then press "Reconnect"'); break;
+      case 'helper': text = msg('No picture: y2-remote is not running on the computer (its helper is not connected)'); break;
+      case 'offline': text = msg('Not connected to the computer. Trying again; the picture comes back when the connection does'); break;
+      case 'replaced': text = msg('Another client connected ("Reconnect" takes the connection back)'); break;
+      case 'idle': text = msg('Disconnected because there was no activity ("Reconnect" logs in again with your passkey)'); break;
+      default:
+    }
+    if (kind === noVideoKind && (kind !== 'stopped' || text === noVideoText)) return; // stopped: its reason can change
+    const again = kind === noVideoKind;
     noVideoKind = kind;
-    if (kind === 'screen') I.setText(noVideoEl, msg('No picture from the computer: its screen may be off, or the screen cannot be captured'));
-    if (kind === 'helper') I.setText(noVideoEl, msg('No picture: y2-remote is not running on the computer (its helper is not connected)'));
+    noVideoText = text;
+    if (text) I.setText(noVideoEl, text);
     noVideoEl.hidden = !kind;
+    if (again) return;
     if (selftest) console.log('SELFTEST no_video ' + (kind || 'hidden'));
   }
 
@@ -2385,6 +2475,8 @@
     captureClosed = n;
     I.setText(ui.alert, n);
     ui.alert.hidden = false;
+    coverPicture(Infinity); // until "Reconnect"
+    updateNoVideo(null);
     showToast(n, CAPTURE_NOTICE_MS, 'capture');
     if (selftest) console.log('SELFTEST capture_closed ' + reason);
   }
@@ -3893,6 +3985,8 @@
     // For selftest-cdp: deliver a control message as if the gateway had sent it (input_scene, secure_input_refused,
     // capture_closed), and send a raw message on the clipboard channel (checks that the gateway enforces the policy)
     window.__y2SelftestControl = (m) => { onControl(m); return 'ok'; };
+    // For selftest-cdp: connect again as the page does by itself after a disconnect (not "Reconnect")
+    window.__y2SelftestRetry = () => { captureClosed = null; connect('retry'); return 'ok'; };
     window.__y2SelftestClipRaw = (m) => {
       const c = ch.clipboard;
       if (!c || c.readyState !== 'open') return 'closed';

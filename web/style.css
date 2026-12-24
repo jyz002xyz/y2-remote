@@ -25,6 +25,9 @@ html, body {
   cursor: default;
   outline: none;
 }
+/* A picture that is no longer live (sharing stopped, the connection or the helper is gone) is not shown (app.js,
+   coverPicture). A filter keeps the frames being drawn, so app.js still learns of the first new one */
+#video.covered { filter: brightness(0); }
 
 body.input-active #video {
   box-shadow: inset 0 0 0 2px #3a8;
@@ -563,7 +566,7 @@ html:has(#stage), html:has(#stage) body {
 /* Input does not reach the host (input_blocked): at the top edge under the notices for a while (app.js sets top from
    the visible area), then only a mark in the status line; wrapped to the screen width on a phone */
 #input-blocked { background: rgba(150, 30, 30, 0.95); top: calc(56px + env(safe-area-inset-top)); width: max-content; font-size: 13px; }
-/* No picture since connecting (the host's screen may be off): over the black video, above the input_blocked notice */
+/* No picture, and why (app.js, updateNoVideo): over the black video, above the input_blocked notice */
 #no-video { background: rgba(60, 60, 60, 0.95); top: 35%; transform: translate(-50%, -50%); width: max-content; }
 #toast[hidden], #idle-warn[hidden], #input-blocked[hidden], #no-video[hidden] { display: none; }
 /* Waiting for a settings change to be confirmed (pointer-events restored so that the buttons can be pressed) */

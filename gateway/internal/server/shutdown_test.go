@@ -35,12 +35,17 @@ func (l *lockedBuffer) String() string {
 
 func dialWS(t *testing.T, url string, c *http.Cookie) *websocket.Conn {
 	t.Helper()
+	return dialWSQuery(t, url, "", c)
+}
+
+func dialWSQuery(t *testing.T, url, query string, c *http.Cookie) *websocket.Conn {
+	t.Helper()
 	h := http.Header{}
 	h.Set("Origin", "http://localhost:8443")
 	h.Set("Cookie", c.String())
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, strings.Replace(url, "http://", "ws://", 1)+"/ws", &websocket.DialOptions{HTTPHeader: h, Host: "localhost:8443", Subprotocols: wsProtocols(c)})
+	ws, _, err := websocket.Dial(ctx, strings.Replace(url, "http://", "ws://", 1)+"/ws"+query, &websocket.DialOptions{HTTPHeader: h, Host: "localhost:8443", Subprotocols: wsProtocols(c)})
 	if err != nil {
 		t.Fatal(err)
 	}

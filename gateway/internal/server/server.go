@@ -263,6 +263,10 @@ type Server struct {
 	// inputBlocked is the helper's last input_blocked (the host drops injected input, e.g. an elevated window is in
 	// the foreground on Windows). Reset with inputScene; replayed when the control channel opens
 	inputBlocked bool
+	// stopped is why screen sharing was stopped on the host (reason of capture_closed; "" while it was not). Kept until
+	// a client asks for sharing again (stopped.go); stoppedMu keeps the file in step with it (taken before mu)
+	stopped   string
+	stoppedMu sync.Mutex
 	// counts matches the helper's input_counts replies to requests (input_counts capability)
 	counts countsQueue
 	// testToClient replaces the control channel of the current client (tests only)
@@ -344,6 +348,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		s.ownAudit = true
 		closers = append(closers, func() { s.audit.Close() })
 	}
+	s.loadStopped()
 	// Input diagnostics ("Save diagnostics" in the HUD) are kept next to the audit log (internal/diag)
 	if p := s.audit.Path(); p != "" {
 		s.diag = diag.NewStore(filepath.Dir(p))
@@ -410,6 +415,9 @@ type helperLink interface {
 
 // onHelperVideo derives the profile-level-id from the SPS of a keyframe, then passes the video to each peer.
 func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
+	if s.stoppedReason() != "" {
+		return // stopped on the host: nothing is shown, whatever the helper sends
+	}
 	if f.Keyframe {
 		if plid, ok := rtc.ProfileLevelID(f.Data); ok {
 			s.mu.Lock()
@@ -442,8 +450,11 @@ func (s *Server) resetProfileLocked() {
 // profileWait, and if it is still unknown, returns the default (level 3.1).
 func (s *Server) profileLevelID(ss *session) string {
 	s.mu.Lock()
-	plid, ch := s.plid, s.plidCh
+	plid, ch, stopped := s.plid, s.plidCh, s.stopped != ""
 	s.mu.Unlock()
+	if stopped {
+		return rtc.DefaultProfileLevelID // no video comes; the client connects again to resume
+	}
 	if plid == "" {
 		t := time.NewTimer(s.profileWait)
 		defer t.Stop()
@@ -463,12 +474,13 @@ func (s *Server) profileLevelID(ss *session) string {
 	return plid
 }
 
-// updateCapture asks the helper to start or stop capturing the screen according to the number of connected clients.
+// updateCapture asks the helper to start or stop capturing the screen according to the number of connected clients
+// (never while sharing is stopped on the host).
 func (s *Server) updateCapture() {
 	s.captureMu.Lock()
 	defer s.captureMu.Unlock()
 	s.mu.Lock()
-	want := s.clients > 0
+	want := s.clients > 0 && s.stopped == ""
 	if !want {
 		s.inputScene = "" // the helper reports the scene again when capturing starts
 		s.inputBlocked = false
@@ -840,8 +852,11 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.counts.deliver(*c.Counts)
 	case ipc.CtrlCaptureClosed:
 		// The screen sharing session was closed on the host (e.g. GNOME's stop button); the helper keeps running.
-		// The next client connection starts capturing again; the current client decides by reconnecting
+		// Sharing stays stopped until a client asks for it again ("Reconnect"; stopped.go)
 		s.log.Info("the host closed screen sharing", "reason", c.Reason)
+		if s.setStopped(c.Reason) == "" {
+			s.audit.Write("sharing_stopped", map[string]any{"reason": c.Reason})
+		}
 		s.mu.Lock()
 		s.resetProfileLocked() // the next capture is a new stream: wait for its SPS
 		s.inputScene = ""
@@ -850,7 +865,8 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		if s.link != nil {
 			s.link.CaptureClosed()
 		}
-		s.sendToClient(map[string]any{"type": "capture_closed", "reason": c.Reason})
+		s.updateCapture()
+		s.sendToClient(captureClosedMsg(c.Reason))
 	}
 }
 
@@ -1158,6 +1174,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		s.resetProfileLocked()
 	}
 	s.mu.Unlock()
+	if r.URL.Query().Get("resume") == "1" {
+		s.resume(ss)
+	} else if s.stoppedReason() != "" {
+		ss.log.Info("screen sharing was stopped on the host; it stays stopped until a client asks for it")
+	}
 	s.updateCapture()
 	// A switch of the committed-text input method is valid only for the session. A new session goes back to the
 	// default (the device default client-text-method)
@@ -1420,6 +1441,9 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			}
 			if blocked {
 				p.SendControl(inputBlockedMsg(true))
+			}
+			if r := s.stoppedReason(); r != "" {
+				p.SendControl(captureClosedMsg(r))
 			}
 			s.cursor.controlOpen()
 		},
