@@ -35,6 +35,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/diag"
 	gwipc "github.com/jyz002xyz/y2-remote/gateway/internal/ipc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/ratelimit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -86,20 +87,7 @@ type Config struct {
 	AdminHandler admin.HandlerFunc
 }
 
-var (
-	tailnetV4 = mustCIDR("100.64.0.0/10")
-	tailnetV6 = mustCIDR("fd7a:115c:a1e0::/48")
-)
-
-func mustCIDR(s string) *net.IPNet {
-	_, n, err := net.ParseCIDR(s)
-	if err != nil {
-		panic(err)
-	}
-	return n
-}
-
-func isTailnet(ip net.IP) bool { return tailnetV4.Contains(ip) || tailnetV6.Contains(ip) }
+func isTailnet(ip net.IP) bool { return netutil.IsTailnet(ip) }
 
 func parseIP(s string) net.IP {
 	ip := net.ParseIP(s)
@@ -257,8 +245,9 @@ type Server struct {
 	// textMethodNow is a copy of textMethod's Method (the peer that counts inputs reads it without taking mu; it is
 	// read while holding the peer's mu, so this avoids creating a lock ordering)
 	textMethodNow atomic.Value
-	scrollPref    *ipc.Control // scroll direction last reported by the helper (scroll_pref)
-	clients       int          // number of authenticated screen-sharing connections (handleWS); at 0 the helper is asked to stop capturing
+	textMethodLog *ratelimit.Bucket // switches written to the logs, so that a faulty helper cannot fill the audit log
+	scrollPref    *ipc.Control      // scroll direction last reported by the helper (scroll_pref)
+	clients       int               // number of authenticated screen-sharing connections (handleWS); at 0 the helper is asked to stop capturing
 	// inputScene is the secure input scene the helper reported last (input_scene; "" if none). Replayed when the
 	// control channel opens; never logged
 	inputScene string
@@ -317,7 +306,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err := ValidateIdle(cfg.IdleTimeout, cfg.IdleWarn); err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, plan: plan, log: log}
+	s := &Server{cfg: cfg, plan: plan, log: log, textMethodLog: newTextMethodLog()}
 	var closers []func()
 	defer func() {
 		if err != nil {
@@ -787,6 +776,9 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string) 
 
 // ---- helper -> client ----
 
+// newTextMethodLog allows 30 records at once and one more each minute.
+func newTextMethodLog() *ratelimit.Bucket { return ratelimit.New(1.0/60, 30) }
+
 func (s *Server) onHelperControl(c *ipc.Control) {
 	switch c.Kind {
 	case ipc.CtrlVideoInfo:
@@ -809,8 +801,8 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.textMethodNow.Store(cp.Method)
 		cur := s.cur
 		s.mu.Unlock()
-		s.log.Info("committed-text input method", "method", c.Method, "methods", c.Methods)
-		if prev == nil || prev.Method != c.Method {
+		if (prev == nil || prev.Method != c.Method) && s.textMethodLog.Allow() {
+			s.log.Info("committed-text input method", "method", c.Method, "methods", c.Methods)
 			// Record a switch (IBus <-> clipboard) with a timestamp. previous is empty for the first notice of a session
 			rec := map[string]any{"method": c.Method, "previous": ""}
 			if prev != nil {

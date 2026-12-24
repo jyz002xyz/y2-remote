@@ -101,7 +101,7 @@ func (ss Session) BindingMatches(binding string) bool {
 
 func (s *Sessions) valid(ss *Session) bool {
 	now := s.now()
-	return now.Sub(ss.Created) < SessionTTL && now.Sub(ss.LastSeen) < SessionIdle
+	return since(now, ss.Created) < SessionTTL && since(now, ss.LastSeen) < SessionIdle
 }
 
 func (s *Sessions) pruneLocked() []string {
@@ -189,5 +189,5 @@ func (s *Sessions) RevokeCredential(credID []byte) int {
 
 // AdminFresh reports whether admin operations may be allowed (an admin credential authenticated within AdminReauthLimit).
 func (s *Sessions) AdminFresh(ss Session) bool {
-	return ss.Admin && s.now().Sub(ss.AuthAt) <= AdminReauthLimit
+	return ss.Admin && since(s.now(), ss.AuthAt) <= AdminReauthLimit
 }

@@ -76,7 +76,11 @@ hold_port() {
   python3 -c 'import socket,sys,time
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(600)' "$1" &
   pids+=($!)
-  sleep 0.3
+  for _ in $(seq 100); do # until it is held (Python can take a while to start on a busy machine)
+    (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return
+    sleep 0.1
+  done
+  fail "the test program could not hold port $1"
 }
 
 cat >"$conf" <<EOF

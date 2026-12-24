@@ -406,11 +406,19 @@ func (p *Peer) SendControl(v any) { p.sendJSON(LabelControl, v) }
 // SendCursor sends JSON to the client on the cursor channel (dropped if it is not open).
 func (p *Peer) SendCursor(v any) { p.sendJSON(LabelCursor, v) }
 
+// maxNoticeBuffered is how much may wait for the client on the control or the cursor channel before messages are
+// dropped.
+const maxNoticeBuffered = 4 << 20
+
 func (p *Peer) sendJSON(label string, v any) {
 	p.mu.Lock()
 	dc := p.channels[label]
 	p.mu.Unlock()
 	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	// Normally nothing waits here. A client that does not read must not make the gateway hold ever more messages
+	if dc.BufferedAmount() > maxNoticeBuffered {
 		return
 	}
 	b, err := json.Marshal(v)

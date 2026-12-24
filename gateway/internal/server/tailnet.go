@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 )
 
 // Interface is a network interface as CheckTailnetAddr sees it.
@@ -53,7 +55,7 @@ func CheckTailnetAddr(ip net.IP, interfaces func() ([]Interface, error), tailsca
 		holds, tailscale := false, strings.HasPrefix(strings.ToLower(i.Name), "tailscale")
 		for _, a := range i.Addrs {
 			holds = holds || a.Equal(ip)
-			tailscale = tailscale || tailnetV6.Contains(a)
+			tailscale = tailscale || netutil.IsTailnetV6(a)
 		}
 		if holds && tailscale {
 			return nil

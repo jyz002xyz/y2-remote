@@ -56,7 +56,7 @@ func (t *Tokens) pruneLocked() {
 	now := t.now()
 	kept := t.list[:0]
 	for _, e := range t.list {
-		if now.Before(e.Expires) {
+		if !passed(now, e.Expires) {
 			kept = append(kept, e)
 		}
 	}

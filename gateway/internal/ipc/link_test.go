@@ -349,6 +349,53 @@ func TestSendKeySourceResetOnReconnect(t *testing.T) {
 	expectSeq(t, got2, "key_source:keyfield", "key", "key_source:direct", "key")
 }
 
+// A helper that floods the gateway with CONTROL messages is disconnected
+func TestControlFloodDisconnects(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	ln, err := proto.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	sent := make(chan int, 1)
+	go func() {
+		nc, err := proto.AcceptChecked(ln)
+		if err != nil {
+			return
+		}
+		defer nc.Close()
+		c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleHelper, Platform: proto.PlatformMock}, 3*time.Second)
+		if err != nil {
+			return
+		}
+		n := 0
+		for ; n < 100*controlBurst; n++ {
+			if c.Send(&proto.Control{Kind: proto.CtrlTextUndelivered}) != nil {
+				break
+			}
+		}
+		sent <- n
+	}()
+	received := 0
+	l := NewLink(path, Handlers{OnControl: func(*proto.Control) { received++ }}, slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { l.Run(ctx); close(done) }()
+	select {
+	case n := <-sent:
+		if n == 100*controlBurst {
+			t.Error("the helper was not disconnected")
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the helper is still sending")
+	}
+	cancel()
+	<-done
+	if received < controlBurst {
+		t.Errorf("only %d messages got through", received)
+	}
+}
+
 // After capture_closed the next SetCapture(true) sends capture_start again; nothing is sent by itself
 func TestCaptureClosedRestartsOnNextConnection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")

@@ -433,6 +433,12 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, credID []
 	if err != nil {
 		return Session{}, err
 	}
+	// The passkey may have been deleted since it was checked. Deleting removes it from the store before revoking its
+	// sessions, so a session made in between is either revoked there or found here
+	if _, ok := s.Store.Get(credID); !ok {
+		s.Sessions.Revoke(ss.ID)
+		return Session{}, ErrNotFound
+	}
 	s.setCookie(w, r, ss.ID, int(SessionTTL.Seconds()))
 	return ss, nil
 }
@@ -620,6 +626,10 @@ func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request, body
 	}
 	s.Limiter.Success(key)
 	ss, err := s.startSession(w, r, cred.ID, rec.Admin)
+	if errors.Is(err, ErrNotFound) {
+		s.fail(w, r, key, "login_failure", "unknown_credential", nil)
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "Cannot create a session")
 		return

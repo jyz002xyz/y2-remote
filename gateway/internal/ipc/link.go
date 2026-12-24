@@ -11,11 +11,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/ratelimit"
 	proto "github.com/jyz002xyz/y2-remote/ipc"
 )
 
 // keyframeInterval is the minimum interval between keyframe requests, so a burst of PLIs does not stall the encoder.
 const keyframeInterval = 500 * time.Millisecond
+
+// Limits on the CONTROL messages of a helper, far above what one sends (state changes, and one or two for each
+// committed text). Most of them cause a log line or a message to the client.
+const (
+	controlRate  = 200 // per second
+	controlBurst = 1000
+)
 
 // Status is the helper's connection state.
 type Status struct {
@@ -259,6 +267,7 @@ func (l *Link) serve(ctx context.Context, c *proto.Conn, quiet bool) {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
 
+	controls := ratelimit.New(controlRate, controlBurst)
 recv:
 	for {
 		m, err := c.Recv()
@@ -273,6 +282,10 @@ recv:
 			default:
 				l.log.Error("invalid message from the helper; disconnecting", "err", err)
 			}
+			break recv
+		}
+		if _, ok := m.(*proto.Control); ok && !controls.Allow() {
+			l.log.Error("too many messages from the helper; disconnecting")
 			break recv
 		}
 		switch v := m.(type) {

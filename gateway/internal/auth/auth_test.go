@@ -502,6 +502,9 @@ func TestSecureCookieConditions(t *testing.T) {
 	r := httptest.NewRequest("POST", "/api/login/finish", nil)
 	r.Header.Set("Origin", ts)
 	w := httptest.NewRecorder()
+	if err := s.Store.Add(rec("c", false)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.startSession(w, r, []byte("c"), false); err != nil {
 		t.Fatal(err)
 	}
@@ -607,6 +610,24 @@ func TestAdminOperations(t *testing.T) {
 	}
 	if _, ok := s.Sessions.Get(usr.ID); ok {
 		t.Fatal("a session of the deleted credential remains")
+	}
+}
+
+// A login that finishes while its passkey is being deleted gets no session and no cookie
+func TestNoSessionForDeletedPasskey(t *testing.T) {
+	const o = "http://localhost:8443"
+	s := testService(t, []string{o})
+	r := httptest.NewRequest("POST", "/api/login/finish", nil)
+	r.Header.Set("Origin", o)
+	w := httptest.NewRecorder()
+	if _, err := s.startSession(w, r, []byte("deleted"), false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := len(s.Sessions.m); n != 0 {
+		t.Errorf("%d sessions remain", n)
+	}
+	if len(w.Result().Cookies()) != 0 {
+		t.Error("a cookie was set")
 	}
 }
 
@@ -781,6 +802,9 @@ func TestHostPrefixCookie(t *testing.T) {
 	r := httptest.NewRequest("POST", "/api/login/finish", nil)
 	r.Header.Set("Origin", ts)
 	w := httptest.NewRecorder()
+	if err := s.Store.Add(rec("c", false)); err != nil {
+		t.Fatal(err)
+	}
 	ss, err := s.startSession(w, r, []byte("c"), false)
 	if err != nil {
 		t.Fatal(err)

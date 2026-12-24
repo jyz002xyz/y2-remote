@@ -40,6 +40,7 @@ The gateway's admin socket (`admin.sock`, used by `gateway enroll`) follows the 
 - `length` is **the combined length of the 1-byte type and the payload**, as an unsigned 32-bit big-endian integer.
 - If `length` is 0 or exceeds `MaxFrameLength = 8 MiB (8,388,608)`, the connection is closed immediately, before reading the payload.
 - An unknown `type` also causes an immediate disconnect before reading the payload.
+- The gateway disconnects a helper that sends more than 200 CONTROL messages per second for long (a burst of 1000 is allowed).
 - EOF in the middle of a frame (within the header or the payload) is an error and causes a disconnect. Only EOF at a frame boundary is treated as a normal end.
 - **An invalid type, length, content, or sequence number is logged and then the connection is closed.** Invalid messages are never skipped to continue.
 - Writing one frame must complete within 2 seconds. If it takes longer, the writer closes the connection (because a partially written frame corrupts the stream).

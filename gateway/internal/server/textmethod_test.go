@@ -12,6 +12,31 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
+// A helper that keeps switching the method does not fill the audit log; the method itself is still followed
+func TestTextMethodAuditLimited(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	al, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{log: slog.New(slog.DiscardHandler), audit: al, textMethodLog: newTextMethodLog()}
+	methods := []string{ipc.TextMethodIBus, ipc.TextMethodClipboard}
+	for i := range 1000 {
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlTextMethod, Method: methods[i%2], Methods: methods})
+	}
+	if got, _ := s.textMethodNow.Load().(string); got != methods[1] {
+		t.Errorf("textMethodNow %q", got)
+	}
+	al.Close()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(b), "\n"); n < 30 || n > 32 {
+		t.Errorf("%d lines", n)
+	}
+}
+
 // Switches of the committed-text input method (IBus <-> clipboard) are written to the audit log with a timestamp.
 // Repeated notices of the same method are not written again. The peer that counts inputs gets the current method via
 // a copy it can read without taking a lock (textMethodNow)
@@ -21,7 +46,7 @@ func TestTextMethodAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{log: slog.New(slog.DiscardHandler), audit: al}
+	s := &Server{log: slog.New(slog.DiscardHandler), audit: al, textMethodLog: newTextMethodLog()}
 	ss := newTestSession()
 	s.cur = ss
 	both := []string{ipc.TextMethodIBus, ipc.TextMethodClipboard}

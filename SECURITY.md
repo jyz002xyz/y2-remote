@@ -28,7 +28,7 @@ Against requests arriving over the network, the security boundary is passkeys (W
 
 | Attacker | Example | Main mitigations |
 |---|---|---|
-| A1: Third party on the internet | Scanning, brute force | Listens only on loopback and the Tailscale address range (startup is refused otherwise) |
+| A1: Third party on the internet | Scanning, brute force | Listens only on loopback and the Tailscale address range (startup is refused otherwise); on a Tailscale address, accepts only peers with a Tailscale address |
 | A2: Another device in the tailnet | A compromised device | WebAuthn (user verification required), TLS required except on loopback, DTLS fingerprint binding, rate limiting of failed attempts |
 | A3: Malicious site opened in the browser | Cross-site WebSocket, DNS rebinding | Exact match checks on Origin and Host, SameSite=Strict cookies, sessions bound to their Origin with a second secret kept per Origin, CSP, fixed RP ID |
 | A4: Another user on the host | Another account on the same machine | IPC and admin sockets are 0600 and the peer UID is checked. Credentials and the audit log are 0600. Requests from loopback also require WebAuthn. On loopback the port is held on both 127.0.0.1 and ::1. Loopback ports are shared by all users, so on shared machines the direct TLS setup is recommended ([CONFIGURATION.md](docs/CONFIGURATION.md)) |
