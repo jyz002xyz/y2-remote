@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -121,10 +122,10 @@ func (a *clipAsk) see(name, id, key string) error {
 	}
 	// On a phone held sideways the open panel leaves no room for the message with its buttons: it lies over the panel,
 	// on top, until it is closed. The hint stays clear of the panel there, but may lie over that message (after "Try
-	// again") or over a notice
-	if a.h < 400 && (id == "clip-ask" && strings.HasPrefix(r.Problem, "over #hud, over #hud-details") ||
-		id == "clip-hint" && (r.Problem == "over #clip-ask" || r.Problem == "over #toast")) {
-		r.Problem = ""
+	// again") or over a notice. Both must still be inside the visible area, whole, and "Try again" must take a press
+	if a.h < 400 {
+		allowed := map[string][]string{"clip-ask": {"over #hud", "over #hud-details", "over #toast"}, "clip-hint": {"over #clip-ask", "over #toast"}}[id]
+		r.Problem = strings.Join(slices.DeleteFunc(strings.Split(r.Problem, ", "), func(p string) bool { return slices.Contains(allowed, p) }), ", ")
 	}
 	if r.Problem != "" {
 		return fmt.Errorf("[clipboard ask] %s: %s (pressed at %.0f,%.0f): %s", name, r.At, a.x, a.y, r.Problem)
