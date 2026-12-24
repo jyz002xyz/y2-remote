@@ -134,6 +134,7 @@ allow-host = host1.tailnet-example.ts.net
 
 - `tailscale serve` の設定には root か operator の権限が要ります（例：`sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`）。
   **tailscale funnel（インターネットへの公開）は使わないでください**
+- 証明書を取ると、機械の名前と tailnet の名前が、誰でも見られる記録（Certificate Transparency）に残り、消せません。証明書を取るため、最初のページは開くまでに 1 分ほどかかることがあります
 - serve を通った要求は送信元が 127.0.0.1 に見えるので、ログインの失敗の回数は全体で数えます
 - 自分だけがログインするマシンのための構成です：ゲートウェイが動いていない間も、serve はループバックのポートへ流し続けます（上のローカル構成を参照）。共有のマシンでは直接 TLS 構成を使ってください。ゲートウェイを使わなくなったら、serve も止めてください（`sudo tailscale serve --https=443 off`）
 
@@ -243,7 +244,7 @@ sudo apt purge y2-remote
 # 4. 自分のデータを消す。登録したパスキーと監査ログは元に戻せない
 rm -r ~/.config/y2-remote ~/.local/state/y2-remote
 rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
-# 5. 証明書を置いたとき：証明書とグループを消す
+# 5. 証明書の置き場所とグループを消す。パッケージが作り、purge では残る（証明書を置いていなくても行う）
 sudo rm -r /etc/y2-remote && sudo groupdel y2-remote-tls
 ```
 

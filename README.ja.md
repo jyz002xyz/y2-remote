@@ -77,8 +77,12 @@ y2-remote が何をどこに置くかと、削除の手順：[docs/CONFIGURATION
 
 ## 最初の手順
 
-普段使っているデスクトップを、スマートフォンやほかのパソコンから操作するまでの、いちばん短い道です。この機械と端末の両方に Tailscale が要ります。
-tailnet では [MagicDNS と HTTPS の証明書](https://tailscale.com/kb/1153/enabling-https)を有効にしておきます。
+普段使っているデスクトップを、スマートフォンやほかのパソコンから操作するまでの、いちばん短い道です。この機械と端末の両方に Tailscale が要ります
+（[入れ方](https://tailscale.com/download)。先に両方でログインしておきます）。tailnet では [MagicDNS と HTTPS の証明書](https://tailscale.com/kb/1153/enabling-https)を有効にしておきます。
+
+**HTTPS の証明書を取ると、この機械の名前と tailnet の名前が公開されます**。証明書はすべて、誰でも見られる記録（Certificate Transparency）に残り、消せません。
+人に見られて困る名前なら、手順 4 の前に Tailscale で機械の名前を変えてください。
+
 どの手順も、root ではなく自分のユーザーで行います。`host1.tailnet-example.ts.net` は、この機械の名前に置き換えます（`tailscale status --peers=false --json | grep DNSName` で出る名前から、最後の点を除いたもの）。
 
 1. 設定ファイルを作ります。ほかの人が書けるファイルはゲートウェイが拒否するので、自分だけのものにします
@@ -99,6 +103,7 @@ tailnet では [MagicDNS と HTTPS の証明書](https://tailscale.com/kb/1153/e
 2. どの画面を共有するかを決めます。この手順を飛ばすと、ヘルパーは GDM のヘッドレスセッションの中でしか動かず、映像が出ません
    - **普段のデスクトップ**：遠隔での操作は、機械の前の画面にも映ります。**その画面がロックされている間は、GNOME が共有を断ります**。
      映像は出ず、端末からロックを解くこともできません。GNOME は、しばらく操作がないと自動でロックします（設定 → プライバシーとセキュリティ → 画面ロック）。
+     接続中にロックされると、共有は終わり、そのまま止まります。ロックを解いた後に、端末の状態の画面で「再接続」を押してください（ページの読み込み直しでは戻りません）。
      機械から離れているときに使うなら、ヘッドレスセッションを選びます
 
      ```sh
@@ -126,7 +131,8 @@ tailnet では [MagicDNS と HTTPS の証明書](https://tailscale.com/kb/1153/e
    y2-remote-gateway enroll --admin --label phone
    ```
 
-   表示された `https://…/enroll#token=…`（1 回限り・10 分）を、登録する端末のブラウザで開いてパスキーを作ります
+   表示された `https://…/enroll#token=…`（1 回限り・10 分）を、登録する端末のブラウザで開いてパスキーを作ります。
+   初めてのときは、Tailscale が証明書を取るため、開くまでに 1 分ほどかかることがあります
 6. 以後は `https://host1.tailnet-example.ts.net/` を開いてログインします。管理者は `/admin` でパスキーの一覧・削除ができます
 
 うまく動かないときは `journalctl --user -u y2-remote-gateway -u y2-remote-helper` を見ます。

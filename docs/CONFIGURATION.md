@@ -135,6 +135,7 @@ allow-host = host1.tailnet-example.ts.net
 
 - Configuring `tailscale serve` requires root or operator privileges (e.g. `sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`).
   **Do not use tailscale funnel (exposure to the internet)**
+- The certificate puts the machine's name and the tailnet's name in a public log (Certificate Transparency) for good. Getting it can make the first page take up to a minute to open
 - Requests that pass through serve appear to come from 127.0.0.1, so failed login attempts are counted globally
 - For machines that only you log in to: serve goes on forwarding to the loopback port while the gateway is not running (see the local setup above). On a shared machine use the direct TLS setup. If you stop using the gateway, turn serve off too (`sudo tailscale serve --https=443 off`)
 
@@ -243,7 +244,7 @@ sudo apt purge y2-remote
 # 4. Remove your data. This deletes the registered passkeys and the audit log for good
 rm -r ~/.config/y2-remote ~/.local/state/y2-remote
 rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
-# 5. If you placed a certificate: remove it and the group
+# 5. Remove the certificate directory and its group, which the package created and purge keeps (also if you placed no certificate)
 sudo rm -r /etc/y2-remote && sudo groupdel y2-remote-tls
 ```
 

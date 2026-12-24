@@ -79,8 +79,12 @@ What y2-remote keeps where, and how to remove it: [docs/CONFIGURATION.md, sectio
 
 ## First steps
 
-The shortest way to operate the desktop you normally use from a phone or another computer. You need Tailscale on this machine and on the device,
-with [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled in your tailnet.
+The shortest way to operate the desktop you normally use from a phone or another computer. You need Tailscale on this machine and on the device
+([how to install it](https://tailscale.com/download); log in on both before you start), with [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled in your tailnet.
+
+**The HTTPS certificate makes this machine's name and your tailnet's name public**: every certificate is recorded in a public log (Certificate Transparency), and an entry cannot be removed.
+If the name says something you do not want others to read, rename the machine in Tailscale before step 4.
+
 Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.net` with this machine's name, shown by `tailscale status --peers=false --json | grep DNSName` (without the final dot).
 
 1. Create the configuration file. The gateway refuses a file that others can write to, so make it private
@@ -101,7 +105,8 @@ Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.
 2. Decide which screen to share. Without this step the helper runs only inside a GDM headless session, and you would see no picture
    - **The desktop you normally use**: what you do remotely is visible on the machine's own screen. **While that screen is locked, GNOME
      does not share it**: there is no picture, and you cannot unlock it from the device. GNOME locks it by itself after a few minutes
-     without activity (Settings → Privacy & Security → Screen Lock). To use the machine while you are away from it, choose the headless session
+     without activity (Settings → Privacy & Security → Screen Lock). If it is locked while you are connected, sharing ends and stays off:
+     after unlocking it, press "Reconnect" in the status panel on the device (loading the page again is not enough). To use the machine while you are away from it, choose the headless session
 
      ```sh
      mkdir -p ~/.config/systemd/user/y2-remote-helper.service.d
@@ -128,7 +133,8 @@ Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.
    y2-remote-gateway enroll --admin --label phone
    ```
 
-   Open the printed `https://…/enroll#token=…` URL (single use, valid for 10 minutes) in the browser of the device you want to register, and create a passkey
+   Open the printed `https://…/enroll#token=…` URL (single use, valid for 10 minutes) in the browser of the device you want to register, and create a passkey.
+   The first time, the page can take up to a minute to open, while Tailscale gets the certificate
 6. From then on, open `https://host1.tailnet-example.ts.net/` and log in. Administrators can list and delete passkeys at `/admin`
 
 If it does not work, look at `journalctl --user -u y2-remote-gateway -u y2-remote-helper`.

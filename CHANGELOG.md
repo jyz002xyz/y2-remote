@@ -4,6 +4,14 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
+## Unreleased
+
+- When the screen is locked while a device is connected, the notice on the device now says that the lock ended screen sharing. As
+  before, sharing starts again only with "Reconnect", after unlocking
+- Windows (not packaged yet): a renewed TLS certificate is noticed also when its files have the same time and size as the old ones
+- Documentation: how to install Tailscale, that the HTTPS certificate makes the machine's name public, the wait when the page is
+  opened for the first time, what to do after the screen was locked, and removing everything the package created
+
 ## 0.1.0-rc.1
 
 The first pre-release, for trying it out. The .deb is for Ubuntu 26.04 (GNOME, amd64).
