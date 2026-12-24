@@ -172,6 +172,9 @@ Everything done remotely is visible on a display attached to the Mac.
 - Decision (D10): the physical screen is accepted and documented
 - Decision (D5): the lock screen is not handled in the first version: injected events do not reach the login window,
   and capture of the lock screen is restricted **(verify)**. Recommendation: do not use while the Mac is locked
+- Not checked on a real Mac yet **(verify)**: keys sent while the Mac is locked; what the client shows while another
+  user is switched to; a gateway that listens on the Mac's Tailscale address, and whether macOS then asks for the Local
+  Network permission (the tests used the loopback address, where it is not needed)
 
 ## 9. Testing on a Mac that belongs to someone else
 
