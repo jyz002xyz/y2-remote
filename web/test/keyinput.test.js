@@ -391,9 +391,29 @@ test('noVideoNotice: which notice, by the helper state', () => {
   assert.equal(K.noVideoNotice(1000, 4000, 3, 'up', false), null);
   // the helper's state not reported yet
   assert.equal(K.noVideoNotice(1000, 4000, 0, '', false), null);
-  // screen sharing stopped on the host has its own notice
-  assert.equal(K.noVideoNotice(1000, 4000, 0, 'up', 'stopped'), null);
-  assert.equal(K.noVideoNotice(1000, 4000, 0, 'down', 'stopped'), null);
+  // the last scene reported is the lock screen
+  assert.equal(K.noVideoNotice(1000, 4000, 0, 'up', false, 'locked'), 'locked');
+  assert.equal(K.noVideoNotice(1000, 4000, 3, 'up', false, 'locked'), null);
+  assert.equal(K.noVideoNotice(1000, 4000, 0, 'down', false, 'locked'), 'helper');
+  // screen sharing stopped on the host: at once, whatever else holds
+  assert.equal(K.noVideoNotice(1000, 1001, 50, 'up', 'stopped'), 'stopped');
+  assert.equal(K.noVideoNotice(0, 4000, 0, 'down', 'stopped'), 'stopped');
+});
+
+// A picture that is no longer live is covered: on every disconnect, when the helper leaves and when sharing is stopped
+// on the host. Only the "Reconnect" button asks the gateway to resume sharing
+test('app.js covers an old picture, and only "Reconnect" resumes sharing', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+  assert.match(part('function teardown(', '// Tell the gateway about a client event'), /coverPicture\(0\)/);
+  assert.match(part('function onCaptureClosed(', '// ---------------- Key row'), /coverPicture\(Infinity\)/);
+  assert.match(part("SELFTEST helper disconnected", "m.type === 'video_info'"), /coverPicture\(Infinity\)/);
+  assert.match(src, /\/ws\$\{reason === 'reconnect' \? '\?resume=1' : ''\}/);
+  assert.equal(src.match(/connect\('reconnect'\)/g).length, 1);
+  // changing low latency playback connects again only while sharing is not stopped
+  assert.match(part("lowlatBox.addEventListener('change'", 'async function startPeer'), /if \(!captureClosed\) reconnectBtn\.click\(\)/);
+  const css = fs.readFileSync(path.join(__dirname, '../style.css'), 'utf8');
+  assert.match(css, /#video\.covered \{ filter: brightness\(0\); \}/);
 });
 
 test('capture_closed: notices for external and repeated, nothing for unknown reasons', () => {

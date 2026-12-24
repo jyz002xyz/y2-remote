@@ -26,6 +26,8 @@ type testHelper struct {
 	mu   sync.Mutex
 	conn *ipc.Conn
 	got  chan ipc.Message
+	path string
+	stop func() // ends the helper (also done at the end of the test)
 }
 
 func startTestHelper(t *testing.T, path string, caps []string) *testHelper {
@@ -34,7 +36,7 @@ func startTestHelper(t *testing.T, path string, caps []string) *testHelper {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &testHelper{got: make(chan ipc.Message, 64)}
+	h := &testHelper{got: make(chan ipc.Message, 64), path: path}
 	go func() {
 		nc, err := ipc.AcceptChecked(l)
 		if err != nil {
@@ -56,14 +58,15 @@ func startTestHelper(t *testing.T, path string, caps []string) *testHelper {
 			h.got <- m
 		}
 	}()
-	t.Cleanup(func() {
+	h.stop = func() {
 		l.Close()
 		h.mu.Lock()
 		if h.conn != nil {
 			h.conn.Close()
 		}
 		h.mu.Unlock()
-	})
+	}
+	t.Cleanup(h.stop)
 	return h
 }
 
@@ -451,8 +454,8 @@ func TestInputCountsRequestedOnConnect(t *testing.T) {
 	}
 }
 
-// capture_closed: forwarded to the client and logged with the reason only; the next client connection starts
-// capturing again although a client was connected all along. Without it, a replacing connection sends nothing
+// capture_closed: forwarded to the client and logged with the reason only; a connection that asks to resume starts
+// capturing again although a client was connected all along (more in stopped_test.go). Without it, a replacing connection sends nothing
 func TestCaptureClosed(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		s := newTestServer(t, base())
@@ -497,8 +500,12 @@ func TestCaptureClosed(t *testing.T) {
 				t.Fatal("capture_start without a new connection")
 			}
 		}
-		// a new connection replaces the first one (clients never reach 0)
-		ws2 := dialWS(t, srv.URL, c)
+		// a new connection replaces the first one (clients never reach 0); after capture_closed it is "Reconnect"
+		query := ""
+		if closed {
+			query = "?resume=1"
+		}
+		ws2 := dialWSQuery(t, srv.URL, query, c)
 		got := h.nextControl(t, ipc.CtrlCaptureStart, time.Second)
 		if closed && got == nil {
 			t.Fatal("no capture_start after capture_closed")

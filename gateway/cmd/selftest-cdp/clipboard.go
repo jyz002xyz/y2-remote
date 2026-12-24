@@ -545,21 +545,8 @@ func runClipboard(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// 7. Screen sharing stopped on the host (capture_closed): the notice stays in the bar; no automatic reconnect
-	want, err = uiText(lang, "Screen sharing was stopped on the host. Reconnect to start it again.")
-	if err != nil {
-		return err
-	}
-	if _, err := evaluate(ctx, cdp, `window.__y2SelftestControl({type: 'capture_closed', reason: 'external'})`); err != nil {
-		return err
-	}
-	if v, err := evaluate(ctx, cdp, `(() => { const a = document.getElementById('st-alert'); return a.hidden ? '(hidden)' : a.textContent; })()`); err != nil || v != want {
-		return fmt.Errorf("[capture_closed] the bar shows %q, want %q (%v)", v, want, err)
-	}
-	if err := waitToast(ctx, cdp, "[capture_closed] notice", want); err != nil {
-		return err
-	}
-	return nil
+	// 7. Screen sharing stopped on the host (capture_closed): it stays stopped, and no old picture stays on the screen
+	return checkStopped(ctx, cdp, lang)
 }
 
 // uiFormatNested formats key with one variable that is itself a translated key.
@@ -676,6 +663,96 @@ func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) e
 // selftest script starts the mock with it).
 const inputBlockedKey = "F24"
 
+// captureClosedKey is the key that makes the mock helper report capture_closed (mockhelper -capture-closed-key).
+const captureClosedKey = "F23"
+
+// pressMockKey presses a key that the mock helper takes as a command.
+func pressMockKey(ctx context.Context, cdp *client, key string, vk int) error {
+	// Keys reach the gateway only when no form control has the focus (onDocKey)
+	if _, err := evaluate(ctx, cdp, `(document.activeElement && document.activeElement.blur(), 'ok')`); err != nil {
+		return err
+	}
+	for _, typ := range []string{"rawKeyDown", "keyUp"} {
+		p := map[string]any{"type": typ, "key": key, "code": key, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+		if _, err := cdp.call(ctx, "Input.dispatchKeyEvent", p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pictureJS tells whether the picture is covered and what the notice in the middle says.
+const pictureJS = `(() => { const v = document.getElementById('video'), n = document.getElementById('no-video');
+  return (v.classList.contains('covered') && getComputedStyle(v).filter === 'brightness(0)' ? 'covered' : 'shown') + ' | ' + (n.hidden ? '' : n.textContent); })()`
+
+// checkStopped has the mock helper report that screen sharing was stopped on the host (its video goes on). The picture
+// must be covered with the reason, also when the page connects again by itself, until "Reconnect" is pressed. Then the
+// same for a helper that leaves: covered at once, shown again with a new picture only.
+func checkStopped(ctx context.Context, cdp *client, lang string) error {
+	want, err := uiText(lang, "Screen sharing was stopped on the host. Reconnect to start it again.")
+	if err != nil {
+		return err
+	}
+	see := func(name, want string) error {
+		if v, err := waitJS(ctx, cdp, pictureJS, want, 15*time.Second); err != nil {
+			return fmt.Errorf("[stopped] %s: the page shows %q, want %q (%v)", name, v, want, err)
+		}
+		fmt.Printf("  ✔ [stopped] %s\n", name)
+		return nil
+	}
+	if err := see("a live picture before", "shown | "); err != nil {
+		return err
+	}
+	if err := pressMockKey(ctx, cdp, captureClosedKey, 134); err != nil {
+		return err
+	}
+	if err := see("the picture is covered and the reason shown", "covered | "+want); err != nil {
+		return err
+	}
+	if v, err := evaluate(ctx, cdp, `(() => { const a = document.getElementById('st-alert'); return a.hidden ? '(hidden)' : a.textContent; })()`); err != nil || v != want {
+		return fmt.Errorf("[capture_closed] the bar shows %q, want %q (%v)", v, want, err)
+	}
+	if err := waitToast(ctx, cdp, "[capture_closed] notice", want); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestRetry()`); err != nil {
+		return err
+	}
+	if err := see("connecting again by itself stays stopped (told by the gateway)", "covered | "+want); err != nil {
+		return err
+	}
+	// Longer than the mock's keyframe interval and the "no picture" wait: nothing may come
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(4 * time.Second):
+	}
+	if err := see("still covered 4 seconds later", "covered | "+want); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `document.getElementById('reconnect').click(), 'ok'`); err != nil {
+		return err
+	}
+	if err := see("\"Reconnect\" brings the picture back", "shown | "); err != nil {
+		return err
+	}
+	// The helper leaves and comes back (messages as the gateway sends them; the mock's video goes on)
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestControl({type: 'helper', connected: false})`); err != nil {
+		return err
+	}
+	gone, err := uiText(lang, "No picture: y2-remote is not running on the computer (its helper is not connected)")
+	if err != nil {
+		return err
+	}
+	if err := see("the picture is covered while the helper is gone", "covered | "+gone); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestControl({type: 'helper', connected: true, platform: 'mock', capabilities: []})`); err != nil {
+		return err
+	}
+	return see("a new picture after the helper came back", "shown | ")
+}
+
 // checkInputBlocked has the mock helper report input_blocked (as the Windows helper does while an elevated window is
 // in the foreground) and checks that the notice is shown with the expected text and hidden when it ends.
 func checkInputBlocked(ctx context.Context, cdp *client, lang string) error {
@@ -684,21 +761,8 @@ func checkInputBlocked(ctx context.Context, cdp *client, lang string) error {
 		return err
 	}
 	shownJS := `(() => { const e = document.getElementById('input-blocked'); return e.hidden ? '(hidden)' : e.textContent; })()`
-	press := func() error {
-		// Keys reach the gateway only when no form control has the focus (onDocKey)
-		if _, err := evaluate(ctx, cdp, `(document.activeElement && document.activeElement.blur(), 'ok')`); err != nil {
-			return err
-		}
-		for _, typ := range []string{"rawKeyDown", "keyUp"} {
-			p := map[string]any{"type": typ, "key": inputBlockedKey, "code": inputBlockedKey, "windowsVirtualKeyCode": 135, "nativeVirtualKeyCode": 135}
-			if _, err := cdp.call(ctx, "Input.dispatchKeyEvent", p); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
 	for _, s := range []struct{ name, want string }{{"shown", want}, {"hidden", "(hidden)"}} {
-		if err := press(); err != nil {
+		if err := pressMockKey(ctx, cdp, inputBlockedKey, 135); err != nil {
 			return err
 		}
 		if v, err := waitJS(ctx, cdp, shownJS, s.want, 10*time.Second); err != nil {
