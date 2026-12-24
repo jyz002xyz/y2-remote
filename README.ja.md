@@ -51,7 +51,8 @@ GNOME（Wayland）のデスクトップを、ブラウザだけで操作する�
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS   # 最後まで取れているか
-# このリポジトリのリリースの workflow で作られたか（入れ替えを見つけるのはこちら）
+# このリポジトリのリリースの workflow で作られたか（入れ替えを見つけるのはこちら）。
+# gh は GitHub のコマンドの道具：sudo apt install gh の後に gh auth login
 gh attestation verify y2-remote_<版>_amd64.deb --repo jyz002xyz/y2-remote \
   --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml
 sudo apt install ./y2-remote_<版>_amd64.deb
@@ -95,7 +96,9 @@ tailnet では [MagicDNS と HTTPS の証明書](https://tailscale.com/kb/1153/e
    ```
 
 2. どの画面を共有するかを決めます。この手順を飛ばすと、ヘルパーは GDM のヘッドレスセッションの中でしか動かず、映像が出ません
-   - **普段のデスクトップ**：遠隔での操作は、機械の前の画面にも映ります
+   - **普段のデスクトップ**：遠隔での操作は、機械の前の画面にも映ります。**その画面がロックされている間は、GNOME が共有を断ります**。
+     映像は出ず、端末からロックを解くこともできません。GNOME は、しばらく操作がないと自動でロックします（設定 → プライバシーとセキュリティ → 画面ロック）。
+     機械から離れているときに使うなら、ヘッドレスセッションを選びます
 
      ```sh
      mkdir -p ~/.config/systemd/user/y2-remote-helper.service.d
@@ -103,7 +106,7 @@ tailnet では [MagicDNS と HTTPS の証明書](https://tailscale.com/kb/1153/e
      systemctl --user daemon-reload
      ```
 
-   - **ヘッドレスセッション**（機械の前の画面には映らない）：ヘルパーはそのままにして、[contrib/system/README.ja.md](contrib/system/README.ja.md) の手順に進みます
+   - **ヘッドレスセッション**（機械の前の画面には映らず、端末からロックを解ける）：ヘルパーはそのままにして、[contrib/system/README.ja.md](contrib/system/README.ja.md) の手順に進みます
 3. サービスを起動します
 
    ```sh

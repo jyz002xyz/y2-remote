@@ -45,7 +45,7 @@
         return;
       }
       if (!s.registered && !token) {
-        setStatus(msg('No passkey is registered yet. Run `gateway enroll --admin` on the gateway machine and open the URL it prints'), 'warn');
+        setStatus(msg('No passkey is registered yet. Run `y2-remote-gateway enroll --admin` on the gateway machine and open the URL it prints'), 'warn');
       }
     } catch (e) {
       selftest = false;

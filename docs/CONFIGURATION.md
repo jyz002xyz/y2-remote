@@ -234,6 +234,9 @@ systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.servic
 # 2. Undo what you set up outside the package (only what you used; before removing the package, which contains the scripts)
 sudo tailscale serve --https=443 off
 sudo bash /usr/share/y2-remote/contrib/system/teardown-headless-session.sh "$USER"
+sudo bash /usr/share/y2-remote/contrib/system/headless-static-user.sh --restore "$USER"
+sudo bash /usr/share/y2-remote/contrib/system/lid-ignore.sh --restore
+sudo bash /usr/share/y2-remote/contrib/system/disable-system-rdp.sh --restore
 loginctl disable-linger            # if nothing else of yours needs it
 # 3. Remove the package (purge also removes /etc/y2-remote/*.conf)
 sudo apt purge y2-remote

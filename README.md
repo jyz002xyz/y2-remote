@@ -53,7 +53,8 @@ Download the .deb (Ubuntu 26.04) from [Releases](https://github.com/jyz002xyz/y2
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS   # the download is complete
-# built by this repository's release workflow (this is the check that finds an exchanged file)
+# built by this repository's release workflow (this is the check that finds an exchanged file).
+# gh is GitHub's command-line tool: sudo apt install gh, then gh auth login
 gh attestation verify y2-remote_<version>_amd64.deb --repo jyz002xyz/y2-remote \
   --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml
 sudo apt install ./y2-remote_<version>_amd64.deb
@@ -97,7 +98,9 @@ Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.
    ```
 
 2. Decide which screen to share. Without this step the helper runs only inside a GDM headless session, and you would see no picture
-   - **The desktop you normally use**: what you do remotely is visible on the machine's own screen
+   - **The desktop you normally use**: what you do remotely is visible on the machine's own screen. **While that screen is locked, GNOME
+     does not share it**: there is no picture, and you cannot unlock it from the device. GNOME locks it by itself after a few minutes
+     without activity (Settings → Privacy & Security → Screen Lock). To use the machine while you are away from it, choose the headless session
 
      ```sh
      mkdir -p ~/.config/systemd/user/y2-remote-helper.service.d
@@ -105,7 +108,7 @@ Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.
      systemctl --user daemon-reload
      ```
 
-   - **A headless session**, which nobody sees on the machine's screen: leave the helper as it is and follow [contrib/system/README.md](contrib/system/README.md)
+   - **A headless session**, which nobody sees on the machine's screen and which can be unlocked from the device: leave the helper as it is and follow [contrib/system/README.md](contrib/system/README.md)
 3. Start the services
 
    ```sh

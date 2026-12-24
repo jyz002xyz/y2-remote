@@ -221,5 +221,8 @@ jobs:
           pkg=(*.pkg)
           if ((${#pkg[@]})); then notes+=" Package for macOS 14 or later (.pkg)."; fi
           notes+=" Verify where a file comes from with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml\` (build provenance); SHA256SUMS only shows that a download is complete."
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
+          # v1.2.3-rc.1 is a pre-release: it must not become the "latest" release
+          pre=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then pre=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft "${pre[@]}" --title "$GITHUB_REF_NAME" \
             --notes "$notes" -- *.deb "${msi[@]}" "${pkg[@]}" SHA256SUMS

@@ -257,7 +257,7 @@
     '(automatic)': '（自動）',
     'Register a passkey': 'パスキーを登録',
     'Passkeys cannot be used in this browser or at this URL (open it over https or at http://localhost)': 'このブラウザまたはこの URL ではパスキーを使えません（https か http://localhost で開いてください）',
-    'No passkey is registered yet. Run `gateway enroll --admin` on the gateway machine and open the URL it prints': 'パスキーが未登録です。ゲートウェイのマシンで `gateway enroll --admin` を実行し、表示された URL を開いてください',
+    'No passkey is registered yet. Run `y2-remote-gateway enroll --admin` on the gateway machine and open the URL it prints': 'パスキーが未登録です。ゲートウェイのマシンで `y2-remote-gateway enroll --admin` を実行し、表示された URL を開いてください',
     'Cannot get the status: {error}': '状態を取得できません: {error}',
     'Checking the passkey…': 'パスキーを確認しています…',
     'Logged in ({label})': 'ログインしました（{label}）',

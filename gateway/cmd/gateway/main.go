@@ -631,7 +631,7 @@ func runEnroll(args []string) int {
 	label := fs.String("label", "", "label for the passkey to enroll (e.g. phone, security-key)")
 	adminSock := fs.String("admin-socket", defAdmin, "the gateway's admin socket")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: gateway enroll [--admin] [--label NAME]")
+		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway enroll [--admin] [--label NAME]")
 		fmt.Fprintln(fs.Output(), "Asks the running gateway to issue a single-use enrollment token valid for 10 minutes, and prints the enrollment URL.")
 		fs.PrintDefaults()
 	}

@@ -13,6 +13,7 @@ left=
 for f in /usr/local/libexec/y2-remote/headless-resume /etc/systemd/system/y2-remote-headless-resume@.path \
   /etc/systemd/system/multi-user.target.wants/gnome-headless-session@*.service \
   /etc/systemd/system/graphical.target.wants/gnome-headless-session@*.service \
+  /etc/systemd/system/gnome-headless-session@*.service.d/y2-remote-static-user.conf \
   /etc/systemd/logind.conf.d/70-y2-remote-lid-ignore.conf; do
   if [ -e "$f" ] || [ -L "$f" ]; then left="$left  $f
 "; fi

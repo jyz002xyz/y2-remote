@@ -127,8 +127,11 @@ stage: check-version
 	# Owned by root with 0755 (directories and executables) and 0644, whatever the umask of the working directory
 	chmod -R u=rwX,go=rX $(ROOT)
 
+# The file is named after VERSION as it is: nfpm's own name has a ~ for a pre-release (0.1.0~rc.1-1), which GitHub
+# Releases replaces, and then the names in SHA256SUMS do not match the downloaded files
 deb: stage
-	VERSION=$(VERSION) RELEASE=$(RELEASE) ARCH=$(ARCH) $(NFPM) package -f packaging/nfpm.yaml -p deb -t dist/
+	VERSION=$(VERSION) RELEASE=$(RELEASE) ARCH=$(ARCH) $(NFPM) package -f packaging/nfpm.yaml -p deb \
+		-t dist/y2-remote_$(VERSION)_$(ARCH).deb
 
 rpm: stage
 	VERSION=$(VERSION) RELEASE=$(RELEASE) ARCH=$(ARCH) $(NFPM) package -f packaging/nfpm.yaml -p rpm -t dist/

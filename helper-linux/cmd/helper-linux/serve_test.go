@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"strings"
@@ -20,12 +21,16 @@ import (
 type fakeOpener struct {
 	mu       sync.Mutex
 	sessions []*fakeSession
+	err      error // Open fails with it
 }
 
 func (o *fakeOpener) Name() string { return "fake" }
 func (o *fakeOpener) Open(context.Context) (backend.Session, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.err != nil {
+		return nil, o.err
+	}
 	s := &fakeSession{done: make(chan struct{})}
 	o.sessions = append(o.sessions, s)
 	return s, nil
@@ -240,6 +245,23 @@ func TestClosedOutsideRecreates(t *testing.T) {
 	if strings.Count(logs, "by=external") != 3 {
 		t.Errorf("external ends: %d", strings.Count(logs, "by=external"))
 	}
+}
+
+// GNOME refuses to share a locked screen: the client is told that it is locked. Once it is unlocked, sharing starts
+func TestLockedScreenReported(t *testing.T) {
+	e := newServeEnv(t)
+	lock := &fakeLock{l: scene.Locked}
+	e.h.openLock = func() scene.LockSource { return lock }
+	e.opener.err = errors.New("Session creation inhibited")
+	e.send(ipc.CtrlCaptureStart)
+	if c := e.waitFor(ipc.CtrlInputScene); c.Scene != ipc.SceneLocked {
+		t.Fatalf("scene %s", c.Scene)
+	}
+	e.opener.mu.Lock()
+	e.opener.err = nil
+	e.opener.mu.Unlock()
+	lock.set(scene.Unlocked)
+	e.start()
 }
 
 // Closes spread over more than the window do not reach the limit

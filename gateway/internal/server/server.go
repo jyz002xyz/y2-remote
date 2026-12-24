@@ -556,7 +556,7 @@ func (s *Server) Run(ctx context.Context) error {
 		"allow_hosts", s.cfg.AllowHosts,
 		"socket", s.cfg.Socket)
 	if admins == 0 {
-		s.log.Warn("no admin passkey is registered; issue an enrollment URL with `gateway enroll --admin`")
+		s.log.Warn("no admin passkey is registered; issue an enrollment URL with `y2-remote-gateway enroll --admin`")
 	}
 	if s.cfg.OnListening != nil {
 		s.cfg.OnListening()

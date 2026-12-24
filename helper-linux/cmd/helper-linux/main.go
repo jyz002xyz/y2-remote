@@ -538,6 +538,22 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 	return cp, nil
 }
 
+func (h *helper) lockSource() scene.LockSource {
+	if h.openLock != nil {
+		return h.openLock()
+	}
+	return scene.OpenDBusLock()
+}
+
+// lockScene reads the scene once, without a capture (then no password field is watched).
+func (h *helper) lockScene(ctx context.Context) string {
+	src := h.lockSource()
+	defer src.Close()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return scene.Decide(src.Read(ctx), false)
+}
+
 // startClipboard starts clipboard sharing and the secure input scene for a capture. The scene is reported to the
 // gateway (input_scene) at once and on every change; clipboard sharing is paused in secure scenes.
 func (h *helper) startClipboard(cp *capture, l *link) {
@@ -546,12 +562,8 @@ func (h *helper) startClipboard(cp *capture, l *link) {
 		cp.clip.SetPolicy(l.policy)
 	}
 	cp.sess.WatchClipboard(cp.clip.OwnerChanged)
-	open := h.openLock
-	if open == nil {
-		open = func() scene.LockSource { return scene.OpenDBusLock() }
-	}
 	// Nothing about scene changes is logged (only sent to the gateway)
-	cp.scene = scene.NewTracker(open(), false, func(s string) {
+	cp.scene = scene.NewTracker(h.lockSource(), false, func(s string) {
 		cp.clip.SetScene(s != ipc.SceneNormal, s == ipc.SceneLocked || s == ipc.SceneUnknown)
 		if err := l.send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: s}); err != nil {
 			h.log.Debug("cannot send input_scene", "err", err)
@@ -824,6 +836,11 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 				if err != nil {
 					h.log.Error("cannot start the screen sharing session", "err", err)
 					cp = nil
+					// GNOME does not share the machine's own screen while it is locked: tell the client that this is why
+					// there is no picture (not logged, as in startClipboard)
+					if err := l.send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: h.lockScene(ctx)}); err != nil {
+						h.log.Debug("cannot send input_scene", "err", err)
+					}
 				} else {
 					sendTextMethod(c, cp)
 					h.sendScrollPref(c)

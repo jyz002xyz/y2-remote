@@ -234,6 +234,9 @@ systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.servic
 # 2. パッケージの外で設定したものを戻す（使ったものだけ。スクリプトはパッケージの中にあるので、パッケージを消す前に行う）
 sudo tailscale serve --https=443 off
 sudo bash /usr/share/y2-remote/contrib/system/teardown-headless-session.sh "$USER"
+sudo bash /usr/share/y2-remote/contrib/system/headless-static-user.sh --restore "$USER"
+sudo bash /usr/share/y2-remote/contrib/system/lid-ignore.sh --restore
+sudo bash /usr/share/y2-remote/contrib/system/disable-system-rdp.sh --restore
 loginctl disable-linger            # ほかに必要なものがなければ
 # 3. パッケージを消す（purge は /etc/y2-remote/*.conf も消す）
 sudo apt purge y2-remote
