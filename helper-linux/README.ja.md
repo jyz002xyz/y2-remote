@@ -2,25 +2,30 @@
 
 [English](README.md)
 
-GNOME（Wayland）用のヘルパー。Go（cgo なし）で書き、IPC は共有モジュール `../ipc` を使う（仕様は [docs/IPC.ja.md](../docs/IPC.ja.md)）。
-このマシンで画面と入力の権限を持つのは、このヘルパーだけ。ゲートウェイには権限を渡さない（[docs/ARCHITECTURE.ja.md](../docs/ARCHITECTURE.ja.md)）。
+GNOME（Wayland）用のヘルパーです。ホストの画面を取り込んでゲートウェイに渡し、届いた入力をホストに送ります。
+
+画面と入力を扱う権限を持つのは、ホストの中でこのヘルパーだけです。ゲートウェイには権限を渡しません（[docs/ARCHITECTURE.ja.md](../docs/ARCHITECTURE.ja.md)）。
+
+Go で書いています（cgo は使いません）。ゲートウェイとの通信（IPC）には、共有モジュール `../ipc` を使います（仕様は [docs/IPC.ja.md](../docs/IPC.ja.md)）。
 
 ## 担当範囲
 
-- 画面の取得：Mutter の `org.gnome.Mutter.ScreenCast` / `RemoteDesktop`（セッションバス）。ヘッドレスセッションでは仮想モニタを作る
-- エンコード：GStreamer を子プロセスで動かす（VA-API の `vah264lpenc` / `vah264enc` が使えれば使い、なければ `x264enc`）。
-  カーソルを手元で描く経路では、`y2-capture`（[../capture](../capture)、C）が PipeWire から映像とカーソルのメタデータを受け取る
-- 入力の注入：Mutter の RemoteDesktop（ポインタ・キー）。KEY の W3C `KeyboardEvent.code` を evdev のキーコードに直す
-- 確定文字列：最小限の IBus のエンジン（y2-remote-commit）として `CommitText` で渡す。使えなければクリップボードと貼り付けのキー
-- 画面共有はクライアントの接続中だけ行う（ゲートウェイの `capture_start` / `capture_stop`）。共有中は GNOME の上部バーに表示が出る
+- **画面の取り込み**：Mutter（GNOME のコンポジタ）の `org.gnome.Mutter.ScreenCast` と `RemoteDesktop` を、セッションバスから呼びます。
+  ヘッドレスセッションでは、仮想モニタを作ります
+- **エンコード**：GStreamer を子プロセスで動かします。VA-API の `vah264lpenc` か `vah264enc` があれば使い、なければ `x264enc` を使います。
+  カーソルを端末の側で描くときは、C で書いた `y2-capture`（[../capture](../capture)）が、映像とカーソルの情報を PipeWire から受け取ります
+- **入力**：ポインタとキーの操作を、Mutter の RemoteDesktop に送ります。KEY メッセージの `KeyboardEvent.code`（W3C の規格）は、evdev のキーコードに変換します
+- **確定した文字列**：最小限の IBus エンジン（y2-remote-commit）が、`CommitText` でアプリに渡します。IBus を使えないときは、クリップボードに入れて貼り付けのキーを送ります
+
+画面を共有するのは、端末がつながっている間だけです（ゲートウェイからの `capture_start` で始め、`capture_stop` で終えます）。共有している間、GNOME は上のバーに表示を出します。
 
 ## 使わないもの
 
-- **uinput は使わない**。input グループや udev ルールでの書き込み権限は、コンポジタを迂回して、全セッション（ログイン画面や
-  ロック画面を含む）に入力を注入できてしまうため（[SECURITY.ja.md](../SECURITY.ja.md)）
-- X11 には対応していない
+- **uinput は使いません。** input グループや udev ルールで書き込みの権限を与えると、コンポジタを通さずに、すべてのセッションに入力を送れるようになります。
+  ログイン画面やロック画面も例外ではありません（[SECURITY.ja.md](../SECURITY.ja.md)）
+- X11 には対応していません
 
 ## 主なフラグ
 
-`helper-linux -h` で一覧を出す。設定ファイル（`/etc/y2-remote/helper.conf`、`~/.config/y2-remote/helper.conf`）でも指定できる
+`helper-linux -h` で一覧を表示します。同じ項目を、設定ファイル（`/etc/y2-remote/helper.conf` と `~/.config/y2-remote/helper.conf`）にも書けます
 （[docs/CONFIGURATION.ja.md](../docs/CONFIGURATION.ja.md)）。
