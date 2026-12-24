@@ -176,6 +176,7 @@ Ubuntu のコンテナの中で作ります（[release.yml](https://github.com/j
 - [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面とパスワードの欄での安全な入力（Linux は実装済み、macOS と
   Windows は設計のみ）
 - [SECURITY.ja.md](SECURITY.ja.md)：脅威モデルと、脆弱性の報告の方法
+- [CHANGELOG.ja.md](CHANGELOG.ja.md)：版ごとの変更と、分かっている制限
 - [contrib/system/README.ja.md](contrib/system/README.ja.md)：ヘッドレスセッションなど、システムの設定を変える任意の手順
 
 ## ライセンス

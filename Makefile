@@ -119,7 +119,7 @@ stage: check-version
 			deploy/systemd-user/$$u.service > $(ROOT)/usr/lib/systemd/user/$$u.service; \
 	done
 	# The documents keep the layout of the repository, so that the links between them and the commands in them work
-	install -m 0644 README.md README.ja.md SECURITY.md SECURITY.ja.md LICENSE NOTICE THIRD_PARTY_LICENSES.md $(ROOT)$(PKG_DOC)/
+	install -m 0644 README.md README.ja.md SECURITY.md SECURITY.ja.md CHANGELOG.md CHANGELOG.ja.md LICENSE NOTICE THIRD_PARTY_LICENSES.md $(ROOT)$(PKG_DOC)/
 	install -d $(ROOT)$(PKG_DOC)/docs $(ROOT)$(PKG_DOC)/contrib/system $(ROOT)$(PKG_DOC)/deploy/systemd-user
 	for f in docs/*.md; do case $$f in docs/upstream-report-*) ;; *) install -m 0644 "$$f" $(ROOT)$(PKG_DOC)/docs/ ;; esac; done
 	install -m 0644 contrib/system/README.md contrib/system/README.ja.md $(ROOT)$(PKG_DOC)/contrib/system/

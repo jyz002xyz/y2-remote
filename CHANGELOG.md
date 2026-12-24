@@ -1,0 +1,28 @@
+# Changelog
+
+[日本語版](CHANGELOG.ja.md)
+
+Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
+
+## 0.1.0-rc.1
+
+The first pre-release, for trying it out. The .deb is for Ubuntu 26.04 (GNOME, amd64).
+
+What it does:
+
+- Shows and operates a GNOME (Wayland) desktop from Chrome, Edge, Firefox, or Safari on iPhone/iPad, with no app to install
+- H.264 video over WebRTC, with hardware encoding when VA-API is available
+- Login with passkeys only
+- Text input through the device's own keyboard or IME, and an on-screen keyboard
+- Clipboard sharing in both directions (text, images, files)
+- Shares either the desktop you normally use or a GDM headless session
+- Settings that can be changed while running, with `y2-remotectl` or the settings app
+
+Known limitations:
+
+- From another device it can be used only through Tailscale. A plain LAN or another VPN does not work in this version
+- While the screen of the desktop you normally use is locked, GNOME does not share it: there is no picture, and it cannot be
+  unlocked from the device. A headless session can be unlocked from the device
+- Safari asks for each paste: press "Paste" in its bubble when you send the device's clipboard to the host
+- No sound, and one owner per host: it is not made for sharing a host between people
+- There is no package for Windows, macOS, or other Linux distributions

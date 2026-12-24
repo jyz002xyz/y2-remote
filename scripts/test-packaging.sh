@@ -92,6 +92,7 @@ done
 for f in ./usr/share/y2-remote/web/index.html ./usr/share/y2-remote/web/app.js ./usr/lib/systemd/user/y2-remote-gateway.service \
   ./usr/lib/systemd/user/y2-remote-helper.service ./etc/y2-remote/gateway.conf ./etc/y2-remote/helper.conf \
   ./usr/share/doc/y2-remote/LICENSE ./usr/share/doc/y2-remote/NOTICE ./usr/share/doc/y2-remote/THIRD_PARTY_LICENSES.md \
+  ./usr/share/doc/y2-remote/CHANGELOG.md \
   ./usr/share/doc/y2-remote/docs/CONFIGURATION.md ./usr/share/y2-remote/contrib/system/setup-headless-session.sh \
   ./usr/share/y2-remote/contrib/system/README.md ./usr/share/y2-remote/contrib/system/systemd/y2-remote-headless-resume@.service \
   ./usr/share/y2-remote/settings/y2remote_settings/app.py ./usr/share/y2-remote/settings/y2remote_settings/protocol.py \

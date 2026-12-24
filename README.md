@@ -178,6 +178,7 @@ inside an Ubuntu container ([release.yml](https://github.com/jyz002xyz/y2-remote
 - [docs/SECURE-INPUT.md](docs/SECURE-INPUT.md): secure input on the lock screen and in password fields (implemented on
   Linux, designed for macOS and Windows)
 - [SECURITY.md](SECURITY.md): threat model and how to report vulnerabilities
+- [CHANGELOG.md](CHANGELOG.md): changes in each version, and known limitations
 - [contrib/system/README.md](contrib/system/README.md): optional procedures that change system settings, such as the headless session
 
 ## License
