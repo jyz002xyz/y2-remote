@@ -41,7 +41,8 @@ GNOME（Wayland）のデスクトップを、ブラウザだけで操作する�
 | ほかの GNOME（Wayland）の配布 | ソースから作れば動く見込み（未確認）。Mutter の ScreenCast / RemoteDesktop の API、PipeWire、GStreamer を使う |
 | ヘッドレスセッション | GDM の `gnome-headless-session@.service` が要る（GDM 50 で確認）。このユニットがない版では使えない。普段のデスクトップでの共有はできる |
 | GNOME 以外（KDE Plasma、wlroots 系など）、X11 のセッション | **対応しない**（Mutter の API を直接使うため） |
-| Windows と macOS のホスト | 作業中。パッケージはまだない |
+| macOS のホスト | 動作は 1 台の実機（macOS 27.3）で確認。署名のあるパッケージはまだない |
+| Windows のホスト | 作業中。パッケージはまだない |
 | クライアント | Chrome・Edge・Firefox（デスクトップ）、iPhone・iPad の Safari。パスキーが使えること |
 
 ## 導入（パッケージ）

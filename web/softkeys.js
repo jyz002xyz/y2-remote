@@ -293,6 +293,8 @@
   function bigKeys(platform, layout, symbols, page) {
     const { os, jp, table, labels, k, letters, digits, enter, mod } = keyMaker(platform, layout, symbols);
     const sym = (ch, w) => {
+      // The backslash of a Mac's JIS keyboard is Option and the Yen key (as in keyinput.js charToKey)
+      if (ch === '\\' && jp && os === 'macos') return { id: 's-backslash', combo: ['AltLeft', 'IntlYen'], label: ch, w: w || 1, kind: 'key', repeat: false };
       const [code, shift] = table[ch];
       const id = 's-' + code + (shift ? '-s' : '');
       // (with Shift on, a key without it types its other character; one with it stays the same)

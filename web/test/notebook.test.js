@@ -191,6 +191,10 @@ test('big keys: every printable ASCII character is there and is sent as its key 
       if (ch === ' ') continue;
       const k = all.find((x) => x.label === ch && x.kind === 'key');
       assert.ok(k, `${p} ${l}: ${ch}`);
+      if (ch === '\\' && p === 'macos' && l === 'jp') { // its key there types "_"
+        assert.deepEqual(k.combo, ['AltLeft', 'IntlYen']);
+        continue;
+      }
       assert.equal(k.code, code);
       assert.equal(!!k.shift, shift);
       if (shift) assert.equal(k.shiftLabel, ch); // Shift on as well: the same character
