@@ -58,7 +58,7 @@ const pipeClientAccess = 0x12019b
 
 // PipeSDDL returns the security descriptor of a helper pipe: a protected DACL (no inherited entries) that denies
 // network logons and allows only SYSTEM and, as a client, allowSID (the gateway service SID). The creator (the helper)
-// needs no entry: it holds the server end.
+// adds its own entry (ListenPipe).
 func PipeSDDL(allowSID string) (string, error) {
 	if !ValidSIDString(allowSID) {
 		return "", fmt.Errorf("invalid SID %q", allowSID)

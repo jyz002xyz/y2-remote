@@ -81,7 +81,9 @@ func ListenPipe(name string, allowClient *windows.SID) (*PipeListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return claimPipe(name, "O:"+self.String()+sddl, allowClient)
+	// Creating further instances needs access too (being the owner is not enough); without it the name would be free
+	// for a moment after each connection. Accept still refuses this account as a client
+	return claimPipe(name, "O:"+self.String()+sddl+"(A;;GA;;;"+self.String()+")", allowClient)
 }
 
 // claimPipe is newPipeListener without a listener on failure.

@@ -266,8 +266,9 @@ func TestPipeServerChecks(t *testing.T) {
 	}
 }
 
-func TestPipeDACLRejectsOtherAccounts(t *testing.T) {
-	// A pipe for SYSTEM only: this (non-SYSTEM) process cannot even open it
+// Only the listener's own account and the allowed client are in the DACL. The listener can add instances (the name is
+// never free while it listens), and its own account is refused as a client.
+func TestPipeForOtherAccount(t *testing.T) {
 	if selfUser(t).IsWellKnown(windows.WinLocalSystemSid) {
 		t.Skip("running as SYSTEM")
 	}
@@ -281,13 +282,29 @@ func TestPipeDACLRejectsOtherAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	c, err := DialPipe(name, selfCheck(t), time.Second)
-	if err == nil {
-		c.Close()
-		t.Fatal("opened a pipe whose DACL does not allow this account")
+	h, err := l.create(false)
+	if err != nil {
+		t.Fatalf("the listener cannot add an instance: %v", err)
 	}
-	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		t.Fatalf("unexpected error: %v", err)
+	windows.CloseHandle(h)
+	refused := make(chan error, 1)
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			c.Close()
+		}
+		refused <- err
+	}()
+	if c, err := DialPipe(name, selfCheck(t), time.Second); err == nil {
+		defer c.Close()
+	}
+	select {
+	case err := <-refused:
+		if !errors.Is(err, ErrPipePeer) {
+			t.Fatalf("Accept let another account than the allowed one through: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no client arrived")
 	}
 }
 
