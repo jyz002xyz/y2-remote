@@ -52,8 +52,10 @@ Logs and the audit log are always in English.
 Download the .deb (Ubuntu 26.04) from [Releases](https://github.com/jyz002xyz/y2-remote/releases) and install it:
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS                     # the checksums published with the release
-gh attestation verify y2-remote_<version>_amd64.deb --repo jyz002xyz/y2-remote   # built by this repository's release workflow
+sha256sum --check --ignore-missing SHA256SUMS   # the download is complete
+# built by this repository's release workflow (this is the check that finds an exchanged file)
+gh attestation verify y2-remote_<version>_amd64.deb --repo jyz002xyz/y2-remote \
+  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml
 sudo apt install ./y2-remote_<version>_amd64.deb
 ```
 

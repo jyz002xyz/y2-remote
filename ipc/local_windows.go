@@ -99,7 +99,7 @@ func Listen(path string) (*PipeListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newPipeListener(name, sddl, self)
+	return claimPipe(name, sddl, self)
 }
 
 // AcceptChecked accepts a connection on l. A client that does not run as the allowed user is disconnected and an error

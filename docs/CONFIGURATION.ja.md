@@ -47,7 +47,7 @@
 | `clipboard-rate` | `8MiB/s` | クリップボードの中身を送る速さ（`256KiB/s`〜`100MiB/s`。`/s` は省ける） |
 | `settings-trial` | `2m` | 起動中に再起動が要る設定を変えたとき、確定を待ってから元に戻すまでの時間（3 秒〜30 分） |
 | `cred-dir` | `~/.config/y2-remote/credentials` | 資格情報の置き場所 |
-| `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ |
+| `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ。16 MiB になると `audit.log.1` に名前を変え（前のものは置き換える）、新しく始める |
 | `web` | `/usr/share/y2-remote/web`（ソースでは `web`） | 静的なクライアント |
 | `socket`・`admin-socket` | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`・`admin.sock` | ヘルパーとの IPC、管理用のソケット |
 | `debug` | `false` | デバッグのログ（入力の中身は書かない） |
@@ -118,7 +118,7 @@ systemctl --user enable y2-remote-helper.service   # グラフィカルなセッ
 
 既定のまま起動し、`http://localhost:8443/` を開きます（WebAuthn のため、127.0.0.1 ではなく localhost で開く）。
 
-ほかの人もログインするマシンでは、ループバックのポートがマシンのすべての利用者で共有されることに気をつけてください。ゲートウェイが動いていないあいだ（ログインの前や、再起動にかかる 1 秒ほど）に、別の利用者が同じポートで待ち受けると、ブラウザはその人のプログラムと通信することになります。ゲートウェイは 127.0.0.1 と ::1 の両方でポートを持ち、systemd のユニットは数秒のうちに再起動しますが、共有のマシンでは serve 構成か直接 TLS 構成を選び、ゲートウェイが動いているときだけページを開いてください（`systemctl --user status y2-remote-gateway`）。
+ほかの人もログインするマシンでは、ループバックのポートがマシンのすべての利用者で共有されることに気をつけてください。ゲートウェイが動いていないあいだ（ログインの前や、再起動にかかる 1 秒ほど）に、別の利用者が同じポートで待ち受けると、ブラウザはその人のプログラムと通信することになります。ゲートウェイは 127.0.0.1 と ::1 の両方でポートを持ち、systemd のユニットは数秒のうちに再起動しますが、共有のマシンでは直接 TLS 構成を使ってください。別の利用者は証明書の鍵を読めないので、その人のプログラムはブラウザが断ります（`tailscale serve` は同じループバックのポートへ流すので、ローカル構成と同じ限界があります）。
 
 ### serve 構成（tailscale serve で TLS を終端する）
 
@@ -135,6 +135,7 @@ allow-host = host1.tailnet-example.ts.net
 - `tailscale serve` の設定には root か operator の権限が要ります（例：`sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`）。
   **tailscale funnel（インターネットへの公開）は使わないでください**
 - serve を通った要求は送信元が 127.0.0.1 に見えるので、ログインの失敗の回数は全体で数えます
+- 自分だけがログインするマシンのための構成です：ゲートウェイが動いていない間も、serve はループバックのポートへ流し続けます（上のローカル構成を参照）。共有のマシンでは直接 TLS 構成を使ってください。ゲートウェイを使わなくなったら、serve も止めてください（`sudo tailscale serve --https=443 off`）
 
 ### 直接 TLS 構成（ゲートウェイが TLS を終端する）
 

@@ -110,7 +110,11 @@ place() {
     echo "no change: $2"
     return 1
   fi
-  install -D -o root -g root -m "$3" "$1" "$2"
+  # set -e has no effect here (place is called with || and &&)
+  if ! install -D -o root -g root -m "$3" "$1" "$2" || ! cmp -s "$1" "$2"; then
+    echo "FAIL cannot install $2; stopping" >&2
+    exit 1
+  fi
   echo "installed: $2"
 }
 

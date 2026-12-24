@@ -284,8 +284,17 @@ func TestKeySourceCounting(t *testing.T) {
 	press := func() { e.key("KeyA", true); e.key("KeyA", false) }
 	press() // direct, normal: counted
 	src(ipc.KeySourceKeyField)
+	e.logs.Reset()
 	press()
 	press()
+	if e.logs.Len() != 0 {
+		t.Fatalf("keys of the key-input field logged:\n%s", e.logs)
+	}
+	e.key("KeyB", true)
+	e.h.handle(e.l, e.cp, &ipc.Control{Kind: ipc.CtrlReleaseAll})
+	if strings.Contains(e.logs.String(), "char-key") {
+		t.Fatalf("release after the key-input field logged:\n%s", e.logs)
+	}
 	src(ipc.KeySourceDirect)
 	press() // counted
 	if e.l.counts.Keys != 2 {

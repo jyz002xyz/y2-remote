@@ -81,11 +81,21 @@ func ListenPipe(name string, allowClient *windows.SID) (*PipeListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newPipeListener(name, "O:"+self.String()+sddl, allowClient)
+	return claimPipe(name, "O:"+self.String()+sddl, allowClient)
+}
+
+// claimPipe is newPipeListener without a listener on failure.
+func claimPipe(name, sddl string, allowClient *windows.SID) (*PipeListener, error) {
+	l, err := newPipeListener(name, sddl, allowClient)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
 }
 
 // newPipeListener creates the pipe name with the security descriptor sddl and claims it at once; Accept lets through
-// only clients whose token user is allowClient.
+// only clients whose token user is allowClient. If only creating the pipe fails, the listener is returned with the
+// error: its Accept tries again to create the pipe.
 func newPipeListener(name, sddl string, allowClient *windows.SID) (*PipeListener, error) {
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
@@ -104,8 +114,7 @@ func newPipeListener(name, sddl string, allowClient *windows.SID) (*PipeListener
 	}
 	h, err := l.create(true)
 	if err != nil {
-		windows.CloseHandle(ev)
-		return nil, err
+		return l, err
 	}
 	l.pending = h
 	return l, nil
@@ -310,7 +319,7 @@ func dialPipeChecked(name string, timeout, notFoundWait time.Duration, check fun
 	var h windows.Handle
 	for {
 		// SECURITY_IDENTIFICATION: the server may learn who we are but cannot act as us
-		h, err = windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
+		h, err = windows.CreateFile(p, pipeClientAccess, 0, nil, windows.OPEN_EXISTING,
 			windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
 		if err == nil {
 			break
@@ -396,7 +405,7 @@ func checkPipeServer(h windows.Handle, want PipeServerCheck) error {
 	return nil
 }
 
-// pipeOwner returns the owner of the pipe object behind h (opened with GENERIC_READ, which includes READ_CONTROL).
+// pipeOwner returns the owner of the pipe object behind h (opened with pipeClientAccess, which includes READ_CONTROL).
 func pipeOwner(h windows.Handle) (*windows.SID, error) {
 	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {

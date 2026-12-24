@@ -57,7 +57,7 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 
 - Keys are sent as W3C `KeyboardEvent.code`, and the helper converts them to evdev key codes. The client sends a release only for keys whose press it sent
 - Movement that may be lost (motion) is separated from input that must not be lost and whose order matters (input). Input messages carry sequence numbers, and the gateway and helper detect gaps and reordering
-- **Stuck-input prevention (release_all)**: when the client loses focus, the page is hidden, the connection is closed, or IPC is disconnected, the helper releases all keys and buttons currently held down
+- **Stuck-input prevention (release_all)**: when the client loses focus, the page is hidden, the connection is closed or gets no answer from the client for a few seconds, or IPC is disconnected, the helper releases all keys and buttons currently held down
 - **Rate limits**: per peer, motion 240/s and input 100/s. Releases of held keys/buttons are not limited
 - **Committed text (Japanese input, etc.)**: text converted and committed by the client-side IME or software keyboard is sent.
   The helper inserts it with `CommitText` as a minimal IBus engine (y2-remote-commit). It switches the global engine only while connected and restores it on disconnect.
@@ -107,7 +107,7 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - **Login and enrollment ceremonies** are not kept on the server: the challenge state is sealed (authenticated encryption with a key made at startup) and returned to the browser, so starting many ceremonies uses no server memory. A completed ceremony cannot be used again
 - **DTLS binding**: offers are accepted only from an authenticated `/ws`; the fingerprint of the DTLS remote certificate is checked against the one in the offer and recorded in the audit log
 - **Failure limits**: after 5 failed logins or enrollments, further failing attempts get 429 for 5 minutes (counted per source IP with direct TLS, and globally on loopback). A valid passkey or enrollment token is still accepted while the limit is in effect, so failures by someone else cannot lock you out
-- **Audit log**: `~/.local/state/y2-remote/audit.log` (JSON Lines, 0600). Enrollment, login, admin operations, connections and disconnections (with the reason and per-input-path counts), etc.
+- **Audit log**: `~/.local/state/y2-remote/audit.log` (JSON Lines, 0600). Enrollment, login, admin operations, connections and disconnections (with the reason and per-input-path counts), etc. At 16 MiB the file becomes `audit.log.1` (one old file is kept). Attempts refused while an address is locked out are not recorded one by one; `lockout_ended` gives their number
   The content of input, the kinds of keys, and the number of characters or keys sent via the key-input field are not recorded
 
 ## 5. Network
@@ -119,7 +119,7 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated
 - The Host header is accepted only for the listen address, `localhost:<port>` on loopback, and the `allow-host` names (DNS rebinding protection)
 - **On loopback the gateway holds the port on both 127.0.0.1 and ::1**, whichever of the two `listen` names. Browsers resolve `localhost` to both, so a port left free on one of them could be taken by another program. If either address is already in use, startup is refused (logged, and recorded as `listen_conflict` in the audit log). Without IPv6, only 127.0.0.1 is used
-- HTTP connections have time limits (10 seconds for the request header, 30 seconds for the request, 60 seconds for the response, 90 seconds idle; WebSocket connections are exempt after the upgrade), a 16 KiB header limit, and at most 256 simultaneous connections (at the limit, a new connection replaces the oldest one that is not a WebSocket, so holding connections open cannot keep you out)
+- HTTP connections use HTTP/1.1 and have time limits (10 seconds for the request header, 30 seconds for the request, 60 seconds for the response, 90 seconds idle; WebSocket connections are exempt after the upgrade), a 16 KiB header limit, and at most 256 simultaneous connections (at the limit, a new connection replaces the oldest one that is not a WebSocket, so holding connections open cannot keep you out). ICE over TCP has its own limits (128 connections, 16 per address) of the same kind
 
 There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)).
 

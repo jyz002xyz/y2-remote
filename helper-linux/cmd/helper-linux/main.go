@@ -558,7 +558,7 @@ func (h *helper) startClipboard(cp *capture, l *link) {
 		}
 	})
 	if h.keeper != nil {
-		cp.scene.SetPassword(h.keeper.WatchPassword(cp.scene.SetPassword))
+		h.keeper.WatchPassword(cp.scene.SetPassword) // reports the present state too, in order with later changes
 	}
 }
 
@@ -659,12 +659,32 @@ const (
 	endedByExternal = "external" // closed from outside (the stop button in the top bar, Mutter removing the monitor)
 )
 
-// stopCapture stops screen sharing: releases pressed inputs, stops the encoder, restores the IBus engine, ends
-// clipboard sharing, clears the clipboard if y2-remote's content is still there (D12) and closes the Mutter session.
+// releaseAll releases everything held and returns what it was, for the log: nothing in a secure input scene or after
+// input from the key-input field.
+func releaseAll(cp *capture, private bool) string {
+	if cp.scene != nil {
+		sc, _ := cp.scene.Scene()
+		private = private || scene.Secure(sc)
+	}
+	released := cp.in.ReleaseAll()
+	if private {
+		return "(not logged)"
+	}
+	return released
+}
+
+// stopCapture stops screen sharing: releases pressed inputs, ends clipboard sharing, clears the clipboard if
+// y2-remote's content is still there (D12), stops the encoder, restores the IBus engine and closes the Mutter session.
+// (The clipboard comes before what can take long, so that it is also cleared when the helper is being stopped.)
 // by and reason only say who ended it and why (no content).
 func (h *helper) stopCapture(cp *capture, by, reason string) {
-	h.log.Info("released all pressed inputs", "reason", reason, "released", cp.in.ReleaseAll())
+	h.log.Info("released all pressed inputs", "reason", reason, "released", releaseAll(cp, false))
 	cp.cancel()
+	if cp.clip != nil {
+		cp.sess.WatchClipboard(nil)
+		cp.clip.Close()
+	}
+	h.clearClipboard(cp, "stopping screen sharing", true)
 	select {
 	case <-cp.encDone:
 	case <-time.After(5 * time.Second):
@@ -676,17 +696,12 @@ func (h *helper) stopCapture(cp *capture, by, reason string) {
 		}
 		cp.scene.Close()
 	}
-	if cp.clip != nil {
-		cp.sess.WatchClipboard(nil)
-		cp.clip.Close()
-	}
 	if cp.ibusOn {
 		// Restore the global engine. Do not close the registering connection (closing it would unset the engine)
 		if err := h.keeper.Stop(); err != nil {
 			h.log.Warn("cannot restore the IBus engine", "err", err)
 		}
 	}
-	h.clearClipboard(cp, "stopping screen sharing", true)
 	if err := cp.sess.Close(); err != nil {
 		h.log.Warn("error while stopping the session", "err", err)
 	}
@@ -987,12 +1002,17 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 			}
 			break
 		}
+		if l.keyField { // nothing is recorded about the key-input field, not even the number of keys
+			secure = true
+			err = in.KeyQuiet(v.Code, v.Down)
+			break
+		}
 		// Character keys are masked (so passwords typed as key input do not end up in the log)
 		h.log.Debug("KEY", "seq", v.N, "code", keymap.LogName(v.Code), "down", v.Down)
 		err = in.Key(v.Code, v.Down)
 		// Only keys pressed on the client's keyboard in the normal scene are counted (not the key-input field, not
 		// with the lock state unknown)
-		if err == nil && v.Down && sc == ipc.SceneNormal && !l.keyField {
+		if err == nil && v.Down && sc == ipc.SceneNormal {
 			l.counts.Keys++
 		}
 	case *ipc.Text:
@@ -1023,7 +1043,7 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 			h.log.Debug("keyframe request")
 			h.enc.RequestKeyframe()
 		case ipc.CtrlReleaseAll:
-			h.log.Info("received release_all", "released", in.ReleaseAll())
+			h.log.Info("received release_all", "released", releaseAll(cp, l.keyField))
 		case ipc.CtrlSetVideo:
 			h.log.Warn("set_video is not supported (set -fps and -max-width at startup)",
 				"size", fmt.Sprintf("%dx%d", v.Width, v.Height), "fps", v.FPS)

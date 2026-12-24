@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 )
 
 func perm(t *testing.T, p string) os.FileMode {
@@ -632,6 +634,38 @@ func TestRegisterBeginLockout(t *testing.T) {
 	// Unknown or forged ceremonies are failures as well, answered with 429 while locked out
 	if w := call(t, s, "POST", "/api/login/finish", o, "", `{"ceremony":"forged","credential":{}}`); w.Code != 429 {
 		t.Fatalf("forged ceremony while locked out: %d", w.Code)
+	}
+}
+
+// Failures while locked out are counted and recorded once, not one by one
+func TestLockoutDoesNotFillAudit(t *testing.T) {
+	const o = "http://localhost:8443"
+	s := testService(t, []string{o})
+	path := filepath.Join(t.TempDir(), "audit.log")
+	a, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	s.audit = a
+	for range MaxFailures + 200 {
+		call(t, s, "POST", "/api/login/finish", o, "", `{"ceremony":"forged","credential":{}}`)
+	}
+	lines := func() []string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
+	if l := lines(); len(l) != MaxFailures+1 {
+		t.Fatalf("%d lines, want %d", len(l), MaxFailures+1)
+	}
+	s.reportRefused(GlobalKey)
+	s.reportRefused(GlobalKey)
+	l := lines()
+	if len(l) != MaxFailures+2 || !strings.Contains(l[len(l)-1], `"refused":200`) {
+		t.Fatalf("after the lockout: %d lines, last %s", len(l), l[len(l)-1])
 	}
 }
 

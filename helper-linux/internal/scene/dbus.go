@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/dbusutil"
 )
 
 // D-Bus names used to read the lock state.
@@ -49,6 +51,7 @@ type DBusLock struct {
 	ss, ld part
 	fn     func(Lock)
 	last   Lock
+	gen    uint64 // counts the changes reported by signals
 }
 
 // OpenDBusLock connects to the session and system buses and subscribes to the signals. It never fails: sources that
@@ -57,21 +60,21 @@ func OpenDBusLock() *DBusLock {
 	d := &DBusLock{}
 	if c, err := dbus.ConnectSessionBus(); err == nil {
 		d.sess = c
-		_ = c.AddMatchSignal(dbus.WithMatchObjectPath(ssPath), dbus.WithMatchInterface(ssIface),
+		_ = c.AddMatchSignal(dbus.WithMatchSender(ssName), dbus.WithMatchObjectPath(ssPath), dbus.WithMatchInterface(ssIface),
 			dbus.WithMatchMember("ActiveChanged"))
 		ch := make(chan *dbus.Signal, 16)
 		c.Signal(ch)
-		go d.loop(ch)
+		go d.loop(ch, dbusutil.NewOwner(c, ssName))
 	}
 	if c, err := dbus.ConnectSystemBus(); err == nil {
 		d.sys = c
 		d.session = findSession(c)
 		if d.session != "" {
-			_ = c.AddMatchSignal(dbus.WithMatchObjectPath(d.session), dbus.WithMatchInterface(propIface),
+			_ = c.AddMatchSignal(dbus.WithMatchSender(ldName), dbus.WithMatchObjectPath(d.session), dbus.WithMatchInterface(propIface),
 				dbus.WithMatchMember("PropertiesChanged"))
 			ch := make(chan *dbus.Signal, 16)
 			c.Signal(ch)
-			go d.loop(ch)
+			go d.loop(ch, dbusutil.NewOwner(c, ldName))
 		}
 	}
 	return d
@@ -138,31 +141,56 @@ func (d *DBusLock) readLD(ctx context.Context) part {
 	return part{known: ok, locked: b}
 }
 
-// Read reads both sources now.
+// Read reads both sources now. A signal that arrives meanwhile is newer than what was read and wins; a source that
+// cannot be read keeps its last known state.
 func (d *DBusLock) Read(ctx context.Context) Lock {
+	d.mu.Lock()
+	gen := d.gen
+	d.mu.Unlock()
 	var wg sync.WaitGroup
 	var ss, ld part
 	wg.Add(2)
 	go func() { defer wg.Done(); ss = d.readSS(ctx) }()
 	go func() { defer wg.Done(); ld = d.readLD(ctx) }()
 	wg.Wait()
-	d.mu.Lock()
-	d.ss, d.ld = ss, ld
-	l := Combine(ss, ld)
-	d.last = l
-	d.mu.Unlock()
-	return l
+	return d.merge(gen, ss, ld)
 }
 
+// merge takes over what Read read, unless a signal arrived since gen.
+func (d *DBusLock) merge(gen uint64, ss, ld part) Lock {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.gen == gen {
+		if ss.known {
+			d.ss = ss
+		}
+		if ld.known {
+			d.ld = ld
+		}
+	}
+	d.last = Combine(d.ss, d.ld)
+	return d.last
+}
+
+// Watch sets the function called with every change, and calls it with the current state (which may have changed since
+// the last Read).
 func (d *DBusLock) Watch(fn func(Lock)) {
 	d.mu.Lock()
 	d.fn = fn
+	l := d.last
 	d.mu.Unlock()
+	if fn != nil {
+		fn(l)
+	}
 }
 
-// loop handles the signals of one connection.
-func (d *DBusLock) loop(ch chan *dbus.Signal) {
+// loop handles the signals of one connection. Only signals of the service that owns the state count: on the system bus
+// every user of the machine can send signals.
+func (d *DBusLock) loop(ch chan *dbus.Signal, from interface{ Sent(sender string) bool }) {
 	for s := range ch {
+		if !from.Sent(s.Sender) {
+			continue
+		}
 		switch {
 		case s.Name == ssIface+".ActiveChanged" && len(s.Body) == 1:
 			active, ok := s.Body[0].(bool)
@@ -203,6 +231,7 @@ func containsString(l []string, s string) bool {
 // set applies a change and reports the combined state if it changed.
 func (d *DBusLock) set(change func()) {
 	d.mu.Lock()
+	d.gen++
 	change()
 	l := Combine(d.ss, d.ld)
 	fn := d.fn

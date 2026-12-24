@@ -51,14 +51,19 @@ var sidRE = regexp.MustCompile(`^S-1-[0-9]{1,14}(-[0-9]{1,10}){1,15}$`)
 // ValidSIDString reports whether s looks like a SID in string form (S-1-...). Only the syntax is checked.
 func ValidSIDString(s string) bool { return sidRE.MatchString(s) }
 
+// pipeClientAccess is what a client of a pipe needs, and what it opens the pipe with: reading and writing data and
+// attributes (FILE_GENERIC_READ | FILE_GENERIC_WRITE) without FILE_CREATE_PIPE_INSTANCE (0x4, the same bit as
+// FILE_APPEND_DATA). GENERIC_WRITE includes that bit, which would let a client create server ends of the pipe itself.
+const pipeClientAccess = 0x12019b
+
 // PipeSDDL returns the security descriptor of a helper pipe: a protected DACL (no inherited entries) that denies
-// network logons and allows only SYSTEM and allowSID (the gateway service SID). The creator (the helper) needs no
-// entry: it holds the server end.
+// network logons and allows only SYSTEM and, as a client, allowSID (the gateway service SID). The creator (the helper)
+// needs no entry: it holds the server end.
 func PipeSDDL(allowSID string) (string, error) {
 	if !ValidSIDString(allowSID) {
 		return "", fmt.Errorf("invalid SID %q", allowSID)
 	}
-	return "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + allowSID + ")", nil
+	return fmt.Sprintf("D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;%#x;;;%s)", pipeClientAccess, allowSID), nil
 }
 
 // ErrPathOutside means an executable path is not inside the allowed directory.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"math/bits"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -68,6 +69,18 @@ const (
 	ControlRate  = 20
 	ControlBurst = 40
 )
+
+// Limits on release_all requests when no input was sent since the last one (the page sends one when it is hidden or
+// loses the focus; after input they always pass), and on text messages of the clipboard channel (a few per transfer)
+const (
+	ReleaseRate      = 5
+	ReleaseBurst     = 20
+	ClipMessageRate  = 50
+	ClipMessageBurst = 200
+)
+
+// maxRejectedChannels is how many DataChannels that fit no known use are refused before the connection is closed.
+const maxRejectedChannels = 16
 
 // MaxCandidates is the most ICE candidates accepted from the client per connection. A browser sends one per network
 // address and protocol, far fewer than this. The connection is ended when it sends more
@@ -185,6 +198,10 @@ type Peer struct {
 	eventRL  *ratelimit.Bucket // client_event notifications
 	ctrlRL   *ratelimit.Bucket // the other control messages
 
+	releaseRL *ratelimit.Bucket // release_all requests with no input since the last one
+	clipRL    *ratelimit.Bucket // text messages on the clipboard channel
+	rejected  atomic.Int32      // DataChannels refused
+
 	candidates atomic.Int32 // ICE candidates received from the client
 
 	mu        sync.Mutex
@@ -194,6 +211,7 @@ type Peer struct {
 	lastSeq   uint64
 	seqErrors uint64
 	dirty     bool // whether input was sent to the helper since the last release_all
+	halted    bool // nothing from the client is passed on any more (Halt, Close)
 	closed    bool
 	offerFP   string
 	plid      string // video profile-level-id (written to the answer's fmtp)
@@ -260,6 +278,10 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		errorRL:  ratelimit.New(ClientErrorRate, ClientErrorBurst),
 		eventRL:  ratelimit.New(ClientEventRate, ClientEventBurst),
 		ctrlRL:   ratelimit.New(ControlRate, ControlBurst),
+
+		releaseRL: ratelimit.New(ReleaseRate, ReleaseBurst),
+		clipRL:    ratelimit.New(ClipMessageRate, ClipMessageBurst),
+
 		channels: map[string]*webrtc.DataChannel{},
 		heldKeys: map[string]bool{},
 		logAt:    map[string]time.Time{},
@@ -267,7 +289,6 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		clip:     newClipTracker(hooks),
 		clipDone: make(chan struct{}),
 	}
-	p.lastInput.Store(time.Now().UnixNano())
 	p.video = newVideoQueue(track, sink.RequestKeyframe)
 	go p.readRTCP(sender)
 
@@ -294,6 +315,14 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		}
 	})
 	pc.OnDataChannel(p.acceptDataChannel)
+	pc.SCTP().Transport().ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
+		if pair == nil || pair.Remote == nil {
+			return
+		}
+		if a, err := netip.ParseAddr(pair.Remote.Address); err == nil {
+			e.tcpLimit.use(netip.AddrPortFrom(a.Unmap().WithZone(""), pair.Remote.Port))
+		}
+	})
 	e.register(p)
 	return p, nil
 }
@@ -411,9 +440,14 @@ func (p *Peer) InputCounts() InputCounts {
 	return p.counts
 }
 
-// LastInput returns the time of the last input from the client (including pointer motion). If there has been no
-// input, it is the time the peer was created.
-func (p *Peer) LastInput() time.Time { return time.Unix(0, p.lastInput.Load()) }
+// LastInput returns the time of the last input from the client (including pointer motion), or the zero time if there
+// has been none.
+func (p *Peer) LastInput() time.Time {
+	if n := p.lastInput.Load(); n != 0 {
+		return time.Unix(0, n)
+	}
+	return time.Time{}
+}
 
 // Close releases held input (release_all) and then closes the connection.
 func (p *Peer) Close() {
@@ -423,6 +457,7 @@ func (p *Peer) Close() {
 		return
 	}
 	p.closed = true
+	p.halted = true
 	p.mu.Unlock()
 
 	p.releaseAll("peer closed")
@@ -439,6 +474,29 @@ func (p *Peer) Close() {
 	p.video.close()
 	_ = p.pc.Close()
 }
+
+// Halt stops the exchange with the client at once, before it is told why and the connection is closed: input is
+// ignored from here on, what is held is released, and no more video or clipboard content is sent.
+func (p *Peer) Halt() {
+	p.mu.Lock()
+	if p.halted {
+		p.mu.Unlock()
+		return
+	}
+	p.halted = true
+	p.mu.Unlock()
+	p.releaseAll("disconnecting")
+	if p.clip != nil {
+		p.flushClip(p.clip.Close())
+	}
+	if p.engine != nil {
+		p.engine.unregister(p)
+	}
+}
+
+// ReleaseAll releases everything the client holds down, for example when it stops responding. A client that comes
+// back presses its keys again.
+func (p *Peer) ReleaseAll(reason string) { p.releaseAll(reason) }
 
 // releaseAll sends release_all to the helper. It does nothing if no input was sent since the previous release_all.
 func (p *Peer) releaseAll(reason string) {
@@ -495,23 +553,37 @@ func expectedReliability(dc *webrtc.DataChannel) error {
 			return errors.New("maxRetransmits cannot be set on a reliable channel")
 		}
 	default:
-		return fmt.Errorf("unknown label %q", dc.Label())
+		return errors.New("unknown label")
 	}
 	return nil
+}
+
+// rejectDataChannel refuses dc. The label of an unknown channel is not logged (it is a string from the client).
+func (p *Peer) rejectDataChannel(dc *webrtc.DataChannel, err error) {
+	label := dc.Label()
+	switch label {
+	case LabelMotion, LabelInput, LabelControl, LabelCursor, LabelClipboard:
+	default:
+		label = "other"
+	}
+	p.warnThrottled("reject", "DataChannel rejected", "label", label, "err", err)
+	_ = dc.Close()
+	if p.rejected.Add(1) == maxRejectedChannels {
+		p.log.Warn("too many rejected DataChannels; closing the connection")
+		go p.Close()
+	}
 }
 
 func (p *Peer) acceptDataChannel(dc *webrtc.DataChannel) {
 	label := dc.Label()
 	if err := expectedReliability(dc); err != nil {
-		p.log.Warn("DataChannel rejected", "label", label, "err", err)
-		_ = dc.Close()
+		p.rejectDataChannel(dc, err)
 		return
 	}
 	p.mu.Lock()
 	if p.channels[label] != nil {
 		p.mu.Unlock()
-		p.log.Warn("DataChannel rejected: duplicate label", "label", label)
-		_ = dc.Close()
+		p.rejectDataChannel(dc, errors.New("duplicate label"))
 		return
 	}
 	p.channels[label] = dc
@@ -566,6 +638,12 @@ func (p *Peer) warnThrottled(key, msg string, args ...any) {
 }
 
 func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
+	p.mu.Lock()
+	halted := p.halted
+	p.mu.Unlock()
+	if halted {
+		return nil
+	}
 	if label == LabelCursor {
 		return errors.New("the cursor channel is send-only from the gateway")
 	}
@@ -674,9 +752,9 @@ func inputKind(m ipc.Message) string {
 
 func (p *Peer) sendIfOpen(m ipc.Message) error {
 	p.mu.Lock()
-	closed := p.closed
+	halted := p.halted
 	p.mu.Unlock()
-	if closed {
+	if halted {
 		return nil
 	}
 	return p.sink.Send(m)
@@ -690,7 +768,11 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message, helperCounts b
 			return err
 		}
 		p.mu.Lock()
-		p.dirty = true // an explicit request from the client is always sent
+		if p.halted || (!p.dirty && !p.releaseRL.Allow()) {
+			p.mu.Unlock()
+			return nil
+		}
+		p.dirty = true // an explicit request from the client is sent even if there was no input since the last one
 		p.mu.Unlock()
 		p.releaseAll("client request")
 		return nil
@@ -698,7 +780,7 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message, helperCounts b
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed {
+	if p.halted {
 		return nil
 	}
 	if err := p.checkSeqLocked(seq); err != nil {
@@ -802,17 +884,16 @@ func (p *Peer) checkSeqLocked(seq uint64) error {
 		return nil
 	case seq <= p.lastSeq:
 		p.seqErrors++
-		p.log.Warn("input sequence number went backwards; discarding", "expected", p.lastSeq+1, "got", seq)
-		return errSeq
+		return fmt.Errorf("%w: went backwards (expected %d, got %d)", errSeq, p.lastSeq+1, seq)
 	default:
 		p.seqErrors++
-		p.log.Warn("input sequence number has a gap; discarding", "expected", p.lastSeq+1, "got", seq)
+		err := fmt.Errorf("%w: gap (expected %d, got %d)", errSeq, p.lastSeq+1, seq)
 		p.lastSeq = seq
-		return errSeq
+		return err
 	}
 }
 
-var errSeq = errors.New("sequence number error")
+var errSeq = errors.New("sequence number error") // logged by the caller, at most once per second
 
 // ---- Messages from the client (JSON) ----
 
@@ -960,13 +1041,14 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 			}
 			m = &ipc.Control{Kind: v.Type, Width: v.Width, Height: v.Height, FPS: v.FPS}
 		default:
-			return nil, Meta{}, fmt.Errorf("control type %q cannot be sent by the client", v.Type)
+			return nil, Meta{}, errors.New("control type cannot be sent by the client")
 		}
 	default:
-		return nil, Meta{}, fmt.Errorf("unknown channel %q", label)
+		return nil, Meta{}, errors.New("unknown channel")
 	}
 	if err := m.Validate(); err != nil {
-		return nil, Meta{}, err
+		// Validate's text can quote the value, which is a string from the client
+		return nil, Meta{}, fmt.Errorf("invalid value in a %s message", inputKind(m))
 	}
 	return m, meta, nil
 }
@@ -1024,14 +1106,23 @@ func parseInput(v *inputMsg, seq uint64) (ipc.Message, error) {
 		}
 		return &ipc.Control{Kind: ipc.CtrlReleaseAll}, nil
 	}
-	return nil, fmt.Errorf("unknown input type %q", v.T)
+	return nil, errors.New("unknown input type")
 }
 
 func strictUnmarshal(b []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("cannot parse JSON: %w", err)
+		// The decoder's text can quote the message, which is a string from the client
+		var te *json.UnmarshalTypeError
+		var se *json.SyntaxError
+		switch {
+		case errors.As(err, &te):
+			return fmt.Errorf("cannot parse JSON: wrong type at byte %d", te.Offset)
+		case errors.As(err, &se), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+			return errors.New("cannot parse JSON: syntax error")
+		}
+		return errors.New("cannot parse JSON: unknown field or invalid value")
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return errors.New("extra data after JSON")

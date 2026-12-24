@@ -26,6 +26,8 @@ final class GatewaySession {
     private var method: String
     /// The layout from CONTROL host_layout (the gateway's host-layout setting); nil means the detected one.
     private var hostLayout: String?
+    /// The KEY messages come from the key-input field (CONTROL key_source); used only on the receiving thread.
+    private var keyField = false
 
     // Scene and counts
     private let sceneLock = NSLock()
@@ -147,6 +149,7 @@ final class GatewaySession {
     private func handleControl(_ c: Control) {
         switch c.kind {
         case ControlKind.captureStart:
+            keyField = false  // key_source starts as direct in every screen sharing period
             guard capture == nil, let conn = conn else { return }
             if env.externalCloses.blocked {
                 log.warn("screen sharing start refused (it was stopped on the Mac repeatedly)")
@@ -185,6 +188,9 @@ final class GatewaySession {
         case ControlKind.hostLayout:
             hostLayout = c.layout
             log.info("host layout set by the gateway", ["layout": c.layout])
+        case ControlKind.keySource:
+            // sent on the same ordered stream as KEY: applies to the KEY messages that follow
+            keyField = c.source == KeySource.keyField
         case ControlKind.inputCountsRequest:
             sceneLock.lock()
             let counts = counter.take()
@@ -326,9 +332,12 @@ final class GatewaySession {
                 sceneLock.unlock()
             }
         case .normal, .normalWithoutClipboard:
-            if env.options.debug { log.debug("KEY", ["seq": k.seq, "code": KeyMap.logName(k.code), "down": k.down]) }
+            // Nothing is logged or counted about keys from the key-input field
+            if env.options.debug && !keyField {
+                log.debug("KEY", ["seq": k.seq, "code": KeyMap.logName(k.code), "down": k.down])
+            }
             cp.key(vk: vk, down: k.down)
-            if k.down {
+            if k.down && !keyField {
                 sceneLock.lock()
                 counter.key()
                 sceneLock.unlock()

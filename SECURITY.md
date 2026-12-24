@@ -31,7 +31,7 @@ Against requests arriving over the network, the security boundary is passkeys (W
 | A1: Third party on the internet | Scanning, brute force | Listens only on loopback and the Tailscale address range (startup is refused otherwise) |
 | A2: Another device in the tailnet | A compromised device | WebAuthn (user verification required), TLS required except on loopback, DTLS fingerprint binding, rate limiting of failed attempts |
 | A3: Malicious site opened in the browser | Cross-site WebSocket, DNS rebinding | Exact match checks on Origin and Host, SameSite=Strict cookies, sessions bound to their Origin with a second secret kept per Origin, CSP, fixed RP ID |
-| A4: Another user on the host | Another account on the same machine | IPC and admin sockets are 0600 and the peer UID is checked. Credentials and the audit log are 0600. Requests from loopback also require WebAuthn. On loopback the port is held on both 127.0.0.1 and ::1. Loopback ports are shared by all users, so on shared machines the serve or direct TLS setup is recommended ([CONFIGURATION.md](docs/CONFIGURATION.md)) |
+| A4: Another user on the host | Another account on the same machine | IPC and admin sockets are 0600 and the peer UID is checked. Credentials and the audit log are 0600. Requests from loopback also require WebAuthn. On loopback the port is held on both 127.0.0.1 and ::1. Loopback ports are shared by all users, so on shared machines the direct TLS setup is recommended ([CONFIGURATION.md](docs/CONFIGURATION.md)) |
 | A5: Another process of the same user on the host | A compromised application | **Out of scope** (see below). The only goal is not to weaken the boundary |
 | A6: Stolen or lost device | A lost smartphone | User verification (biometrics or PIN) is required. Passkeys can be deleted individually, and sessions of a deleted passkey are revoked immediately |
 
@@ -49,8 +49,8 @@ Against requests arriving over the network, the security boundary is passkeys (W
 
 - Logs and the audit log do not record input contents (key types, committed text) or per-event timestamps. The audit log records only per-connection counts per input path
 - For the key-input field (a field sent as key presses; meant for passwords), contents, character counts, and key counts are never recorded. Only the number of submissions is recorded
-- Content written to the clipboard for committed text is cleared on disconnect and similar events, if y2-remote still owns the clipboard
-- Text being composed (pre-edit) is shown only on the client screen and is not sent to the gateway
+- Content written to the clipboard for committed text is cleared a few seconds after the last such text and on disconnect (on Linux; elsewhere on disconnect), if y2-remote still owns the clipboard
+- Text being composed (pre-edit) is shown only on the client screen and is not sent to the gateway. The exception is the on-screen keyboard's Japanese conversion: the reading is sent to the gateway to be converted, and is not logged or kept
 - Idle connections are closed after 30 minutes by default (so that a tab left open does not keep exposing the screen)
 
 ### Operational risks accepted (for the user to judge)

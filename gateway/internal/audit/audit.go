@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,12 +19,22 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
+// The file is replaced when it would grow over MaxSize; the one before is kept with OldSuffix.
+const (
+	MaxSize   = 16 << 20
+	OldSuffix = ".1"
+)
+
 // Log is the audit log. Write on a nil *Log does nothing (for tests).
 type Log struct {
-	mu   sync.Mutex
-	f    *os.File
-	path string
-	now  func() time.Time
+	mu      sync.Mutex
+	f       *os.File // nil after a failure to open the next file (tried again with each event)
+	size    int64
+	maxSize int64
+	path    string
+	now     func() time.Time
+	failing bool // the last write failed (logged once)
+	closed  bool
 }
 
 // DefaultPath returns $XDG_STATE_HOME/y2-remote/audit.log (~/.local/state/y2-remote/audit.log if unset).
@@ -37,12 +48,11 @@ func DefaultPath() (string, error) {
 
 // Open opens path for appending. The directory is 0700 and the file is 0600.
 func Open(path string) (*Log, error) {
-	// The directory is checked (ours, 0700) and the file is opened with O_NOFOLLOW and checked on the descriptor
-	f, err := safefile.OpenAppend(path)
-	if err != nil {
+	l := &Log{path: path, now: time.Now, maxSize: MaxSize}
+	if err := l.openLocked(); err != nil {
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
-	return &Log{f: f, path: path, now: time.Now}, nil
+	return l, nil
 }
 
 // Path returns the path of the audit log.
@@ -70,12 +80,65 @@ func (l *Log) Write(event string, fields map[string]any) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, _ = l.f.Write(append(b, '\n'))
+	if err := l.appendLocked(append(b, '\n')); err != nil {
+		if !l.failing {
+			slog.Warn("cannot write to the audit log; events are lost until this is solved", "path", l.path, "err", err)
+		}
+		l.failing = true
+		return
+	}
+	if l.failing {
+		slog.Info("the audit log can be written again", "path", l.path)
+		l.failing = false
+	}
+}
+
+func (l *Log) appendLocked(b []byte) error {
+	if l.closed {
+		return os.ErrClosed
+	}
+	if l.f != nil && l.size > 0 && l.size+int64(len(b)) > l.maxSize {
+		// Closed first: Windows does not rename an open file
+		_ = l.f.Close()
+		l.f = nil
+		if err := os.Rename(l.path, l.path+OldSuffix); err != nil {
+			slog.Warn("cannot start a new audit log file; continuing with the old one", "path", l.path, "err", err)
+		}
+	}
+	if l.f == nil {
+		if err := l.openLocked(); err != nil {
+			return err
+		}
+	}
+	n, err := l.f.Write(b)
+	l.size += int64(n)
+	return err
+}
+
+func (l *Log) openLocked() error {
+	// The directory is checked (ours, 0700) and the file is opened with O_NOFOLLOW and checked on the descriptor
+	f, err := safefile.OpenAppend(l.path)
+	if err != nil {
+		return err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	l.f, l.size = f, fi.Size()
+	return nil
 }
 
 // Close closes the file.
 func (l *Log) Close() error {
 	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	if l.f == nil {
 		return nil
 	}
 	return l.f.Close()

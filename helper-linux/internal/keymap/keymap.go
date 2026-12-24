@@ -37,7 +37,8 @@ var nonCharacter = func() map[string]bool {
 		"Insert", "Home", "PageUp", "Delete", "End", "PageDown", "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp",
 		"ContextMenu", "Power", "NumpadEnter",
 		"ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight", "MetaRight",
-		"KanaMode", "Convert", "NonConvert", "Lang1", "Lang2", "Backquote",
+		"KanaMode", "Convert", "NonConvert", "Lang1", "Lang2",
+		// not Backquote: it switches the input method on a JIS keyboard but enters a character on others
 	} {
 		m[c] = true
 	}

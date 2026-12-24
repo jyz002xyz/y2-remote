@@ -48,7 +48,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `clipboard-rate` | `8MiB/s` | Transfer rate of clipboard content (`256KiB/s`–`100MiB/s`; `/s` may be left out) |
 | `settings-trial` | `2m` | When a setting that needs a restart is changed while running, how long to wait for confirmation before reverting (3 seconds to 30 minutes) |
 | `cred-dir` | `~/.config/y2-remote/credentials` | Location of credentials |
-| `audit-log` | `~/.local/state/y2-remote/audit.log` | Audit log |
+| `audit-log` | `~/.local/state/y2-remote/audit.log` | Audit log. At 16 MiB it is renamed to `audit.log.1` (replacing the older one) and a new one is started |
 | `web` | `/usr/share/y2-remote/web` (`web` from source) | Static client |
 | `socket`・`admin-socket` | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`・`admin.sock` | IPC with the helper, and the admin socket |
 | `debug` | `false` | Debug logging (input contents are not written) |
@@ -119,7 +119,7 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
 
 Start with the defaults and open `http://localhost:8443/` (because of WebAuthn, open it as localhost, not 127.0.0.1).
 
-On a machine that other people also log in to, keep in mind that loopback ports are shared by all users of the machine. While the gateway is not running (for example before you log in, or during the second it takes to restart), another user could listen on the same port, and your browser would then talk to their program. The gateway holds the port on both 127.0.0.1 and ::1 and the systemd unit restarts it within seconds, but on a shared machine prefer the serve or direct TLS setup, and open the page only when the gateway is running (`systemctl --user status y2-remote-gateway`).
+On a machine that other people also log in to, keep in mind that loopback ports are shared by all users of the machine. While the gateway is not running (for example before you log in, or during the second it takes to restart), another user could listen on the same port, and your browser would then talk to their program. The gateway holds the port on both 127.0.0.1 and ::1 and the systemd unit restarts it within seconds, but on a shared machine use the direct TLS setup: another user has no access to the certificate's key, so the browser refuses their program. (`tailscale serve` forwards to the same loopback port, so it has the same limit as the local setup.)
 
 ### serve setup (TLS terminated by tailscale serve)
 
@@ -136,6 +136,7 @@ allow-host = host1.tailnet-example.ts.net
 - Configuring `tailscale serve` requires root or operator privileges (e.g. `sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`).
   **Do not use tailscale funnel (exposure to the internet)**
 - Requests that pass through serve appear to come from 127.0.0.1, so failed login attempts are counted globally
+- For machines that only you log in to: serve goes on forwarding to the loopback port while the gateway is not running (see the local setup above). On a shared machine use the direct TLS setup. If you stop using the gateway, turn serve off too (`sudo tailscale serve --https=443 off`)
 
 ### Direct TLS setup (TLS terminated by the gateway)
 

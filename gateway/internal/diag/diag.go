@@ -4,9 +4,10 @@
 // from the screen.
 //
 // What is kept is checked again here, whatever the page sent: never a typed character, inserted text, clipboard
-// content or a secret. A key is kept only when it names a key (Shift, Process); a character only counts (data_len).
-// Events in the key-input field or in a secure scene keep only their kind. Views (J-c) are sizes, rectangles and
-// states from fixed lists, nothing else. The file holds at most MaxBatches saves
+// content or a secret. A key is kept only when it names a key (Shift, Process); a character only counts (data_len),
+// and the code of a key that enters a character is replaced with its kind (letter, digit, symbol).
+// Of the events in the key-input field or in a secure scene only the kind of the first one of a run is kept. Views
+// (J-c) are sizes, rectangles and states from fixed lists, nothing else. The file holds at most MaxBatches saves
 // and MaxBytes, the oldest dropped first. It is readable by the gateway's user only (0600) on Linux and macOS; on
 // Windows by the gateway's account, SYSTEM and administrators (diag_windows.go).
 package diag
@@ -19,6 +20,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -34,7 +36,7 @@ const (
 type Event struct {
 	At        float64 `json:"at"`                   // milliseconds since the page was loaded
 	Type      string  `json:"type"`                 // keydown, keyup, beforeinput, input, compositionstart/update/end
-	Code      string  `json:"code,omitempty"`       // KeyboardEvent.code
+	Code      string  `json:"code,omitempty"`       // KeyboardEvent.code; letter, digit or symbol for a key that enters a character
 	Key       string  `json:"key,omitempty"`        // KeyboardEvent.key, only when it names a key
 	Composing bool    `json:"composing,omitempty"`  // isComposing
 	K229      bool    `json:"k229,omitempty"`       // keyCode 229 (the IME is handling the key)
@@ -198,11 +200,16 @@ var (
 	reFKey      = regexp.MustCompile(`^F([1-9]|1[0-9]|2[0-4])$`)
 	reInputType = regexp.MustCompile(`^[A-Za-z]{0,40}$`)
 	reResult    = regexp.MustCompile(`^[A-Za-z0-9 ():,._/+-]{0,120}$`)
-	reWeb       = regexp.MustCompile(`^[0-9a-f]{8}$`)
-	rePlatform  = regexp.MustCompile(`^[a-z0-9-]{0,32}$`)
-	reLayout    = regexp.MustCompile(`^[a-z]{0,8}$`)
-	reUA        = regexp.MustCompile(`^[ -~]{0,200}$`)
-	types       = map[string]bool{"keydown": true, "keyup": true, "beforeinput": true, "input": true,
+	reWord      = regexp.MustCompile(`[A-Za-z0-9]+`)
+	// The codes of keys that enter characters
+	reLetterCode = regexp.MustCompile(`^Key[A-Z]$`)
+	reDigitCode  = regexp.MustCompile(`^(Digit|Numpad)[0-9]$`)
+	reSymbolCode = regexp.MustCompile(`^(Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|Space|Intl[A-Z][A-Za-z0-9]*|Numpad(Add|Subtract|Multiply|Divide|Decimal|Comma|Equal))$`)
+	reWeb        = regexp.MustCompile(`^[0-9a-f]{8}$`)
+	rePlatform   = regexp.MustCompile(`^[a-z0-9-]{0,32}$`)
+	reLayout     = regexp.MustCompile(`^[a-z]{0,8}$`)
+	reUA         = regexp.MustCompile(`^[ -~]{0,200}$`)
+	types        = map[string]bool{"keydown": true, "keyup": true, "beforeinput": true, "input": true,
 		"compositionstart": true, "compositionupdate": true, "compositionend": true}
 	targets = map[string]bool{"sink": true, "keyfield": true, "other": true}
 	// keyNames are the KeyboardEvent.key values kept (named keys only, so that no word can be kept as a "key")
@@ -248,6 +255,7 @@ func Clean(req Request) (Page, []Event, int) {
 		evs = evs[len(evs)-MaxEvents:]
 	}
 	out := make([]Event, 0, len(evs))
+	private := false // the last event was in the key-input field or in a secure scene
 	for _, e := range evs {
 		if !types[e.Type] {
 			dropped++
@@ -259,11 +267,17 @@ func Clean(req Request) (Page, []Event, int) {
 		}
 		c.Secure = e.Secure
 		if c.Secure || c.Target == "keyfield" {
-			out = append(out, c) // only the kind
+			// Only that there was such input: the first event of a run, so that neither the number of keys nor their
+			// times are kept
+			if !private {
+				out = append(out, c)
+			}
+			private = true
 			continue
 		}
+		private = false
 		if reCode.MatchString(e.Code) {
-			c.Code = e.Code
+			c.Code = maskCode(e.Code)
 		}
 		if keyNames[e.Key] || reFKey.MatchString(e.Key) {
 			c.Key = e.Key
@@ -274,11 +288,36 @@ func Clean(req Request) (Page, []Event, int) {
 		}
 		c.DataLen = min(max(e.DataLen, 0), 1<<20)
 		if reResult.MatchString(e.Result) {
-			c.Result = e.Result
+			c.Result = reWord.ReplaceAllStringFunc(e.Result, maskChar)
 		}
 		out = append(out, c)
 	}
 	return p, out, dropped
+}
+
+// maskChar replaces the code of a key that enters a character with the kind of the key.
+func maskChar(code string) string {
+	switch {
+	case reLetterCode.MatchString(code):
+		return "letter"
+	case reDigitCode.MatchString(code):
+		return "digit"
+	case reSymbolCode.MatchString(code):
+		return "symbol"
+	}
+	return code
+}
+
+// maskCode is maskChar for the code field, where a code that is not known to be harmless is left out too.
+func maskCode(code string) string {
+	if m := maskChar(code); m != code {
+		return m
+	}
+	name := strings.TrimSuffix(strings.TrimSuffix(code, "Left"), "Right")
+	if code == "" || keyNames[code] || keyNames[name] || reFKey.MatchString(code) || code == "NumpadEnter" {
+		return code
+	}
+	return "other"
 }
 
 // Store appends batches to the file in dir.

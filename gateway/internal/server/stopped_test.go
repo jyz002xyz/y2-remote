@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -75,6 +76,19 @@ func TestStoppedResumes(t *testing.T) {
 	if h2.nextControl(t, ipc.CtrlCaptureStart, 300*time.Millisecond) != nil {
 		t.Fatal("capture_start before resume")
 	}
+	// A device that was not told that sharing was stopped only connects
+	dial("?resume=1")
+	if h2.nextControl(t, ipc.CtrlCaptureStart, 300*time.Millisecond) != nil {
+		t.Fatal("capture_start for a client that did not know that sharing was stopped")
+	}
+	s.mu.Lock()
+	sid := s.cur.sid
+	s.mu.Unlock()
+	told := ""
+	s.tellStopped(sid, s.stoppedReason(), func(v any) { told, _ = v.(map[string]any)["reason"].(string) })
+	if told != ipc.CaptureClosedExternal {
+		t.Fatalf("told %q", told)
+	}
 	dial("?resume=1")
 	if h2.nextControl(t, ipc.CtrlCaptureStart, 3*time.Second) == nil {
 		t.Fatal("no capture_start after resume")
@@ -118,9 +132,39 @@ func TestStoppedStaysOverGatewayRestart(t *testing.T) {
 	if r := s.stoppedReason(); r != ipc.CaptureClosedExternal {
 		t.Fatalf("after a restart: %q", r)
 	}
+	s.tellStopped("", s.stoppedReason(), func(any) {})
 	s.resume(&session{log: s.log})
 	if r := start().stoppedReason(); r != "" {
 		t.Fatalf("after resume and a restart: %q", r)
+	}
+}
+
+// While the state cannot be written, the gateway keeps trying
+func TestStoppedFileIsRetried(t *testing.T) {
+	defer func(d time.Duration) { stoppedRetry = d }(stoppedRetry)
+	stoppedRetry = 20 * time.Millisecond
+	s := newTestServer(t, base())
+	a, err := audit.Open(filepath.Join(t.TempDir(), "audit.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	s.audit = a
+	p := s.stoppedPath()
+	if err := os.Mkdir(p, 0o700); err != nil { // in the way
+		t.Fatal(err)
+	}
+	s.setStopped(ipc.CaptureClosedExternal)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the file was not written later")
+		}
 	}
 }
 

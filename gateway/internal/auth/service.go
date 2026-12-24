@@ -377,9 +377,16 @@ func (s *Service) sourceKey(r *http.Request) string {
 // enrollment token or passkey always succeeds, so nobody can lock the owner out by sending failures. While locked,
 // failures are answered with 429 and Retry-After instead of 403. Guessing is not a practical attack either way
 // (tokens are 256-bit random values and logins need a passkey signature); the counter mainly makes repeated
-// failures visible in the logs.
+// failures visible in the logs. Failures while locked are not logged one by one, only their number once the lockout is
+// over, so that sending them does not fill the logs.
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reason string, err error) {
-	ok, wait := s.Limiter.Allowed(key)
+	if ok, wait := s.Limiter.Allowed(key); !ok {
+		s.Limiter.Refused(key)
+		sec := int(wait.Seconds()) + 1
+		w.Header().Set("Retry-After", fmt.Sprint(sec))
+		writeErr(w, http.StatusTooManyRequests, "locked", fmt.Sprintf("Too many failures; try again in %d seconds", sec))
+		return
+	}
 	locked := s.Limiter.Fail(key)
 	fields := map[string]any{"reason": reason, "source": key, "remote": r.RemoteAddr}
 	s.audit.Write(event, fields)
@@ -387,14 +394,17 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reaso
 	if locked {
 		s.audit.Write("lockout", map[string]any{"source": key, "seconds": int(LockoutPeriod.Seconds())})
 		s.log.Warn("repeated authentication failures; failing attempts are now refused", "source", key, "period", LockoutPeriod)
-	}
-	if !ok { // already locked out before this failure
-		sec := int(wait.Seconds()) + 1
-		w.Header().Set("Retry-After", fmt.Sprint(sec))
-		writeErr(w, http.StatusTooManyRequests, "locked", fmt.Sprintf("Too many failures; try again in %d seconds", sec))
-		return
+		time.AfterFunc(LockoutPeriod, func() { s.reportRefused(key) })
 	}
 	writeErr(w, http.StatusForbidden, "auth_failed", "Authentication failed")
+}
+
+// reportRefused records how many failures there were during the lockout that has ended.
+func (s *Service) reportRefused(key string) {
+	if n := s.Limiter.TakeRefused(key); n > 0 {
+		s.audit.Write("lockout_ended", map[string]any{"source": key, "refused": n})
+		s.log.Warn("failing attempts were refused during the lockout", "source", key, "count", n)
+	}
 }
 
 // setCookie sets (or with maxAge < 0 clears) the session cookie. The __Host- name is used when the cookie can be

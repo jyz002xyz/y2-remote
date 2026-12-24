@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -136,6 +137,10 @@ func testPeer(sink Sink, inputRate float64) *Peer {
 		errorRL:  ratelimit.New(ClientErrorRate, ClientErrorBurst).WithClock(frozen),
 		eventRL:  ratelimit.New(ClientEventRate, ClientEventBurst).WithClock(frozen),
 		ctrlRL:   ratelimit.New(ControlRate, ControlBurst).WithClock(frozen),
+
+		releaseRL: ratelimit.New(ReleaseRate, ReleaseBurst).WithClock(frozen),
+		clipRL:    ratelimit.New(ClipMessageRate, ClipMessageBurst).WithClock(frozen),
+
 		channels: map[string]*webrtc.DataChannel{},
 		heldKeys: map[string]bool{},
 		logAt:    map[string]time.Time{},
@@ -597,6 +602,65 @@ type failSink struct{}
 
 func (failSink) Send(ipc.Message) error { return errors.New("cannot send") }
 func (failSink) RequestKeyframe()       {}
+
+// After Halt nothing from the client is passed on, and what was held is released
+func TestHalt(t *testing.T) {
+	sink := &recSink{}
+	p := testPeer(sink, InputRate)
+	_ = send(t, p, LabelInput, keyMsg(1, "KeyA", true))
+	p.Halt()
+	p.Halt()
+	for i, m := range []string{keyMsg(2, "KeyB", true), `{"seq":3,"t":"text","text":"x"}`, `{"seq":4,"t":"release_all"}`} {
+		if err := send(t, p, LabelInput, m); err != nil {
+			t.Fatalf("message %d: %v", i, err)
+		}
+	}
+	_ = send(t, p, LabelMotion, `{"x":0.5,"y":0.5}`)
+	_ = send(t, p, LabelControl, `{"type":"set_cursor_mode","mode":"client"}`)
+	if got := codes(sink.sent()); !slices.Equal(got, []string{"KeyA:down", ipc.CtrlReleaseAll}) {
+		t.Fatalf("passed on: %v", got)
+	}
+}
+
+// release_all requests without any input in between are limited; after input they always pass
+func TestReleaseAllRate(t *testing.T) {
+	sink := &recSink{}
+	p := testPeer(sink, InputRate)
+	seq := 0
+	next := func() int { seq++; return seq }
+	for range ReleaseBurst + 50 {
+		_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"release_all"}`)
+	}
+	if n := len(sink.sent()); n != ReleaseBurst {
+		t.Fatalf("%d passed on, want %d", n, ReleaseBurst)
+	}
+	_ = send(t, p, LabelInput, keyMsg(next(), "KeyA", true))
+	_ = send(t, p, LabelInput, `{"seq":`+strconv.Itoa(next())+`,"t":"release_all"}`)
+	if got := codes(sink.sent()[ReleaseBurst:]); !slices.Equal(got, []string{"KeyA:down", ipc.CtrlReleaseAll}) {
+		t.Fatalf("after input: %v", got)
+	}
+}
+
+// Errors, which are logged, do not carry strings from the client
+func TestErrorsDoNotQuoteTheClient(t *testing.T) {
+	const mark = "zq7mark"
+	for _, c := range [][2]string{
+		{LabelInput, `{"seq":1,"t":"` + mark + `"}`},
+		{LabelInput, `{"seq":1,"` + mark + `":1}`},
+		{LabelInput, `{"seq":1,"t":"key","code":"` + mark + ` !","down":true}`},
+		{LabelInput, `{"seq":"` + mark + `"}`},
+		{LabelInput, `{"seq":` + mark + `}`},
+		{LabelControl, `{"type":"` + mark + `"}`},
+		{LabelControl, `{"type":"set_text_method","method":"` + mark + `"}`},
+		{LabelControl, `{"type":"set_cursor_mode","mode":"` + mark + `"}`},
+		{mark, `{}`},
+	} {
+		_, _, err := ParseClientMessage(c[0], []byte(c[1]))
+		if err == nil || strings.Contains(err.Error(), "zq7") {
+			t.Errorf("%s %s: %v", c[0], c[1], err)
+		}
+	}
+}
 
 // Time of last input (for the idle disconnect decision): advanced by motion and input messages, not by control,
 // client_event, release_all or unparseable messages

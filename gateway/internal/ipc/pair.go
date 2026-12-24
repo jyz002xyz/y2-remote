@@ -54,11 +54,18 @@ type Pair struct {
 	userBlocked bool            // the last input_blocked from the user helper
 	sentBlocked bool            // the input_blocked state last passed to the server
 	held        map[string]bool // keys pressed through the user helper and not released (W3C codes)
+
+	counts pairCounts
 }
 
 // NewPair creates a Pair of the user helper at user and the secure desktop helper at secure. Run starts connecting.
 func NewPair(user, secure string, h Handlers, log *slog.Logger) *Pair {
 	p := &Pair{h: h, now: time.Now, held: map[string]bool{}}
+	p.counts.reply = func(c proto.InputCounts) {
+		if h.OnControl != nil {
+			h.OnControl(&proto.Control{Kind: proto.CtrlInputCounts, Counts: &c})
+		}
+	}
 	p.links[sideUser] = NewLink(user, p.handlers(sideUser), log)
 	p.links[sideSecure] = NewLink(secure, p.handlers(sideSecure), log.With("helper", "secure"))
 	return p
@@ -75,6 +82,9 @@ func (p *Pair) handlers(s side) Handlers {
 		},
 		OnControl: func(c *proto.Control) {
 			switch c.Kind {
+			case proto.CtrlInputCounts:
+				p.counts.answered(s, *c.Counts)
+				return
 			case proto.CtrlDesktop:
 				if s == sideSecure {
 					p.mu.Lock()
@@ -157,8 +167,11 @@ func (p *Pair) handlers(s side) Handlers {
 				clear(p.held)
 				p.mu.Unlock()
 			}
-			if !p.update() && p.isActive(s) && p.h.OnStatus != nil {
-				p.h.OnStatus(p.Status())
+			if !p.update() && p.isActive(s) {
+				p.tellStatus()
+			}
+			if !st.Connected {
+				p.counts.gone(s)
 			}
 		},
 		OnCaptureStart: func() {
@@ -166,6 +179,17 @@ func (p *Pair) handlers(s side) Handlers {
 				p.h.OnCaptureStart()
 			}
 		},
+	}
+}
+
+// tellStatus tells the server the present status.
+func (p *Pair) tellStatus() {
+	st := p.Status()
+	if !st.Connected {
+		p.counts.forget()
+	}
+	if p.h.OnStatus != nil {
+		p.h.OnStatus(st)
 	}
 }
 
@@ -253,9 +277,7 @@ func (p *Pair) update() bool {
 		if nextVideo == sideSecure {
 			scene = proto.SceneLocked // the secure helper's desktop is the lock screen or a UAC prompt
 		}
-		if p.h.OnStatus != nil {
-			p.h.OnStatus(p.Status())
-		}
+		p.tellStatus()
 		if scene != "" && p.h.OnControl != nil {
 			p.h.OnControl(&proto.Control{Kind: proto.CtrlInputScene, Scene: scene})
 		}
@@ -312,7 +334,7 @@ func (p *Pair) inputLink(k *proto.Key) *Link {
 }
 
 // Send sends a message. Input (pointer, keys, committed text, release_all) goes to the input side; clipboard messages
-// to the user helper; the host layout to both; anything else to the video side. Key presses and committed text within
+// to the user helper; the host layout and input_counts_request to both; anything else to the video side. Key presses and committed text within
 // switchDrop of a desktop switch are dropped (nil error: the drop is not logged).
 func (p *Pair) Send(m proto.Message) error {
 	switch v := m.(type) {
@@ -330,6 +352,8 @@ func (p *Pair) Send(m proto.Message) error {
 			return act.Send(m)
 		case proto.CtrlReleaseAll:
 			return p.inputLink(nil).Send(m)
+		case proto.CtrlInputCountsRequest:
+			return p.counts.request(func(s side) error { return p.links[s].Send(m) })
 		}
 		return p.activeLink().Send(m)
 	case *proto.Key:

@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -265,8 +267,13 @@ type Server struct {
 	inputBlocked bool
 	// stopped is why screen sharing was stopped on the host (reason of capture_closed; "" while it was not). Kept until
 	// a client asks for sharing again (stopped.go); stoppedMu keeps the file in step with it (taken before mu)
-	stopped   string
-	stoppedMu sync.Mutex
+	stopped      string
+	stoppedTold  map[string]bool // login sessions that were told about it (guarded by mu)
+	stoppedMu    sync.Mutex
+	stoppedTimer *time.Timer // next try to write the file (guarded by stoppedMu)
+	// lastActive is when each login session last had input, so that connecting again does not restart the idle
+	// disconnect (guarded by mu)
+	lastActive map[string]time.Time
 	// counts matches the helper's input_counts replies to requests (input_counts capability)
 	counts countsQueue
 	// testToClient replaces the control channel of the current client (tests only)
@@ -587,7 +594,12 @@ func (s *Server) Run(ctx context.Context) error {
 
 // newHTTPServer returns the HTTP server with limits on slow or idle connections and on the header size.
 func newHTTPServer(h http.Handler) *http.Server {
+	// HTTP/1.1 only, also with TLS: HTTP/2 would allow hundreds of requests at once over each connection, and maxConns
+	// would not bound them
+	var proto http.Protocols
+	proto.SetHTTP1(true)
 	return &http.Server{
+		Protocols:         &proto,
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second, // the WebSocket clears it after the upgrade (handleWS)
@@ -866,7 +878,14 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			s.link.CaptureClosed()
 		}
 		s.updateCapture()
-		s.sendToClient(captureClosedMsg(c.Reason))
+		s.mu.Lock()
+		cur := s.cur
+		s.mu.Unlock()
+		if cur != nil && (cur.peer() != nil || s.testToClient != nil) {
+			s.tellStopped(cur.sid, c.Reason, s.sendToClient)
+		} else {
+			s.sendToClient(captureClosedMsg(c.Reason))
+		}
 	}
 }
 
@@ -961,6 +980,7 @@ type session struct {
 	conn        string    // connection identifier (to match the start and end records; distinct from the login session)
 	remote      string    // client address
 	started     time.Time // time the WebSocket was accepted
+	idleFrom    time.Time // where the idle time counts from before any input (set before the session is shared)
 	endReason   string    // reason detected by the gateway (the first one is kept)
 	clientClose string    // reason reported by the client for disconnecting on its own (close_*)
 	connectWhy  string    // reason reported by the client for starting the connection (connect_*)
@@ -1072,6 +1092,14 @@ func (ss *session) peer() *rtc.Peer {
 	return ss.p
 }
 
+// halt stops input, video and the clipboard at once. The client is told why after that, which can take a while when it
+// does not read.
+func (ss *session) halt() {
+	if p := ss.peer(); p != nil {
+		p.Halt()
+	}
+}
+
 func (ss *session) send(v any) {
 	ctx, cancel := context.WithTimeout(ss.ctx, 5*time.Second)
 	defer cancel()
@@ -1107,6 +1135,7 @@ func (s *Server) onSessionRevoked(id string) {
 		cur.log.Info("disconnecting because the login session was revoked")
 		cur.end("session_revoked")
 		go func() {
+			cur.halt()
 			cur.send(signalMsg{Type: "error", Message: "the login session was revoked", Code: "unauthenticated"})
 			cur.cancel()
 		}()
@@ -1173,7 +1202,23 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		// Capturing starts anew. The SPS and video parameters of the previous capture are not used
 		s.resetProfileLocked()
 	}
+	ss.idleFrom = ss.started
+	if r.URL.Query().Get("resume") != "1" { // a page that connects again by itself is not activity
+		if old != nil && old.sid == ss.sid {
+			ss.idleFrom = old.active()
+		} else if at, ok := s.lastActive[ss.sid]; ok {
+			ss.idleFrom = at
+		}
+	}
 	s.mu.Unlock()
+	if old != nil {
+		old.halt()
+	}
+	// The login session may have been revoked after it was checked above and before this connection became the current
+	// one, which is the only one onSessionRevoked looks at
+	if _, ok := s.auth.Sessions.Peek(ss.sid); !ok {
+		s.onSessionRevoked(ss.sid)
+	}
 	if r.URL.Query().Get("resume") == "1" {
 		s.resume(ss)
 	} else if s.stoppedReason() != "" {
@@ -1218,6 +1263,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			ss.log.Info("session statistics", "stats", p.Stats())
 			p.Close() // if any input is still pressed, send release_all to the helper
 		}
+		s.rememberActive(ss)
 		// Ask the helper for its counts before this session stops being the current one, so that a reset by the next
 		// connection is queued after this request
 		var countsCh chan ipc.InputCounts
@@ -1280,7 +1326,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				ss.log.Debug("cannot add ICE candidate", "err", err)
 			}
 		default:
-			ss.log.Warn("unknown signaling message; disconnecting", "type", m.Type)
+			ss.log.Warn("unknown signaling message; disconnecting", "type_length", len(m.Type))
 			ss.end("bad_signal")
 			return
 		}
@@ -1316,6 +1362,7 @@ func (s *Server) watchSession(ss *session) {
 			if _, ok := s.auth.Sessions.Get(ss.sid); !ok {
 				ss.log.Info("disconnecting because the login session expired")
 				ss.end("session_expired")
+				ss.halt()
 				ss.send(signalMsg{Type: "error", Message: "the login session expired", Code: "unauthenticated"})
 				ss.cancel()
 				return
@@ -1330,15 +1377,45 @@ func (s *Server) watchSession(ss *session) {
 	}
 }
 
+// active returns the time of the last input, or before any input over this connection the time the idle time counts
+// from: the last input of the same login session over an earlier connection, or the time this one was accepted.
+func (ss *session) active() time.Time {
+	if p := ss.peer(); p != nil && p.LastInput().After(ss.idleFrom) {
+		return p.LastInput()
+	}
+	return ss.idleFrom
+}
+
+// rememberActive keeps the last activity of the connection's login session for its next connection.
+func (s *Server) rememberActive(ss *session) {
+	at := ss.active()
+	s.mu.Lock()
+	known := slices.Collect(maps.Keys(s.lastActive))
+	s.mu.Unlock()
+	var ended []string
+	for _, sid := range known {
+		// Without mu: Peek reports an expired session to onSessionRevoked, which takes it
+		if _, ok := s.auth.Sessions.Peek(sid); !ok {
+			ended = append(ended, sid)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sid := range ended {
+		delete(s.lastActive, sid)
+	}
+	if s.lastActive == nil {
+		s.lastActive = map[string]time.Time{}
+	}
+	if at.After(s.lastActive[ss.sid]) {
+		s.lastActive[ss.sid] = at
+	}
+}
+
 // checkIdle checks the idle time and warns, withdraws the warning or disconnects. Returns true if it disconnected.
-// The last input is the peer's last input if there is a peer, otherwise (before WebRTC is established) the time the
-// connection was accepted
 func (s *Server) checkIdle(ss *session, w *idleWatch, now time.Time) bool {
 	p := ss.peer()
-	last := ss.started
-	if p != nil && p.LastInput().After(last) {
-		last = p.LastInput()
-	}
+	last := ss.active()
 	act, remaining := w.step(now, last)
 	switch act {
 	case idleWarn:
@@ -1354,6 +1431,7 @@ func (s *Server) checkIdle(ss *session, w *idleWatch, now time.Time) bool {
 	case idleExpire:
 		ss.log.Info("disconnecting due to inactivity", "idle_timeout", w.timeout.String())
 		ss.end("idle") // reason and gateway_reason of client_disconnected in the audit log are idle
+		ss.halt()
 		ss.send(signalMsg{Type: "error", Message: "disconnected after " + idleMinutes(w.timeout) + " of inactivity", Code: "idle"})
 		// The login session ends too, so connecting again needs the passkey (a device left unattended cannot be
 		// picked up again with the cookie alone)
@@ -1386,6 +1464,12 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			ss.peerState = st.String()
 			ss.mu.Unlock()
 			switch st {
+			case webrtc.PeerConnectionStateDisconnected:
+				// The client went silent (network lost, device asleep). It may come back within the ICE timeout, but
+				// nothing may stay held down on the host until then
+				if p := ss.peer(); p != nil {
+					p.ReleaseAll("client not responding")
+				}
 			case webrtc.PeerConnectionStateFailed:
 				ss.end("webrtc_failed") // ICE responses stopped (paused by switching apps, network dropped, etc.)
 				ss.cancel()
@@ -1443,7 +1527,7 @@ func (s *Server) startPeer(ss *session, offer string) error {
 				p.SendControl(inputBlockedMsg(true))
 			}
 			if r := s.stoppedReason(); r != "" {
-				p.SendControl(captureClosedMsg(r))
+				s.tellStopped(ss.sid, r, p.SendControl)
 			}
 			s.cursor.controlOpen()
 		},

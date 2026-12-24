@@ -274,7 +274,7 @@ BUTTON, WHEEL, KEY, and TEXT (input messages) carry a sequence number (seq, uint
 
 ## 6. Stuck-input prevention (release_all)
 
-- The gateway sends CONTROL `release_all` when the client peer disconnects, when the input channel closes, or when release_all arrives from the client (omitted if no input has been sent since the previous release_all).
+- The gateway sends CONTROL `release_all` when the client peer disconnects or has not answered for a few seconds, when the input channel closes, or when release_all arrives from the client (omitted if no input has been sent since the previous release_all).
 - On receiving `release_all`, the helper releases all keys and buttons it injected that have not been released. The helper tracks the pressed state itself (it does not rely on the gateway's state).
 - **The helper also releases everything on its own when the IPC connection is lost, without waiting for release_all** (to handle an abnormal termination of the gateway).
 - The mock helper displays the released keys and buttons and returns `RELEASE_ALL keys=[...] buttons=[...]` via `input_echo`.
@@ -407,7 +407,7 @@ stopped until someone presses "Reconnect" on a client** (a connection to `/ws?re
 | The gateway starts again | Stays stopped | The state is kept in `sharing-stopped` next to the audit log. If the gateway cannot tell, it takes sharing as stopped |
 | The page connects again by itself, or is reloaded | Stays stopped | Not a decision to share again. The gateway sends `capture_closed` when the control channel opens, so the page says why |
 | Another device or browser connects | Stays stopped | Its user may not know that sharing was stopped; the page says so |
-| "Reconnect" is pressed, on any client | Starts again | An explicit request. With `repeated`, the helper may still refuse and report `capture_closed` again |
+| "Reconnect" is pressed, on any client | Starts again | An explicit request. It counts only in a login session that has been told that sharing was stopped (the gateway says so again otherwise). With `repeated`, the helper may still refuse and report `capture_closed` again |
 
 While sharing is stopped the gateway sends no `capture_start` and passes no video on, whatever the helper sends. The audit
 log records `sharing_stopped` (`reason`) and `sharing_resumed` (`session`, `conn`, `remote`). `/ws?resume=1` also asks the

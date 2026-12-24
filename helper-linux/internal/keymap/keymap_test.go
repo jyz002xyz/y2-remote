@@ -58,7 +58,7 @@ func TestTableConsistency(t *testing.T) {
 // Keys that enter characters never have their names logged (passwords in fields sent as key input, etc.; 2026-12-15)
 func TestLogName(t *testing.T) {
 	for _, c := range []string{"KeyA", "KeyZ", "Digit0", "Digit9", "Minus", "Equal", "BracketLeft", "BracketRight",
-		"Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", "Space", "IntlRo", "IntlYen", "IntlBackslash",
+		"Backslash", "Backquote", "Semicolon", "Quote", "Comma", "Period", "Slash", "Space", "IntlRo", "IntlYen", "IntlBackslash",
 		"Numpad1", "NumpadAdd", "NumpadDecimal", "UnknownKey", ""} {
 		if got := LogName(c); got != MaskedKey {
 			t.Errorf("LogName(%q) = %q (should be masked)", c, got)

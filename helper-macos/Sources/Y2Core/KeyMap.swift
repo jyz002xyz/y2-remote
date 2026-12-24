@@ -213,7 +213,8 @@ public enum KeyMap {
         "Insert", "Home", "PageUp", "Delete", "End", "PageDown", "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp",
         "ContextMenu", "Power", "NumpadEnter",
         "ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight", "MetaRight",
-        "KanaMode", "Convert", "NonConvert", "Lang1", "Lang2", "Backquote",
+        "KanaMode", "Convert", "NonConvert", "Lang1", "Lang2",
+        // not Backquote: it enters a character on layouts other than JIS
     ]
 }
 

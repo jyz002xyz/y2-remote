@@ -62,6 +62,7 @@ type Tracker struct {
 
 	mu       sync.Mutex
 	lock     Lock
+	lockGen  uint64 // counts SetLock
 	password bool
 	scene    string
 	period   uint64
@@ -89,6 +90,7 @@ func (t *Tracker) SetLock(l Lock) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.lock = l
+	t.lockGen++
 	t.updateLocked()
 }
 
@@ -125,14 +127,16 @@ func (t *Tracker) Scene() (string, uint64) {
 func (t *Tracker) SceneForText() (string, uint64) {
 	t.mu.Lock()
 	normal := t.scene == ipc.SceneNormal
+	gen := t.lockGen
 	t.mu.Unlock()
 	if normal {
 		ctx, cancel := context.WithTimeout(context.Background(), TextReadTimeout)
 		l := t.src.Read(ctx)
 		cancel()
 		t.mu.Lock()
-		// A read that failed (unknown) does not override a known state from the signals
-		if l != LockUnknown {
+		// A read that failed (unknown) does not override a known state from the signals, and neither does a read that
+		// a signal has overtaken
+		if l != LockUnknown && t.lockGen == gen {
 			t.lock = l
 			t.updateLocked()
 		}

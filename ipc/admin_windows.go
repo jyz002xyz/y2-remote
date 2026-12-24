@@ -21,7 +21,8 @@ import (
 //
 //   - the pipe is ServiceAdminPipe, created with FILE_FLAG_FIRST_PIPE_INSTANCE (refused if the name exists),
 //     PIPE_REJECT_REMOTE_CLIENTS and a protected DACL: network logons denied; SYSTEM and the service account full
-//     access; Administrators and INTERACTIVE read and write. INTERACTIVE only lets a client open the pipe: the
+//     access; Administrators and INTERACTIVE pipeClientAccess (read and write, not creating server ends).
+//     INTERACTIVE only lets a client open the pipe: the
 //     decision is made on its token at Accept (the service account may not ask which user is signed in to the console,
 //     WTSQuerySessionInformation is denied to it, so the DACL cannot name that user)
 //   - Accept identifies the client by impersonating it at the identification level (the client opens the pipe with
@@ -87,7 +88,8 @@ const (
 
 // serviceAdminSDDL returns the security descriptor of the service admin pipe for the server account self.
 func serviceAdminSDDL(self *windows.SID) string {
-	return "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + self.String() + ")(A;;GRGW;;;BA)(A;;GRGW;;;IU)"
+	return fmt.Sprintf("D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;%s)(A;;%#x;;;BA)(A;;%#x;;;IU)", self.String(),
+		pipeClientAccess, pipeClientAccess)
 }
 
 var procImpersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
@@ -175,14 +177,16 @@ func checkServiceAdminClient(h windows.Handle) error {
 	return adminClientAllowed(admin, tu.User.Sid, session, interactive, remote, windows.WTSGetActiveConsoleSessionId())
 }
 
-// listenServiceAdmin creates the service admin pipe (see the comment at the top).
+// listenServiceAdmin creates the service admin pipe (see the comment at the top). If another program holds the name,
+// the listener is returned all the same and Accept fails until the name is free: the gateway does not depend on the
+// admin pipe, and a program must not be able to keep it from starting by taking the name.
 func listenServiceAdmin() (*PipeListener, error) {
 	self, err := currentUserSID()
 	if err != nil {
 		return nil, err
 	}
 	l, err := newPipeListener(ServiceAdminPipe, serviceAdminSDDL(self), nil)
-	if err != nil {
+	if err != nil && (l == nil || !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_PIPE_BUSY)) {
 		return nil, err
 	}
 	l.check = checkServiceAdminClient

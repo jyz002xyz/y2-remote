@@ -177,16 +177,22 @@ func (s *Server) SetHandler(h HandlerFunc) {
 func (s *Server) Serve(ctx context.Context) {
 	stop := context.AfterFunc(ctx, func() { s.l.Close() })
 	defer stop()
+	failing := false
 	for {
 		c, err := ipc.AcceptSameUser(s.l)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			s.log.Warn("rejected a connection to the admin socket", "err", err)
-			if !ipc.IsPeerRejected(err) {
-				// not a rejected peer but a failing listener (on Windows: the pipe name could not be created
-				// again); do not spin
+			if ipc.IsPeerRejected(err) {
+				s.log.Warn("rejected a connection to the admin socket", "err", err)
+			} else {
+				// not a rejected peer but a failing listener (on Windows: another program holds the pipe name); do not
+				// spin, and say it once until it works again
+				if !failing {
+					s.log.Error("cannot listen on the admin socket; y2-remotectl does not work until it can (still trying)", "err", err)
+				}
+				failing = true
 				select {
 				case <-ctx.Done():
 					return
@@ -194,6 +200,10 @@ func (s *Server) Serve(ctx context.Context) {
 				}
 			}
 			continue
+		}
+		if failing {
+			failing = false
+			s.log.Info("listening on the admin socket again")
 		}
 		go s.handle(c)
 	}

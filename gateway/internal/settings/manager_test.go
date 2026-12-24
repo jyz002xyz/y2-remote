@@ -486,6 +486,75 @@ func TestStartFailedReverts(t *testing.T) {
 	}
 }
 
+// While the settings file cannot be restored, the gateway does not restart (that would repeat without an end) and
+// tries again
+func TestRevertFailureIsRetried(t *testing.T) {
+	defer func(d time.Duration) { revertRetry = d }(revertRetry)
+	revertRetry = 20 * time.Millisecond
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	if err := os.Remove(e.file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(e.file, 0o700); err != nil { // in the way
+		t.Fatal(err)
+	}
+	if m2.StartFailed(errors.New("x")) {
+		t.Fatal("asked to restart although nothing was restored")
+	}
+	if err := m2.Revert("t"); err == nil || errors.Is(err, ErrNoTrial) {
+		t.Fatalf("Revert: %v", err)
+	}
+	e.advance(2 * time.Minute)
+	m3 := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Now: e.clock, Prober: fakeProber{},
+		Restart: func() { t.Error("m3 restarted") }})
+	if a := m3.Begin(); a != StartNormal {
+		t.Fatalf("Begin %v", a)
+	}
+	m2.expire()
+	select {
+	case <-e.restarts:
+		t.Fatal("restart requested although nothing was restored")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := os.Remove(e.file); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.restarts:
+	case <-time.After(3 * time.Second):
+		t.Fatal("not tried again")
+	}
+	if e.read() != "ice-port = 8444\n" {
+		t.Fatalf("not restored: %s", e.read())
+	}
+}
+
+// Another gateway with the same state directory does not overwrite the pending state
+func TestSetKeepsForeignPending(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	restartFlow(t, e)
+	file := filepath.Join(e.dir, "other.conf")
+	if err := os.WriteFile(file, []byte("ice-port = 8444\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layers, err := readTestLayer(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := New(Options{Defaults: testDefaults, Layers: layers, WritePath: file, StateDir: e.state, Trial: time.Minute, Now: e.clock,
+		Audit: func(string, map[string]any) {}, Prober: fakeProber{}, Restart: func() {}})
+	other.Attach(e.applier, fakeInfo{server.Info{Listen: "127.0.0.1:8443", ICE: "127.0.0.1:8444"}})
+	other.Begin()
+	if r := other.Set(ch("ice-port=18445"), true, "t"); r.Code != "busy" {
+		t.Fatalf("not refused: %+v", r)
+	}
+	if p, _ := LoadPending(e.state); p == nil || p.File != e.file {
+		t.Fatalf("pending: %+v", p)
+	}
+}
+
 func TestBeginExpiredAndForeign(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
 	m2 := restartFlow(t, e)

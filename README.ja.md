@@ -50,8 +50,10 @@ GNOME（Wayland）のデスクトップを、ブラウザだけで操作する�
 [Releases](https://github.com/jyz002xyz/y2-remote/releases) から .deb（Ubuntu 26.04）を取得して入れます。
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS                     # リリースに添えたチェックサム
-gh attestation verify y2-remote_<版>_amd64.deb --repo jyz002xyz/y2-remote   # このリポジトリのリリースの workflow で作られたか
+sha256sum --check --ignore-missing SHA256SUMS   # 最後まで取れているか
+# このリポジトリのリリースの workflow で作られたか（入れ替えを見つけるのはこちら）
+gh attestation verify y2-remote_<版>_amd64.deb --repo jyz002xyz/y2-remote \
+  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml
 sudo apt install ./y2-remote_<版>_amd64.deb
 ```
 

@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -62,8 +63,33 @@ func Load(certPath, keyPath string, now time.Time) (*tls.Certificate, error) {
 	return &c, nil
 }
 
+// maxFile is far above the size of any certificate chain or key.
+const maxFile = 1 << 20
+
+// readRegular reads path, which may be a symbolic link (as certificate tools make them) but must lead to a regular
+// file: opening a pipe or a device could wait forever.
+func readRegular(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err == nil && len(b) > maxFile {
+		return nil, errors.New("the file is too large")
+	}
+	return b, err
+}
+
 func readFile(what, path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
+	b, err := readRegular(path)
 	switch {
 	case err == nil:
 		return b, nil

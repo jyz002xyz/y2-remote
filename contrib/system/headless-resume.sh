@@ -33,8 +33,9 @@
 #
 # Usage: headless-resume <user>
 # Overrides for tests (contrib/system/test-headless-resume.sh): LOGINCTL, SYSTEMCTL, STATE_DIR, SETTLE, VERIFY,
-# RETRY_WAIT, NOW
+# RETRY_WAIT, NOW. Ignored without Y2_RESUME_TEST=1 (this script runs as root)
 set -uo pipefail
+[[ ${Y2_RESUME_TEST:-} == 1 ]] || unset LOGINCTL SYSTEMCTL STATE_DIR SETTLE VERIFY RETRY_WAIT NOW
 
 user=${1:-}
 LOGINCTL=${LOGINCTL:-loginctl}

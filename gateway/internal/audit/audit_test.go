@@ -56,6 +56,41 @@ func TestAuditAppendsJSONLinesWithPrivatePermissions(t *testing.T) {
 	}
 }
 
+// The file does not grow without a limit, and the one before is kept
+func TestAuditSizeLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	l.maxSize = 1000
+	for i := range 100 {
+		l.Write("x", map[string]any{"n": i})
+	}
+	last := func(p string) (n float64) {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) == 0 || len(b) > 1000 {
+			t.Fatalf("%s: %d bytes", p, len(b))
+		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		var m map[string]any
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m["n"].(float64)
+	}
+	if n := last(path); n != 99 {
+		t.Fatalf("the last event in the file is %v", n)
+	}
+	if n := last(path + OldSuffix); n >= 99 || n < 50 {
+		t.Fatalf("the last event in the file before is %v", n)
+	}
+}
+
 func TestRef(t *testing.T) {
 	if Ref("") != "" || len(Ref("x")) != 16 || Ref("a") == Ref("b") {
 		t.Fatal("unexpected Ref format")

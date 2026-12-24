@@ -399,11 +399,14 @@ func (b *Bus) Password() bool {
 	return b.password
 }
 
-// WatchPassword sets fn to be called whenever Password changes (nil stops).
+// WatchPassword sets fn to be called whenever Password changes, and at once if Password is true (nil stops).
 func (b *Bus) WatchPassword(fn func(bool)) {
 	b.pmu.Lock()
+	defer b.pmu.Unlock()
 	b.pwWatch = fn
-	b.pmu.Unlock()
+	if fn != nil && b.password {
+		fn(true)
+	}
 }
 
 // updatePassword recomputes Password after a focus or content type change and reports a change.

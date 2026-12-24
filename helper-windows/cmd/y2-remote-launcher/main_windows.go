@@ -119,7 +119,10 @@ func (s *service) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 		case svc.Interrogate:
 			status <- r.CurrentStatus
 		case svc.SessionChange:
-			s.log.Info("session change", "event", r.EventType)
+			// Not when the session was locked or unlocked: other users can read the event log
+			if r.EventType != windows.WTS_SESSION_LOCK && r.EventType != windows.WTS_SESSION_UNLOCK {
+				s.log.Info("session change", "event", r.EventType)
+			}
 			s.reconcile()
 		case svc.Stop, svc.Shutdown:
 			status <- svc.Status{State: svc.StopPending}

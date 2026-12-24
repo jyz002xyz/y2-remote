@@ -72,6 +72,8 @@ public enum ControlKind {
     public static let hostLayout = "host_layout"
     public static let inputCountsRequest = "input_counts_request"
     public static let inputCounts = "input_counts"
+    /// Where the following KEY messages come from (input_counts; KeySource).
+    public static let keySource = "key_source"
     public static let desktop = "desktop"
     public static let captureClosed = "capture_closed"
 
@@ -83,8 +85,16 @@ public enum ControlKind {
     /// Kinds the gateway may send.
     public static let fromGateway: Set<String> = [
         keyframeRequest, setVideo, releaseAll, captureStart, captureStop, setTextMethod, setCursorMode, hostLayout,
-        inputCountsRequest,
+        inputCountsRequest, keySource,
     ]
+}
+
+/// Sources of CONTROL key_source.
+public enum KeySource {
+    /// A key pressed on the client's keyboard.
+    public static let direct = "direct"
+    /// A key made from the key-input field.
+    public static let keyField = "keyfield"
 }
 
 public enum Scene {

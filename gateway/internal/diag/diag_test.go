@@ -30,11 +30,11 @@ func TestCleanKeepsNoText(t *testing.T) {
 	if page != req.Page {
 		t.Fatalf("page: %+v", page)
 	}
-	if dropped != 1 || len(evs) != 7 {
+	if dropped != 1 || len(evs) != 6 {
 		t.Fatalf("dropped %d, kept %d", dropped, len(evs))
 	}
-	if evs[0].Key != "" || evs[0].Code != "Digit2" || evs[0].Result != "keydown Digit2" {
-		t.Fatalf("a character key was kept or the code lost: %+v", evs[0])
+	if evs[0].Key != "" || evs[0].Code != "digit" || evs[0].Result != "keydown digit" {
+		t.Fatalf("a character key was kept or its kind lost: %+v", evs[0])
 	}
 	if evs[1].Key != "Process" || !evs[1].K229 || !evs[1].Composing {
 		t.Fatalf("a key name or the flags were lost: %+v", evs[1])
@@ -45,20 +45,44 @@ func TestCleanKeepsNoText(t *testing.T) {
 	if (evs[3] != Event{At: 4, Type: "keydown", Target: "keyfield"}) {
 		t.Fatalf("the key-input field kept more than the kind: %+v", evs[3])
 	}
-	if (evs[4] != Event{At: 5, Type: "keydown", Target: "sink", Secure: true}) {
-		t.Fatalf("a secure scene kept more than the kind: %+v", evs[4])
-	}
-	if evs[5].Result != "" {
-		t.Fatalf("a result with text was kept: %+v", evs[5])
+	// evs[3] stands for the event of the secure scene that follows it too
+	if evs[4].Result != "" {
+		t.Fatalf("a result with text was kept: %+v", evs[4])
 	}
 	// A word sent as a "key" is not a key name: left out
-	if evs[6].Key != "" || evs[6].Code != "KeyA" {
-		t.Fatalf("a word was kept as a key: %+v", evs[6])
+	if evs[5].Key != "" || evs[5].Code != "letter" {
+		t.Fatalf("a word was kept as a key: %+v", evs[5])
 	}
 	b, _ := json.Marshal(evs)
-	for _, s := range []string{"@", "hunter2", "日本語", "secret", "KeyH", "KeyP", "Password1"} {
+	for _, s := range []string{"@", "hunter2", "日本語", "secret", "Digit2", "KeyA", "KeyH", "KeyP", "Password1"} {
 		if bytes.Contains(b, []byte(s)) {
 			t.Fatalf("%q reached the kept events: %s", s, b)
+		}
+	}
+}
+
+// A run of events in the key-input field or in a secure scene is one entry: the number of keys and their times are not
+// kept.
+func TestCleanPrivateRun(t *testing.T) {
+	var in []Event
+	for i := range 8 {
+		in = append(in, Event{At: float64(10 * i), Type: "keydown", Target: "keyfield"}, Event{At: float64(10*i + 5), Type: "keyup", Secure: true})
+	}
+	in = append(in, Event{At: 100, Type: "keydown", Code: "ShiftLeft"}, Event{At: 110, Type: "keydown", Secure: true})
+	_, evs, _ := Clean(Request{Events: in})
+	if len(evs) != 3 || evs[0].At != 0 || evs[1].Code != "ShiftLeft" || !evs[2].Secure {
+		t.Fatalf("kept: %+v", evs)
+	}
+}
+
+func TestMaskCode(t *testing.T) {
+	for in, want := range map[string]string{
+		"KeyA": "letter", "Digit1": "digit", "Numpad7": "digit", "IntlYen": "symbol", "Backquote": "symbol", "Space": "symbol",
+		"NumpadAdd": "symbol", "ShiftLeft": "ShiftLeft", "MetaRight": "MetaRight", "ArrowLeft": "ArrowLeft", "F5": "F5",
+		"KanaMode": "KanaMode", "NumpadEnter": "NumpadEnter", "": "", "hunter2": "other",
+	} {
+		if got := maskCode(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
 }

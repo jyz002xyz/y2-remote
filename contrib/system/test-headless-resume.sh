@@ -4,6 +4,7 @@
 # real system is not touched.
 # Usage: ./contrib/system/test-headless-resume.sh
 set -uo pipefail
+export Y2_RESUME_TEST=1
 cd "$(dirname "$0")/../.." || exit 1
 root=$(pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/y2-resume-test.XXXXXX")

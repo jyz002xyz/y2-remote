@@ -55,7 +55,7 @@ func TestDiagAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(b)
-	for _, want := range []string{`"code":"Digit2"`, `"input_type":"insertText"`, `"data_len":1`, `"server_web":"` + s.webVersion() + `"`, `"web":"0badf00d"`} {
+	for _, want := range []string{`"code":"digit"`, `"input_type":"insertText"`, `"data_len":1`, `"server_web":"` + s.webVersion() + `"`, `"web":"0badf00d"`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("%s is missing: %s", want, got)
 		}

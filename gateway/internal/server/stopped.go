@@ -5,8 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/fsutil"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
@@ -52,21 +54,55 @@ func (s *Server) setStopped(reason string) (was string) {
 	s.mu.Lock()
 	was = s.stopped
 	s.stopped = reason
+	s.stoppedTold = nil
 	s.mu.Unlock()
-	p := s.stoppedPath()
-	if p == "" || (was == "") == (reason == "") {
+	if s.stoppedPath() == "" || (was == "") == (reason == "") {
 		return was
 	}
+	s.saveStoppedLocked(true)
+	return was
+}
+
+// stoppedRetry is how long to wait before trying again to write the file (tests shorten it).
+var stoppedRetry = 10 * time.Second
+
+// saveStoppedLocked brings the file in step with the state (call with stoppedMu held). It keeps trying while that
+// fails, for example while the disk is full.
+func (s *Server) saveStoppedLocked(warn bool) {
+	if s.stoppedTimer != nil {
+		s.stoppedTimer.Stop()
+		s.stoppedTimer = nil
+	}
+	p := s.stoppedPath()
+	stopped := s.stoppedReason() != ""
 	var err error
-	if reason != "" {
-		err = os.WriteFile(p, nil, 0o600)
+	if stopped {
+		err = fsutil.WriteFileAtomic(p, nil)
 	} else if err = os.Remove(p); errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	if err != nil {
-		s.log.Warn("cannot save whether screen sharing is stopped; a restart of the gateway would not know it", "path", p, "stopped", reason != "", "err", err)
+	if err == nil {
+		return
 	}
-	return was
+	if warn {
+		s.log.Warn("cannot save whether screen sharing is stopped; a restart of the gateway would not know it (trying again)", "path", p, "stopped", stopped, "err", err)
+	}
+	s.stoppedTimer = time.AfterFunc(stoppedRetry, func() {
+		s.stoppedMu.Lock()
+		defer s.stoppedMu.Unlock()
+		s.saveStoppedLocked(false)
+	})
+}
+
+// tellStopped tells a client that sharing was stopped on the host, and remembers which login session was told.
+func (s *Server) tellStopped(sid, reason string, send func(v any)) {
+	s.mu.Lock()
+	if s.stoppedTold == nil {
+		s.stoppedTold = map[string]bool{}
+	}
+	s.stoppedTold[sid] = true
+	s.mu.Unlock()
+	send(captureClosedMsg(reason))
 }
 
 func (s *Server) stoppedReason() string {
@@ -75,8 +111,16 @@ func (s *Server) stoppedReason() string {
 	return s.stopped
 }
 
-// resume handles a connection made with "Reconnect".
+// resume handles a connection made with "Reconnect". A device that was disconnected before sharing was stopped does
+// not know about it: its "Reconnect" only connects, it is told, and pressing the button again starts sharing.
 func (s *Server) resume(ss *session) {
+	s.mu.Lock()
+	untold := s.stopped != "" && !s.stoppedTold[ss.sid]
+	s.mu.Unlock()
+	if untold {
+		ss.log.Info("screen sharing was stopped on the host, which this client was not told yet; it stays stopped until the client asks again")
+		return
+	}
 	if was := s.setStopped(""); was != "" {
 		ss.log.Info("a client asked for screen sharing again after it was stopped on the host")
 		s.audit.Write("sharing_resumed", map[string]any{"session": audit.Ref(ss.sid), "conn": ss.conn, "remote": ss.remote})

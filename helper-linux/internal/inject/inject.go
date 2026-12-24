@@ -88,6 +88,9 @@ type Injector struct {
 	mu      sync.Mutex
 	keys    map[uint32]string // pressed keys (evdev -> code)
 	buttons uint8             // pressed buttons (IPC bits)
+
+	pasteMu    sync.Mutex  // held while pasting or clearing
+	pasteClear *time.Timer // clears the clipboard after the last paste
 }
 
 // TextCommitter is a way to enter committed text (the IBus engine, ibus.Committer).
@@ -122,6 +125,11 @@ var ClipboardClearWait = 500 * time.Millisecond
 // D12) also clears content from clipboard sharing; all=false (when switching back to the IBus method) clears only
 // committed text. Returns true if it overwrote the content.
 func (in *Injector) ClearClipboard(all bool) (bool, error) {
+	in.pasteMu.Lock()
+	defer in.pasteMu.Unlock()
+	if in.pasteClear != nil {
+		in.pasteClear.Stop()
+	}
 	return in.s.ClearClipboard(ClipboardClearWait, all)
 }
 
@@ -249,7 +257,18 @@ func (in *Injector) Text(text string) error {
 // except that content clipboard sharing put there (y2-remote still being the owner) is put back after the paste
 // (docs/CLIPBOARD.md section 6). Content of other applications is not read.
 // Paste keys the user is already holding down (for example while holding Ctrl) are not pressed or released.
+//
+// The text does not stay in the clipboard: PastedTextKept after the last one it is overwritten with empty content. (Not
+// right after the paste, because the first reader can be GNOME's clipboard persistence and not the application.)
 func (in *Injector) pasteText(text string) error {
+	in.pasteMu.Lock()
+	defer in.pasteMu.Unlock()
+	if in.pasteClear != nil {
+		in.pasteClear.Stop()
+	}
+	defer func() {
+		in.pasteClear = time.AfterFunc(PastedTextKept, in.clearPasted)
+	}()
 	prev, owned := in.s.OwnedClipboard()
 	restore := owned && prev.Shared
 	served, err := in.s.SetClipboard(backend.TextContent(text, false))
@@ -289,8 +308,19 @@ func (in *Injector) pasteText(text string) error {
 	return nil
 }
 
+// PastedTextKept is how long committed text entered with the fallback method stays in the clipboard.
+var PastedTextKept = 3 * time.Second
+
+func (in *Injector) clearPasted() {
+	in.pasteMu.Lock()
+	defer in.pasteMu.Unlock()
+	if _, err := in.s.ClearClipboard(ClipboardClearWait, false); err != nil {
+		in.log.Debug("cannot clear the committed text from the clipboard", "err", err)
+	}
+}
+
 // ReleaseAll releases all pressed keys and buttons and returns what was released (e.g. "keys=[ShiftLeft]
-// buttons=[left]").
+// buttons=[left]"). Keys that enter characters appear once, as MaskedKey, however many there were.
 func (in *Injector) ReleaseAll() string {
 	in.mu.Lock()
 	keys := make([]uint32, 0, len(in.keys))
@@ -303,10 +333,15 @@ func (in *Injector) ReleaseAll() string {
 	in.mu.Unlock()
 	slices.Sort(keys)
 	slices.Sort(names)
+	names = slices.Compact(names)
+	var failed error
 	for _, k := range keys {
 		if err := in.s.Key(k, false); err != nil {
-			in.log.Warn("key release failed", "keycode", k, "err", err)
+			failed = err
 		}
+	}
+	if failed != nil {
+		in.log.Warn("key release failed", "err", failed) // not which keys: they can be characters
 	}
 	var bnames []string
 	for i, code := range buttonCodes {

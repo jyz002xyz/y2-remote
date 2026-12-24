@@ -63,7 +63,8 @@ func InputDesktopName() (string, error) {
 }
 
 // Poll reads the input desktop every interval (100 ms in the design) and records whether it is the secure desktop in
-// st, until ctx ends. Changes are logged (only the desktop kind).
+// st, until ctx ends. Changes are logged at Debug only: the event log can be read by the other users of the machine,
+// and the changes tell when it was locked.
 func Poll(ctx context.Context, st *State, interval time.Duration, log *slog.Logger) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -71,7 +72,7 @@ func Poll(ctx context.Context, st *State, interval time.Duration, log *slog.Logg
 		name, err := InputDesktopName()
 		if secure, ok := Classify(name, err); ok {
 			if st.Set(secure) {
-				log.Info("input desktop changed", "secure_desktop", secure)
+				log.Debug("input desktop changed", "secure_desktop", secure)
 			}
 		}
 		select {

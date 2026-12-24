@@ -447,11 +447,12 @@ public struct Control: Equatable {
     public var counts: InputCounts?
     public var active: Bool?
     public var reason: String
+    public var source: String
 
     public init(kind: String, width: Int = 0, height: Int = 0, fps: Int = 0, text: String = "", encoder: String = "",
                 method: String = "", methods: [String]? = nil, natural: Bool? = nil, mode: String = "",
                 modes: [String]? = nil, scene: String = "", layout: String = "", counts: InputCounts? = nil,
-                active: Bool? = nil, reason: String = "") {
+                active: Bool? = nil, reason: String = "", source: String = "") {
         self.kind = kind
         self.width = width
         self.height = height
@@ -468,6 +469,7 @@ public struct Control: Equatable {
         self.counts = counts
         self.active = active
         self.reason = reason
+        self.source = source
     }
 
     private var hasVideoOrText: Bool { width != 0 || height != 0 || fps != 0 || text != "" || encoder != "" }
@@ -475,12 +477,13 @@ public struct Control: Equatable {
     public func validate() throws {
         if (kind == ControlKind.inputScene) != (scene != "") || (kind == ControlKind.hostLayout) != (layout != "")
             || (kind == ControlKind.inputCounts) != (counts != nil) || (kind == ControlKind.desktop) != (active != nil)
-            || (kind == ControlKind.captureClosed) != (reason != "") {
-            throw invalid("scene / layout / counts / active / reason are required for their kind and allowed only there (\(kind))")
+            || (kind == ControlKind.captureClosed) != (reason != "")
+            || (kind == ControlKind.keySource) != (source != "") {
+            throw invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (\(kind))")
         }
         switch kind {
         case ControlKind.inputScene, ControlKind.hostLayout, ControlKind.inputCounts, ControlKind.secureInputRefused,
-             ControlKind.inputCountsRequest, ControlKind.desktop, ControlKind.captureClosed:
+             ControlKind.inputCountsRequest, ControlKind.desktop, ControlKind.captureClosed, ControlKind.keySource:
             if hasVideoOrText || natural != nil || method != "" || methods != nil || mode != "" || modes != nil {
                 throw invalid("\(kind) has extra fields")
             }
@@ -491,6 +494,9 @@ public struct Control: Equatable {
             if kind == ControlKind.captureClosed && reason != CaptureClosed.external
                 && reason != CaptureClosed.repeated {
                 throw invalid("invalid capture_closed reason")
+            }
+            if kind == ControlKind.keySource && source != KeySource.direct && source != KeySource.keyField {
+                throw invalid("invalid key_source source")
             }
             return
         default:
@@ -552,6 +558,7 @@ public struct Control: Equatable {
         if let c = counts { w.raw("counts", c.json()) }
         if let a = active { w.bool("active", a) }
         if reason != "" { w.string("reason", reason) }
+        if source != "" { w.string("source", source) }
         let b = w.finish()
         if b.count > IPC.maxControlPayload { throw invalid("JSON is too large (\(b.count) bytes)") }
         return b
@@ -561,7 +568,7 @@ public struct Control: Equatable {
         if p.count > IPC.maxControlPayload { throw invalid("CONTROL is too large (\(p.count) bytes)") }
         let r = try readerFor(try parseJSON(p), [
             "type", "width", "height", "fps", "text", "encoder", "method", "methods", "natural", "mode", "modes",
-            "scene", "layout", "counts", "active", "reason",
+            "scene", "layout", "counts", "active", "reason", "source",
         ])
         var c = try field {
             Control(kind: try r.string("type") ?? "", width: try r.int("width") ?? 0, height: try r.int("height") ?? 0,
@@ -570,7 +577,8 @@ public struct Control: Equatable {
                     methods: try r.stringArray("methods"), natural: try r.bool("natural"),
                     mode: try r.string("mode") ?? "", modes: try r.stringArray("modes"),
                     scene: try r.string("scene") ?? "", layout: try r.string("layout") ?? "",
-                    active: try r.bool("active"), reason: try r.string("reason") ?? "")
+                    active: try r.bool("active"), reason: try r.string("reason") ?? "",
+                    source: try r.string("source") ?? "")
         }
         if let cv = r.object("counts") {
             c.counts = try InputCounts.decode(cv)

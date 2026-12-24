@@ -110,6 +110,8 @@ func validMessages() -> [Message] {
         .control(Control(kind: ControlKind.secureInputRefused)),
         .control(Control(kind: ControlKind.hostLayout, layout: HostLayout.jp)),
         .control(Control(kind: ControlKind.inputCountsRequest)),
+        .control(Control(kind: ControlKind.keySource, source: KeySource.direct)),
+        .control(Control(kind: ControlKind.keySource, source: KeySource.keyField)),
         .control(Control(kind: ControlKind.desktop, active: false)),
         .control(Control(kind: ControlKind.desktop, active: true)),
         .control(Control(kind: ControlKind.captureClosed, reason: CaptureClosed.external)),
@@ -208,6 +210,8 @@ final class CodecTests: XCTestCase {
                        #"{"type":"input_counts","counts":{"keys":2,"text_ibus":0,"text_ibus_chars":0,"text_clipboard":0,"text_clipboard_chars":0,"secure_input_sends":0,"text_keyevent":4,"text_keyevent_chars":17}}"#)
         try assertJSON(.control(Control(kind: ControlKind.inputCounts, counts: InputCounts(textKeyEventChars: 1))),
                        #"{"type":"input_counts","counts":{"keys":0,"text_ibus":0,"text_ibus_chars":0,"text_clipboard":0,"text_clipboard_chars":0,"secure_input_sends":0,"text_keyevent_chars":1}}"#)
+        try assertJSON(.control(Control(kind: ControlKind.keySource, source: KeySource.keyField)),
+                       #"{"type":"key_source","source":"keyfield"}"#)
         try assertJSON(.control(Control(kind: ControlKind.inputEcho, text: "a<b>&\"\\\u{2028}")),
                        #"{"type":"input_echo","text":"a\u003cb\u003e\u0026\"\\\u2028"}"#)
         try assertJSON(.clipControl(ClipControl(kind: Clip.offer, id: 7, clipKind: Clip.file,
@@ -524,6 +528,8 @@ final class CodecTests: XCTestCase {
             (Role.gateway, .control(Control(kind: ControlKind.hostLayout, layout: HostLayout.us)), true),
             (Role.helper, .control(Control(kind: ControlKind.hostLayout, layout: HostLayout.us)), false),
             (Role.gateway, .control(Control(kind: ControlKind.inputCountsRequest)), true),
+            (Role.gateway, .control(Control(kind: ControlKind.keySource, source: KeySource.keyField)), true),
+            (Role.helper, .control(Control(kind: ControlKind.keySource, source: KeySource.keyField)), false),
             (Role.helper, .control(Control(kind: ControlKind.inputCounts, counts: InputCounts())), true),
             (Role.gateway, .control(Control(kind: ControlKind.inputCounts, counts: InputCounts())), false),
             (Role.helper, .control(Control(kind: ControlKind.desktop, active: false)), true),
@@ -559,6 +565,9 @@ final class CodecTests: XCTestCase {
             Control(kind: ControlKind.inputCounts),
             Control(kind: ControlKind.inputCountsRequest, counts: InputCounts()),
             Control(kind: ControlKind.secureInputRefused, text: "x"),
+            Control(kind: ControlKind.keySource),
+            Control(kind: ControlKind.keySource, source: "touch"),
+            Control(kind: ControlKind.releaseAll, source: KeySource.direct),
             Control(kind: ControlKind.captureClosed),
             Control(kind: ControlKind.captureClosed, reason: "because"),
             Control(kind: ControlKind.captureStart, reason: CaptureClosed.external),

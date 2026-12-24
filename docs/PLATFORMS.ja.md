@@ -77,10 +77,10 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 - **管理用の窓口（Windows、ゲートウェイのサービス）**（2026-12-19 決定）：ゲートウェイが
   `NT SERVICE\y2-remote-gateway` で動くとき、またはそのサービスが登録されているとき（`y2-remotectl` の側）、管理用の
   窓口は `\\.\pipe\y2-remote-admin`
-  - `FILE_FLAG_FIRST_PIPE_INSTANCE`（名前がすでにあればゲートウェイは起動しない）と `PIPE_REJECT_REMOTE_CLIENTS` で
+  - `FILE_FLAG_FIRST_PIPE_INSTANCE`（名前がすでにあれば、ゲートウェイはパイプなしで起動し、ログに出して、試し続ける）と `PIPE_REJECT_REMOTE_CLIENTS` で
     作る。ゲートウェイは次の接続を待つインスタンスを常に 1 つ持ち、動いている間は名前を空けない
   - 明示した保護された DACL：ネットワークログオンは拒否、SYSTEM とサービスのアカウントはフルアクセス、
-    Administrators と `INTERACTIVE` は読み書き。`INTERACTIVE` はパイプを開けるようにするだけで、通すかどうかは次の
+    Administrators と `INTERACTIVE` は読み書き（パイプのインスタンスを作る権利は含まない）。`INTERACTIVE` はパイプを開けるようにするだけで、通すかどうかは次の
     点で決める（サービスのアカウントはコンソールにサインインしている利用者を問い合わせられないため、DACL にその
     利用者を書けない）
   - ゲートウェイは、接続してきた相手を識別のレベルで偽装して（相手は `SECURITY_IDENTIFICATION` でパイプを開く）
@@ -140,7 +140,7 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 Windows のサービスとしての動作：gateway.exe はサービス `y2-remote-gateway` として動く（停止の求めで止まり、ログは
 イベントログ（ソース `y2-remote-gateway`）に出す）。`gateway service-layout` は、昇格した管理者として `%ProgramData%` の
 配置を作る。起動役は、自分の記録と各 helper の標準エラーを、イベントログ（ソース `y2-remote-helper`）に出す（1 行で 1 件、
-頭に `component=launcher` か `role=user|secure session=N`。helper ごとに 10 秒に 60 行まで、超えた分は数だけ）。二つのサービスはインストーラー（`packaging/windows/`）が登録する。
+頭に `component=launcher` か `role=user|secure session=N`。helper ごとに 10 秒に 60 行まで、超えた分は数だけ）。Application のログは機械のほかの利用者も読めるので、ロックの時刻や、昇格したプログラムが前面にあった時刻は出さない。二つのサービスはインストーラー（`packaging/windows/`）が登録する。
 開発用の機械では、`scripts/windows/install-services.ps1` でも同じように登録できる。
 
 まだないもの：macOS でのコード署名の確認、

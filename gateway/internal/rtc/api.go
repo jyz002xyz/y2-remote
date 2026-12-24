@@ -31,6 +31,8 @@ type Engine struct {
 	udp net.PacketConn
 	tcp net.Listener
 
+	tcpLimit *tcpLimit
+
 	mu    sync.Mutex
 	peers map[*Peer]struct{}
 
@@ -70,14 +72,24 @@ func NewEngine(ip net.IP, port int) (*Engine, error) {
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	se.SetNetworkTypes(types)
 	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, udp))
-	se.SetICETCPMux(webrtc.NewICETCPMux(nil, tcp, 64))
+	limit := newTCPLimit(tcp, maxICETCP, maxICETCPPerIP)
+	se.SetICETCPMux(ice.NewTCPMuxDefault(ice.TCPMuxParams{
+		Listener:                     limit,
+		ReadBufferSize:               64,
+		WriteBufferSize:              4 << 20, // as webrtc.NewICETCPMux
+		FirstStunBindTimeout:         iceTCPFirstSTUN,
+		AliveDurationForConnFromStun: iceTCPUnclaimed,
+	}))
+	// Browsers are always the side that opens ICE-TCP connections; the gateway opens none
+	se.DisableActiveTCP(true)
 
 	e := &Engine{
-		se:    se,
-		addr:  addr,
-		udp:   udp,
-		tcp:   tcp,
-		peers: map[*Peer]struct{}{},
+		se:       se,
+		addr:     addr,
+		udp:      udp,
+		tcp:      tcp,
+		tcpLimit: limit,
+		peers:    map[*Peer]struct{}{},
 	}
 	if _, err := e.newAPI(DefaultProfileLevelID); err != nil {
 		udp.Close()

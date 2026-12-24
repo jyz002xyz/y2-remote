@@ -363,7 +363,7 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 		if v.Down && s.lockedForUser() {
 			return // see lockedForUser (key releases still go out, so that nothing stays pressed)
 		}
-		if scene == ipc.SceneNormal {
+		if scene == ipc.SceneNormal && !s.keyField {
 			// character keys are masked, so passwords typed as key input do not end up in the log
 			s.log.Debug("KEY", "seq", v.N, "code", input.LogName(v.Code), "down", v.Down)
 		}
@@ -450,7 +450,7 @@ func (s *session) logElevatedText(path string, t *ipc.Text, scene string, err er
 	if err != nil {
 		args = append(args, "err", err)
 	}
-	s.log.Info("secure helper committed text", args...)
+	s.log.Debug("secure helper committed text", args...)
 }
 
 func (s *session) text(t *ipc.Text) error {
@@ -740,7 +740,8 @@ func (s *session) watchForeground(ctx context.Context) {
 		elevated, known := s.h.cfg.ForegroundElevated()
 		if now := elevated && known; now != blocked && ctx.Err() == nil {
 			blocked = now
-			s.log.Info("elevated foreground window: injected input is blocked by the system", "blocked", blocked)
+			// not at Info: other users can read the event log
+			s.log.Debug("elevated foreground window: injected input is blocked by the system", "blocked", blocked)
 			if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: &now}); err != nil {
 				s.log.Debug("cannot send input_blocked", "err", err)
 			}

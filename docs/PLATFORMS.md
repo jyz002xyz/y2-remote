@@ -78,11 +78,11 @@ Implemented in the gateway and the `ipc` module (unit tests on Linux, macOS and 
 - **Admin endpoint, Windows, gateway service** (decided 2026-12-19): when the gateway runs as
   `NT SERVICE\y2-remote-gateway`, or when that service is installed (for `y2-remotectl`), the admin endpoint is
   `\\.\pipe\y2-remote-admin`:
-  - created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (the gateway does not start if the name exists) and
+  - created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (if the name exists, the gateway starts without the pipe, logs it and keeps trying) and
     `PIPE_REJECT_REMOTE_CLIENTS`; the gateway keeps one instance waiting at all times, so the name is never free while
     it runs
   - explicit, protected DACL: network logons denied; SYSTEM and the service account full access; Administrators and
-    `INTERACTIVE` read and write. `INTERACTIVE` only lets a client open the pipe; the next point decides (the service
+    `INTERACTIVE` read and write, without the right to create instances of the pipe. `INTERACTIVE` only lets a client open the pipe; the next point decides (the service
     account may not ask which user is signed in to the console, so the DACL cannot name that user)
   - the gateway identifies each client by impersonating it at the identification level (the client opens the pipe
     with `SECURITY_IDENTIFICATION`) and accepts it only if its token has the Administrators group enabled (an elevated
@@ -146,7 +146,8 @@ The Windows service mode: gateway.exe runs as the service `y2-remote-gateway` (a
 Event Log, source `y2-remote-gateway`), and `gateway service-layout` creates the `%ProgramData%` layout as an elevated
 administrator. The launcher writes its own records and each helper's standard error to the Event Log (source
 `y2-remote-helper`; one record per line, starting with `component=launcher` or `role=user|secure session=N`; at most
-60 lines per helper every 10 seconds, the rest counted). The installer (`packaging/windows/`) registers both services;
+60 lines per helper every 10 seconds, the rest counted). Other users of the machine can read the Application log, so
+nothing there tells when the desktop was locked or an elevated program was in front. The installer (`packaging/windows/`) registers both services;
 on a development machine `scripts/windows/install-services.ps1` does the same without it.
 
 Not implemented yet: the code-signature check on macOS, the

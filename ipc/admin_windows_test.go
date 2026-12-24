@@ -4,8 +4,10 @@ package ipc
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jyz002xyz/y2-remote/ipc/internal/winacl"
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
@@ -53,10 +55,70 @@ func TestServiceAdminSDDL(t *testing.T) {
 		t.Fatalf("%s: %v", s, err)
 	}
 	// INTERACTIVE may open the pipe (Accept decides); network logons, everyone, authenticated users and Users may not
-	if !strings.HasPrefix(s, "D:P(D;;GA;;;NU)") || !strings.HasSuffix(s, "(A;;GRGW;;;IU)") || strings.Contains(s, ";;;WD)") ||
+	if !strings.HasPrefix(s, "D:P(D;;GA;;;NU)") || !strings.HasSuffix(s, "(A;;0x12019b;;;BA)(A;;0x12019b;;;IU)") || strings.Contains(s, ";;;WD)") ||
 		strings.Contains(s, ";;;AU)") || strings.Contains(s, ";;;BU)") || !strings.Contains(s, self.String()) {
 		t.Fatalf("unexpected DACL %s", s)
 	}
+}
+
+// An account that may only open a pipe as a client cannot create a server end of it
+func TestClientAccessCreatesNoInstance(t *testing.T) {
+	name := testPipeName(t, PipeRoleUser)
+	// OWNER_RIGHTS takes away what the owner (this process) has implicitly, INTERACTIVE and Users give the access of
+	// a client
+	l, err := newPipeListener(name, fmt.Sprintf("D:P(A;;%#x;;;OW)(A;;%#x;;;IU)(A;;%#x;;;BU)",
+		pipeClientAccess, pipeClientAccess, pipeClientAccess), selfUser(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if h, err := l.create(false); err == nil {
+		windows.CloseHandle(h)
+		t.Fatal("a second server end was created with the access of a client")
+	} else if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	accepted := make(chan error, 1)
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			c.Close()
+		}
+		accepted <- err
+	}()
+	c, err := dialPipeChecked(name, 2*time.Second, 0, func(windows.Handle) error { return nil })
+	if err != nil {
+		t.Fatalf("a client cannot open the pipe: %v", err)
+	}
+	c.Close()
+	if err := <-accepted; err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+}
+
+// If the name of the service admin pipe is taken, listening goes on and gets the pipe once the name is free
+func TestServiceAdminPipeTaken(t *testing.T) {
+	if serviceInstalled(safefile.GatewayServiceName) {
+		t.Skip("the gateway service is installed on this machine and owns the service admin pipe")
+	}
+	first, err := listenServiceAdmin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := listenServiceAdmin()
+	if err != nil {
+		t.Fatalf("a taken name stops the gateway: %v", err)
+	}
+	defer second.Close()
+	if _, err := second.Accept(); err == nil || IsPeerRejected(err) {
+		t.Fatalf("Accept while the name is taken: %v", err)
+	}
+	first.Close()
+	h, err := second.instance()
+	if err != nil {
+		t.Fatalf("the name is free but was not claimed: %v", err)
+	}
+	windows.CloseHandle(h)
 }
 
 // The service admin pipe works end to end (the test process plays both the service and the client: the expected

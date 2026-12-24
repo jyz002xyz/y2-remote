@@ -22,6 +22,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/dbusutil"
 )
 
 const (
@@ -169,11 +170,12 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 		}
 	}
 
+	s.rdOwner, s.scOwner = dbusutil.NewOwner(conn, rdBus), dbusutil.NewOwner(conn, scBus)
 	sig := make(chan *dbus.Signal, 64)
 	conn.Signal(sig)
 	for _, m := range [][]dbus.MatchOption{
-		{dbus.WithMatchObjectPath(s.stPath), dbus.WithMatchInterface(scStream)},
-		{dbus.WithMatchObjectPath(s.rdPath), dbus.WithMatchInterface(rdSession)},
+		{dbus.WithMatchSender(scBus), dbus.WithMatchObjectPath(s.stPath), dbus.WithMatchInterface(scStream)},
+		{dbus.WithMatchSender(rdBus), dbus.WithMatchObjectPath(s.rdPath), dbus.WithMatchInterface(rdSession)},
 	} {
 		if err := conn.AddMatchSignal(m...); err != nil {
 			return nil, err
@@ -193,6 +195,9 @@ wait:
 	for {
 		select {
 		case v := <-sig:
+			if !s.fromMutter(v) {
+				continue
+			}
 			if v.Path == s.stPath && v.Name == scStream+".PipeWireStreamAdded" && len(v.Body) == 1 {
 				node, _ = v.Body[0].(uint32)
 				break wait
@@ -458,6 +463,8 @@ type session struct {
 	stPath dbus.ObjectPath
 	stream backend.Stream
 
+	rdOwner, scOwner *dbusutil.Owner // Mutter's connection, whose signals count
+
 	started   bool
 	clipboard bool
 
@@ -637,10 +644,24 @@ func (s *session) ClearClipboard(wait time.Duration, all bool) (bool, error) {
 	return true, nil
 }
 
+// fromMutter reports whether a signal of the session's objects was sent by Mutter.
+func (s *session) fromMutter(v *dbus.Signal) bool {
+	switch v.Path {
+	case s.stPath:
+		return s.scOwner.Sent(v.Sender)
+	case s.rdPath:
+		return s.rdOwner.Sent(v.Sender)
+	}
+	return false
+}
+
 // dispatch handles signals from Mutter.
 func (s *session) dispatch(sig chan *dbus.Signal) {
 	defer close(s.ownerCh)
 	for v := range sig {
+		if !s.fromMutter(v) {
+			continue
+		}
 		switch {
 		case v.Path == s.rdPath && v.Name == rdSession+".Closed":
 			if s.stopping.Load() {

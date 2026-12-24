@@ -35,6 +35,8 @@ type failState struct {
 	fails int
 	last  time.Time
 	until time.Time
+
+	refused int // failures while locked out, since the last TakeRefused
 }
 
 // Limiter limits failures per source.
@@ -82,6 +84,28 @@ func (l *Limiter) Fail(key string) bool {
 		return true
 	}
 	return false
+}
+
+// Refused counts a failure while key is locked out. It does not extend the lockout.
+func (l *Limiter) Refused(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if st := l.m[key]; st != nil {
+		st.refused++
+	}
+}
+
+// TakeRefused returns the number of failures counted by Refused and starts again from 0.
+func (l *Limiter) TakeRefused(key string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st := l.m[key]
+	if st == nil {
+		return 0
+	}
+	n := st.refused
+	st.refused = 0
+	return n
 }
 
 // Success clears the failure count on success (an active lockout deadline is kept).

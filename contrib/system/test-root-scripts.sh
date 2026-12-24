@@ -145,4 +145,15 @@ place good/new/x; [ $? = 1 ] && grep -q "no change" "$H/p" && ok "the same conte
 chmod 0777 "$H/w/good/new/x"; place good/new/x && [ "$(stat -c %a "$H/w/good/new/x")" = 755 ] && ok "a file others can change is replaced" || ng "loose file: $(cat "$H/p")"
 ! place open/sub/x && [ ! -e "$H/w/open/sub/x" ] && grep -q "FAIL .*/open must" "$H/p" && ok "refused below a directory its group can change" || ng "open directory: $(cat "$H/p")"
 ln -s ../open/sub "$H/w/other/link"; ! place other/link/x && [ ! -e "$H/w/open/sub/x" ] && ok "refused through a symbolic link to it" || ng "symbolic link: $(cat "$H/p")"
+echo "== setup-headless-session: place stops when a file cannot be installed"
+echo old >"$H/w/good/new/x"
+cat >"$H/place-fail.sh" <<'SH'
+install() { return 1; }
+source "$H/place-body.sh"
+place "$H/src" "$2" 0755 || true
+echo "went on"
+SH
+sed '$d' "$H/place.sh" >"$H/place-body.sh"
+bash "$H/place-fail.sh" "$R" "$H/w/good/new/x" >"$H/p" 2>&1; e=$?
+[ $e = 1 ] && grep -q "FAIL cannot install" "$H/p" && ! grep -q "went on\|installed:" "$H/p" && ok "stopped" || ng "exit=$e: $(cat "$H/p")"
 [ $fail = 0 ] && echo "result: OK" || { echo "result: FAILED"; exit 1; }

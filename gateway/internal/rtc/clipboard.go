@@ -44,6 +44,7 @@ const (
 var (
 	ErrClipMalformed  = errors.New("malformed clipboard message")
 	ErrClipUnexpected = errors.New("clipboard message not expected in the current state")
+	errClipRate       = errors.New("too many clipboard messages")
 	ErrClipViolation  = errors.New("clipboard transfer violated its offer; aborted")
 )
 
@@ -638,6 +639,9 @@ func (t *ClipTracker) setBuffered(f func() uint64) {
 // handleClip handles a message from the clipboard channel. Chunks are paced to the policy's rate here (blocking only
 // this channel's message handler, as backpressure).
 func (p *Peer) handleClip(data []byte, isString bool) error {
+	if isString && !p.clipRL.Allow() {
+		return errClipRate
+	}
 	if !isString && len(data) <= maxClipBinary {
 		if w := p.clip.PaceWait(len(data)); w > 0 {
 			sleep := p.clipSleep

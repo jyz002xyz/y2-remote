@@ -541,6 +541,14 @@ func (m *Manager) Set(changes []admin.Change, restartOK bool, by string) admin.R
 	}
 	content := conffile.Edit(old, p.write, p.order)
 	if p.restart {
+		// The state may belong to another gateway that uses the same state directory with another settings file
+		other, err := LoadPending(m.opt.StateDir)
+		if err != nil {
+			return errResp("", "cannot read the pending state: %v", err)
+		}
+		if other != nil && other.File != m.opt.WritePath {
+			return errResp("busy", "a change to another settings file (%s) is awaiting confirmation; confirm or revert it first", other.File)
+		}
 		// Save the original content before writing (so it can be restored if the process dies midway)
 		pd := &Pending{Version: 1, Phase: PhaseApplying, File: m.opt.WritePath, Backup: string(old), BackupExisted: existed,
 			Changes: p.res.Changes, By: by, Created: m.opt.Now(), TrialSeconds: int(m.opt.Trial / time.Second)}
@@ -634,23 +642,24 @@ func (m *Manager) Begin() StartAction {
 	}
 	m.pending = p
 	if p.Phase == PhaseTrial && !m.opt.Now().Before(p.Deadline) {
-		m.revertLocked(ReasonTimeout, "", "")
-		return StartRestart
+		if m.revertLocked(ReasonTimeout, "", "") == nil {
+			return StartRestart
+		}
+		return StartNormal // restarting would only fail again; tried again while running (expire)
 	}
 	m.opt.Log.Info("a settings change is awaiting confirmation", "phase", p.Phase, "keys", keysOf(p.Changes))
 	return StartNormal
 }
 
 // StartFailed is called when starting fails. If a change is pending, it is reverted and true is returned (the caller
-// restarts).
+// restarts). If it cannot be reverted, false is returned: restarting at once would fail in the same way.
 func (m *Manager) StartFailed(cause error) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.pending == nil {
 		return false
 	}
-	m.revertLocked(ReasonStartFailed, "", cause.Error())
-	return true
+	return m.revertLocked(ReasonStartFailed, "", cause.Error()) == nil
 }
 
 // Listening is called once listening starts. It starts the confirmation period for the new settings (counting down
@@ -667,8 +676,8 @@ func (m *Manager) Listening() {
 		p.Deadline = m.opt.Now().Add(time.Duration(p.TrialSeconds) * time.Second)
 		if err := savePending(m.opt.StateDir, p); err != nil {
 			m.opt.Log.Error("cannot save the pending state; reverting", "err", err)
-			m.revertLocked(ReasonStartFailed, "", err.Error())
-			go m.opt.Restart()
+			p.Deadline = m.opt.Now() // over already, also when it has to be tried again
+			m.revertOrRetryLocked(ReasonStartFailed, err.Error())
 			return
 		}
 		m.opt.Audit("settings_trial", map[string]any{"deadline": p.Deadline, "changes": p.Changes})
@@ -684,8 +693,20 @@ func (m *Manager) expire() {
 	if m.pending == nil || m.pending.Phase != PhaseTrial || m.opt.Now().Before(m.pending.Deadline) {
 		return
 	}
-	m.revertLocked(ReasonTimeout, "", "")
-	go m.opt.Restart()
+	m.revertOrRetryLocked(ReasonTimeout, "")
+}
+
+// revertRetry is how long to wait before trying again to revert a change (tests shorten it).
+var revertRetry = 30 * time.Second
+
+// revertOrRetryLocked reverts the pending change and restarts. If it cannot be reverted (the settings file cannot be
+// written), the gateway keeps running and tries again later.
+func (m *Manager) revertOrRetryLocked(reason, cause string) {
+	if m.revertLocked(reason, "", cause) == nil {
+		go m.opt.Restart()
+		return
+	}
+	m.timer = time.AfterFunc(revertRetry, m.expire)
 }
 
 // Trial returns the pending state (nil if none).
@@ -749,25 +770,29 @@ func (m *Manager) Revert(by string) error {
 	if m.pending == nil || m.pending.Phase != PhaseTrial || m.restarting {
 		return ErrNoTrial
 	}
-	m.revertLocked(ReasonRequest, by, "")
+	if err := m.revertLocked(ReasonRequest, by, ""); err != nil {
+		return fmt.Errorf("cannot restore the settings file: %w", err)
+	}
 	return nil
 }
 
 // revertLocked restores the settings file from before the pending change, removes the state and records it (the
-// caller restarts).
-func (m *Manager) revertLocked(reason, by, cause string) {
+// caller restarts). After an error the change is still pending and its timer still runs.
+func (m *Manager) revertLocked(reason, by, cause string) error {
 	p := m.pending
-	if m.timer != nil {
-		m.timer.Stop()
-	}
 	if err := restoreFile(p); err != nil {
-		// If it cannot be restored, keep the state (retried at the next start or with y2-remotectl recover)
+		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
 		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
 		m.opt.Audit("settings_revert_failed", map[string]any{"reason": reason, "error": err.Error()})
-		return
+		return err
 	}
 	if err := removePending(m.opt.StateDir); err != nil {
+		// A restart would find the change still pending
 		m.opt.Log.Error("cannot remove the pending state", "err", err)
+		return err
+	}
+	if m.timer != nil {
+		m.timer.Stop()
 	}
 	m.pending = nil
 	m.restarting = true
@@ -781,6 +806,7 @@ func (m *Manager) revertLocked(reason, by, cause string) {
 	_ = saveLast(m.opt.StateDir, admin.Last{Result: "reverted", Reason: reason, By: by, Error: cause, At: m.opt.Now()})
 	m.opt.Audit("settings_revert", rec)
 	m.opt.Log.Warn("settings change reverted; previous settings restored", "reason", reason, "error", cause)
+	return nil
 }
 
 // ---- Status ----

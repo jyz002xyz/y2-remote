@@ -296,9 +296,10 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - Input diagnostics: "Save diagnostics" in the Status tab sends the last 30 keyboard and input events to the gateway
   (`POST /api/diag`), which keeps them in `diag.jsonl` next to the audit log (at most 30 saves and 256 KiB, the oldest dropped
   first; 0600 on Linux and macOS; on Windows readable by the gateway's account, SYSTEM and administrators). Kept: the kind,
-  `code`, the key's name only for named keys (Shift, Process), the IME flags, the input type, how many characters an event
+  `code` (for keys that enter characters only whether it is a letter, a digit, a symbol or another one), the key's name only for named keys (Shift, Process), the IME flags, the input type, how many characters an event
   carried, what the client did with it, and the page's and server's web versions. Never kept: typed characters, inserted
-  text, clipboard content. Events in the key-input field or during a secure scene keep only their kind. The save also
+  text, clipboard content. Events in the key-input field or during a secure scene keep only their kind, and several in a
+  row are kept as one, so that they do not give the length of what was entered. The save also
   keeps the page's geometry (sizes and states only): the window and visual viewport sizes, the height the on-screen
   keyboard is taken to cover, the viewport segments, the posture and orientation, the notebook layout's source, the
   HUD's layout, which kind of element has the focus, and the rectangles of the video, the bar, the suggestion strip,

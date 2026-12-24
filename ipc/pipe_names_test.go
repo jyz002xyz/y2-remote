@@ -39,7 +39,7 @@ func TestPipeSDDL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + sid + ")"; got != want {
+	if want := "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;0x12019b;;;" + sid + ")"; got != want {
 		t.Fatalf("PipeSDDL = %q, want %q", got, want)
 	}
 	for _, bad := range []string{"", "WD", "S-1-1-0)(A;;GA;;;WD", "S-1", "S-1-5-", "s-1-5-18", "S-1-5-18 "} {
