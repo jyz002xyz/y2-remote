@@ -410,6 +410,11 @@ stopped until someone presses "Reconnect" on a client** (a connection to `/ws?re
 | Another device or browser connects | Stays stopped | Its user may not know that sharing was stopped; the page says so |
 | "Reconnect" is pressed, on any client | Starts again | An explicit request. It counts only in a login session that has been told that sharing was stopped (the gateway says so again otherwise). With `repeated`, the helper may still refuse and report `capture_closed` again |
 
+Locking the screen also closes the session, and is treated the same. GNOME closes the session first and reports the lock only
+when the lock screen has slid in, so the helper cannot tell a lock from the stop button for certain, and sharing does not start
+again by itself after unlocking. The Linux helper reads the lock state for 3 seconds after `capture_closed`; if the screen is
+locked by then, it sends `input_scene` `locked`, and the client's notice names the lock as the cause.
+
 While sharing is stopped the gateway sends no `capture_start` and passes no video on, whatever the helper sends. The audit
 log records `sharing_stopped` (`reason`) and `sharing_resumed` (`session`, `conn`, `remote`). `/ws?resume=1` also asks the
 helper again when no picture has come since capturing was asked for (its start may have failed).

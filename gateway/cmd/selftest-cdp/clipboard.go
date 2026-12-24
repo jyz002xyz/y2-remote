@@ -694,7 +694,7 @@ const pictureJS = `(() => { const v = document.getElementById('video'), n = docu
 // must be covered with the reason, also when the page connects again by itself, until "Reconnect" is pressed. Then the
 // same for a helper that leaves: covered at once, shown again with a new picture only.
 func checkStopped(ctx context.Context, cdp *client, lang string) error {
-	want, err := uiText(lang, "Screen sharing was stopped on the host. Reconnect to start it again.")
+	want, err := uiText(lang, `Screen sharing ended on the computer: someone stopped it there, or the screen was locked. Press "Reconnect" to start it again`)
 	if err != nil {
 		return err
 	}

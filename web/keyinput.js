@@ -197,10 +197,14 @@
 
   // capture_closed (gateway): screen sharing was stopped on the host from outside. external: once (reconnecting
   // starts it again); repeated: several times in a row, so the helper stopped recreating it for a while. Returns the
-  // notice, or null for an unknown reason. The client does not reconnect by itself
-  function captureClosedNotice(reason) {
+  // notice, or null for an unknown reason. The client does not reconnect by itself. GNOME ends sharing when the screen is
+  // locked, and the helper reports that scene only a moment after capture_closed: until then (and on a page that was
+  // loaded later) the notice names both causes
+  function captureClosedNotice(reason, scene) {
     switch (reason) {
-      case 'external': return msg('Screen sharing was stopped on the host. Reconnect to start it again.');
+      case 'external':
+        if (scene === 'locked') return msg('Screen sharing ended because the computer was locked. Unlock it at the computer, then press "Reconnect"');
+        return msg('Screen sharing ended on the computer: someone stopped it there, or the screen was locked. Press "Reconnect" to start it again');
       case 'repeated': return msg('Screen sharing was stopped on the host several times in a row. It will be possible to reconnect again in a few minutes.');
       default: return null;
     }

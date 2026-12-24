@@ -237,7 +237,8 @@
     'Lock screen or administrator prompt: input cannot be sent (use the Windows computer)': 'ロック画面か管理者の確認：入力できません（Windows の前で操作してください）',
     'Lock state unknown: use the key-input field for passwords': 'ロックの状態が不明：パスワードは鍵入力の欄から送ってください',
     'This field cannot take these characters (the Japanese keyboard or IME of this device may be on)': 'この欄には入力できない文字です（この端末の日本語キーボードや IME がオンになっているかもしれません）',
-    'Screen sharing was stopped on the host. Reconnect to start it again.': 'ホストで画面共有が止められました。もう一度つなぐと再開します。',
+    'Screen sharing ended because the computer was locked. Unlock it at the computer, then press "Reconnect"': 'ホストがロックされたため、画面共有が終わりました。ホストの前で解除してから「再接続」を押してください',
+    'Screen sharing ended on the computer: someone stopped it there, or the screen was locked. Press "Reconnect" to start it again': 'ホストの側で画面共有が終わりました（誰かが止めたか、画面がロックされました）。「再接続」を押すと再開します',
     'Screen sharing was stopped on the host several times in a row. It will be possible to reconnect again in a few minutes.': 'ホストで画面共有が続けて止められました。数分たつと再びつなげるようになります。',
 
     // ---- keyinput.js (field sent as keystrokes) ----

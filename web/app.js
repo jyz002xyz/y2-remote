@@ -95,6 +95,7 @@
   // Screen sharing was stopped on the host from outside (capture_closed): the notice, kept until "Reconnect" is
   // pressed. Do not reconnect automatically (the user decides when to start sharing again)
   let captureClosed = null;
+  let captureClosedReason = '';
   let imeNoticeShown = false; // whether "the host input source cannot be used" was shown on this connection (once per connection)
   let videoRejected = false;
   // Why this connection was started (when control opens, the gateway is told with client_event connect_* and records it
@@ -2524,21 +2525,29 @@
     if (selftest && s !== null) console.log('SELFTEST input_scene ' + scene + ' shown=' + !sceneEl.hidden);
     if (clipRender) clipRender(); // the clipboard row says when copies from the host are paused (locked, unknown)
     if (sugRefresh && scene !== prev) sugRefresh(); // no suggestions outside the normal scene
+    // The lock that ended screen sharing is reported after capture_closed: now the notice can say so
+    if (captureClosed && scene === 'locked' && prev !== 'locked') {
+      showCaptureClosed(K.captureClosedNotice(captureClosedReason, scene));
+    }
   }
 
   // Screen sharing was stopped on the host from outside. The notice stays in the bar until "Reconnect"; the client
   // does not reconnect by itself
   function onCaptureClosed(reason) {
     showInputBlocked(false); // the gateway forgets it too; the next sharing period starts from "not blocked"
-    const n = window.Y2KeyInput.captureClosedNotice(reason);
+    const n = window.Y2KeyInput.captureClosedNotice(reason, scene);
     if (!n) return;
+    captureClosedReason = reason;
+    coverPicture(Infinity); // until "Reconnect"
+    showCaptureClosed(n);
+    if (selftest) console.log('SELFTEST capture_closed ' + reason);
+  }
+  function showCaptureClosed(n) {
     captureClosed = n;
     I.setText(ui.alert, n);
     ui.alert.hidden = false;
-    coverPicture(Infinity); // until "Reconnect"
     updateNoVideo(null);
     showToast(n, CAPTURE_NOTICE_MS, 'capture');
-    if (selftest) console.log('SELFTEST capture_closed ' + reason);
   }
 
   // ---------------- Key row (web/softkeys.js; placed by layoutHud) ----------------

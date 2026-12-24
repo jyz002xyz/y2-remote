@@ -418,8 +418,11 @@ test('app.js covers an old picture, and only "Reconnect" resumes sharing', () =>
 
 test('capture_closed: notices for external and repeated, nothing for unknown reasons', () => {
   const I = require('../i18n.js');
-  assert.equal(I.text(K.captureClosedNotice('external'), true), 'Screen sharing was stopped on the host. Reconnect to start it again.');
+  assert.match(I.text(K.captureClosedNotice('external'), true), /someone stopped it there, or the screen was locked/);
+  assert.match(I.text(K.captureClosedNotice('external', 'normal'), true), /someone stopped it there, or the screen was locked/);
+  assert.match(I.text(K.captureClosedNotice('external', 'locked'), true), /because the computer was locked/);
   assert.match(I.text(K.captureClosedNotice('repeated'), true), /several times in a row/);
+  assert.match(I.text(K.captureClosedNotice('repeated', 'locked'), true), /several times in a row/);
   assert.equal(K.captureClosedNotice('other'), null);
   assert.equal(K.captureClosedNotice(undefined), null);
 });
@@ -435,6 +438,10 @@ test('app.js handles input_scene, secure_input_refused and capture_closed (no au
   const close = src.slice(src.indexOf('ws.onclose = async'), src.indexOf('reconnecting in 2 s'));
   assert.match(close, /if \(captureClosed\) \{[^}]*return;/);
   assert.match(src, /!idleClosed && !captureClosed\) \{\s*connect\('pageshow'\)/);
+  // A lock reported after capture_closed only changes the notice
+  const sc = src.slice(src.indexOf('function showScene(s) {'), src.indexOf('function onCaptureClosed('));
+  assert.match(sc, /if \(captureClosed && scene === 'locked' && prev !== 'locked'\) \{\s*showCaptureClosed\(/);
+  assert.doesNotMatch(sc, /connect\(|reconnectBtn/);
   // "Reconnect" clears it
   const btn = src.slice(src.indexOf("reconnectBtn.addEventListener('click'"));
   assert.match(btn, /captureClosed = null;/);
@@ -449,7 +456,7 @@ test('app.js handles input_blocked', () => {
   const on = src.slice(src.indexOf('function onControl('), src.indexOf('// ---------------- Host cursor'));
   assert.match(on, /m\.type === 'input_blocked'\) \{\s*showInputBlocked\(m\.active === true\);\s*\}/);
   assert.match(src.slice(src.indexOf('function teardown('), src.indexOf('clip.detach()')), /showInputBlocked\(false\)/);
-  assert.match(src.slice(src.indexOf('function onCaptureClosed('), src.indexOf('captureClosedNotice(reason)')), /showInputBlocked\(false\)/);
+  assert.match(src.slice(src.indexOf('function onCaptureClosed('), src.indexOf('captureClosedNotice(reason, scene)')), /showInputBlocked\(false\)/);
   assert.match(src.slice(src.indexOf("SELFTEST helper disconnected"), src.indexOf('resetCursor();', src.indexOf("SELFTEST helper disconnected"))), /showInputBlocked\(false\)/);
   const fn = src.slice(src.indexOf('function showInputBlocked(on) {'), src.indexOf('// ---- Warning before disconnecting'));
   assert.match(fn, /I\.setText\(inputBlockedEl, msg\('A window running as administrator is in front/);

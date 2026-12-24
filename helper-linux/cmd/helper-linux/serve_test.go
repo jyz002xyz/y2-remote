@@ -264,6 +264,55 @@ func TestLockedScreenReported(t *testing.T) {
 	e.start()
 }
 
+// Locking the screen closes the session first; GNOME reports the lock a moment later. The client is told then. The
+// reason stays external (sharing stays stopped, as after the stop button), and nothing is started again by itself
+func TestLockedAfterClosedOutside(t *testing.T) {
+	e := newServeEnv(t)
+	lock := &fakeLock{l: scene.Unlocked}
+	e.h.openLock = func() scene.LockSource { return lock }
+	e.start()
+	if r := e.closeOutside(); r != ipc.CaptureClosedExternal {
+		t.Fatalf("reason %s", r)
+	}
+	time.Sleep(lockWatchEvery)
+	lock.set(scene.Locked)
+	if c := e.waitFor(ipc.CtrlInputScene); c.Scene != ipc.SceneLocked {
+		t.Fatalf("scene %s", c.Scene)
+	}
+	lock.set(scene.Unlocked)
+	time.Sleep(2 * lockWatchEvery)
+	if e.opener.count() != 1 {
+		t.Fatalf("sharing started again by itself (%d sessions)", e.opener.count())
+	}
+}
+
+// After the stop button (the screen is not locked) no scene is reported; nor does the watch go on into the next session
+func TestStopButtonReportsNoLock(t *testing.T) {
+	e := newServeEnv(t)
+	lock := &fakeLock{l: scene.Unlocked}
+	e.h.openLock = func() scene.LockSource { return lock }
+	quiet := func(what string) {
+		t.Helper()
+		timeout := time.After(3 * lockWatchEvery)
+		for {
+			select {
+			case c := <-e.ctls:
+				if c.Kind == ipc.CtrlInputScene {
+					t.Fatalf("%s: scene %s reported", what, c.Scene)
+				}
+			case <-timeout:
+				return
+			}
+		}
+	}
+	e.start()
+	e.closeOutside()
+	quiet("stopped")
+	e.start() // "Reconnect" while the lock state is still being watched
+	lock.set(scene.Locked)
+	quiet("next session")
+}
+
 // Closes spread over more than the window do not reach the limit
 func TestClosedOutsideSpreadOut(t *testing.T) {
 	e := newServeEnv(t)

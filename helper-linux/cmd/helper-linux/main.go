@@ -554,6 +554,45 @@ func (h *helper) lockScene(ctx context.Context) string {
 	return scene.Decide(src.Read(ctx), false)
 }
 
+// How long, and how often, the lock state is read after the session was closed from outside (reportLock)
+const (
+	lockWatchTime  = 3 * time.Second
+	lockWatchEvery = 200 * time.Millisecond
+)
+
+// reportLock tells the client that the screen was locked, if it is within lockWatchTime after the session was closed
+// from outside. GNOME closes the session first and says that the screen is locked only when the lock screen has slid in
+// (0.3 s or more later), so at the time of closing a lock looks the same as the stop button. For the same reason this
+// only changes what the client says: sharing stays stopped in both cases, because someone may press the stop button and
+// then lock the screen. The returned function ends the watch and waits for it.
+func (h *helper) reportLock(ctx context.Context, l *link) (stop func()) {
+	ctx, cancel := context.WithTimeout(ctx, lockWatchTime)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		src := h.lockSource()
+		defer src.Close()
+		for {
+			if src.Read(ctx) == scene.Locked && ctx.Err() == nil {
+				// Not logged, as in startClipboard
+				if err := l.send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: ipc.SceneLocked}); err != nil {
+					h.log.Debug("cannot send input_scene", "err", err)
+				}
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(lockWatchEvery):
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // startClipboard starts clipboard sharing and the secure input scene for a capture. The scene is reported to the
 // gateway (input_scene) at once and on every change; clipboard sharing is paused in secure scenes.
 func (h *helper) startClipboard(cp *capture, l *link) {
@@ -791,6 +830,8 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	recvErr := make(chan error, 1)
 	quit := make(chan struct{})
 	defer close(quit)
+	endLockWatch := func() {} // ends reportLock
+	defer func() { endLockWatch() }()
 	go func() {
 		for {
 			m, err := c.Recv()
@@ -821,9 +862,14 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 		case <-closedOutside:
 			h.endClosedOutside(l, cp)
 			cp = nil
+			endLockWatch()
+			endLockWatch = h.reportLock(ctx, l)
 			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && (ctl.Kind == ipc.CtrlCaptureStart || ctl.Kind == ipc.CtrlCaptureStop) {
+			if ctl.Kind == ipc.CtrlCaptureStart {
+				endLockWatch() // a late "locked" must not follow the scene of the new session
+			}
 			switch {
 			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil && h.recreateBlocked():
 				h.log.Warn("screen sharing start refused (the session was closed from outside repeatedly)")
