@@ -90,9 +90,14 @@ func TestClientAccessCreatesNoInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a client cannot open the pipe: %v", err)
 	}
-	c.Close()
-	if err := <-accepted; err != nil {
-		t.Fatalf("Accept: %v", err)
+	defer c.Close() // not before Accept is through: it goes on waiting when a client is gone at once
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatalf("Accept: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client was not accepted")
 	}
 }
 
