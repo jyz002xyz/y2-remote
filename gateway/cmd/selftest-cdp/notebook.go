@@ -304,6 +304,11 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	}); err != nil {
 		return err
 	}
+	// The pages opened after this (the runs with faults) start as on a new device: their "Keyboard" button opens the
+	// device's keyboard, not the own one used last here
+	if _, err := evaluate(ctx, cdp, `localStorage.removeItem('y2-remote.keyboard.last'), 'ok'`); err != nil {
+		return err
+	}
 	return runDiagSave(ctx, cdp, lines)
 }
 
