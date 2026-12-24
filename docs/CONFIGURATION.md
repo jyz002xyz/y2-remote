@@ -21,7 +21,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
   [PLATFORMS.md, section 3](PLATFORMS.md#3-gateway-differences-between-operating-systems)
 - With `-config <path>`, only that file is read instead of 1 and 2. `-config none` reads no configuration file (for testing)
 - The format is one `key = value` per line. Keys are the flag names (without the leading `-`). Lines starting with `#` and empty lines are ignored.
-  The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines
+  The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines; for these, a later file adds to the earlier one instead of overriding it
 - Startup is refused (exit code 2; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself
 - The files that were read are shown in the "configuration files" line of the startup log
@@ -141,7 +141,8 @@ allow-host = host1.tailnet-example.ts.net
 
 ### Direct TLS setup (TLS terminated by the gateway)
 
-This setup uses a certificate for your own domain. To use the same passkey on multiple hosts, set the RP ID to a common parent domain (e.g. `rd.example.net`)
+This setup uses a certificate you provide: for your own domain from a public certificate authority, or from an authority of your own
+([Choosing a certificate](../README.md#choosing-a-certificate) compares them). To use the same passkey on multiple hosts, set the RP ID to a common parent domain (e.g. `rd.example.net`)
 and name each host `<hostname>.rd.example.net`. Make each name point to that host's Tailscale address (public DNS or Tailscale DNS).
 
 ```ini

@@ -35,6 +35,50 @@ Against requests arriving over the network, the security boundary is passkeys (W
 | A5: Another process of the same user on the host | A compromised application | **Out of scope** (see below). The only goal is not to weaken the boundary |
 | A6: Stolen or lost device | A lost smartphone | User verification (biometrics or PIN) is required. Passkeys can be deleted individually, and sessions of a deleted passkey are revoked immediately |
 
+### Risks when you use it, and what you can do
+
+What can happen in normal use. Nothing here makes it impossible: "Less likely" lists what makes it happen less often,
+"Less damage" what limits the effect once it has happened.
+
+1. **Your computer's name becomes public.** A certificate from Tailscale or a public certificate authority is recorded in a public log
+   (Certificate Transparency). The name can tell others who you are or what the computer is for. The name alone lets nobody
+   connect: the gateway listens only on loopback and the Tailscale address
+   - Less likely: use a name without your name, your company or its purpose. With your own domain, a wildcard certificate shows only
+     the domain; with your own certificate authority, nothing is recorded ([Choosing a certificate](README.md#choosing-a-certificate))
+   - What remains: a recorded name cannot be removed
+2. **Someone gets into your tailnet**, through your Tailscale account, one of its devices, or a sharing mistake. They reach the login page
+   - Less likely: multi-factor authentication on the account you log in to Tailscale with; remove devices you no longer use
+   - Less damage: they still need a passkey, and failed attempts are limited. Let only your own devices reach the ports, with Tailscale's access controls
+3. **You lose a device that has a passkey, or someone takes over the account that syncs your passkeys**
+   - Less likely: a screen lock on the device; multi-factor authentication on the account
+   - Less damage: using the passkey needs the device's PIN or biometrics. Delete the lost passkey at `/admin`: its logins and
+     connections end at once. For that, register a second administrator passkey on another device beforehand (or run `y2-remote-gateway enroll --admin` at the host)
+4. **Someone sees the enrollment URL or a QR code of it.** Until it is used or 10 minutes have passed, they can register their own passkey, if they can reach the host
+   - Less likely: do not show or send it to anyone
+   - Less damage: it works only once, so your own registration then fails. If it does, or after registering in any case, look at `/admin` for passkeys you do not know
+5. **A malicious program runs on the host as your user.** It can see the screen and send input, with or without y2-remote (next section)
+   - Less likely: install only software you trust, and keep the system updated
+   - What remains: y2-remote cannot prevent this
+6. **Someone looks at or uses the device you connected from**: over your shoulder, or because you walked away. What you copied can also stay in the device's clipboard
+   - Less likely: lock the device or close the page when you leave it; turn off the clipboard directions and types you do not need
+   - Less damage: a connection without activity is closed after 30 minutes by default
+7. **Someone at the host watches what you do.** When you share the desktop you normally use, everything also shows on the host's own screen, and the person there can use its keyboard and mouse
+   - Less likely: use a headless session
+8. **A flaw is found in y2-remote, Tailscale, or a component they use.** y2-remote has not been audited by an independent third party
+   - Less likely: keep y2-remote, Tailscale, the operating system and the browser updated
+   - Less damage: only devices in the tailnet can reach the gateway, and the part that faces the network has no direct access to the screen or input
+9. **The key of your own certificate authority leaks.** Whoever has it can pose as other sites towards every device that trusts the authority
+   - Less likely, less damage: see [Your own certificate authority](README.md#your-own-certificate-authority)
+10. **You install a fake package**
+    - Less likely: download only from this repository's Releases, and check the file with `gh attestation verify` ([Installation](README.md#installation-packages)). `SHA256SUMS` alone does not show a fake
+11. **It is used in a way it is not made for**: on the public internet, or one host shared by several people. The protections above assume neither
+
+The protections come in this order:
+
+1. Others cannot reach it: it listens only on loopback and the Tailscale address
+2. Whoever reaches it cannot log in without a passkey
+3. Flaws in both are reduced by review and by updates, never to zero
+
 ### Privilege boundaries on GNOME (about A5)
 
 - On GNOME (Mutter), any process of the same user can call `org.gnome.Mutter.ScreenCast` and `org.gnome.Mutter.RemoteDesktop` on the session bus

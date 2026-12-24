@@ -71,14 +71,14 @@ Settings given as command-line flags are also refused, because writing the file 
 ### Where changes are written
 
 - With the default startup, changes are written to the per-user file `~/.config/y2-remote/gateway.conf`. Values in `/etc/y2-remote/gateway.conf`
-  are overridden by the per-user file (`/etc` is never written)
+  are overridden by the per-user file (`/etc` is never written). The exception is `allow-host`: the names in both files are accepted
 - When started with `-config <path>`, that file is written. With `-config none`, changes are refused
 - Only the lines of the changed keys are rewritten; comments and other lines are kept. The file is written to a temporary file and replaced with rename (0600)
 - "Reset to default" (`config unset`) removes the key's lines (a value in `/etc`, if any, then applies)
 
 ## 3. Admin socket messages
 
-One line of JSON per request and one line of JSON per response (up to 4 KiB; unknown fields are rejected).
+One line of JSON per request and one line of JSON per response (a request may have up to 4 KiB; unknown fields are rejected).
 `by` in a request names the caller for the audit log (`y2-remotectl`, `y2-remote-settings`; up to 32 lowercase letters, digits, and `-`).
 
 | `cmd` | Request fields | Response |

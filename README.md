@@ -32,6 +32,7 @@ Logs and the audit log are always in English.
 - **Do not expose it to the public internet.** Use it inside a closed network such as a Tailscale tailnet
 - The security boundary is passkeys (WebAuthn) and TLS. There is no password login, and TLS is mandatory when listening on anything other than loopback
 - **Any process running on the host as the same user can capture the screen and inject input** (the helper's IPC socket is accessible to that user only, and same-user processes are inside the trust boundary). Do not run untrusted programs as that user
+- What can go wrong (a lost device, a name that becomes public, someone in your tailnet, and so on) and what you can do about it: [Risks when you use it](SECURITY.md#risks-when-you-use-it-and-what-you-can-do)
 - See [SECURITY.md](SECURITY.md) for the threat model and how to report vulnerabilities privately
 
 ## Supported environments
@@ -83,7 +84,7 @@ The shortest way to operate the desktop you normally use from a phone or another
 ([how to install it](https://tailscale.com/download); log in on both before you start), with [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled in your tailnet.
 
 **The HTTPS certificate makes this machine's name and your tailnet's name public**: every certificate is recorded in a public log (Certificate Transparency), and an entry cannot be removed.
-If the name says something you do not want others to read, rename the machine in Tailscale before step 4.
+If the name says something you do not want others to read, rename the machine in Tailscale before you start, or [choose another certificate](#choosing-a-certificate).
 
 Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.net` with this machine's name, shown by `tailscale status --peers=false --json | grep DNSName` (without the final dot).
 
@@ -140,7 +141,35 @@ Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.
 If it does not work, look at `journalctl --user -u y2-remote-gateway -u y2-remote-helper`.
 To keep the gateway running while you are logged out, run `loginctl enable-linger`.
 
-Other setups (a browser on the same machine without Tailscale, or a certificate for your own domain) and all settings are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+## Choosing a certificate
+
+Browsers allow passkeys and clipboard access only on HTTPS pages, so the page needs a certificate that the device trusts. This is separate
+from Tailscale's encryption, which the browser does not know about. The exception is `localhost`: a browser on the host itself needs no certificate.
+
+| Method | For whom | Setup on each device | Names in the public log |
+|---|---|---|---|
+| Tailscale's certificate (the standard way, used above) | Most people | None | The machine's and the tailnet's name |
+| Your own domain and a public certificate authority | People who have a domain | None | The names in the certificate. With a wildcard certificate (`*.rd.example.net`) only the domain, not the machine's name; but whoever gets its key can pose as every host under it |
+| Your own certificate authority, or a self-signed certificate | People who want no name published and can manage it themselves | **Every device must be set to trust it** | None |
+
+- An entry in the public log (Certificate Transparency) cannot be removed. Choose a machine name without your name, your company or its purpose
+- The certificate does not change who can reach the gateway: in this version, other devices need Tailscale with every method
+- For the last two, see [Direct TLS setup](docs/CONFIGURATION.md#direct-tls-setup-tls-terminated-by-the-gateway): the names, files and permissions needed, and how a renewal is picked up
+
+### Your own certificate authority
+
+Tried with Chrome 159 on Linux: registering, logging in, video and clipboard sharing work. **Not tried on iPhone or iPad**, nor with other browsers.
+Where the authority is not trusted, Chrome refuses passkeys even if you click through its warning, so clicking through is not a way to use y2-remote.
+
+- **Whoever has the authority's key can pose as any other site towards the devices that trust it.** Do not keep the key on the host; store it offline
+  when you are not using it. If your tool can, limit the names the authority may issue for (name constraints)
+- The name in the certificate must be the name in the URL you open, and the RP ID must be that name or a parent domain of it. If you change the RP ID later, passkeys must be registered again
+- You keep track of the expiry yourself: the gateway does not start with an expired certificate
+- To make the certificates, follow the documentation of a tool such as [OpenSSL](https://docs.openssl.org/), [step-ca](https://smallstep.com/docs/step-ca/) or [mkcert](https://github.com/FiloSottile/mkcert)
+
+## Other setups and settings
+
+Other setups (such as a browser on the same machine without Tailscale) and all settings are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Building from source
 

@@ -71,8 +71,8 @@ the gateway enforces the server settings regardless of what the client asks for.
 
 | Setting | Default | Range |
 |---|---|---|
-| `clipboard-to-host` | `text,image,file` | any subset, or empty (off) |
-| `clipboard-to-client` | `text,image,file` | any subset, or empty (off) |
+| `clipboard-to-host` | `text,image,file` | any subset, or `none` (off) |
+| `clipboard-to-client` | `text,image,file` | any subset, or `none` (off) |
 | `clipboard-max-text` | 1 MiB | 1 KiB – 16 MiB |
 | `clipboard-max-image` | 32 MiB | 64 KiB – 256 MiB |
 | `clipboard-max-file` | 256 MiB per file | 1 MiB – 4 GiB |
