@@ -78,17 +78,26 @@ func (a *clipAsk) mouse(typ string) error {
 	return err
 }
 
-// down presses the mouse button on an element; mouse("mouseReleased") makes it a click.
+// down presses the mouse button on an element; mouse("mouseReleased") makes it a click. It waits until the element stays
+// where it is and can be pressed there: after the window changed its size, the page is laid out again a little later.
 func (a *clipAsk) down(id string) error {
-	v, err := evaluate(a.ctx, a.cdp, fmt.Sprintf(`(() => { const e = document.getElementById(%q);
-	  if (!e.getClientRects().length) document.getElementById('clip-open').click();
-	  e.scrollIntoView({block: 'nearest'}); const r = e.getBoundingClientRect(); return JSON.stringify({X: r.left + r.width / 2, Y: r.top + r.height / 2}); })()`, id))
-	if err != nil {
-		return err
-	}
 	var p struct{ X, Y float64 }
-	if err := json.Unmarshal([]byte(v), &p); err != nil || p.X == 0 {
-		return fmt.Errorf("[clipboard ask] #%s cannot be pressed (%s)", id, v)
+	last := ""
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		v, err := evaluate(a.ctx, a.cdp, fmt.Sprintf(`(() => { const e = document.getElementById(%q);
+		  if (!e.getClientRects().length) document.getElementById('clip-open').click();
+		  e.scrollIntoView({block: 'nearest'}); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+		  return e.contains(document.elementFromPoint(x, y)) ? JSON.stringify({X: x, Y: y, w: innerWidth, h: innerHeight}) : 'covered at ' + x + ',' + y; })()`, id))
+		if err != nil {
+			return err
+		}
+		if v == last && json.Unmarshal([]byte(v), &p) == nil {
+			break
+		}
+		last = v
+		if time.Now().After(end) {
+			return fmt.Errorf("[clipboard ask] #%s cannot be pressed (%s)", id, v)
+		}
 	}
 	a.x, a.y = p.X, p.Y
 	return a.mouse("mousePressed")
