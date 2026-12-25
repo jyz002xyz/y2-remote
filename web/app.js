@@ -593,7 +593,8 @@
     const canSwitch = cursorMode.modes.includes(want);
     const shown = cursorMode.mode === 'client' ? msg('drawn locally') : msg('drawn into the video');
     const stuck = cursorMode.mode !== want && !canSwitch;
-    I.setText(stCur, stuck ? msg('{mode} (this host cannot switch)', { mode: shown }) : shown);
+    // the state is shown only while it differs from the setting next to it
+    I.setText(stCur, cursorMode.mode === want ? '' : stuck ? msg('{mode} (this host cannot switch)', { mode: shown }) : shown);
     stCur.className = stuck ? 'warn' : '';
     if (selftest) console.log(`SELFTEST cursor_mode ${cursorMode.mode} modes=${cursorMode.modes.join(',')} want=${want}`);
     if (cursorMode.mode !== want && canSwitch && cursorAsked !== want) requestCursorMode(want);

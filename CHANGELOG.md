@@ -4,7 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
-## Unreleased
+## 0.1.0-rc.2
+
+The second pre-release. The limitations of 0.1.0-rc.1 still apply. To update, install the new .deb the same way and restart the
+services as your own user ([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
 
 - When the screen is locked while a device is connected, the notice on the device now says that the lock ended screen sharing. As
   before, sharing starts again only with "Reconnect", after unlocking
@@ -14,7 +17,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - When a settings change cannot be reverted because the previous settings cannot be written back, the browser, the settings app and
   `y2-remotectl status` say so while the gateway tries again
 - "Learn words" (off by default) learns a word only as part of a sentence
-- On a phone, long labels on the Settings tab no longer run into the control next to them
+- On a phone, long labels on the Settings tab no longer run into the control next to them. How the cursor is drawn is
+  shown there only while it differs from the setting
 - Plainer wording on the page, mostly in Japanese. "Save diagnostics" now also keeps the technical steps of connecting
 - Documentation: corrections where the documents on settings, the clipboard and secure input differed from what the program does
 - Documentation: how to install Tailscale, that the HTTPS certificate makes the machine's name public, the wait when the page is
