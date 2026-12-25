@@ -72,6 +72,7 @@ type Options struct {
 	Now              func() time.Time
 	Audit            func(event string, fields map[string]any)
 	Prober           Prober
+	AllowNetwork     []string // allow-network, for the checks across settings (it cannot be changed here)
 	ResolveTailscale func(v string, withPort bool) (string, error)
 	LoadCert         func(cert, key string) error
 	Restart          func() // requests a restart (gateway main)
@@ -417,7 +418,11 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 		return []admin.FieldError{fieldErr("ice-ip", "%v", err)}
 	}
 	icePort, _ := strconv.Atoi(get("ice-port"))
-	lip, lport, err := server.ValidateListen(listen)
+	var lip net.IP
+	lport, onNetwork, err := server.NetworkListenPort(listen)
+	if !onNetwork {
+		lip, lport, err = server.ValidateListen(listen)
+	}
 	if err != nil {
 		return []admin.FieldError{fieldErr("listen", "%v", err)}
 	}
@@ -426,7 +431,8 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	if !lip.IsLoopback() || present("tls-cert", layers) || present("tls-key", layers) {
 		cert, key = get("tls-cert"), get("tls-key")
 	}
-	cfg := server.Config{Listen: listen, ICEIP: iceIP, ICEPort: icePort, AllowHosts: allowHosts, RPID: get("rp-id"), TLSCert: cert, TLSKey: key}
+	cfg := server.Config{Listen: listen, ICEIP: iceIP, ICEPort: icePort, AllowHosts: allowHosts, RPID: get("rp-id"), TLSCert: cert, TLSKey: key,
+		AllowNetwork: m.opt.AllowNetwork}
 	if _, err := server.MakePlan(cfg); err != nil {
 		errs = append(errs, fieldErr("", "%v", err))
 		return errs
@@ -455,12 +461,13 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 		iceIPUsed = lip.String()
 	}
 	iceAddr := net.JoinHostPort(iceIPUsed, strconv.Itoa(icePort))
-	if (changed["listen"]) && !sameAddr(listen, cur.Listen) {
+	// On an allowed network there may be no address to try now; the gateway keeps trying to listen there anyway
+	if changed["listen"] && !onNetwork && !sameAddr(listen, cur.Listen) {
 		if err := m.opt.Prober.TCP(listen); err != nil {
 			errs = append(errs, fieldErr("listen", "%s is in use by another program (%v)", listen, err))
 		}
 	}
-	if (changed["listen"] || changed["ice-ip"] || changed["ice-port"]) && !sameAddr(iceAddr, cur.ICE) {
+	if (changed["listen"] || changed["ice-ip"] || changed["ice-port"]) && !onNetwork && !sameAddr(iceAddr, cur.ICE) {
 		if err := m.opt.Prober.UDP(iceAddr); err != nil {
 			errs = append(errs, fieldErr("ice-port", "%s (UDP) is in use by another program (%v)", iceAddr, err))
 		} else if err := m.opt.Prober.TCP(iceAddr); err != nil {
@@ -836,6 +843,7 @@ func (m *Manager) Status() admin.Status {
 	if m.info != nil {
 		i := m.info.Info()
 		st.URLs, st.Clients, st.Helper = i.URLs, i.Clients, i.Helper
+		st.Network, st.NetworkState = i.Network, i.NetworkState
 	}
 	return st
 }

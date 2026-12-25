@@ -32,8 +32,9 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 
 | Key | Default | Description |
 |---|---|---|
-| `listen` | `127.0.0.1:8443` | Listen address. `IP:port` on loopback or in the Tailscale address range. Writing `tailscale:8443` uses the address from `tailscale ip -4` at startup. TLS is required for anything other than loopback |
-| `ice-ip` | IP of `listen` | IP used for WebRTC (ICE). `tailscale` can be written |
+| `listen` | `127.0.0.1:8443` | Listen address. `IP:port` on loopback or in the Tailscale address range. Writing `tailscale:8443` uses the address from `tailscale ip -4` at startup. TLS is required for anything other than loopback. `network:8443` listens on the VPN given by `allow-network` |
+| `ice-ip` | IP of `listen` | IP used for WebRTC (ICE). `tailscale` can be written. With `listen = network:…` leave it out, or write `network` |
+| `allow-network` | none | The VPN to listen on with `listen = network:…`: its address range and interface, such as `10.8.0.0/24 if:wg0` (only one; Linux only; [Your own VPN](#your-own-vpn-wireguard)). Without it, the gateway listens only on loopback or Tailscale. Can be changed only in the settings file or with a flag |
 | `ice-port` | `8444` | ICE port (UDP and TCP) |
 | `rp-id` | `localhost` | WebAuthn RP ID |
 | `rp-name` | `y2-remote` | WebAuthn RP display name |
@@ -166,6 +167,26 @@ allow-host = host1.rd.example.net
 - Add the user that runs the gateway to the `y2-remote-tls` group and log in again (`sudo usermod -aG y2-remote-tls <user>`).
   From source, `Y2_RP_ID=rd.example.net ./scripts/check-tls-group.sh` checks whether the certificate can be read
 - If the certificate cannot be read, has expired, or does not match the key, startup is refused with the reason
+
+### Your own VPN (WireGuard)
+
+Without Tailscale, the gateway can listen on a WireGuard VPN, or another VPN with a TUN interface, that you run yourself. It uses
+the direct TLS setup above, with these lines instead of `tailscale`. Make the host's name point to its address in the VPN.
+
+```ini
+listen = network:8443
+allow-network = 10.8.0.0/24 if:wg0
+rp-id = rd.example.net
+allow-host = host1.rd.example.net
+```
+
+- **Every device in the VPN reaches the login page.** Use a VPN whose devices are all yours, not one from a provider where other customers may be in the same range
+- The gateway listens only while the interface is up, is a WireGuard or TUN interface, and has exactly one address in the range. It
+  checks every 2 seconds. When that is no longer so, or cannot be determined, it stops listening and ends the connections, and it
+  listens again by itself when the VPN is back. `y2-remotectl status` shows the state, and the audit log has `network_open` and `network_closed`
+- Only traffic that arrives through the interface, from an address in the range, is accepted. So the host itself cannot open the page under this name either
+- The range must be private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7) and at most /16 (IPv4) or /48 (IPv6). Names of LAN interfaces are refused: a LAN cannot be told apart from others by its range
+- If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 on the VPN interface only (with ufw: `sudo ufw allow in on wg0 to any port 8443 proto tcp`, and the same for `8444` with `proto tcp` and `proto udp`)
 
 ## 4. Registering a passkey
 

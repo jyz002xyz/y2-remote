@@ -224,6 +224,13 @@ func (c *cli) status() int {
 	for _, u := range st.URLs {
 		fmt.Fprintf(w, "  URL: %s\n", u)
 	}
+	switch {
+	case st.Network == "":
+	case st.NetworkState == "open":
+		fmt.Fprintln(w, c.trf("VPN network %s: listening", st.Network))
+	default:
+		fmt.Fprintln(w, c.trf("VPN network %s: not listening (%s)", st.Network, st.NetworkState))
+	}
 	fmt.Fprintln(w, c.trf("Connected clients: %d", st.Clients))
 	if st.Helper {
 		fmt.Fprintln(w, c.tr("Helper: connected"))

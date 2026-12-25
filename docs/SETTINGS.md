@@ -65,7 +65,7 @@ All device defaults apply live. Clients receive them from `/api/session` (only a
 
 ### Settings that cannot be changed
 
-`web`, `socket`, `admin-socket`, `cred-dir`, `audit-log`, and `debug` cannot be changed through the admin socket (change them in a configuration file or with flags). Neither can
+`allow-network` (and the value `network` of `listen` and `ice-ip`), `web`, `socket`, `admin-socket`, `cred-dir`, `audit-log`, and `debug` cannot be changed through the admin socket (change them in a configuration file or with flags). Neither can
 `settings-trial` (a configuration file or a flag) and `config` (a flag only).
 Settings given as command-line flags are also refused, because writing the file would have no effect (`config list` shows their source as "command-line").
 
@@ -84,7 +84,7 @@ One line of JSON per request and one line of JSON per response (a request may ha
 
 | `cmd` | Request fields | Response |
 |---|---|---|
-| `status` | ― | `status`: version, PID, start time, listen URLs, number of connected clients, helper connection, configuration file and whether it is writable, `trial` (pending confirmation; `revert_failed` is true while the previous settings could not be restored), `last` (result of the last confirmation or revert), `trial_period_s` (seconds a change waits for confirmation) |
+| `status` | ― | `status`: version, PID, start time, listen URLs, number of connected clients, helper connection, configuration file and whether it is writable, `trial` (pending confirmation; `revert_failed` is true while the previous settings could not be restored), `last` (result of the last confirmation or revert), `trial_period_s` (seconds a change waits for confirmation); with `listen = network:…` also `network` and `network_state` (`open`, or why the gateway does not listen, such as `interface_missing`) |
 | `config_get` | ― | `items`: per key, `key`, `label` (display name), `kind` (`server`, `client`), `type`, `value`, `default`, `source` (`default`, `system`, `user`, `file`, `command-line`), `restart`, `locked`, `choices`, `min`, `max` |
 | `config_validate` | `changes` | `result`: `ok`, `errors` (key and reason), `warnings`, `restart` (whether a restart is needed), `changes` (keys with old and new values) |
 | `config_set` | `changes`, `restart_ok` | Validates and writes. If a restart is needed and `restart_ok` is false, nothing is written and `code: restart_required` is returned. When a restart is needed, the gateway restarts after sending the response |

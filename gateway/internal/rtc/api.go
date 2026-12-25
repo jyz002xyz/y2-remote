@@ -45,6 +45,18 @@ type Engine struct {
 // Host candidates are only for ip (loopback candidates are included when ip is loopback). No mDNS candidates
 // are generated. The caller must validate ip (loopback or the Tailscale address range).
 func NewEngine(ip net.IP, port int) (*Engine, error) {
+	return newEngine(ip, port, netutil.Listen, netutil.ListenPacket)
+}
+
+// NewEngineBound is NewEngine with the sockets restricted by b (an address in an allowed network).
+func NewEngineBound(ip net.IP, port int, b netutil.Binding) (*Engine, error) {
+	return newEngine(ip, port,
+		func(network, addr string) (net.Listener, error) { return netutil.ListenBound(network, addr, b) },
+		func(network, addr string) (net.PacketConn, error) { return netutil.ListenPacketBound(network, addr, b) })
+}
+
+func newEngine(ip net.IP, port int, listen func(network, addr string) (net.Listener, error),
+	listenPacket func(network, addr string) (net.PacketConn, error)) (*Engine, error) {
 	if ip == nil {
 		return nil, fmt.Errorf("no ICE IP specified")
 	}
@@ -56,11 +68,11 @@ func NewEngine(ip net.IP, port int) (*Engine, error) {
 		types = []webrtc.NetworkType{webrtc.NetworkTypeUDP6, webrtc.NetworkTypeTCP6}
 	}
 	// exclusive on Windows (SO_EXCLUSIVEADDRUSE), like the HTTP listeners
-	udp, err := netutil.ListenPacket(udpNet, addr)
+	udp, err := listenPacket(udpNet, addr)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open ICE UDP: %w", err)
 	}
-	tcp, err := netutil.Listen(tcpNet, addr)
+	tcp, err := listen(tcpNet, addr)
 	if err != nil {
 		udp.Close()
 		return nil, fmt.Errorf("cannot open ICE TCP: %w", err)

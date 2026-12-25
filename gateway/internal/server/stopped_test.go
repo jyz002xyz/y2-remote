@@ -111,7 +111,7 @@ func TestStoppedResumes(t *testing.T) {
 // No video reaches the clients while stopped, whatever the helper sends (a helper without capture_on_demand)
 func TestStoppedDropsVideo(t *testing.T) {
 	s, _, _ := stoppedServer(t)
-	s.engine = nil // onHelperVideo would panic if it passed the frame on
+	s.engine.Store(nil)
 	s.onHelperVideo(&ipc.VideoFrame{Keyframe: true, Data: []byte{0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f}})
 	if s.plid != "" {
 		t.Fatal("the frame was used")

@@ -4,6 +4,11 @@
 
 版の番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。1.0.0 までは、設定や動きが版の間で変わることがあります。
 
+## 未公開
+
+- Tailscale の代わりに、自分の WireGuard（または TUN）の VPN で待ち受けられるようにしました。`listen = network:8443` と `allow-network` を設定します。
+  待ち受けるのは、VPN がつながっている間だけです（[自分の VPN で使う](docs/CONFIGURATION.ja.md#自分の-vpn-で使うwireguard)）。Linux だけの機能です
+
 ## 0.1.0-rc.2
 
 2 つ目の試用版です。0.1.0-rc.1 の制限は、この版にもそのまま当てはまります。

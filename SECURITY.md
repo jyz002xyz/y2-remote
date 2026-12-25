@@ -28,7 +28,7 @@ Against requests arriving over the network, the security boundary is passkeys (W
 
 | Attacker | Example | Main mitigations |
 |---|---|---|
-| A1: Third party on the internet | Scanning, brute force | Listens only on loopback and the Tailscale address range (startup is refused otherwise); on a Tailscale address, accepts only peers with a Tailscale address |
+| A1: Third party on the internet | Scanning, brute force | Listens only on loopback, the Tailscale address range, and the VPN named in `allow-network` if you set one (startup is refused otherwise); on a Tailscale address, accepts only peers with a Tailscale address; on a VPN, only peers in its range that arrive through its interface |
 | A2: Another device in the tailnet | A compromised device | WebAuthn (user verification required), TLS required except on loopback, DTLS fingerprint binding, rate limiting of failed attempts |
 | A3: Malicious site opened in the browser | Cross-site WebSocket, DNS rebinding | Exact match checks on Origin and Host, SameSite=Strict cookies, sessions bound to their Origin with a second secret kept per Origin, CSP, fixed RP ID |
 | A4: Another user on the host | Another account on the same machine | IPC and admin sockets are 0600 and the peer UID is checked. Credentials and the audit log are 0600. Requests from loopback also require WebAuthn. On loopback the port is held on both 127.0.0.1 and ::1. Loopback ports are shared by all users, so on shared machines the direct TLS setup is recommended ([CONFIGURATION.md](docs/CONFIGURATION.md)) |
@@ -38,7 +38,8 @@ Against requests arriving over the network, the security boundary is passkeys (W
 ### Risks when you use it, and what you can do
 
 What can happen in normal use. Nothing here makes it impossible: "Less likely" lists what makes it happen less often,
-"Less damage" what limits the effect once it has happened.
+"Less damage" what limits the effect once it has happened. The lines "On your own VPN" matter only if you have set `allow-network`;
+the gateway then listens on that VPN instead of Tailscale.
 
 1. **Your computer's name becomes public.** A certificate from Tailscale or a public certificate authority is recorded in a public log
    (Certificate Transparency). The name can tell others who you are or what the computer is for. The name alone lets nobody
@@ -49,6 +50,7 @@ What can happen in normal use. Nothing here makes it impossible: "Less likely" l
 2. **Someone gets into your tailnet**, through your Tailscale account, one of its devices, or a sharing mistake. They reach the login page
    - Less likely: multi-factor authentication on the account you log in to Tailscale with; remove devices you no longer use
    - Less damage: they still need a passkey, and failed attempts are limited. Let only your own devices reach the ports, with Tailscale's access controls
+   - On your own VPN: every device in the VPN reaches the login page, and whoever gets a device's VPN key is in it. Remove the key of a lost device from the VPN, and use no VPN that you share with others
 3. **You lose a device that has a passkey, or someone takes over the account that syncs your passkeys**
    - Less likely: a screen lock on the device; multi-factor authentication on the account
    - Less damage: using the passkey needs the device's PIN or biometrics. Delete the lost passkey at `/admin`: its logins and
@@ -75,7 +77,7 @@ What can happen in normal use. Nothing here makes it impossible: "Less likely" l
 
 The protections come in this order:
 
-1. Others cannot reach it: it listens only on loopback and the Tailscale address
+1. Others cannot reach it: it listens only on loopback and the Tailscale address, or on the VPN you allowed
 2. Whoever reaches it cannot log in without a passkey
 3. Flaws in both are reduced by review and by updates, never to zero
 

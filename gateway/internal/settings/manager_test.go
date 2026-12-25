@@ -260,6 +260,29 @@ func TestValidateCertRequiredOffLoopback(t *testing.T) {
 	}
 }
 
+// Which network the gateway listens on is decided in the file or by flags only; other settings can still be changed
+func TestAllowedNetwork(t *testing.T) {
+	const conf = "listen = network:8443\nallow-network = 10.8.0.0/24 if:wg0\nrp-id = example.net\nallow-host = host1.example.net\n"
+	e := newEnv(t, conf, func(o *Options) {
+		o.AllowNetwork = []string{"10.8.0.0/24 if:wg0"}
+		o.LoadCert = func(c, k string) error { return nil }
+	})
+	for _, c := range []string{"ice-port=18444", "allow-host=host2.example.net", "idle-timeout=10m"} {
+		if r := e.m.Validate(ch(c)); !r.OK {
+			t.Errorf("%s: %s", c, errorText(r))
+		}
+	}
+	for _, c := range []string{"allow-network=10.9.0.0/24 if:wg0", "listen=network:9443", "ice-ip=network", "ice-port=8443", "ice-ip=127.0.0.1", "rp-id=localhost"} {
+		if r := e.m.Validate(ch(c)); r.OK {
+			t.Errorf("%s: accepted", c)
+		}
+	}
+	// Not from the default setup either
+	if r := newEnv(t, "", nil).m.Validate(ch("listen=network:8443", "rp-id=example.net", "allow-host=host1.example.net")); r.OK {
+		t.Error("listen=network accepted")
+	}
+}
+
 func TestLockedAndNotWritable(t *testing.T) {
 	e := newEnv(t, "", func(o *Options) {
 		o.Layers = append(o.Layers, Layer{Source: SourceCommandLine, Values: map[string][]string{"ice-port": {"9000"}}})

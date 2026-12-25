@@ -45,6 +45,8 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 
 	// status
 	"Gateway: running (PID %d, version %s, started %s)": "ゲートウェイ: 動作中（PID %d、版 %s、起動 %s）",
+	"VPN network %s: listening":                         "VPN の網 %s: 待ち受け中",
+	"VPN network %s: not listening (%s)":                "VPN の網 %s: 待ち受けていません（%s）",
 	"Connected clients: %d":                             "接続中の端末: %d",
 	"Helper: connected":                                 "ヘルパー: 接続中",
 	"Helper: not connected":                             "ヘルパー: 未接続",

@@ -118,13 +118,20 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
   On a Tailscale address, HTTP and ICE accept only peers whose address is in those ranges: an operating system may also accept traffic for the address that arrives on another interface, for example from the LAN. This looks at the peer's address, not at the interface, and is an addition to TLS and the passkey, not a replacement.
   (Devices behind a Tailscale subnet router that does not translate addresses, `--snat-subnet-routes=false`, are refused too.)
   `0.0.0.0`, host names, LAN IPs, etc. cause startup to be refused
+- With `listen = network:<port>`, the gateway listens on the VPN given by `allow-network` instead (Linux; `gateway/internal/vpnnet`,
+  `gateway/internal/server/network.go`). The rule is: when in doubt, closed. It listens only while a check of the interface
+  (repeated every 2 seconds) says that it is a WireGuard or TUN interface, is up, and has exactly one address in the range. The
+  sockets are bound to that interface and accept only peers in the range. A failed check closes the listeners, all connections
+  they accepted and the screen sharing; so does the absence of a successful check for 10 seconds, watched separately in case a
+  check hangs. The gateway itself keeps running and opens the sockets again when the network is back. The audit log has
+  `network_open`, and `network_closed` with the reason
 - **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update
 - ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated
 - The Host header is accepted only for the listen address, `localhost:<port>` on loopback, and the `allow-host` names (DNS rebinding protection)
 - **On loopback the gateway holds the port on both 127.0.0.1 and ::1**, whichever of the two `listen` names. Browsers resolve `localhost` to both, so a port left free on one of them could be taken by another program. If either address is already in use, startup is refused (logged, and recorded as `listen_conflict` in the audit log). Without IPv6, only 127.0.0.1 is used
 - HTTP connections use HTTP/1.1 and have time limits (10 seconds for the request header, 30 seconds for the request, 60 seconds for the response, 90 seconds idle; WebSocket connections are exempt after the upgrade), a 16 KiB header limit, and at most 256 simultaneous connections, 64 of them from one source (loopback is exempt from the latter). At a limit, a new connection replaces the oldest one that is not a WebSocket, taken from the source with the most connections, so holding connections open does not keep you out and does not end a connection in use. ICE over TCP has its own limits (128 connections, 16 per address) of the same kind
 
-There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)).
+There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)). Listening on your own VPN is a variant of direct TLS.
 
 | Configuration | Listen | TLS | When to use |
 |---|---|---|---|

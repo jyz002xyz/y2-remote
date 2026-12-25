@@ -81,7 +81,7 @@
 
 次の項目は、CLI と GUI では変えられません。
 
-- `web`、`socket`、`admin-socket`、`cred-dir`、`audit-log`、`debug`：管理用ソケットからは変えられません。設定ファイルかフラグで変えてください
+- `allow-network`（と、`listen`・`ice-ip` の値 `network`）、`web`、`socket`、`admin-socket`、`cred-dir`、`audit-log`、`debug`：管理用ソケットからは変えられません。設定ファイルかフラグで変えてください
 - `settings-trial`（設定ファイルかフラグで変える）と、`config`（フラグだけで指定する）
 - コマンドラインのフラグで指定した項目：ファイルに書いても効かないので、変更を断ります。`config list` では、値の出どころが「コマンドライン」と出ます
 
@@ -106,7 +106,7 @@ CLI と GUI が、ゲートウェイとやり取りする形式です。使う�
 
 | `cmd` | 要求のフィールド | 応答 |
 |---|---|---|
-| `status` | ― | `status`：版、PID、起動時刻、待ち受けの URL、接続中の端末の数、ヘルパーの接続、設定ファイルと、それに書けるかどうか、`trial`（確定待ちの状態。元の設定に戻せていない間は `revert_failed` が真）、`last`（最後に確定したか元に戻したときの結果）、`trial_period_s`（確定を待つ秒数） |
+| `status` | ― | `status`：版、PID、起動時刻、待ち受けの URL、接続中の端末の数、ヘルパーの接続、設定ファイルと、それに書けるかどうか、`trial`（確定待ちの状態。元の設定に戻せていない間は `revert_failed` が真）、`last`（最後に確定したか元に戻したときの結果）、`trial_period_s`（確定を待つ秒数）。`listen = network:…` のときは、`network` と `network_state`（`open` か、待ち受けていない理由。例：`interface_missing`）も |
 | `config_get` | ― | `items`：項目ごとに `key`、`label`（表示名）、`kind`（`server`・`client`）、`type`、`value`、`default`、`source`（`default`・`system`・`user`・`file`・`command-line`）、`restart`、`locked`、`choices`、`min`、`max` |
 | `config_validate` | `changes` | `result`：`ok`、`errors`（項目と理由）、`warnings`、`restart`（再起動が要るか）、`changes`（項目と、変更前後の値） |
 | `config_set` | `changes`、`restart_ok` | 検証してから書く。再起動が要るのに `restart_ok` が偽なら、何も書かずに `code: restart_required` を返す。再起動が要るときは、応答を返してから再起動する |

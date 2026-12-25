@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
+## Unreleased
+
+- The gateway can listen on your own WireGuard (or TUN) VPN instead of Tailscale: `listen = network:8443` with `allow-network`.
+  It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
+
 ## 0.1.0-rc.2
 
 The second pre-release. The limitations of 0.1.0-rc.1 still apply. To update, install the new .deb the same way and restart the

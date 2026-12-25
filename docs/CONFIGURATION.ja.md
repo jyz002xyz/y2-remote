@@ -57,8 +57,9 @@ umask 002 の環境で `~/.config/y2-remote` を手で作ったときなどに�
 
 | キー | 既定 | 内容 |
 |---|---|---|
-| `listen` | `127.0.0.1:8443` | 待ち受けるアドレスとポート。書けるのは、ループバックか Tailscale のアドレス範囲の `IP:ポート` だけ。`tailscale:8443` と書くと、起動するときに `tailscale ip -4` で調べたアドレスを使う。ループバック以外では TLS が必須 |
-| `ice-ip` | `listen` の IP | WebRTC（ICE）で使う IP アドレス。`tailscale` とも書ける |
+| `listen` | `127.0.0.1:8443` | 待ち受けるアドレスとポート。書けるのは、ループバックか Tailscale のアドレス範囲の `IP:ポート` だけ。`tailscale:8443` と書くと、起動するときに `tailscale ip -4` で調べたアドレスを使う。ループバック以外では TLS が必須。`network:8443` と書くと、`allow-network` で指定した VPN で待ち受ける |
+| `ice-ip` | `listen` の IP | WebRTC（ICE）で使う IP アドレス。`tailscale` とも書ける。`listen = network:…` のときは、書かないか `network` と書く |
+| `allow-network` | なし | `listen = network:…` で待ち受ける VPN。アドレスの範囲とインターフェースを `10.8.0.0/24 if:wg0` のように書く（1 つだけ。Linux だけ。[自分の VPN で使う](#自分の-vpn-で使うwireguard)）。書かなければ、待ち受けるのはループバックか Tailscale だけ。変えられるのは、設定ファイルかフラグだけ |
 | `ice-port` | `8444` | ICE で使うポート（UDP と TCP） |
 | `rp-id` | `localhost` | WebAuthn の RP ID。パスキーは、この名前に結び付く |
 | `rp-name` | `y2-remote` | パスキーを作るときに表示される、このサービスの名前（WebAuthn の RP の表示名） |
@@ -219,6 +220,26 @@ allow-host = host1.rd.example.net
   ソースがあれば、`Y2_RP_ID=rd.example.net ./scripts/check-tls-group.sh` で、証明書を読めるかを確かめられます
 - 更新するときは、同じディレクトリに一時ファイルを作り、rename で置き換えます。鍵、証明書の順に置き換えてください。ゲートウェイは、変わったことに気付いて読み直します
 - 証明書が読めない、期限が切れている、鍵と合わないときは、ゲートウェイは理由を表示して、起動しません
+
+### 自分の VPN で使う（WireGuard）
+
+Tailscale を使わず、自分で動かしている WireGuard の VPN で待ち受けることもできます。TUN のインターフェースを使うほかの VPN でもかまいません。
+上の直接 TLS 構成のうち、`tailscale` と書いた行を次のように変えます。ホストの名前は、VPN の中のホストのアドレスに向けてください。
+
+```ini
+listen = network:8443
+allow-network = 10.8.0.0/24 if:wg0
+rp-id = rd.example.net
+allow-host = host1.rd.example.net
+```
+
+- **VPN の中のすべての端末が、ログインの画面まで届きます。** 自分の端末だけをつないだ VPN で使ってください。ほかの利用者が同じ範囲にいるかもしれない、事業者の VPN では使わないでください
+- 待ち受けるのは、インターフェースが動いていて、種類が WireGuard か TUN で、範囲の中のアドレスがちょうど 1 つある間だけです。2 秒ごとに確かめます。
+  条件から外れたときや、確かめられないときは、待ち受けをやめて接続も切ります。VPN が戻れば、自動で待ち受けを再開します。
+  今の状態は `y2-remotectl status` で分かります。監査ログには `network_open` と `network_closed` が残ります
+- 受け付けるのは、そのインターフェースから届いた、範囲の中のアドレスからの通信だけです。そのため、ホスト自身のブラウザからは、この名前で開けません
+- 書ける範囲は、私的なアドレス（10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、100.64.0.0/10、fc00::/7）の中で、IPv4 なら /16、IPv6 なら /48 までの広さです。LAN のインターフェースは使えません。同じ範囲を使う別の LAN と見分けられないためです
+- ホストでファイアウォールを使っているなら、VPN のインターフェースにだけ、TCP の 8443 と、TCP と UDP の 8444 を許してください（ufw なら `sudo ufw allow in on wg0 to any port 8443 proto tcp`。`8444` も、`proto tcp` と `proto udp` で同じように許します）
 
 ## 4. パスキーを登録する
 
