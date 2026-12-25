@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/lannet"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
@@ -144,12 +145,12 @@ func (d *doctor) ports(addr netip.Addr) {
 		var err error
 		if network == "udp" {
 			var c net.PacketConn
-			if c, err = net.ListenPacket(network, a); err == nil {
+			if c, err = netutil.ListenPacket(network, a); err == nil {
 				_ = c.Close()
 			}
 		} else {
 			var l net.Listener
-			if l, err = net.Listen(network, a); err == nil {
+			if l, err = netutil.Listen(network, a); err == nil {
 				_ = l.Close()
 			}
 		}
