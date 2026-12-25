@@ -75,7 +75,7 @@ func TestDoctor(t *testing.T) {
 		"firewall":         {func(d *doctor) { d.ufwConf = ufw }, nil, 0, "sudo ufw allow from 192.168.1.0/24 to 192.168.1.7 port 18544 proto udp"},
 	} {
 		code, got := run(c.mod, c.err)
-		if code != c.code || !strings.Contains(got, c.want) {
+		if code != c.code || !strings.Contains(got, c.want) || !strings.Contains(got, "Before you show this output to others") {
 			t.Errorf("%s: %d\n%s", name, code, got)
 		}
 	}
@@ -99,11 +99,11 @@ func TestNetworksOutput(t *testing.T) {
 		{Kind: lannet.KindWifi, Interface: "wlan0", Name: "Home\x1b[31m", Address: netip.MustParseAddr("192.168.1.7"), Line: "192.168.1.0/24 nm:x"},
 		{Kind: lannet.KindWired, Interface: "eth0", Name: "Wired 1", Address: netip.MustParseAddr("10.0.0.7"), Line: "10.0.0.0/24 nm:y", Problem: lannet.ReasonNoRouter},
 	}
-	for _, l := range []string{"en", "ja"} {
+	for l, private := range map[string]string{"en": "Before you show this output to others", "ja": "人に見せるときは"} {
 		var b bytes.Buffer
 		(&report{Printer: lang.Printer{Lang: l, Catalogs: catalogs}, w: &b}).networks(cs, true)
 		s := b.String()
-		if strings.Contains(s, "\x1b") || !strings.Contains(s, "\n  allow-network = 192.168.1.0/24 nm:x\n") || strings.Contains(s, "nm:y") {
+		if !strings.Contains(s, private) || strings.Contains(s, "\x1b") || !strings.Contains(s, "\n  allow-network = 192.168.1.0/24 nm:x\n") || strings.Contains(s, "nm:y") {
 			t.Errorf("%s:\n%s", l, s)
 		}
 	}

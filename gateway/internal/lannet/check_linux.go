@@ -51,7 +51,7 @@ func (n *Network) check() (vpnnet.State, error) {
 	}
 	now := moment{known: true, slept: slept, index: l.Index, carrier: l.CarrierChanges}
 	if n.last.known && (slept-n.last.slept > netutil.SleptMargin || now.index != n.last.index || now.carrier != n.last.carrier) {
-		n.doubtful = time.Now()
+		n.doubt()
 	}
 	n.last = now
 	wifi, err := isWifi(iface)
@@ -134,6 +134,21 @@ func router(index int, like netip.Addr) (netip.Addr, error) {
 	return rs[0], nil
 }
 
+// doubt is called when the machine may be on another network: only answers from now on count.
+func (n *Network) doubt() {
+	n.doubtful = time.Now()
+	n.answered = time.Time{}
+}
+
+// routerSilence is how long a router that answers pings may leave them unanswered.
+const routerSilence = 5 * time.Second
+
+// checkRouter makes sure that the default router is the allowed one. There are two ways to know:
+//
+//   - It answers a ping. The kernel sends the ping to the hardware address that it has for the router, so the answer
+//     shows that this device is still there. A router that answered and then stays silent for a few seconds is in
+//     doubt: something behind the cable may have changed, which the kernel would notice only up to a minute later
+//   - For routers that do not answer pings: the kernel got an answer from this hardware address recently enough
 func (n *Network) checkRouter(index int, own netip.Addr) error {
 	r, err := router(index, own)
 	if err != nil {
@@ -143,6 +158,23 @@ func (n *Network) checkRouter(index int, own netip.Addr) error {
 		nb, err := rtnl.NeighborOf(index, r)
 		if err != nil {
 			return err
+		}
+		if try == 0 && nb != nil && nb.MAC == n.Router {
+			wait := 200 * time.Millisecond
+			if !n.answered.IsZero() {
+				wait = time.Second
+			}
+			if echo(index, r, wait) {
+				if nb, err = rtnl.NeighborOf(index, r); err != nil {
+					return err
+				}
+				if nb != nil && nb.MAC == n.Router { // it was not replaced meanwhile
+					n.answered = time.Now()
+					return nil
+				}
+			} else if !n.answered.IsZero() && time.Since(n.answered) > routerSilence {
+				n.doubt()
+			}
 		}
 		if nb == nil || !nb.Reachable {
 			nudge(index, r)

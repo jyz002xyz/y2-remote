@@ -35,6 +35,7 @@ type Network struct {
 	nm       *nmClient // kept between checks
 	last     moment    // as of the last check
 	doubtful time.Time // when a check noticed that the machine may be somewhere else; older answers do not count
+	answered time.Time // when the router last answered a ping (zero if it did not since doubtful)
 }
 
 // moment is what changes when the machine may have been moved to another network.

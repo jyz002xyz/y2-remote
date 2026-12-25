@@ -33,6 +33,10 @@ type doctor struct {
 }
 
 func runDoctor(confErr error, d *doctor) int {
+	defer func() {
+		fmt.Fprintln(d.w)
+		d.private()
+	}()
 	if confErr != nil {
 		d.sayFail("The gateway would not start with these settings: %v", confErr)
 		return 1

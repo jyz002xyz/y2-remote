@@ -185,6 +185,62 @@ func TestCheckWired(t *testing.T) {
 		run(in + "ip link set r7 address 02:00:5e:10:00:99")
 		run("ip neigh flush dev eth7")
 		check("router replaced", ReasonRouterOther)
+
+		// From here on with pings, which new namespaces do not allow at first
+		if n.answered != (time.Time{}) {
+			t.Fatal("a ping was answered before")
+		}
+		if err := os.WriteFile("/proc/sys/net/ipv4/ping_group_range", []byte("0 0"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run(in + "ip link set r7 address " + routerMAC)
+		run("ip neigh flush dev eth7")
+		confirmed("home with pings")
+		check("the router answers", nil)
+		if n.answered.IsZero() {
+			t.Fatal("no answer to the ping")
+		}
+
+		// After a sleep the answer to a ping is enough
+		run(in + "ip link set r7 arp off")
+		n.last.slept -= 10 * netutil.SleptMargin
+		check("after waking up, with pings", nil)
+
+		// Something behind the cable changes. The kernel still believes in the old router
+		run(in + "ip link set r7 address 02:00:5e:10:00:99")
+		check("a lost ping", nil)
+		n.answered = n.answered.Add(-routerSilence)
+		check("silent for too long", ReasonRouterUnknown)
+		if nb, err := rtnl.NeighborOf(l.Index, netip.MustParseAddr("192.168.1.1")); err != nil || nb == nil || nb.MAC != routerMAC {
+			t.Errorf("the kernel noticed the change by itself, so this tests nothing: %+v %v", nb, err)
+		}
+		check("still silent", ReasonRouterUnknown)
+		run(in + "ip link set r7 address " + routerMAC)
+		run(in + "ip link set r7 arp on") // it has to find this side again
+		check("back", nil)
+
+		// The new router answers pings itself once the kernel knows it
+		run(in + "ip link set r7 address 02:00:5e:10:00:99")
+		run("ip neigh flush dev eth7")
+		check("router replaced, with pings", ReasonRouterOther)
+	})
+}
+
+func TestEcho(t *testing.T) {
+	netnstest.Run(t, func(t *testing.T) {
+		if err := os.WriteFile("/proc/sys/net/ipv4/ping_group_range", []byte("0 0"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		netnstest.Command(t, "ip link set lo up")
+		netnstest.Command(t, "ip link add eth7 type dummy")
+		for _, a := range []string{"127.0.0.1", "::1"} {
+			if !echo(1, netip.MustParseAddr(a), time.Second) {
+				t.Errorf("no answer from %s", a)
+			}
+			if echo(2, netip.MustParseAddr(a), 50*time.Millisecond) {
+				t.Errorf("an answer from %s through another interface", a)
+			}
+		}
 	})
 }
 

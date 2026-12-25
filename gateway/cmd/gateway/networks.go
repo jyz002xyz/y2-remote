@@ -65,6 +65,9 @@ func (r *report) networks(cs []lannet.Candidate, managed bool) {
 	if len(cs) == 0 {
 		pr(r.T("This computer is not connected to a network that could be allowed."))
 	}
+	if len(cs) > 0 {
+		r.private()
+	}
 	if !usable {
 		return
 	}
@@ -76,6 +79,11 @@ func (r *report) networks(cs []lannet.Candidate, managed bool) {
 	if wired {
 		pr(r.T("Wired: router: keeps the gateway from listening on another network by accident. It does not stop someone who imitates your router. After replacing the router, run this command again."))
 	}
+}
+
+// private reminds that the output describes the user's own network: people paste it into public bug reports.
+func (r *report) private() {
+	fmt.Fprintln(r.w, r.T("Before you show this output to others (in a bug report, for example), replace the names, addresses and identifiers in it: they describe your network."))
 }
 
 // printable quotes names that contain anything but letters, digits, spaces and plain signs: the name of a Wi-Fi

@@ -132,7 +132,9 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
     Wi-Fi the settings in use must be WPA2 or WPA3 Personal: the handshake then proves that the access point knows the password too.
     The state is read before and after, and must be the same
   - `router:<mac>`: the default router of the interface has this hardware address in the kernel's neighbor table, confirmed within the
-    last 58 seconds (the gateway makes the kernel ask again when needed). Required for wired networks. It can be forged
+    last 58 seconds (the gateway makes the kernel ask again when needed). Required for wired networks. It can be forged.
+    Every check also pings the router. The kernel sends the ping to the hardware address it has, so an answer confirms that address
+    at once; a router that used to answer and is silent for 5 seconds has to be confirmed by the kernel anew
   - `if:<interface>` with `router:`: for wired networks without NetworkManager
   - After the interface was disconnected and connected, or the computer slept, only an answer that came later counts
 - The gateway is told by the kernel and by NetworkManager when something changes, and then checks at once; if it cannot be told, the network

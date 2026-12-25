@@ -94,6 +94,36 @@ jobs:
       - name: y2-wincap parsers on Linux (hardened build, AddressSanitizer and UndefinedBehaviorSanitizer)
         # the platform-independent part of capture-win, built with g++ here and with MSVC in the windows job
         run: su tester -c 'make -C capture-win check'
+  network:
+    # The tests of the allowed network (allow-network) need network namespaces, which a container cannot create: the
+    # test job skips them. Here they run on the runner itself, and a skipped test is an error
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Go toolchain
+        run: GOTOOLCHAIN=auto ./scripts/check-go-toolchain.sh
+      - name: Allow user namespaces without privileges (Ubuntu's AppArmor restricts them)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Tests in network namespaces
+        run: |
+          set -o pipefail
+          t=$(mktemp -d)
+          mkdir -m 700 "$t/run" "$t/config" "$t/state"
+          export XDG_RUNTIME_DIR="$t/run" XDG_CONFIG_HOME="$t/config" XDG_STATE_HOME="$t/state" GOTOOLCHAIN=auto
+          cd gateway
+          # TestRealNetworkManager looks at the NetworkManager of a developer's machine; the others use a stand-in
+          go test -race -count=1 -v -skip '^TestRealNetworkManager$' \
+            ./internal/lannet ./internal/vpnnet ./internal/netutil 2>&1 | tee "$t/log"
+          go test -race -count=1 -v -run '^TestNetwork' ./internal/server 2>&1 | tee -a "$t/log"
+          if grep -e '--- SKIP' "$t/log"; then
+            echo "these tests were skipped" >&2
+            exit 1
+          fi
+          test "$(grep -c 'in the namespace:' "$t/log")" -ge 5
   selftest:
     permissions:
       contents: read
