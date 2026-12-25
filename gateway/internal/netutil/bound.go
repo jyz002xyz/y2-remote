@@ -2,23 +2,69 @@ package netutil
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"sync"
+	"time"
 )
 
 // Binding ties a socket to one network: only packets that arrive on the interface, from peers in the range, get in.
+// Packets from this machine to its own address count as arriving on the interface that has the address, so peers with
+// an address of this machine are refused too.
 type Binding struct {
 	Interface int // index
 	Peers     netip.Prefix
 }
 
 func (b Binding) filter() *peerFilter {
-	return &peerFilter{allow: b.Peers.Contains, msg: "ignoring traffic from an address outside the allowed network"}
+	own := &ownAddrs{list: net.InterfaceAddrs}
+	return &peerFilter{allow: func(a netip.Addr) bool { return b.Peers.Contains(a) && !own.has(a) },
+		msg: "ignoring traffic from this machine or from an address outside the allowed network"}
+}
+
+var errNoInterface = errors.New("no interface to bind to") // index 0 would mean every interface
+
+// ownAddrs knows the addresses of this machine, as of at most ownAddrsAge ago.
+type ownAddrs struct {
+	list func() ([]net.Addr, error)
+
+	mu  sync.Mutex
+	at  time.Time
+	all map[netip.Addr]struct{} // nil if unknown
+}
+
+const ownAddrsAge = time.Second
+
+// has reports whether a may be an address of this machine.
+func (o *ownAddrs) has(a netip.Addr) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.at.IsZero() || time.Since(o.at) > ownAddrsAge {
+		o.at, o.all = time.Now(), nil
+		if as, err := o.list(); err == nil {
+			o.all = map[netip.Addr]struct{}{}
+			for _, x := range as {
+				if n, ok := x.(*net.IPNet); ok {
+					if ip, ok := netip.AddrFromSlice(n.IP); ok {
+						o.all[ip.Unmap()] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+	if o.all == nil {
+		return true
+	}
+	_, ok := o.all[a]
+	return ok
 }
 
 // ListenBound opens a TCP listener restricted by b. Closing it also closes every connection it accepted.
 func ListenBound(network, addr string, b Binding) (net.Listener, error) {
+	if b.Interface <= 0 {
+		return nil, errNoInterface
+	}
 	l, err := boundConfig(b.Interface).Listen(context.Background(), network, addr)
 	if err != nil {
 		return nil, err
@@ -28,6 +74,9 @@ func ListenBound(network, addr string, b Binding) (net.Listener, error) {
 
 // ListenPacketBound opens a UDP socket restricted by b.
 func ListenPacketBound(network, addr string, b Binding) (net.PacketConn, error) {
+	if b.Interface <= 0 {
+		return nil, errNoInterface
+	}
 	c, err := boundConfig(b.Interface).ListenPacket(context.Background(), network, addr)
 	if err != nil {
 		return nil, err

@@ -170,6 +170,18 @@ func TestNetworkSockets(t *testing.T) {
 			}
 		}
 
+		// Linux delivers traffic from this machine to its own address as if it came in through the interface. Only the
+		// peers of the network are meant to get in
+		run("ip link set lo up")
+		for _, port := range []string{"8443", "8444"} {
+			c := exec.Command(os.Args[0], "-test.run=^TestNetworkSockets$", "-test.v")
+			c.Env = append(os.Environ(), "Y2_TEST_DIAL=- 10.8.0.1 "+port)
+			out, err := c.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "RESULT closed") {
+				t.Errorf("port %s from this machine: %v %s", port, err, out)
+			}
+		}
+
 		// UDP is bound to the interface too
 		sockets := func() string {
 			t.Helper()
@@ -207,8 +219,18 @@ func TestNetworkSockets(t *testing.T) {
 		_ = held.Process.Kill()
 		_ = held.Wait()
 
-		// ... and it listens again when the network is back, on the new interface
+		// While it is away, another program may take the port. That is recorded, and it listens once the port is free
+		squatter, err := net.Listen("tcp4", "0.0.0.0:8443")
+		if err != nil {
+			t.Fatal(err)
+		}
 		links()
+		wait("cannot_listen")
+		time.Sleep(3 * g.interval)
+		if b, _ := os.ReadFile(log); strings.Count(string(b), `"listen_conflict"`) != 1 || !strings.Contains(string(b), "10.8.0.1:8443") {
+			t.Errorf("audit log: %s", b)
+		}
+		_ = squatter.Close()
 		wait("open")
 		if r := result("vpn1 10.8.0.2 8443"); r != "hello" {
 			t.Errorf("after it came back: %s", r)
@@ -225,6 +247,9 @@ func dialForTest(t *testing.T, spec string) {
 	f := strings.Fields(spec)
 	d := net.Dialer{Timeout: 2 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(f[1])},
 		Control: func(_, _ string, c syscall.RawConn) error {
+			if f[0] == "-" {
+				return nil
+			}
 			var serr error
 			if err := c.Control(func(fd uintptr) { serr = unix.BindToDevice(int(fd), f[0]) }); err != nil {
 				return err

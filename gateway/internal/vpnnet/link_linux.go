@@ -44,7 +44,8 @@ func findLink(name string) (*link, error) {
 		kind := cString(info[unix.IFLA_INFO_KIND])
 		l := &link{
 			index: int(ifi.Index),
-			up:    ifi.Flags&syscall.IFF_UP != 0,
+			// A TUN interface can outlive the VPN program; IFF_LOWER_UP says that a program is using it
+			up: ifi.Flags&syscall.IFF_UP != 0 && (kind != "tun" || ifi.Flags&unix.IFF_LOWER_UP != 0),
 			// "tun" is also the kind of TAP interfaces, which carry Ethernet and are often bridged to a LAN
 			tunnel: (kind == "wireguard" || kind == "tun") && ifi.Type == unix.ARPHRD_NONE,
 		}

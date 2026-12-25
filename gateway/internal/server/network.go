@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
@@ -51,13 +52,16 @@ func ParseAllowNetwork(vals []string) (*vpnnet.Network, error) {
 const (
 	networkInterval = 2 * time.Second  // between checks
 	networkMaxAge   = 10 * time.Second // the network is closed when the last successful check is older than this
+
+	cannotListenEvery = 10 * time.Minute // between log lines while the port is in use
 )
 
 // networkGate opens the sockets while the allowed network is known to be present, and closes them, with everything
 // that came in through them, as soon as it is not. When in doubt it is closed.
 //
 // The check runs in one goroutine; another one (watch) only looks at how old the last successful check is, so a check
-// that hangs closes the network too.
+// that hangs closes the network too. When something hangs while mu is held (such as writing a log), watch closes the
+// sockets without it.
 type networkGate struct {
 	check            func() (vpnnet.State, error)
 	open             func(vpnnet.State) (closeFn func(reason string), err error)
@@ -66,12 +70,16 @@ type networkGate struct {
 	interval, maxAge time.Duration
 	now              func() time.Time
 
+	confirmed atomic.Pointer[time.Time] // when the last good check began
+	sockets   atomic.Pointer[func()]    // closes just the sockets (nil if there are none)
+	killed    atomic.Bool               // that was done; the next check closes the rest and opens them again
+
 	mu        sync.Mutex
 	stopped   bool
 	closeFn   func(reason string) // nil while closed
 	state     vpnnet.State
-	confirmed time.Time
-	reason    string // why it is closed
+	reason    string    // why it is closed
+	complaint time.Time // last log line about not being able to listen
 }
 
 // age is the time since t, counting the time the computer was asleep: the monotonic clock may stop then, and the wall
@@ -112,8 +120,17 @@ func (g *networkGate) watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			g.mu.Lock()
-			if g.closeFn != nil && !g.stopped && age(g.now(), g.confirmed) > g.maxAge {
+			if at := g.confirmed.Load(); at == nil || age(g.now(), *at) <= g.maxAge {
+				continue
+			}
+			if !g.mu.TryLock() {
+				if fn := g.sockets.Swap(nil); fn != nil {
+					g.killed.Store(true)
+					(*fn)()
+				}
+				continue
+			}
+			if g.closeFn != nil && !g.stopped {
 				g.closeLocked("check_overdue")
 			}
 			g.mu.Unlock()
@@ -136,22 +153,28 @@ func (g *networkGate) update(started time.Time, st vpnnet.State, err error) {
 		return
 	}
 	if g.closeFn != nil {
-		if st == g.state {
-			g.confirmed = started
+		switch {
+		case g.killed.Load():
+			g.closeLocked("check_overdue")
+		case st == g.state:
+			g.confirmed.Store(&started)
 			return
+		default:
+			g.closeLocked("address_changed")
 		}
-		g.closeLocked("address_changed")
 	}
+	g.confirmed.Store(&started)
+	g.killed.Store(false)
 	fn, err := g.open(st)
 	if err != nil {
 		// Such as an address that is not ready yet, or a port in use. Tried again at the next check
-		if msg := "cannot_listen"; g.reason != msg {
-			g.reason = msg
+		if msg := "cannot_listen"; g.reason != msg || age(g.now(), g.complaint) > cannotListenEvery {
+			g.reason, g.complaint = msg, g.now()
 			g.log.Error("cannot listen on the allowed network; trying again", "err", err)
 		}
 		return
 	}
-	g.closeFn, g.state, g.confirmed, g.reason = fn, st, started, ""
+	g.closeFn, g.state, g.reason = fn, st, ""
 }
 
 // closeLocked closes the network if it is open, and notes why (call with g.mu held).
@@ -160,6 +183,7 @@ func (g *networkGate) closeLocked(reason string) {
 	g.closeFn = nil
 	if fn != nil {
 		fn(reason)
+		g.sockets.Store(nil)
 	}
 	if g.reason != reason {
 		g.reason = reason
@@ -194,11 +218,20 @@ func (g *networkGate) status() string {
 // newNetworkGate returns the gate for the plan's network. serve must be set before run.
 func (s *Server) newNetworkGate() *networkGate {
 	g := &networkGate{check: s.plan.Network.Check, log: s.log, interval: networkInterval, maxAge: networkMaxAge, now: time.Now}
+	conflict := false // recorded since it was last open
 	g.open = func(st vpnnet.State) (func(string), error) {
 		l, e, err := s.openNetwork(st)
 		if err != nil {
+			// The ports are free while the network is away, so another program (or user) can take them
+			if netutil.IsAddrInUse(err) && !conflict {
+				conflict = true
+				s.audit.Write("listen_conflict", map[string]any{"addr": addrOf(err)})
+			}
 			return nil, err
 		}
+		conflict = false
+		closeSockets := func() { _ = l.Close(); e.Close() }
+		g.sockets.Store(&closeSockets)
 		s.engine.Store(e)
 		go func() {
 			if err := g.serve(l); err != nil && !errors.Is(err, net.ErrClosed) {
@@ -210,6 +243,15 @@ func (s *Server) newNetworkGate() *networkGate {
 		return func(reason string) { s.closeNetwork(l, e, reason) }, nil
 	}
 	return g
+}
+
+// addrOf returns the address that could not be listened on.
+func addrOf(err error) string {
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Addr != nil {
+		return oe.Net + " " + oe.Addr.String()
+	}
+	return ""
 }
 
 func (s *Server) openNetwork(st vpnnet.State) (net.Listener, *rtc.Engine, error) {

@@ -184,7 +184,9 @@ allow-host = host1.rd.example.net
 - The gateway listens only while the interface is up, is a WireGuard or TUN interface, and has exactly one address in the range. It
   checks every 2 seconds. When that is no longer so, or cannot be determined, it stops listening and ends the connections, and it
   listens again by itself when the VPN is back. `y2-remotectl status` shows the state, and the audit log has `network_open` and `network_closed`
-- Only traffic that arrives through the interface, from an address in the range, is accepted. So the host itself cannot open the page under this name either
+- Only traffic that arrives through the interface, from another device's address in the range, is accepted. So the host itself cannot open the page under this name either
+- While the VPN is down, the gateway does not hold its ports, and another program or user of the host could take them. It then cannot
+  listen: the status is `cannot_listen`, and the audit log has `listen_conflict`. Do not use this on a host shared with others
 - The range must be private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7) and at most /16 (IPv4) or /48 (IPv6). Names of LAN interfaces are refused: a LAN cannot be told apart from others by its range
 - If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 on the VPN interface only (with ufw: `sudo ufw allow in on wg0 to any port 8443 proto tcp`, and the same for `8444` with `proto tcp` and `proto udp`)
 

@@ -121,7 +121,8 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - With `listen = network:<port>`, the gateway listens on the VPN given by `allow-network` instead (Linux; `gateway/internal/vpnnet`,
   `gateway/internal/server/network.go`). The rule is: when in doubt, closed. It listens only while a check of the interface
   (repeated every 2 seconds) says that it is a WireGuard or TUN interface, is up, and has exactly one address in the range. The
-  sockets are bound to that interface and accept only peers in the range. A failed check closes the listeners, all connections
+  sockets are bound to that interface and accept only peers in the range, except addresses of this machine (Linux delivers its own
+  traffic to itself as if it came in through the interface). A failed check closes the listeners, all connections
   they accepted and the screen sharing; so does the absence of a successful check for 10 seconds, watched separately in case a
   check hangs. The gateway itself keeps running and opens the sockets again when the network is back. The audit log has
   `network_open`, and `network_closed` with the reason

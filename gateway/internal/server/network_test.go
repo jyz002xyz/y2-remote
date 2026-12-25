@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/netip"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
 )
 
@@ -181,6 +183,76 @@ func TestNetworkGateWatchdog(t *testing.T) {
 	if e := g.take(); e != "open 10.8.0.1, close check_overdue" {
 		t.Fatal(e)
 	}
+}
+
+// Opening hangs after the sockets are open (writing a log, for example): they are closed all the same, and opened again
+// once it goes on
+func TestNetworkGateWatchdogOpening(t *testing.T) {
+	g := newGateLog()
+	g.now, g.maxAge = time.Now, 200*time.Millisecond
+	hang, closed := make(chan struct{}), make(chan struct{})
+	open := g.open
+	first := true
+	g.open = func(st vpnnet.State) (func(string), error) {
+		fn, err := open(st)
+		if first {
+			first = false
+			kill := func() { close(closed) }
+			g.sockets.Store(&kill)
+			<-hang
+		}
+		return fn, err
+	}
+	g.check = func() (vpnnet.State, error) {
+		return vpnnet.State{Index: 5, Addr: netip.MustParseAddr("10.8.0.1")}, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go g.run(ctx)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sockets stayed open")
+	}
+	close(hang)
+	const want = "open 10.8.0.1, close check_overdue, open 10.8.0.1"
+	got := ""
+	for i := 0; i < 500 && got != want; i++ {
+		time.Sleep(10 * time.Millisecond)
+		g.gateLogMu(func() { got = strings.Join(g.events, ", ") })
+	}
+	if got != want {
+		t.Fatal(got)
+	}
+}
+
+// Closing the network ends the connection in use, with the reason
+func TestCloseNetworkEndsSession(t *testing.T) {
+	s := newTestServer(t, Config{Listen: "network:8443", ICEPort: 8444, RPID: ts, AllowHosts: []string{ts}, TLSCert: "c", TLSKey: "k",
+		AllowNetwork: []string{"10.8.0.0/24 if:wg0"}})
+	s.log = slog.New(slog.DiscardHandler)
+	ss := newTestSession()
+	ss.ctx, ss.cancel = context.WithCancel(t.Context())
+	s.cur = ss
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := rtc.NewEngine(net.IPv4(127, 0, 0, 1), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.engine.Store(e)
+	s.closeNetwork(l, e, "interface_missing")
+	if ss.endReason != "network_closed" || ss.ctx.Err() == nil || s.engine.Load() != nil {
+		t.Fatalf("reason %q, context %v, engine %v", ss.endReason, ss.ctx.Err(), s.engine.Load())
+	}
+}
+
+func (l *gateLog) gateLogMu(f func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	f()
 }
 
 // Sleep counts, also where the monotonic clock stops during it; setting the clock back does not hide the time

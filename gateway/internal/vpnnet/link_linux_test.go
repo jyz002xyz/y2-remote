@@ -1,10 +1,31 @@
 package vpnnet
 
 import (
+	"os"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netnstest"
 )
+
+// attach uses a TUN interface as a VPN program does, until the test ends.
+func attach(t *testing.T, name string) {
+	t.Helper()
+	fd, err := unix.Open("/dev/net/tun", os.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	r, err := unix.NewIfreq(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
+	if err := unix.IoctlIfreq(fd, unix.TUNSETIFF, r); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // The rules on real interfaces: only WireGuard and TUN count as a VPN
 func TestCheckInterfaces(t *testing.T) {
@@ -37,6 +58,12 @@ func TestCheckInterfaces(t *testing.T) {
 				t.Errorf("%s (down): %v", name, err)
 			}
 			run("ip link set " + name + " up")
+			if name == "tun7" {
+				if _, err := check(name); err != ReasonDown {
+					t.Errorf("%s (no program uses it): %v", name, err)
+				}
+				attach(t, name)
+			}
 			if _, err := check(name); c.vpn && err != ReasonNoAddress {
 				t.Errorf("%s (no address): %v", name, err)
 			}
@@ -63,6 +90,9 @@ func TestCheckInterfaces(t *testing.T) {
 			// The same name again is another interface
 			run(c.add)
 			run("ip link set " + name + " up")
+			if name == "tun7" {
+				attach(t, name)
+			}
 			run("ip addr add 10.8.0.1/24 dev " + name)
 			if again, err := check(name); err != nil || again == st {
 				t.Errorf("%s (made again): %v %v, before %v", name, again, err, st)
