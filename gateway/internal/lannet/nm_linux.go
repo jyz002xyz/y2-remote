@@ -54,7 +54,7 @@ func (c *nmClient) do(f func(context.Context, *nmBus) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), nmTimeout)
 	done := make(chan error, 1)
 	go func() {
-		defer func() { cancel(); <-c.busy }()
+		defer cancel()
 		b, err := c.bus(ctx)
 		if err == nil {
 			err = f(ctx, b)
@@ -67,6 +67,7 @@ func (c *nmClient) do(f func(context.Context, *nmBus) error) error {
 			}
 			err = ReasonNoManager
 		}
+		<-c.busy // before the caller can ask again
 		done <- err
 	}()
 	select {
