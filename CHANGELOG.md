@@ -8,6 +8,10 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 - The gateway can listen on your own WireGuard (or TUN) VPN instead of Tailscale: `listen = network:8443` with `allow-network`.
   It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
+- It can also listen on your own LAN, only while it recognizes that network. Every device in the LAN then reaches the login page: read
+  [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) first. Linux only
+- `y2-remote-gateway networks` prints the settings for the networks the host is connected to, and `y2-remote-gateway doctor` looks for
+  what keeps devices from connecting and says what to do
 - "Learn words": the words learned so far are forgotten once, because older versions learned them by looser rules. "Forget learned
   words" and the switch now also apply to other tabs of the same browser, and a word next to a punctuation mark without a space is
   not learned

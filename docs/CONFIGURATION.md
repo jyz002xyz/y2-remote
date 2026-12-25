@@ -32,9 +32,9 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 
 | Key | Default | Description |
 |---|---|---|
-| `listen` | `127.0.0.1:8443` | Listen address. `IP:port` on loopback or in the Tailscale address range. Writing `tailscale:8443` uses the address from `tailscale ip -4` at startup. TLS is required for anything other than loopback. `network:8443` listens on the VPN given by `allow-network` |
+| `listen` | `127.0.0.1:8443` | Listen address. `IP:port` on loopback or in the Tailscale address range. Writing `tailscale:8443` uses the address from `tailscale ip -4` at startup. TLS is required for anything other than loopback. `network:8443` listens on the VPN or LAN given by `allow-network` |
 | `ice-ip` | IP of `listen` | IP used for WebRTC (ICE). `tailscale` can be written. With `listen = network:…` leave it out, or write `network` |
-| `allow-network` | none | The VPN to listen on with `listen = network:…`: its address range and interface, such as `10.8.0.0/24 if:wg0` (only one; Linux only; [Your own VPN](#your-own-vpn-wireguard)). Without it, the gateway listens only on loopback or Tailscale. Can be changed only in the settings file or with a flag |
+| `allow-network` | none | The network to listen on with `listen = network:…`: a VPN as its address range and interface, such as `10.8.0.0/24 if:wg0` ([Your own VPN](#your-own-vpn-wireguard)), or a LAN as the line printed by `y2-remote-gateway networks` ([Your own LAN](#your-own-lan-wi-fi-or-wired)). Only one; Linux only. Without it, the gateway listens only on loopback or Tailscale. Can be changed only in the settings file or with a flag |
 | `ice-port` | `8444` | ICE port (UDP and TCP) |
 | `rp-id` | `localhost` | WebAuthn RP ID |
 | `rp-name` | `y2-remote` | WebAuthn RP display name |
@@ -187,8 +187,51 @@ allow-host = host1.rd.example.net
 - Only traffic that arrives through the interface, from another device's address in the range, is accepted. So the host itself cannot open the page under this name either
 - While the VPN is down, the gateway does not hold its ports, and another program or user of the host could take them. It then cannot
   listen: the status is `cannot_listen`, and the audit log has `listen_conflict`. Do not use this on a host shared with others
-- The range must be private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7) and at most /16 (IPv4) or /48 (IPv6). Names of LAN interfaces are refused: a LAN cannot be told apart from others by its range
+- The range must be private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7) and at most /16 (IPv4) or /48 (IPv6). Names of LAN interfaces are refused here: a LAN cannot be told apart from others by its range
 - If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 on the VPN interface only (with ufw: `sudo ufw allow in on wg0 to any port 8443 proto tcp`, and the same for `8444` with `proto tcp` and `proto udp`)
+
+### Your own LAN (Wi-Fi or wired)
+
+The gateway can also listen on a LAN, for example at home. Homes, offices and cafes use the same address ranges, so the range alone is
+never enough: the network has to be recognized, and as long as it is not, the gateway does not listen. It uses the direct TLS setup above.
+
+1. While connected to the network, run `y2-remote-gateway networks`. It prints a line for each network that can be allowed:
+
+   ```ini
+   allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666                            # Wi-Fi
+   allow-network = 192.168.1.0/24 nm:9a7b5c3d-1111-2222-3333-444455556666 router:02:00:5e:10:00:01   # wired
+   allow-network = 192.168.1.0/24 if:enp3s0 router:02:00:5e:10:00:01                                 # wired, without NetworkManager
+   ```
+
+2. Put one of them into `gateway.conf` with `listen = network:8443`, `rp-id` and `allow-host` as for a VPN. Make the host's name point to
+   its address in the LAN, and let the router always give the host the same address
+3. If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 from the range (with ufw: `sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp`,
+   and the same for `8444` with `proto tcp` and `proto udp`)
+4. Restart the gateway. If a device cannot connect, run `y2-remote-gateway doctor` on the host: it checks the settings, the network, the ports
+   and the certificate, and says what to do
+
+**Before you allow a LAN:**
+
+- **Every device in it reaches the login page**, including those of guests, household appliances and any device that was broken into. Let
+  guests use a separate Wi-Fi (a guest network). Without your passkey nobody gets further
+- **Do not allow a Wi-Fi whose password others know**, such as that of a cafe or a hotel, or one you gave to guests. Whoever knows the password can set
+  up a Wi-Fi that looks the same, and the gateway cannot tell the difference
+- For wired networks, the router is recognized by its hardware address. This keeps the gateway from listening by accident on another network. It
+  does not stop someone who imitates your router on purpose
+
+How a network is recognized:
+
+| | What has to be true |
+|---|---|
+| Wi-Fi | NetworkManager says that this saved connection is active, and the connection uses a password shared by the network (WPA2 or WPA3 Personal). A Wi-Fi without a password and one with a login per user (Enterprise) are refused |
+| Wired | The default router answers with the hardware address in `router:`; with NetworkManager, this connection must also be active |
+
+- In both cases the interface must have exactly one address in the range. `router:` can be added to a Wi-Fi line, too
+- As with a VPN, the host itself cannot open the page under this name, and a host shared with others is not suitable
+- The gateway notices when the connection changes, and checks every 2 seconds. When the network is no longer recognized, it stops
+  listening and ends the connections. After the computer has slept, it accepts nothing until the network was checked again
+- Not possible: a wired network without a router, bridges and other virtual interfaces, Wi-Fi without NetworkManager
+- Only one network can be allowed. To use y2-remote at home and elsewhere, a VPN fits better
 
 ## 4. Registering a passkey
 

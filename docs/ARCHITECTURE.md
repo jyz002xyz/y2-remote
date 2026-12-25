@@ -126,13 +126,26 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
   they accepted and the screen sharing; so does the absence of a successful check for 10 seconds, watched separately in case a
   check hangs. The gateway itself keeps running and opens the sockets again when the network is back. The audit log has
   `network_open`, and `network_closed` with the reason
+- `allow-network` can also name a LAN (`gateway/internal/lannet`). The same rule and the same sockets apply; what differs is the check,
+  because a LAN's address range identifies nothing:
+  - `nm:<uuid>`: NetworkManager (asked over D-Bus; it must run as root) says that this connection is active on the interface. For
+    Wi-Fi the settings in use must be WPA2 or WPA3 Personal: the handshake then proves that the access point knows the password too.
+    The state is read before and after, and must be the same
+  - `router:<mac>`: the default router of the interface has this hardware address in the kernel's neighbor table, confirmed within the
+    last 58 seconds (the gateway makes the kernel ask again when needed). Required for wired networks. It can be forged
+  - `if:<interface>` with `router:`: for wired networks without NetworkManager
+  - After the interface was disconnected and connected, or the computer slept, only an answer that came later counts
+- The gateway is told by the kernel and by NetworkManager when something changes, and then checks at once; if it cannot be told, the network
+  counts as not there. The time asleep is the difference between two clocks of the kernel. It is looked at for every connection and
+  every packet, so nothing is accepted after waking up before the network was checked again
+- `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host; both only read
 - **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update
 - ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated
 - The Host header is accepted only for the listen address, `localhost:<port>` on loopback, and the `allow-host` names (DNS rebinding protection)
 - **On loopback the gateway holds the port on both 127.0.0.1 and ::1**, whichever of the two `listen` names. Browsers resolve `localhost` to both, so a port left free on one of them could be taken by another program. If either address is already in use, startup is refused (logged, and recorded as `listen_conflict` in the audit log). Without IPv6, only 127.0.0.1 is used
 - HTTP connections use HTTP/1.1 and have time limits (10 seconds for the request header, 30 seconds for the request, 60 seconds for the response, 90 seconds idle; WebSocket connections are exempt after the upgrade), a 16 KiB header limit, and at most 256 simultaneous connections, 64 of them from one source (loopback is exempt from the latter). At a limit, a new connection replaces the oldest one that is not a WebSocket, taken from the source with the most connections (the oldest of all if no source has more than 8), so holding connections open does not keep you out and does not end a connection in use. ICE over TCP has its own limits (128 connections, 16 per address) of the same kind
 
-There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)). Listening on your own VPN is a variant of direct TLS.
+There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)). Listening on your own VPN or LAN is a variant of direct TLS.
 
 | Configuration | Listen | TLS | When to use |
 |---|---|---|---|

@@ -39,6 +39,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/ratelimit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
@@ -154,12 +155,13 @@ type Plan struct {
 	Hosts      map[string]bool // values accepted as the Host header
 }
 
-// vpn returns the range of the VPN to listen on (the zero Prefix if there is none).
+// vpn returns the range of the VPN to listen on (the zero Prefix if there is none). A LAN is not one: a device there
+// can take any number of IPv6 addresses.
 func (p *Plan) vpn() netip.Prefix {
-	if p.Network == nil {
-		return netip.Prefix{}
+	if n, ok := p.Network.(vpnnet.Network); ok {
+		return n.Prefix
 	}
-	return p.Network.Prefix
+	return netip.Prefix{}
 }
 
 // PerSourceLimit reports whether login/enrollment failures are counted per source IP.
