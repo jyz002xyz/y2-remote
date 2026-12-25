@@ -274,9 +274,10 @@
     let word = '';
     let apart = true; // the word began after a space or at the start, not in the middle of other characters
     let held = [];    // finished words of this line, not known to be of a sentence yet
-    let mark = false; // the last character was a punctuation mark after a word
+    let marked = '';  // the word before the punctuation marks just typed; it counts once a space follows them
+    let mark = false; // the last character was the first punctuation mark after a word
     let sentence = false;
-    const endLine = () => { held = []; mark = false; sentence = false; };
+    const endLine = () => { held = []; marked = ''; mark = false; sentence = false; };
     return {
       word: () => word,
       // a character sent from the own keyboard: letters and apostrophes add to the word; anything else ends it ('' is
@@ -285,16 +286,22 @@
       char(ch) {
         if (typeof ch === 'string' && /^[A-Za-z']$/.test(ch) && (word !== '' || ch !== "'")) {
           if (word.length < MAX_WORD + 1) word += ch;
+          marked = '';
           mark = false;
           return [];
         }
-        const ended = apart && /^[ .,!?;:]$/.test(ch) ? word : '';
+        const punct = /^[.,!?;:]$/.test(ch);
+        const ended = apart && (punct || ch === ' ') ? word : '';
         word = '';
         apart = ch === ' ' || ch === '';
         if (ch === '') { endLine(); return []; }
-        if (ended && held.length < MAX_HELD) held.push(ended);
-        if (ch === ' ' && mark) sentence = true;
-        mark = ended !== '' && ch !== ' ';
+        if (ch === ' ') {
+          const w = ended || marked;
+          if (w && held.length < MAX_HELD) held.push(w);
+          marked = '';
+          if (mark) sentence = true;
+        } else marked = punct ? ended || marked : '';
+        mark = ended !== '' && punct;
         if (!sentence) return [];
         const out = held;
         held = [];
@@ -306,9 +313,9 @@
         return this.char(' ');
       },
       // Backspace from the own keyboard: one character less (nothing known before the word)
-      back() { word = word.slice(0, -1); mark = false; },
+      back() { word = word.slice(0, -1); marked = ''; mark = false; },
       clear() { word = ''; apart = true; endLine(); },
-      // drops the words held back but not the word being typed (learning was turned on or off)
+      // drops the words held back but not the word being typed (learning was turned on or off, or the words forgotten)
       dropHeld: endLine,
     };
   }

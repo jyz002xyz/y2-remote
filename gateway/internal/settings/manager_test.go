@@ -572,6 +572,54 @@ func TestRevertFailureIsRetried(t *testing.T) {
 	}
 }
 
+// The previous settings were written back but the pending state could not be removed: "keep" still keeps the new ones
+func TestConfirmAfterHalfRevert(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	tried := e.read()
+	pending, err := os.ReadFile(pendingPath(e.state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory that is not empty cannot be removed
+	block := filepath.Join(pendingPath(e.state), "x")
+	if err := errors.Join(os.Remove(pendingPath(e.state)), os.MkdirAll(block, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // also when tried again
+		if err := m2.Revert("t"); err == nil || !m2.RevertFailed() {
+			t.Fatalf("Revert: %v", err)
+		}
+		if got := e.read(); got != "ice-port = 8444\n" {
+			t.Fatalf("not written back: %q", got)
+		}
+	}
+	if err := errors.Join(os.RemoveAll(pendingPath(e.state)), os.WriteFile(pendingPath(e.state), pending, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Confirm("t"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.read(); got != tried || got == "ice-port = 8444\n" {
+		t.Fatalf("the file after confirming: %q, want %q", got, tried)
+	}
+	if m2.Status().Trial != nil {
+		t.Fatal("still pending")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, a := range e.audit {
+		if a.event == "settings_revert_failed" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d settings_revert_failed records, want 1", n)
+	}
+}
+
 // Another gateway with the same state directory does not overwrite the pending state
 func TestSetKeepsForeignPending(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)

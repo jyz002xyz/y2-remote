@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -402,7 +403,7 @@ func TestSourceKey(t *testing.T) {
 		"[fd7a:115c:a1e0::1]:1": "fd7a:115c:a1e0::1",
 		"garbage":               GlobalKey,
 	} {
-		if got := SourceKey(addr); got != want {
+		if got := SourceKey(addr, netip.Prefix{}); got != want {
 			t.Errorf("%s: %s want %s", addr, got, want)
 		}
 	}
@@ -411,7 +412,7 @@ func TestSourceKey(t *testing.T) {
 	req.RemoteAddr = "127.0.0.1:5555"
 	req.Header.Set("Tailscale-User-Login", "alice@example.com")
 	req.Header.Set("X-Forwarded-For", "100.1.2.3")
-	if SourceKey(req.RemoteAddr) != GlobalKey {
+	if SourceKey(req.RemoteAddr, netip.Prefix{}) != GlobalKey {
 		t.Fatal("headers must not be trusted")
 	}
 }

@@ -103,7 +103,11 @@ test('only words of a sentence are returned for learning, not a password or pass
     // '\n' stands for Enter, which the page passes as ''; '\b' for input that clears the word (a tap on the trackpad)
     return [...s].flatMap((c) => (c === '\b' ? t.clear() || [] : t.char(c === '\n' ? '' : c)));
   };
-  assert.deepEqual(learned('see zorblax, then go.'), ['see', 'zorblax', 'then', 'go']);
+  assert.deepEqual(learned('see zorblax, then go. '), ['see', 'zorblax', 'then', 'go']);
+  assert.deepEqual(learned('see zorblax, then go?! '), ['see', 'zorblax', 'then', 'go']);
+  // a punctuation mark inside a password does not end a word, also when the line is known to be a sentence
+  assert.deepEqual(learned('yes, summer.2024 winter!9 autumn.#x spring,hunter now. '), ['yes', 'now']);
+  assert.deepEqual(learned('yes, summer.\n'), ['yes']);
   assert.deepEqual(learned('see zorblax,'), []); // not known yet
   assert.deepEqual(learned('correct horse battery staple\n'), []);
   assert.deepEqual(learned('correct horse battery staple!\n'), []);

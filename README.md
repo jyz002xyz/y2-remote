@@ -150,7 +150,7 @@ from Tailscale's encryption, which the browser does not know about. The exceptio
 |---|---|---|---|
 | Tailscale's certificate (the standard way, used above) | Most people | None | The machine's and the tailnet's name |
 | Your own domain and a public certificate authority | People who have a domain | None | The names in the certificate. With a wildcard certificate (`*.rd.example.net`) only the domain, not the machine's name; but whoever gets its key can pose as every host under it |
-| Your own certificate authority, or a self-signed certificate | People who want no name published and can manage it themselves | **Every device must be set to trust it** | None |
+| Your own certificate authority | People who want no name published and can manage it themselves | **Every device must be set to trust it** | None |
 
 - An entry in the public log (Certificate Transparency) cannot be removed. Choose a machine name without your name, your company or its purpose
 - The certificate does not change who can reach the gateway: in this version, other devices need Tailscale with every method
@@ -163,6 +163,8 @@ Where the authority is not trusted, Chrome refuses passkeys even if you click th
 
 - **Whoever has the authority's key can pose as any other site towards the devices that trust it.** Do not keep the key on the host; store it offline
   when you are not using it. If your tool can, limit the names the authority may issue for (name constraints)
+- For the same reason, do not make devices trust a self-signed certificate: its key has to be on the host, and usual ways to make one
+  (such as `openssl req -x509`) produce a certificate that is itself an authority
 - The name in the certificate must be the name in the URL you open, and the RP ID must be that name or a parent domain of it. If you change the RP ID later, passkeys must be registered again
 - You keep track of the expiry yourself: the gateway does not start with an expired certificate
 - To make the certificates, follow the documentation of a tool such as [OpenSSL](https://docs.openssl.org/), [step-ca](https://smallstep.com/docs/step-ca/) or [mkcert](https://github.com/FiloSottile/mkcert)

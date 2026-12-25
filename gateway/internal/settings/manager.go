@@ -93,6 +93,9 @@ type Manager struct {
 	restarting bool
 	// revertFailed is set while the pending change could not be reverted (shown to the owner; tried again later)
 	revertFailed bool
+	// tried is the content of the settings file with the pending change, kept when the previous content was written back
+	// but the revert could not be completed: Confirm needs it (nil otherwise)
+	tried []byte
 }
 
 // New creates a Manager.
@@ -764,6 +767,12 @@ func (m *Manager) Confirm(by string) error {
 	if m.pending == nil || m.pending.Phase != PhaseTrial || m.restarting {
 		return ErrNoTrial
 	}
+	if m.tried != nil { // a revert got halfway: the settings to keep are no longer in the file
+		if err := conffile.WriteAtomic(m.pending.File, m.tried); err != nil {
+			return fmt.Errorf("cannot write the settings file: %w", err)
+		}
+		m.tried = nil
+	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		return err
 	}
@@ -796,21 +805,29 @@ func (m *Manager) Revert(by string) error {
 // caller restarts). After an error the change is still pending and its timer still runs.
 func (m *Manager) revertLocked(reason, by, cause string) error {
 	p := m.pending
-	if err := restoreFile(p); err != nil {
-		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
-		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
+	failed := func(err error) error {
 		if !m.revertFailed { // once, not with every new attempt
 			m.opt.Audit("settings_revert_failed", map[string]any{"reason": reason, "error": err.Error()})
 		}
 		m.revertFailed = true
 		return err
 	}
+	tried := m.tried
+	if tried == nil {
+		tried, _ = os.ReadFile(p.File) // on an error there is nothing to keep, and restoring the file is what counts
+	}
+	if err := restoreFile(p); err != nil {
+		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
+		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
+		return failed(err)
+	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		// A restart would find the change still pending
 		m.opt.Log.Error("cannot remove the pending state", "err", err)
-		m.revertFailed = true
-		return err
+		m.tried = tried
+		return failed(fmt.Errorf("the previous settings were written back, but the change is still recorded as pending: %w", err))
 	}
+	m.tried = nil
 	if m.timer != nil {
 		m.timer.Stop()
 	}

@@ -263,9 +263,10 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     dictionary is suggested after two uses. Nothing of it goes to the gateway or the diagnostics. "Forget learned words"
     removes them; logging out does not. Words are counted only once the line reads as a sentence: when a word is followed
     by a punctuation mark and a space (such as `, `). The words before that wait, and are dropped at Enter, Tab or another
-    break. A word next to a digit or a symbol is never counted. This is for passwords and passphrases typed where the
-    host cannot tell (such as `sudo` in a terminal); one that itself contains a punctuation mark and a space can still be
-    counted, so use the key-input field for those. Leave the setting off on a device that others use
+    break. A word next to a digit or a symbol is not counted, nor one with a punctuation mark not followed by a space.
+    This is for passwords and passphrases typed where the host cannot tell (such as `sudo` in a terminal). One that itself
+    contains a punctuation mark and a space, or that follows a sentence on the same line, can still be counted, so use
+    the key-input field for those. Leave the setting off on a device that others use
   - Japanese input: the key at the bottom left of the own keyboard switches between Japanese (あ) and the keys as they are
     (EN; the default, kept on the device). In Japanese, letters typed in romaji make a reading (nn, n' and n before a
     consonant: ん; a doubled consonant: っ; `-` `,` `.`: ー、。), and the strip shows the reading and its candidates in

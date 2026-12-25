@@ -8,6 +8,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 - The gateway can listen on your own WireGuard (or TUN) VPN instead of Tailscale: `listen = network:8443` with `allow-network`.
   It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
+- "Learn words": the words learned so far are forgotten once, because older versions learned them by looser rules. "Forget learned
+  words" and the switch now also apply to other tabs of the same browser, and a word next to a punctuation mark without a space is
+  not learned
+- Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
+- Keeping new settings after the gateway got halfway through reverting them really keeps them
+- The audit log names the sources with the most failures also when their lines are left out
+- Documentation: do not make devices trust a self-signed certificate
 
 ## 0.1.0-rc.2
 

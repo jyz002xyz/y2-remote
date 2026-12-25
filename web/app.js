@@ -2535,7 +2535,7 @@
     }
     const n = K.sceneNotice(scene, hostPlatform, hostSecureDesktop);
     I.setText(sceneEl, n || '');
-    sceneEl.hidden = !n;
+    sceneEl.hidden = !n || !!captureClosed; // nothing typed is sent anywhere once screen sharing has ended
     sceneEl.className = scene === 'unknown' ? 'scene warn' : 'scene';
     if (selftest && s !== null) console.log('SELFTEST input_scene ' + scene + ' shown=' + !sceneEl.hidden);
     if (clipRender) clipRender(); // the clipboard row says when copies from the host are paused (locked, unknown)
@@ -2559,6 +2559,7 @@
   }
   function showCaptureClosed(n) {
     captureClosed = n;
+    sceneEl.hidden = true;
     I.setText(ui.alert, n);
     ui.alert.hidden = false;
     updateNoVideo(null);
@@ -3212,7 +3213,9 @@
   const SG = window.Y2Suggest;
   const SUG_KEY = 'y2-remote.suggest';           // '0': EN off
   const SUG_LEARN_KEY = 'y2-remote.suggest.learn'; // '1': learning on
-  const SUG_WORDS_KEY = 'y2-remote.suggest.words'; // the learned words ({ lower -> { w, n } })
+  // Until 0.1.0-rc.1 every finished word was learned, also those of a passphrase; that list is dropped
+  const SUG_OLD_WORDS_KEY = 'y2-remote.suggest.words';
+  const SUG_WORDS_KEY = 'y2-remote.suggest.words2'; // the learned words ({ lower -> { w, n } })
   const sugEn = $('nb-en');
   const sugButtons = [...sugEl.querySelectorAll('button.sug')];
   const sugLearnBox = $('sug-learn');
@@ -3232,6 +3235,7 @@
   try {
     sugOn = localStorage.getItem(SUG_KEY) !== '0';
     sugLearn = localStorage.getItem(SUG_LEARN_KEY) === '1';
+    localStorage.removeItem(SUG_OLD_WORDS_KEY);
     if (sugLearn) sugLearned = SG.parseLearned(localStorage.getItem(SUG_WORDS_KEY));
   } catch (_) { /* private mode */ }
   sugLearnBox.checked = sugLearn;
@@ -3474,9 +3478,22 @@
   });
   sugForget.addEventListener('click', () => {
     sugLearned = {};
+    sugTracker.dropHeld();
     try { localStorage.removeItem(SUG_WORDS_KEY); } catch (_) { /* private mode */ }
     showToast(msg('Learned words forgotten'), 3000);
     if (selftest) console.log('SELFTEST suggest forgotten stored=' + (localStorage.getItem(SUG_WORDS_KEY) === null));
+    sugShow();
+  });
+  // Another tab of this device changed the switch, learned words or forgot them (key is null when everything was removed)
+  window.addEventListener('storage', (ev) => {
+    if (ev.key !== null && ev.key !== SUG_LEARN_KEY && ev.key !== SUG_WORDS_KEY) return;
+    try {
+      const on = localStorage.getItem(SUG_LEARN_KEY) === '1';
+      const words = localStorage.getItem(SUG_WORDS_KEY);
+      if (on !== sugLearn || words === null) sugTracker.dropHeld();
+      sugLearn = sugLearnBox.checked = on;
+      sugLearned = on ? SG.parseLearned(words) : {};
+    } catch (_) { /* private mode */ }
     sugShow();
   });
   // Focus changes (the iOS keyboard, the key-input field) and the like stop the strip
@@ -3831,6 +3848,12 @@
   sugForget.addEventListener('click', () => {
     jaPairs = {};
     try { localStorage.removeItem(JA_PAIRS_KEY); } catch (_) { /* private mode */ }
+  });
+  window.addEventListener('storage', (ev) => { // another tab; the switch itself was read by the listener above
+    if (ev.key !== null && ev.key !== SUG_LEARN_KEY && ev.key !== JA_PAIRS_KEY) return;
+    try {
+      jaPairs = sugLearn ? RJ.parsePairs(localStorage.getItem(JA_PAIRS_KEY)) : {};
+    } catch (_) { /* private mode */ }
   });
 
   jaHook = {
@@ -4492,8 +4515,13 @@
     try {
       const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers() });
       s = await r.json();
-    } catch (_) { /* the gateway is restarting: loadSession asks again when the page reconnects */ }
-    trialChecking = false;
+    } catch (_) {
+      // The gateway is restarting, or the network failed for a moment: a banner that is shown stays until it is known
+      setTimeout(recheckSettingsTrial, TRIAL_RECHECK_MS);
+      return;
+    } finally {
+      trialChecking = false;
+    }
     if (!trialTimer) showSettingsTrial(s && s.settings_trial);
   }
   async function settingsAction(action) {

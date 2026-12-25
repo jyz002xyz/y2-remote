@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
@@ -24,8 +25,8 @@ const OtherKey = "other"
 // SourceKey returns the unit by which failures are counted (netutil.Source).
 // Loopback connections (relayed by tailscale serve, or a local browser) cannot be told apart by source, so
 // headers added by serve (such as Tailscale-User-Login) are not trusted and all such attempts share one counter.
-func SourceKey(remoteAddr string) string {
-	if s := netutil.Source(remoteAddr); s != "" && s != netutil.LoopbackSource {
+func SourceKey(remoteAddr string, vpn netip.Prefix) string {
+	if s := netutil.Source(remoteAddr, vpn); s != "" && s != netutil.LoopbackSource {
 		return s
 	}
 	return GlobalKey
@@ -133,16 +134,18 @@ func (l *Limiter) TakeRefused(key string) int {
 	return n
 }
 
-// TakeAllRefused is TakeRefused for all sources together.
-func (l *Limiter) TakeAllRefused() int {
+// TakeAllRefused is TakeRefused for all sources that have such failures.
+func (l *Limiter) TakeAllRefused() map[string]int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	n := 0
-	for _, st := range l.m {
-		n += st.refused
-		st.refused = 0
+	by := map[string]int{}
+	for k, st := range l.m {
+		if st.refused > 0 {
+			by[k] = st.refused
+			st.refused = 0
+		}
 	}
-	return n
+	return by
 }
 
 // Success clears the failure count on success (an active lockout deadline is kept).

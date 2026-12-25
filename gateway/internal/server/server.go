@@ -15,6 +15,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -152,6 +153,14 @@ type Plan struct {
 	ICEIP      net.IP
 	Origins    []string
 	Hosts      map[string]bool // values accepted as the Host header
+}
+
+// vpn returns the range of the VPN to listen on (the zero Prefix if there is none).
+func (p *Plan) vpn() netip.Prefix {
+	if p.Network == nil {
+		return netip.Prefix{}
+	}
+	return p.Network.Prefix
 }
 
 // PerSourceLimit reports whether login/enrollment failures are counted per source IP.
@@ -386,7 +395,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), SessionExtra: s.sessionExtra, Selftest: cfg.DevSelftest},
+	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), VPN: plan.vpn(), SessionExtra: s.sessionExtra, Selftest: cfg.DevSelftest},
 		store, s.audit, log.With("component", "auth")); err != nil {
 		return nil, err
 	}
@@ -551,6 +560,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 	limit := newConnLimit(maxConns, maxConnsPerSource, s.log)
+	limit.vpn = s.plan.vpn()
 	srv := newHTTPServer(s.Handler())
 	srv.ConnState = limit.connState
 	scheme := "http"
