@@ -137,12 +137,11 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
     belongs to a process with a higher integrity level than its own (`GetForegroundWindow` → process →
     `TokenIntegrityLevel`; a process it cannot query counts as not blocked), and reports changes with CONTROL
     `input_blocked` ([IPC.md](IPC.md) section 9.4). The client shows "A window running as administrator is in front,
-    so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer" while
-    it lasts. Neither the window nor the program is named, in the client or in any log. Polling was chosen over a
+    so the mouse and keys cannot reach the computer. Close or minimize that window at the computer" while it lasts. Neither the window nor the program is named, in the client or in any log. Polling was chosen over a
     foreground event hook: it costs microseconds, needs no message loop thread, and also sees changes no window event
     reports (such as returning from the secure desktop)
   - For users (only while the secure helper is not running, see below): "While a program running as administrator is
-    in front, the mouse and keys do not reach the computer at all; close it or move it to the back at the computer.
+    in front, the mouse and keys do not reach the computer at all; close or minimize its window at the computer.
     UAC prompts themselves work (secure desktop)"
   - **Decision (D25, 2026-12-21): (c), the secure helper also injects into the normal desktop while an elevated
     program's window is in front**

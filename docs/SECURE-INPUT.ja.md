@@ -4,7 +4,8 @@
 
 ホストのロック画面やパスワードの欄に、端末から文字を入力するための仕組みです。文字をキー操作に変えて送り、入力した内容はどこにも記録しません。
 
-**状態：持ち主が決定済み（2026-12-19）。Linux は実装済み、macOS と Windows は設計済みです。**
+**状態：持ち主が決定済み（2026-12-19）。Linux と macOS は実装済みです。Windows は、ロック画面とセキュアデスクトップまで実装済みです。
+Windows のアプリのパスワードの欄はまだ見分けられないので、「鍵入力」の欄を使ってください。**
 
 ## 使う人が知っておくこと
 
@@ -83,7 +84,7 @@ HUD の「鍵入力」の欄（`web/keyinput.js`）を使えば避けられま�
 | | macOS | Windows |
 |---|---|---|
 | `locked` | `CGSessionCopyCurrentDictionary` → `CGSSessionScreenIsLocked` で見分ける。最初の版ではロック画面そのものを扱わないので、ロック中の入力は拒否する（決定事項 D5） | セキュアデスクトップ（Winlogon が出すロック画面と UAC）が有効な状態。セキュア用のヘルパーが担当し、キー操作だけを入力する。セキュア用のヘルパーを使っていない間は、入力を受けるデスクトップが `Default` 以外なら、ユーザー用のヘルパーが `locked` を知らせ、そこへの入力を拒否する（`secure_desktop` の宣言がなければ、クライアントは、ホストの前で解除するよう求める） |
-| `password` | `IsSecureEventInputEnabled()`。パスワードの欄は Secure Event Input を有効にする | UI Automation で、フォーカスのある要素の `IsPassword` を調べる（ユーザー用のヘルパー） |
+| `password` | `IsSecureEventInputEnabled()`。パスワードの欄は Secure Event Input を有効にする | UI Automation で、フォーカスのある要素の `IsPassword` を調べる（ユーザー用のヘルパー。予定で、まだ実装していない） |
 | キー操作 | ホストの配列（JIS/US）に合わせた `CGEvent` のキーコード。Unicode の文字列のイベントは使わない | ホストの配列に合わせた `SendInput` のスキャンコード。`KEYEVENTF_UNICODE` は使わない |
 | クリップボード | これらの場面では使わない | これらの場面では使わない（セキュアデスクトップのクリップボードは、もともと別になっている） |
 

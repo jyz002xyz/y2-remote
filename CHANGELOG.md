@@ -9,6 +9,14 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - When the screen is locked while a device is connected, the notice on the device now says that the lock ended screen sharing. As
   before, sharing starts again only with "Reconnect", after unlocking
 - Windows (not packaged yet): a renewed TLS certificate is noticed also when its files have the same time and size as the old ones
+- Connections are now limited per source as well as in total, and the lines about failures in the audit log have a limit, so that many
+  attempts from elsewhere get less in the way of your own login, a connection in use and older records
+- When a settings change cannot be reverted because the previous settings cannot be written back, the browser, the settings app and
+  `y2-remotectl status` say so while the gateway tries again
+- "Learn words" (off by default) learns a word only as part of a sentence
+- On a phone, long labels on the Settings tab no longer run into the control next to them
+- Plainer wording on the page, mostly in Japanese. "Save diagnostics" now also keeps the technical steps of connecting
+- Documentation: corrections where the documents on settings, the clipboard and secure input differed from what the program does
 - Documentation: how to install Tailscale, that the HTTPS certificate makes the machine's name public, the wait when the page is
   opened for the first time, what to do after the screen was locked, and removing everything the package created
 - Documentation: which certificates can be used, including one from your own certificate authority, and the risks when you use

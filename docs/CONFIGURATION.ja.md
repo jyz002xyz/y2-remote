@@ -272,7 +272,7 @@ journalctl --user -u y2-remote-gateway --since -1min | grep 'idle disconnect'   
 | `/etc/y2-remote/gateway.conf`・`helper.conf` | システムの設定 | 残る | 消える |
 | `/etc/y2-remote/tls/`、システムグループ `y2-remote-tls` | TLS の証明書と秘密鍵 | 残る | 残る |
 | `~/.config/y2-remote/` | 自分の設定と、登録したパスキー（`credentials/`） | 残る | 残る |
-| `~/.local/state/y2-remote/` | 監査ログ、確定を待っている設定の変更、入力の診断（「診断を控える」で送ったものだけ） | 残る | 残る |
+| `~/.local/state/y2-remote/` | 監査ログ、確定を待っている設定の変更、入力の診断（「診断を保存」で送ったものだけ） | 残る | 残る |
 | `~/.config/systemd/user/y2-remote-*.service.d/` | 自分で置いたドロップイン（2 章） | 残る | 残る |
 | `~/Downloads/y2-remote/` | クリップボードの共有で受け取ったファイル | 残る | 残る |
 | `$XDG_RUNTIME_DIR/y2-remote/` | ソケット（ログアウトすると消える） | 残る | 残る |

@@ -31,7 +31,7 @@ In the "Applies" column, **live** means the change takes effect while the gatewa
 | `ice-ip` | IP, `tailscale`, or empty | empty (IP of `listen`) | Loopback or the Tailscale address range | Restart |
 | `ice-port` | integer | `8444` | 1024–65535. Different from the `listen` port. Both UDP and TCP must be free | Restart |
 | `rp-id` | DNS name | `localhost` | Same as, or a parent domain of, the hosts of the allowed Origins. **Changing it makes existing passkeys unusable** (credentials are stored per RP ID) | Restart |
-| `rp-name` | string | `y2-remote` | 1–64 characters, no control characters | Restart |
+| `rp-name` | string | `y2-remote` | 1–64 characters, no control or invisible characters | Restart |
 | `allow-host` | list of DNS names | none | Lowercase FQDNs (no port, IP, or wildcard), up to 16 | Restart |
 | `tls-cert`・`tls-key` | absolute path | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | When listening with TLS: readable, a matching pair, and not expired | Restart |
 | `idle-timeout` | duration | `30m` | `0` (never disconnect) or `4s`–`24h` | Live |
@@ -65,7 +65,8 @@ All device defaults apply live. Clients receive them from `/api/session` (only a
 
 ### Settings that cannot be changed
 
-`web`, `socket`, `admin-socket`, `cred-dir`, `audit-log`, and `debug` cannot be changed through the admin socket (change them in a configuration file or with flags).
+`web`, `socket`, `admin-socket`, `cred-dir`, `audit-log`, and `debug` cannot be changed through the admin socket (change them in a configuration file or with flags). Neither can
+`settings-trial` (a configuration file or a flag) and `config` (a flag only).
 Settings given as command-line flags are also refused, because writing the file would have no effect (`config list` shows their source as "command-line").
 
 ### Where changes are written
@@ -83,8 +84,8 @@ One line of JSON per request and one line of JSON per response (a request may ha
 
 | `cmd` | Request fields | Response |
 |---|---|---|
-| `status` | ― | `status`: version, PID, start time, listen URLs, number of connected clients, helper connection, configuration file and whether it is writable, `trial` (pending confirmation), `last` (result of the last confirmation or revert) |
-| `config_get` | ― | `items`: per key, `key`, `kind` (`server`, `client`), `type`, `value`, `default`, `source` (`default`, `system`, `user`, `file`, `command-line`), `restart`, `locked`, `choices`, `min`, `max` |
+| `status` | ― | `status`: version, PID, start time, listen URLs, number of connected clients, helper connection, configuration file and whether it is writable, `trial` (pending confirmation; `revert_failed` is true while the previous settings could not be restored), `last` (result of the last confirmation or revert), `trial_period_s` (seconds a change waits for confirmation) |
+| `config_get` | ― | `items`: per key, `key`, `label` (display name), `kind` (`server`, `client`), `type`, `value`, `default`, `source` (`default`, `system`, `user`, `file`, `command-line`), `restart`, `locked`, `choices`, `min`, `max` |
 | `config_validate` | `changes` | `result`: `ok`, `errors` (key and reason), `warnings`, `restart` (whether a restart is needed), `changes` (keys with old and new values) |
 | `config_set` | `changes`, `restart_ok` | Validates and writes. If a restart is needed and `restart_ok` is false, nothing is written and `code: restart_required` is returned. When a restart is needed, the gateway restarts after sending the response |
 | `config_confirm` | ― | Confirms the pending change (`code: no_trial` if nothing is pending) |
@@ -124,6 +125,8 @@ Example:
   (for example a test instance with `-config`) never touches someone else's pending change
 - While a change is pending, other changes are refused (`code: busy`). Confirm or revert first
 - The trial period can be changed with `-settings-trial` (default `2m`, 3 seconds to 30 minutes)
+- If the previous settings cannot be written back (for example because the disk is full), the gateway keeps running with the new ones
+  and tries again. The browser, the settings app and `y2-remotectl status` say so, and the new settings can still be kept
 - The last result (confirmed or reverted, and why) is kept in `settings-last.json` and shown in `last` of `status`
 
 ### How the gateway restarts
@@ -153,10 +156,11 @@ systemctl --user start y2-remote-gateway.service
 
 | Event | Contents |
 |---|---|
-| `settings_change` | `by`, `restart`, `changes` (key names with old and new values) |
-| `settings_trial` | Listening with the new settings started. `deadline` |
-| `settings_confirm` | `by` (`y2-remotectl`, `y2-remote-settings`, `client`) |
-| `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `error` (why it could not start) |
+| `settings_change` | `by`, `restart`, `changes` (key names with old and new values), `file` (the file written) |
+| `settings_trial` | Listening with the new settings started. `deadline`, `changes` |
+| `settings_confirm` | `by` (`y2-remotectl`, `y2-remote-settings`, `client`), `changes` |
+| `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `changes`, `error` (why it could not start) |
+| `settings_revert_failed` | The previous settings could not be written back (recorded once; the gateway tries again). `reason`, `error` |
 
 Keys that contain secrets are marked so that their values are not recorded (none of the current keys contain secrets; certificates and keys are handled only as **paths**).
 
@@ -186,7 +190,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - A separate Python and GTK4 (libadwaita) application (no cgo in the gateway or the helper). It talks to the admin socket with the same messages as the CLI
   (and also checks the peer UID)
 - Pages "Connection", "Authentication and certificates", "Session", "Device defaults" and "Clipboard" edit server settings and device defaults together; "Apply" validates before sending
-- Changes that need a restart show a confirmation dialog; after the restart, the remaining time and "Keep these settings" / "Revert" are shown
+- Changes that need a restart show a confirmation dialog; after the restart, the remaining time and "Keep These Settings" / "Revert" are shown
 - When the gateway is not running, it says so and shows how to start it (`systemctl --user start y2-remote-gateway.service`)
 - `io.github.jyz002xyz.Y2RemoteSettings.desktop` is installed so that it can be started from the application list
 - The language follows the environment (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, as in gettext): Japanese for a Japanese locale, otherwise English.
@@ -200,7 +204,8 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   browser language. Translations are in `web/i18n/ja.js`; untranslated text, and gateway messages that contain values, are shown in English
 - A client that logs in with the new settings during the trial **with an admin passkey** receives `settings_trial` (deadline and remaining time)
   and shows a bar with "Keep these settings" and "Revert". The buttons send `POST /api/settings/confirm` or `/api/settings/revert`
-  (login with an admin passkey, an exact Origin match, and JSON are required). Non-admin devices see no bar, and the API refuses them (403)
+  (login with an admin passkey, an exact Origin match, and JSON are required). Non-admin devices see no bar, and the API refuses them (403).
+  After a change of `rp-id` the existing passkeys do not work, so confirm it with `y2-remotectl` or the settings app at the host
 - Notebook layout: when the screen is split in two, top and bottom, the video goes in the top part, and the bottom part holds the HUD bar,
   the client's own keyboard and a trackpad. It turns on by itself when the browser reports two viewport segments one above the other
   (a folded dual-screen device; the Viewport Segments API, behind a feature flag in some browsers), or with "Notebook" in the Settings tab
@@ -256,9 +261,11 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   - "Learn words" in the Settings tab (off by default) counts the words finished on the own keyboard (letters and
     apostrophes, up to 1000 words, the least used dropped first) in the device's localStorage; a word not in the
     dictionary is suggested after two uses. Nothing of it goes to the gateway or the diagnostics. "Forget learned words"
-    removes them; logging out does not. A word next to a digit or a symbol, or followed by Enter or Tab, is not counted:
-    it may be part of a password typed where the host cannot tell (such as `sudo` in a terminal). Leave the setting off
-    on a device that others use
+    removes them; logging out does not. Words are counted only once the line reads as a sentence: when a word is followed
+    by a punctuation mark and a space (such as `, `). The words before that wait, and are dropped at Enter, Tab or another
+    break. A word next to a digit or a symbol is never counted. This is for passwords and passphrases typed where the
+    host cannot tell (such as `sudo` in a terminal); one that itself contains a punctuation mark and a space can still be
+    counted, so use the key-input field for those. Leave the setting off on a device that others use
   - Japanese input: the key at the bottom left of the own keyboard switches between Japanese (あ) and the keys as they are
     (EN; the default, kept on the device). In Japanese, letters typed in romaji make a reading (nn, n' and n before a
     consonant: ん; a doubled consonant: っ; `-` `,` `.`: ー、。), and the strip shows the reading and its candidates in
@@ -306,7 +313,9 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   keyboard is taken to cover, the viewport segments, the posture and orientation, the notebook layout's source, the
   HUD's layout, which kind of element has the focus, and the rectangles of the video, the bar, the suggestion strip,
   the keyboard, the trackpad and the key row; once as it is now and once as it was the last time the iOS keyboard was
-  open. Pressing the button does not take the focus from the input field
+  open. The last 20 steps of connecting are kept too, under their technical names (`signaling`, `signaling_open`,
+  `signaling_closed`, then WebRTC's `connecting`, `connected`, `disconnected`, `failed` …), because the page itself shows
+  them in plain words. Pressing the button does not take the focus from the input field
 - Values stored on a device (localStorage) are per Origin. After the listen port changes, the new URL has no stored values, so the server defaults apply
 - Session cookies are not separated by port, but sessions are lost when the gateway restarts, so you log in again with your passkey at the new URL
   (passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes)
