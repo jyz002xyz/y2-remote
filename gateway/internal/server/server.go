@@ -39,7 +39,6 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/ratelimit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
-	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
@@ -48,8 +47,8 @@ type Config struct {
 	Listen  string // HTTP/WebSocket listen address (ip:port; loopback or the Tailscale address range)
 	ICEPort int    // ICE UDP/TCP port
 	ICEIP   string // IP used for ICE (empty means the Listen IP); loopback or the Tailscale address range
-	// AllowNetwork is the VPN network to listen on when Listen is network:<port> ("<range> if:<interface>", one value;
-	// internal/vpnnet)
+	// AllowNetwork is the network to listen on when Listen is network:<port> (one value; internal/vpnnet and
+	// internal/lannet)
 	AllowNetwork []string
 	WebDir       string // directory of the static client
 	Socket       string // helper IPC socket
@@ -147,7 +146,7 @@ func ValidateAllowHost(h string) error {
 type Plan struct {
 	ListenIP   net.IP
 	ListenPort int
-	Network    *vpnnet.Network // listen on this network while it is present; ListenIP and ICEIP are nil then
+	Network    AllowedNetwork // listen on this network while it is present; ListenIP and ICEIP are nil then
 	Loopback   bool
 	TLS        bool
 	ICEIP      net.IP

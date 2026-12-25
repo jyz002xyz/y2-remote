@@ -60,36 +60,48 @@ func Parse(s string) (Network, error) {
 	if len(f) != 2 || !strings.HasPrefix(f[1], "if:") {
 		return Network{}, fmt.Errorf("allow-network must be a range and a VPN interface, such as 10.8.0.0/24 if:wg0 (given: %q)", s)
 	}
-	p, err := netip.ParsePrefix(f[0])
+	p, err := ParseRange(f[0])
 	if err != nil {
-		return Network{}, fmt.Errorf("allow-network: %q is not an address range such as 10.8.0.0/24", f[0])
+		return Network{}, err
+	}
+	name := strings.TrimPrefix(f[1], "if:")
+	if err := CheckName(name); err != nil {
+		return Network{}, err
+	}
+	return Network{Prefix: p, Interface: name}, nil
+}
+
+// Range returns the addresses of this machine and of its peers in the network.
+func (n Network) Range() netip.Prefix { return n.Prefix }
+
+// ParseRange parses the range of an allow-network value.
+func ParseRange(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("allow-network: %q is not an address range such as 10.8.0.0/24", s)
 	}
 	if p != p.Masked() {
-		return Network{}, fmt.Errorf("allow-network: %s has bits set after the prefix length (did you mean %s?)", p, p.Masked())
+		return netip.Prefix{}, fmt.Errorf("allow-network: %s has bits set after the prefix length (did you mean %s?)", p, p.Masked())
 	}
 	ok := false
 	for _, r := range private {
 		ok = ok || (r.Contains(p.Addr()) && p.Bits() >= r.Bits())
 	}
 	if !ok {
-		return Network{}, fmt.Errorf("allow-network: %s is not in a private range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7)", p)
+		return netip.Prefix{}, fmt.Errorf("allow-network: %s is not in a private range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7)", p)
 	}
 	widest := minBits4
 	if p.Addr().Is6() {
 		widest = minBits6
 	}
 	if p.Bits() < widest {
-		return Network{}, fmt.Errorf("allow-network: %s is too wide (at most /%d)", p, widest)
+		return netip.Prefix{}, fmt.Errorf("allow-network: %s is too wide (at most /%d)", p, widest)
 	}
-	name := strings.TrimPrefix(f[1], "if:")
-	if err := checkName(name); err != nil {
-		return Network{}, err
-	}
-	return Network{Prefix: p, Interface: name}, nil
+	return p, nil
 }
 
-// checkName accepts the interface names that Linux allows, without the characters that would be odd in a log.
-func checkName(s string) error {
+// CheckName accepts the interface names that Linux allows, without the characters that would be odd in a log.
+func CheckName(s string) error {
 	bad := s == "" || len(s) > 15 || s == "." || s == ".."
 	for _, c := range s {
 		bad = bad || c <= ' ' || c > '~' || strings.ContainsRune(`/:"\%`, c)

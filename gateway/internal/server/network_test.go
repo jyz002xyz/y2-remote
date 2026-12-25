@@ -70,12 +70,14 @@ type gateLog struct {
 	events  []string
 	openErr error
 	clock   time.Time
+	asleep  time.Duration
 }
 
 func newGateLog() *gateLog {
 	l := &gateLog{clock: time.Now()}
 	l.networkGate = &networkGate{log: slog.New(slog.DiscardHandler), interval: time.Millisecond, maxAge: 10 * time.Second,
-		now: func() time.Time { l.mu.Lock(); defer l.mu.Unlock(); return l.clock }}
+		slept: func() time.Duration { l.mu.Lock(); defer l.mu.Unlock(); return l.asleep },
+		now:   func() time.Time { l.mu.Lock(); defer l.mu.Unlock(); return l.clock }}
 	l.open = func(st vpnnet.State) (func(string), error) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -215,15 +217,7 @@ func TestNetworkGateWatchdogOpening(t *testing.T) {
 		t.Fatal("the sockets stayed open")
 	}
 	close(hang)
-	const want = "open 10.8.0.1, close check_overdue, open 10.8.0.1"
-	got := ""
-	for i := 0; i < 500 && got != want; i++ {
-		time.Sleep(10 * time.Millisecond)
-		g.gateLogMu(func() { got = strings.Join(g.events, ", ") })
-	}
-	if got != want {
-		t.Fatal(got)
-	}
+	g.waitFor(t, "open 10.8.0.1, close check_overdue, open 10.8.0.1")
 }
 
 // Closing the network ends the connection in use, with the reason
@@ -249,10 +243,83 @@ func TestCloseNetworkEndsSession(t *testing.T) {
 	}
 }
 
-func (l *gateLog) gateLogMu(f func()) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	f()
+func (l *gateLog) waitFor(t *testing.T, want string) {
+	t.Helper()
+	var got string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		l.mu.Lock()
+		got = strings.Join(l.events, ", ")
+		l.mu.Unlock()
+		if got == want {
+			l.take()
+			return
+		}
+	}
+	t.Fatalf("%q, want %q", got, want)
+}
+
+// After waking up nothing gets in, and the network is closed and checked again before it opens
+func TestNetworkGateSleep(t *testing.T) {
+	g := newGateLog()
+	g.now, g.interval = time.Now, time.Hour // so that only a reported change causes a check
+	g.maxAge = time.Second
+	st := vpnnet.State{Index: 5, Addr: netip.MustParseAddr("192.168.1.2")}
+	var change func(bool)
+	ready := make(chan struct{})
+	g.watchChanges = func(ctx context.Context, f func(bool)) {
+		change = f
+		close(ready)
+		<-ctx.Done()
+	}
+	var mu sync.Mutex
+	var checkErr error
+	during := func() {}
+	g.check = func() (vpnnet.State, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		during()
+		return st, checkErr
+	}
+	set := func(err error, f func()) { mu.Lock(); checkErr, during = err, f; mu.Unlock() }
+	sleep := func() { g.mu.Lock(); g.asleep += time.Minute; g.mu.Unlock() }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go g.run(ctx)
+	<-ready
+	if s := g.status(); s != "not_checked" && s != "not_watched" {
+		t.Fatalf("open before changes are watched: %s", s)
+	}
+	change(true)
+	g.waitFor(t, "open 192.168.1.2")
+	if !g.awake() {
+		t.Fatal("not awake")
+	}
+	set(vpnnet.ReasonNoAddress, func() {})
+	sleep()
+	if g.awake() {
+		t.Fatal("connections are still accepted after waking up")
+	}
+	g.waitFor(t, "close slept")
+	change(true)
+	time.Sleep(200 * time.Millisecond)
+	// It sleeps again in the middle of a check: what the check found does not count
+	set(nil, sleep)
+	change(true)
+	for i := 0; g.status() != "slept"; i++ {
+		if i > 1000 {
+			t.Fatal(g.status())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if e := g.take(); e != "" {
+		t.Fatal(e)
+	}
+	set(nil, func() {})
+	change(true)
+	g.waitFor(t, "open 192.168.1.2")
+	// Losing sight of changes closes it at once
+	change(false)
+	g.waitFor(t, "close not_watched")
 }
 
 // Sleep counts, also where the monotonic clock stops during it; setting the clock back does not hide the time

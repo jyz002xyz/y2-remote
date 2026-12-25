@@ -37,7 +37,8 @@ func isTailnetAddr(a netip.Addr) bool {
 // network use it too, and are bound to the interface as well; see Binding.)
 type peerFilter struct {
 	allow func(netip.Addr) bool
-	msg   string // the warning
+	valid func() bool // nil, or whether anything is accepted now (Binding.Valid)
+	msg   string      // the warning
 
 	mu   sync.Mutex
 	last time.Time // last warning (at most one per minute)
@@ -46,6 +47,9 @@ type peerFilter struct {
 const tailnetMsg = "ignoring traffic to the Tailscale address from an address outside Tailscale"
 
 func (f *peerFilter) ok(from netip.Addr) bool {
+	if f.valid != nil && !f.valid() {
+		return false
+	}
 	if f.allow(from.Unmap().WithZone("")) {
 		return true
 	}

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/lannet"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
@@ -34,24 +36,42 @@ func NetworkListenPort(listen string) (port int, ok bool, err error) {
 	return port, true, nil
 }
 
+// AllowedNetwork is a parsed allow-network value: a VPN (vpnnet) or a LAN (lannet).
+type AllowedNetwork interface {
+	String() string
+	Range() netip.Prefix
+	// Check returns where to listen if the network is certainly there, otherwise a vpnnet.Reason
+	Check() (vpnnet.State, error)
+	// Watch calls changed when a new check is worthwhile, until ctx is done. With ok = false changes cannot be seen
+	Watch(ctx context.Context, changed func(ok bool))
+}
+
 // ParseAllowNetwork checks the -allow-network values (nil if there is none).
-func ParseAllowNetwork(vals []string) (*vpnnet.Network, error) {
+func ParseAllowNetwork(vals []string) (AllowedNetwork, error) {
 	switch len(vals) {
 	case 0:
 		return nil, nil
 	case 1:
+		if f := strings.Fields(vals[0]); len(f) != 2 || !strings.HasPrefix(f[1], "if:") {
+			n, err := lannet.Parse(vals[0])
+			if err != nil {
+				return nil, err // not n: a nil pointer in the interface would not be nil
+			}
+			return n, nil
+		}
 		n, err := vpnnet.Parse(vals[0])
 		if err != nil {
 			return nil, err
 		}
-		return &n, nil
+		return n, nil
 	}
 	return nil, errors.New("only one allow-network can be given")
 }
 
 const (
-	networkInterval = 2 * time.Second  // between checks
-	networkMaxAge   = 10 * time.Second // the network is closed when the last successful check is older than this
+	networkMinGap   = 50 * time.Millisecond // between checks, however many changes are reported
+	networkInterval = 2 * time.Second       // between checks
+	networkMaxAge   = 10 * time.Second      // the network is closed when the last successful check is older than this
 
 	cannotListenEvery = 10 * time.Minute // between log lines while the port is in use
 )
@@ -69,6 +89,11 @@ type networkGate struct {
 	log              *slog.Logger
 	interval, maxAge time.Duration
 	now              func() time.Time
+	watchChanges     func(ctx context.Context, changed func(ok bool)) // nil in some tests: only the interval
+	slept            func() time.Duration                             // netutil.Slept
+
+	watching atomic.Bool  // changes are being reported
+	sleptAt  atomic.Int64 // slept() when the last good check began
 
 	confirmed atomic.Pointer[time.Time] // when the last good check began
 	sockets   atomic.Pointer[func()]    // closes just the sockets (nil if there are none)
@@ -88,18 +113,62 @@ func age(now, t time.Time) time.Duration {
 	return max(now.Sub(t), now.Round(0).Sub(t.Round(0)))
 }
 
-// run checks the network until ctx is done.
+// awake tells whether the computer has not slept since the last good check began. The sockets ask it about everything
+// that comes in, so that nothing gets in on the network where the computer wakes up before that network was checked.
+func (g *networkGate) awake() bool {
+	return g.slept()-time.Duration(g.sleptAt.Load()) <= netutil.SleptMargin
+}
+
+func (g *networkGate) closeIfSlept() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closeFn != nil && !g.stopped && !g.awake() {
+		g.closeLocked("slept")
+	}
+}
+
+// run checks the network at the interval, and at once when a change is reported, until ctx is done.
 func (g *networkGate) run(ctx context.Context) {
+	changed := make(chan struct{}, 1)
+	if g.watchChanges == nil {
+		g.watching.Store(true)
+	} else {
+		go g.watchChanges(ctx, func(ok bool) {
+			g.watching.Store(ok)
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		})
+	}
 	go g.watch(ctx)
 	t := time.NewTicker(g.interval)
 	defer t.Stop()
 	for ctx.Err() == nil {
-		started := g.now()
-		st, err := g.check()
+		g.closeIfSlept()
+		started, slept := g.now(), g.slept()
+		var st vpnnet.State
+		err := errors.New("not_watched")
+		if g.watching.Load() {
+			st, err = g.check()
+		}
+		if err == nil && g.slept()-slept > netutil.SleptMargin {
+			err = errors.New("slept")
+		}
+		if err == nil {
+			g.sleptAt.Store(int64(slept))
+		}
 		g.update(started, st, err)
 		select {
 		case <-ctx.Done():
 		case <-t.C:
+			continue
+		case <-time.After(networkMinGap):
+			select {
+			case <-ctx.Done():
+			case <-t.C:
+			case <-changed:
+			}
 		}
 	}
 }
@@ -120,8 +189,15 @@ func (g *networkGate) watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if at := g.confirmed.Load(); at == nil || age(g.now(), *at) <= g.maxAge {
+			at := g.confirmed.Load()
+			if at == nil {
 				continue
+			}
+			reason := "slept"
+			if g.awake() {
+				if reason = "check_overdue"; age(g.now(), *at) <= g.maxAge {
+					continue
+				}
 			}
 			if !g.mu.TryLock() {
 				if fn := g.sockets.Swap(nil); fn != nil {
@@ -131,7 +207,7 @@ func (g *networkGate) watch(ctx context.Context) {
 				continue
 			}
 			if g.closeFn != nil && !g.stopped {
-				g.closeLocked("check_overdue")
+				g.closeLocked(reason)
 			}
 			g.mu.Unlock()
 		}
@@ -217,10 +293,11 @@ func (g *networkGate) status() string {
 
 // newNetworkGate returns the gate for the plan's network. serve must be set before run.
 func (s *Server) newNetworkGate() *networkGate {
-	g := &networkGate{check: s.plan.Network.Check, log: s.log, interval: networkInterval, maxAge: networkMaxAge, now: time.Now}
+	g := &networkGate{check: s.plan.Network.Check, watchChanges: s.plan.Network.Watch, log: s.log, interval: networkInterval,
+		maxAge: networkMaxAge, now: time.Now, slept: netutil.Slept}
 	conflict := false // recorded since it was last open
 	g.open = func(st vpnnet.State) (func(string), error) {
-		l, e, err := s.openNetwork(st)
+		l, e, err := s.openNetwork(st, g.awake)
 		if err != nil {
 			// The ports are free while the network is away, so another program (or user) can take them
 			if netutil.IsAddrInUse(err) && !conflict {
@@ -254,8 +331,8 @@ func addrOf(err error) string {
 	return ""
 }
 
-func (s *Server) openNetwork(st vpnnet.State) (net.Listener, *rtc.Engine, error) {
-	b := netutil.Binding{Interface: st.Index, Peers: s.plan.Network.Prefix}
+func (s *Server) openNetwork(st vpnnet.State, valid func() bool) (net.Listener, *rtc.Engine, error) {
+	b := netutil.Binding{Interface: st.Index, Peers: s.plan.Network.Range(), Valid: valid}
 	network := "tcp4"
 	if st.Addr.Is6() {
 		network = "tcp6"

@@ -15,11 +15,14 @@ import (
 type Binding struct {
 	Interface int // index
 	Peers     netip.Prefix
+	// Valid, if set, is asked about every connection and every packet that comes in; while it is false they are
+	// dropped. It must not wait for anything
+	Valid func() bool
 }
 
 func (b Binding) filter() *peerFilter {
 	own := &ownAddrs{list: net.InterfaceAddrs}
-	return &peerFilter{allow: func(a netip.Addr) bool { return b.Peers.Contains(a) && !own.has(a) },
+	return &peerFilter{allow: func(a netip.Addr) bool { return b.Peers.Contains(a) && !own.has(a) }, valid: b.Valid,
 		msg: "ignoring traffic from this machine or from an address outside the allowed network"}
 }
 
@@ -58,6 +61,11 @@ func (o *ownAddrs) has(a netip.Addr) bool {
 	}
 	_, ok := o.all[a]
 	return ok
+}
+
+// DialPacketOn opens a UDP socket to addr through an interface only.
+func DialPacketOn(index int, addr string) (net.Conn, error) {
+	return (&net.Dialer{Control: boundConfig(index).Control}).Dial("udp", addr)
 }
 
 // ListenBound opens a TCP listener restricted by b. Closing it also closes every connection it accepted.

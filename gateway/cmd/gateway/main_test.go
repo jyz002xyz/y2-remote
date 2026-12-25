@@ -129,7 +129,7 @@ func TestCheckConfigNetwork(t *testing.T) {
 	if out := run(); !strings.Contains(out, "requires allow-network") {
 		t.Error(out)
 	}
-	if out := run("-allow-network", "10.8.0.0/24"); !strings.Contains(out, "must be a range and a VPN interface") {
+	if out := run("-allow-network", "10.8.0.0/24"); !strings.Contains(out, "must be a range and what identifies the network") {
 		t.Error(out)
 	}
 	// Here only the certificate is missing. The interface is not there either, which is no error

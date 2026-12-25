@@ -67,9 +67,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "check-idle" {
 		os.Exit(runCheckIdle(os.Args[2:]))
 	}
-	if len(os.Args) > 1 && os.Args[1] == "check-config" {
+	if len(os.Args) > 1 && os.Args[1] == "networks" {
+		os.Exit(runNetworks(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "check-config" || os.Args[1] == "doctor") {
 		// The rest is parsed exactly like the gateway's own arguments
-		checkConfig = true
+		checkConfig, checkDoctor = true, os.Args[1] == "doctor"
 		os.Args = append(os.Args[:1:1], os.Args[2:]...)
 	}
 	os.Exit(runGateway())
@@ -79,6 +82,9 @@ func main() {
 // print the settings that would take effect (JSON) and exit, without listening, opening the admin socket or the audit
 // log, or touching the pending-settings state.
 var checkConfig bool
+
+// checkDoctor is set, with checkConfig, by "gateway doctor [flags]": print findings for people instead (doctor.go).
+var checkDoctor bool
 
 func defaultPaths() (sock, adminSock string) {
 	sock, err := ipc.DefaultSocketPath()
@@ -117,7 +123,7 @@ func runGateway() int {
 	var allowHosts multiFlag
 	flag.Var(&allowHosts, "allow-host", "Host name to allow in addition to the listen address and localhost (repeatable; in the serve setup use the MagicDNS name with Origin https://<name>; with direct TLS https://<name>:<port>)")
 	var allowNetwork multiFlag
-	flag.Var(&allowNetwork, "allow-network", "VPN network to listen on with -listen network:<port>, as \"<range> if:<interface>\" (e.g. \"10.8.0.0/24 if:wg0\"; WireGuard and TUN interfaces, Linux only); the gateway listens only while the interface is up with an address in the range, and accepts only peers in the range")
+	flag.Var(&allowNetwork, "allow-network", "network to listen on with -listen network:<port> (Linux only; \"y2-remote-gateway networks\" prints the value for the networks this computer is on): a VPN as \"10.8.0.0/24 if:wg0\", Wi-Fi as \"192.168.1.0/24 nm:<uuid>\", wired as \"192.168.1.0/24 nm:<uuid> router:<mac>\"; the gateway listens only while that network is certainly there, and accepts only peers in the range")
 	// Defaults for per-device settings (used for items the device has not changed; docs/SETTINGS.md)
 	flag.Bool("client-low-latency", server.DefaultClientDefaults.LowLatency, "device default: low-latency playback")
 	flag.Bool("client-cursor-local", server.DefaultClientDefaults.CursorLocal, "device default: draw the host cursor locally")
@@ -362,9 +368,11 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	values["allow-network"] = append([]string{}, allowNetwork...)
 	out := map[string]any{"config_files": confFiles, "settings": values}
 	code := 0
+	var firstErr error
+	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf"}
 	problem := func(err error) {
 		out["error"] = err.Error()
-		code = 1
+		code, firstErr = 1, err
 	}
 	get := func(k string) string { return flag.Lookup(k).Value.String() }
 	for _, k := range validatedKeys() {
@@ -402,7 +410,10 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 			problem(err)
 		} else {
 			eff["origins"] = plan.Origins
-			if plan.Network == nil {
+			doc.plan, doc.icePort = plan, icePort
+			if checkDoctor {
+				// It looks at the network itself
+			} else if plan.Network == nil {
 				eff["ice"] = net.JoinHostPort(plan.ICEIP.String(), strconv.Itoa(icePort))
 			} else {
 				// Whether it could listen now. A network that is not there is no error: the gateway waits for it
@@ -421,13 +432,16 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 		c, err := tlscert.Load(cert, key, time.Now())
 		if err != nil {
 			problem(err)
-		} else if c.Leaf != nil {
+		} else if doc.cert = c; c.Leaf != nil {
 			eff["tls_names"] = c.Leaf.DNSNames
 			eff["tls_not_after"] = c.Leaf.NotAfter.UTC().Format(time.RFC3339)
 		}
 	}
 	if fi, err := os.Stat(get("web")); (err != nil || !fi.IsDir()) && code == 0 {
 		problem(fmt.Errorf("web directory not found: %s", get("web")))
+	}
+	if checkDoctor {
+		return runDoctor(firstErr, doc)
 	}
 	// What a logged-in client receives from /api/session (host_layout and client_defaults), so a comparison of two
 	// setups also covers the values the browser gets. When host-layout is not configured, the running gateway uses
