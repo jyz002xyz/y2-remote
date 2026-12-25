@@ -80,6 +80,8 @@ type Service struct {
 	sealKey cipher.AEAD
 	mu      sync.Mutex
 	used    map[string]time.Time
+
+	failures *failureLog
 }
 
 type ceremony struct {
@@ -135,11 +137,20 @@ func NewService(cfg Config, store *Store, al *audit.Log, log *slog.Logger) (*Ser
 	if err != nil {
 		return nil, err
 	}
-	return &Service{
+	s := &Service{
 		cfg: cfg, wa: wa, Store: store, Tokens: NewTokens(), Sessions: NewSessions(), Limiter: NewLimiter(),
 		audit: al, log: log, now: time.Now, sealKey: aead, used: map[string]time.Time{},
-	}, nil
+	}
+	s.failures = newFailureLog(func(n int) {
+		s.audit.Write("failures_omitted", map[string]any{"count": n})
+		s.log.Warn("authentication failures were not logged one by one", "count", n)
+	})
+	return s, nil
 }
+
+// FlushFailures writes the number of failures that have not been written one by one. Call it before the audit log is
+// closed.
+func (s *Service) FlushFailures() { s.failures.flush(s.Limiter.TakeAllRefused()) }
 
 // Origins returns the allowed Origins.
 func (s *Service) Origins() []string { return slices.Clone(s.cfg.Origins) }
@@ -378,8 +389,10 @@ func (s *Service) sourceKey(r *http.Request) string {
 // failures are answered with 429 and Retry-After instead of 403. Guessing is not a practical attack either way
 // (tokens are 256-bit random values and logins need a passkey signature); the counter mainly makes repeated
 // failures visible in the logs. Failures while locked are not logged one by one, only their number once the lockout is
-// over, so that sending them does not fill the logs.
+// over, so that sending them does not fill the logs. Lines about failures are also limited in total (failureLog), for
+// failures that come from many sources.
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reason string, err error) {
+	key = s.Limiter.Key(key)
 	if ok, wait := s.Limiter.Allowed(key); !ok {
 		s.Limiter.Refused(key)
 		sec := int(wait.Seconds()) + 1
@@ -389,11 +402,15 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reaso
 	}
 	locked := s.Limiter.Fail(key)
 	fields := map[string]any{"reason": reason, "source": key, "remote": r.RemoteAddr}
-	s.audit.Write(event, fields)
-	s.log.Warn("authentication failed", "event", event, "reason", reason, "source", key, "err", err)
+	if s.failures.allow(1) {
+		s.audit.Write(event, fields)
+		s.log.Warn("authentication failed", "event", event, "reason", reason, "source", key, "err", err)
+	}
 	if locked {
-		s.audit.Write("lockout", map[string]any{"source": key, "seconds": int(LockoutPeriod.Seconds())})
-		s.log.Warn("repeated authentication failures; failing attempts are now refused", "source", key, "period", LockoutPeriod)
+		if s.failures.allow(0) {
+			s.audit.Write("lockout", map[string]any{"source": key, "seconds": int(LockoutPeriod.Seconds())})
+			s.log.Warn("repeated authentication failures; failing attempts are now refused", "source", key, "period", LockoutPeriod)
+		}
 		time.AfterFunc(LockoutPeriod, func() { s.reportRefused(key) })
 	}
 	writeErr(w, http.StatusForbidden, "auth_failed", "Authentication failed")
@@ -401,7 +418,7 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reaso
 
 // reportRefused records how many failures there were during the lockout that has ended.
 func (s *Service) reportRefused(key string) {
-	if n := s.Limiter.TakeRefused(key); n > 0 {
+	if n := s.Limiter.TakeRefused(key); n > 0 && s.failures.allow(n) {
 		s.audit.Write("lockout_ended", map[string]any{"source": key, "refused": n})
 		s.log.Warn("failing attempts were refused during the lockout", "source", key, "count", n)
 	}

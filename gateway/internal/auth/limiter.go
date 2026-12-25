@@ -1,9 +1,10 @@
 package auth
 
 import (
-	"net"
 	"sync"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 )
 
 // Failure limits
@@ -11,24 +12,23 @@ const (
 	MaxFailures   = 5                // after this many failures,
 	LockoutPeriod = 5 * time.Minute  // login and enrollment are refused for this long
 	FailureWindow = 15 * time.Minute // the count restarts once this much time has passed since the last failure
+	maxSources    = 1024             // sources counted separately at the same time
 )
 
 // GlobalKey is the key of the shared counter used when sources cannot be told apart.
 const GlobalKey = "global"
 
-// SourceKey returns the unit by which failures are counted.
+// OtherKey is the key of the counter shared by the sources that come after maxSources others.
+const OtherKey = "other"
+
+// SourceKey returns the unit by which failures are counted (netutil.Source).
 // Loopback connections (relayed by tailscale serve, or a local browser) cannot be told apart by source, so
 // headers added by serve (such as Tailscale-User-Login) are not trusted and all such attempts share one counter.
 func SourceKey(remoteAddr string) string {
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		return GlobalKey
+	if s := netutil.Source(remoteAddr); s != "" && s != netutil.LoopbackSource {
+		return s
 	}
-	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() {
-		return GlobalKey
-	}
-	return ip.String()
+	return GlobalKey
 }
 
 type failState struct {
@@ -48,6 +48,31 @@ type Limiter struct {
 
 // NewLimiter creates an empty limiter.
 func NewLimiter() *Limiter { return &Limiter{m: map[string]*failState{}, now: time.Now} }
+
+// Key returns the key under which a failure of the source key is counted: key itself, or OtherKey while maxSources
+// other sources are being counted. Sources whose failures no longer matter are forgotten first.
+func (l *Limiter) Key(key string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m[key] != nil {
+		return key
+	}
+	now := l.now()
+	if len(l.m) >= maxSources {
+		for k, st := range l.m {
+			if now.Sub(st.last) > FailureWindow && !now.Before(st.until) && st.refused == 0 {
+				delete(l.m, k)
+			}
+		}
+		if len(l.m) >= maxSources {
+			key = OtherKey
+		}
+	}
+	if l.m[key] == nil {
+		l.m[key] = &failState{last: now}
+	}
+	return key
+}
 
 // Allowed returns true if key is not locked out. While locked out, it returns the remaining time.
 func (l *Limiter) Allowed(key string) (bool, time.Duration) {
@@ -105,6 +130,18 @@ func (l *Limiter) TakeRefused(key string) int {
 	}
 	n := st.refused
 	st.refused = 0
+	return n
+}
+
+// TakeAllRefused is TakeRefused for all sources together.
+func (l *Limiter) TakeAllRefused() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, st := range l.m {
+		n += st.refused
+		st.refused = 0
+	}
 	return n
 }
 

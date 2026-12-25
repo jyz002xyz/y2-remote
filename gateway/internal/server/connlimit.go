@@ -6,30 +6,37 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 )
 
 // Limits on HTTP connections (the gateway serves one owner, so these are far above normal use).
 const (
-	maxConns       = 256      // simultaneous HTTP connections (all listeners together, including the WebSocket)
-	maxHeaderBytes = 16 << 10 // request line and headers
+	maxConns          = 256      // simultaneous HTTP connections (all listeners together, including the WebSocket)
+	maxConnsPerSource = 64       // of these, from one source (netutil.Source); not applied to loopback
+	maxHeaderBytes    = 16 << 10 // request line and headers
 )
 
-// connLimit caps the number of open connections. When the limit is reached, a new connection replaces the oldest
-// one that is not a WebSocket (an idle keep-alive connection or one still sending its request), so that holding
-// many connections open cannot keep the owner out: each new connection gets in, and the slots that an attacker
-// holds are the first to go. WebSocket connections (already authenticated) are never closed for this; if every
-// slot is a WebSocket, the new connection is closed instead.
+// connLimit caps the number of open connections, in total and per source. When a limit is reached, a new connection
+// replaces the oldest one that is not a WebSocket (an idle keep-alive connection or one still sending its request), so
+// that holding many connections open cannot keep the owner out: each new connection gets in. At the limit per source it
+// is the oldest one of the same source, at the limit in total the oldest one of the source that holds the most, so the
+// connections of other sources stay. WebSocket connections (already authenticated) are never closed for this; if there
+// is nothing to replace, the new connection is closed instead.
+//
+// Loopback has no limit of its own, because everything relayed by tailscale serve comes from there.
 type connLimit struct {
-	max int
-	log *slog.Logger
+	max, perSource int
+	log            *slog.Logger
 
 	mu    sync.Mutex
 	conns map[*limitedConn]struct{}
+	seq   uint64
 	last  time.Time // last warning (at most one per minute)
 }
 
-func newConnLimit(max int, log *slog.Logger) *connLimit {
-	return &connLimit{max: max, log: log, conns: make(map[*limitedConn]struct{})}
+func newConnLimit(max, perSource int, log *slog.Logger) *connLimit {
+	return &connLimit{max: max, perSource: perSource, log: log, conns: make(map[*limitedConn]struct{})}
 }
 
 func (c *connLimit) wrap(l net.Listener) net.Listener { return &limitedListener{Listener: l, c: c} }
@@ -54,11 +61,12 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 // add registers a new connection, making room by closing the oldest replaceable one. It returns nil (after closing
 // conn) if there is no room.
 func (c *connLimit) add(conn net.Conn) *limitedConn {
+	src := netutil.Source(conn.RemoteAddr().String())
 	c.mu.Lock()
 	var victim *limitedConn
-	if len(c.conns) >= c.max {
+	if full, from := c.fullLocked(src); full {
 		for lc := range c.conns {
-			if !lc.hijacked && (victim == nil || lc.accepted.Before(victim.accepted)) {
+			if lc.source == from && !lc.hijacked && (victim == nil || lc.seq < victim.seq) {
 				victim = lc
 			}
 		}
@@ -70,7 +78,8 @@ func (c *connLimit) add(conn net.Conn) *limitedConn {
 		}
 		delete(c.conns, victim)
 	}
-	lc := &limitedConn{Conn: conn, c: c, accepted: time.Now()}
+	c.seq++
+	lc := &limitedConn{Conn: conn, c: c, source: src, seq: c.seq}
 	c.conns[lc] = struct{}{}
 	c.mu.Unlock()
 	if victim != nil {
@@ -78,6 +87,34 @@ func (c *connLimit) add(conn net.Conn) *limitedConn {
 		c.warn(victim.RemoteAddr(), "too many HTTP connections; closing the oldest")
 	}
 	return lc
+}
+
+// fullLocked reports whether a new connection from src needs a slot of another one, and the source to take it from.
+func (c *connLimit) fullLocked(src string) (full bool, from string) {
+	same := 0
+	replaceable := map[string]int{}
+	for lc := range c.conns {
+		if lc.source == src {
+			same++
+		}
+		if !lc.hijacked {
+			replaceable[lc.source]++
+		}
+	}
+	if src != netutil.LoopbackSource && same >= c.perSource {
+		return true, src
+	}
+	if len(c.conns) < c.max {
+		return false, ""
+	}
+	// Among sources that hold the same number, the new connection's own source goes first
+	from = src
+	for s, n := range replaceable {
+		if n > replaceable[from] {
+			from = s
+		}
+	}
+	return true, from
 }
 
 func (c *connLimit) remove(lc *limitedConn) {
@@ -121,8 +158,9 @@ func (c *connLimit) warn(remote net.Addr, msg string) {
 type limitedConn struct {
 	net.Conn
 	c        *connLimit
-	accepted time.Time
-	hijacked bool // guarded by c.mu
+	source   string
+	seq      uint64 // order of arrival
+	hijacked bool   // guarded by c.mu
 	once     sync.Once
 }
 

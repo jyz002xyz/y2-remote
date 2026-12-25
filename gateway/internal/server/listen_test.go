@@ -119,7 +119,7 @@ func TestConnLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := newConnLimit(2, slog.New(slog.DiscardHandler))
+	c := newConnLimit(2, 2, slog.New(slog.DiscardHandler))
 	l := c.wrap(inner)
 	defer l.Close()
 	accepted := make(chan net.Conn, 8)

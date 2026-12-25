@@ -501,13 +501,14 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.ownAudit {
 		defer s.audit.Close()
 	}
+	defer s.auth.FlushFailures()
 	lns, err := s.listen()
 	if err != nil {
 		s.admin.Close()
 		return err
 	}
 	ln := lns[0]
-	limit := newConnLimit(maxConns, s.log)
+	limit := newConnLimit(maxConns, maxConnsPerSource, s.log)
 	srv := newHTTPServer(s.Handler())
 	srv.ConnState = limit.connState
 	scheme := "http"
