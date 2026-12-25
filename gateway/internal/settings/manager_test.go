@@ -506,6 +506,9 @@ func TestRevertFailureIsRetried(t *testing.T) {
 	if err := m2.Revert("t"); err == nil || errors.Is(err, ErrNoTrial) {
 		t.Fatalf("Revert: %v", err)
 	}
+	if tr := m2.Status().Trial; !m2.RevertFailed() || tr == nil || !tr.RevertFailed {
+		t.Fatalf("the failure is not shown: %+v", tr)
+	}
 	e.advance(2 * time.Minute)
 	m3 := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Now: e.clock, Prober: fakeProber{},
 		Restart: func() { t.Error("m3 restarted") }})
@@ -528,6 +531,21 @@ func TestRevertFailureIsRetried(t *testing.T) {
 	}
 	if e.read() != "ice-port = 8444\n" {
 		t.Fatalf("not restored: %s", e.read())
+	}
+	if m2.RevertFailed() {
+		t.Fatal("the failure is still shown after the restore")
+	}
+	// One line for all the attempts of a gateway
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, a := range e.audit {
+		if a.event == "settings_revert_failed" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d settings_revert_failed records, want 1", n)
 	}
 }
 

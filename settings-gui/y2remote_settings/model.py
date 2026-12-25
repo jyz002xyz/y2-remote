@@ -301,6 +301,12 @@ def trial_of(status):
     return (status or {}).get("trial")
 
 
+def revert_failed(status):
+    """Whether the time is up but the gateway could not restore the previous settings (it tries again)."""
+    tr = trial_of(status) or {}
+    return bool(tr.get("revert_failed")) and tr.get("remaining_ms", 0) == 0
+
+
 def describe_last(last):
     if not last:
         return ""

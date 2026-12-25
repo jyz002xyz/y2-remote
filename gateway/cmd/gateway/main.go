@@ -449,6 +449,7 @@ type settingsHooks struct {
 }
 
 func (h settingsHooks) TrialDeadline() (time.Time, bool) { return h.m.TrialDeadline() }
+func (h settingsHooks) RevertFailed() bool               { return h.m.RevertFailed() }
 func (h settingsHooks) Confirm(by string) error          { return h.m.Confirm(by) }
 
 func (h settingsHooks) RevertAndRestart(by string) error {

@@ -761,7 +761,7 @@ func checkStopped(ctx context.Context, cdp *client, lang string) error {
 // checkInputBlocked has the mock helper report input_blocked (as the Windows helper does while an elevated window is
 // in the foreground) and checks that the notice is shown with the expected text and hidden when it ends.
 func checkInputBlocked(ctx context.Context, cdp *client, lang string) error {
-	want, err := uiText(lang, "A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer")
+	want, err := uiText(lang, "A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close or minimize that window at the computer")
 	if err != nil {
 		return err
 	}

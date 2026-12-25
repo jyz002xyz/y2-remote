@@ -121,6 +121,8 @@ type Trial struct {
 	Deadline    time.Time     `json:"deadline,omitzero"`
 	RemainingMS int64         `json:"remaining_ms"`
 	Changes     []ValueChange `json:"changes"`
+	// RevertFailed is true while the previous settings could not be restored (the gateway tries again)
+	RevertFailed bool `json:"revert_failed,omitempty"`
 }
 
 // Last is the result of the last confirmation or revert.

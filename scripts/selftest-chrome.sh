@@ -238,6 +238,9 @@ if ((status == 0)); then
   elif ! grep -qE '"views":\[\{"kind":"now","at":[0-9.]+,"inner_w":[1-9][0-9.]*,"inner_h":[1-9]' "$diagf"; then
     echo "  ✘ [diag] the diagnostics file has no view of the page's geometry (J-c)" >&2
     status=1
+  elif ! grep -qE '"connection":\[.*"state":"signaling_open".*"state":"connected"' "$diagf"; then
+    echo "  ✘ [diag] the diagnostics file does not have the steps of connecting" >&2
+    status=1
   elif grep -qE 'zq7diag|日本|abc' "$diagf"; then
     echo "  ✘ [diag] the diagnostics file contains typed text" >&2
     status=1

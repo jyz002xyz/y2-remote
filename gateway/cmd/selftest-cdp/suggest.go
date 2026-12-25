@@ -53,12 +53,15 @@ func tapSuggestion(ctx context.Context, cdp *client, i int) error {
 	return tapAt(ctx, cdp, p.X, p.Y)
 }
 
-// typePad taps the keys of a lower-case word on the own keyboard
+// typePad taps the keys of lower-case text (letters, spaces, commas) on the own keyboard
 func typePad(ctx context.Context, cdp *client, word string) error {
 	for _, c := range word {
 		id := "k-Key" + strings.ToUpper(string(c))
-		if c == ' ' {
+		switch c {
+		case ' ':
 			id = "k-Space"
+		case ',':
+			id = "k-Comma"
 		}
 		if err := tapPadKey(ctx, cdp, id); err != nil {
 			return err
@@ -195,7 +198,7 @@ func notebookSuggest(ctx context.Context, cdp *client, lines <-chan string) erro
 		return err
 	}
 
-	// 4. Learning: on, a finished word is counted on this device; "Forget learned words" removes it
+	// 4. Learning: on, a word of a sentence is counted on this device; "Forget learned words" removes it
 	if _, err := evaluate(ctx, cdp, `document.getElementById('sug-learn').click(), 'ok'`); err != nil {
 		return err
 	}
@@ -203,7 +206,13 @@ func notebookSuggest(ctx context.Context, cdp *client, lines <-chan string) erro
 	if err := typePad(ctx, cdp, "xylo "); err != nil {
 		return err
 	}
-	s, err = waitSuggest(ctx, cdp, "[suggest] learning on: the finished word was counted", func(s sugState) bool { return s.Learn && s.Learned == 1 })
+	if _, err := waitSuggest(ctx, cdp, "[suggest] learning on: a word alone is not counted yet", func(s sugState) bool { return s.Learn && s.WordLen == 0 && s.Learned == 0 }); err != nil {
+		return err
+	}
+	if err := typePad(ctx, cdp, "xylo, "); err != nil {
+		return err
+	}
+	s, err = waitSuggest(ctx, cdp, "[suggest] learning on: the word of a sentence was counted", func(s sugState) bool { return s.Learn && s.Learned == 1 })
 	if err != nil {
 		return err
 	}

@@ -190,6 +190,9 @@ msgid "Trying the new settings ({n} second left)"
 msgid_plural "Trying the new settings ({n} seconds left)"
 msgstr[0] "新しい設定を試しています（残り {n} 秒）"
 
+msgid "The previous settings could not be restored; trying again"
+msgstr "元の設定に戻せませんでした。やり直しています"
+
 msgid "Confirm or Revert..."
 msgstr "確定・取り消し…"
 
@@ -284,7 +287,7 @@ msgid "Low-latency playback"
 msgstr "低遅延の再生"
 
 msgid "Draw the host cursor locally"
-msgstr "ホストのカーソルを手元で描く"
+msgstr "カーソルを端末の側で描く"
 
 msgid "Keep the HUD details open"
 msgstr "HUD の詳細を開いておく"

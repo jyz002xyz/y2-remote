@@ -16,7 +16,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from . import APP_ID, protocol  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
-from .model import PAGES, SettingsModel, describe_last, local_check, restart_outcome, trial_of  # noqa: E402
+from .model import PAGES, SettingsModel, describe_last, local_check, restart_outcome, revert_failed, trial_of  # noqa: E402
 
 START_COMMAND = "systemctl --user start y2-remote-gateway.service"
 RESTART_WAIT = 30  # how long to wait for the restart (seconds)
@@ -328,7 +328,14 @@ class SettingsWindow(Adw.ApplicationWindow):
     def update_status(self):
         self._status_at = time.monotonic()
         tr = trial_of(self.model.status)
-        if tr and tr.get("phase") == "trial":
+        if tr and self.revert_failed():
+            # The gateway keeps running with the new settings and tries again; look again until it is over
+            self.banner.set_title(_("The previous settings could not be restored; trying again"))
+            self.banner.set_button_label(_("Confirm or Revert..."))
+            self.banner.set_revealed(True)
+            self.apply_btn.set_sensitive(False)
+            GLib.timeout_add(10000, lambda: (self.trial_dialog is None and self.reload(), GLib.SOURCE_REMOVE)[1])
+        elif tr and tr.get("phase") == "trial":
             self.banner.set_title(trial_banner_text(self.remaining_s()))
             self.banner.set_button_label(_("Confirm or Revert..."))
             self.banner.set_revealed(True)
@@ -336,6 +343,9 @@ class SettingsWindow(Adw.ApplicationWindow):
             self.start_trial_timer()
         else:
             self.banner.set_revealed(False)
+
+    def revert_failed(self):
+        return revert_failed(self.model.status)
 
     def remaining_s(self):
         tr = trial_of(self.model.status) or {}
@@ -369,7 +379,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         return "\n".join([
             change_lines(tr.get("changes", [])), "",
             _('Started with the new settings. Check that you can connect with them, then choose "Keep These Settings".'),
-            trial_left_text(left)])
+            _("The previous settings could not be restored; trying again") if self.revert_failed() else trial_left_text(left)])
 
     def show_trial_dialog(self):
         if self.trial_dialog is not None:

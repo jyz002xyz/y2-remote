@@ -19,7 +19,8 @@
   const COMPLETE_PER_CHAR = 0.12;
   const KNOWN_PENALTY = 1.0;  // a correction of a word that is in the dictionary: this much less score
   const LEARN_MAX = 1000;     // learned words kept on the device at most (the least used are dropped)
-  const LEARN_MIN_COUNT = 2;  // a learned word that is not in the dictionary is suggested after this many uses
+  const MAX_HELD = 50;        // finished words held back in a line that is not known to be a sentence
+  const LEARN_MIN_COUNT = 2; // a learned word that is not in the dictionary is suggested after this many uses
 
   // The letters a word has (one bit each). An edit changes at most two bits of the difference of two words' masks, and
   // the cheapest letter edit costs 0.6, so words whose masks differ in more than MASK_BITS bits are too far apart to
@@ -264,29 +265,51 @@
   // ---- the word being typed ----
   // createTracker keeps the word typed on the own keyboard since the last break. Only characters the page itself sent
   // are in it; anything else that may move the host's caret or change its text ends the word (clear). The page cannot
-  // see the host's text, so a word it does not know about is never touched
+  // see the host's text, so a word it does not know about is never touched.
+  //
+  // It also decides which words may be learned. A password or passphrase may be typed where the host cannot tell (a
+  // terminal), so words are held back until the line has proved to be a sentence: a word, a punctuation mark and a
+  // space. Enter, Tab and whatever clears the word drop the words held back
   function createTracker() {
     let word = '';
     let apart = true; // the word began after a space or at the start, not in the middle of other characters
+    let held = [];    // finished words of this line, not known to be of a sentence yet
+    let mark = false; // the last character was a punctuation mark after a word
+    let sentence = false;
+    const endLine = () => { held = []; mark = false; sentence = false; };
     return {
       word: () => word,
-      // a character sent from the own keyboard: letters and apostrophes add to the word; anything else ends it.
-      // Returns the word that ended, for learning, or ''. Only a word standing apart in a sentence is returned: with
-      // digits or other symbols next to it, or followed by Enter or Tab, it may be a piece of a password typed where
-      // the host cannot tell (a terminal)
+      // a character sent from the own keyboard: letters and apostrophes add to the word; anything else ends it ('' is
+      // Enter or Tab). Returns the words that may be learned now. A word with digits or other symbols next to it is
+      // never one of them
       char(ch) {
         if (typeof ch === 'string' && /^[A-Za-z']$/.test(ch) && (word !== '' || ch !== "'")) {
           if (word.length < MAX_WORD + 1) word += ch;
-          return '';
+          mark = false;
+          return [];
         }
         const ended = apart && /^[ .,!?;:]$/.test(ch) ? word : '';
         word = '';
         apart = ch === ' ' || ch === '';
-        return ended;
+        if (ch === '') { endLine(); return []; }
+        if (ended && held.length < MAX_HELD) held.push(ended);
+        if (ch === ' ' && mark) sentence = true;
+        mark = ended !== '' && ch !== ' ';
+        if (!sentence) return [];
+        const out = held;
+        held = [];
+        return out;
+      },
+      // the word was replaced by the chosen one and a space: it counts like a typed one
+      replaced(chosen) {
+        word = apart ? chosen : '';
+        return this.char(' ');
       },
       // Backspace from the own keyboard: one character less (nothing known before the word)
-      back() { word = word.slice(0, -1); },
-      clear() { word = ''; apart = true; },
+      back() { word = word.slice(0, -1); mark = false; },
+      clear() { word = ''; apart = true; endLine(); },
+      // drops the words held back but not the word being typed (learning was turned on or off)
+      dropHeld: endLine,
     };
   }
 

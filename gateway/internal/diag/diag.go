@@ -99,11 +99,18 @@ type Part struct {
 	Rect
 }
 
+// ConnStep is one step of connecting: the page shows plain words for them, and this tells which one it was.
+type ConnStep struct {
+	At    float64 `json:"at"`    // milliseconds since the page was loaded, in steps of 100
+	State string  `json:"state"` // signaling, signaling_open, signaling_closed, or RTCPeerConnection.connectionState
+}
+
 // Request is the body of POST /api/diag.
 type Request struct {
-	Page   Page    `json:"page"`
-	Events []Event `json:"events"`
-	Views  []View  `json:"views,omitempty"`
+	Page       Page       `json:"page"`
+	Events     []Event    `json:"events"`
+	Views      []View     `json:"views,omitempty"`
+	Connection []ConnStep `json:"connection,omitempty"`
 }
 
 // Batch is one line of the file.
@@ -115,9 +122,13 @@ type Batch struct {
 	Events    []Event `json:"events"`
 	Views     []View  `json:"views,omitempty"`
 	Dropped   int     `json:"dropped,omitempty"` // events over MaxEvents
+
+	Connection []ConnStep `json:"connection,omitempty"`
 }
 
 const (
+	maxConnSteps = 20
+
 	maxViews    = 4
 	maxSegments = 4
 	maxParts    = 10
@@ -131,7 +142,19 @@ var (
 	focuses      = setOf("sink", "keyfield", "other", "none")
 	partNames    = setOf("stage", "bar", "strip", "keyboard", "pad", "row", "video", "top", "bottom")
 	reLayoutName = regexp.MustCompile(`^[a-z-]{0,16}$`)
+	connStates   = setOf("signaling", "signaling_open", "signaling_closed", "new", "connecting", "connected", "disconnected", "failed", "closed")
 )
+
+// CleanConnection keeps the last steps with known states.
+func CleanConnection(steps []ConnStep) []ConnStep {
+	var out []ConnStep
+	for _, s := range steps {
+		if connStates[s.State] {
+			out = append(out, ConnStep{At: 100 * math.Floor(max(0, s.At)/100), State: s.State})
+		}
+	}
+	return out[max(0, len(out)-maxConnSteps):]
+}
 
 // px keeps a size within reason, to a tenth of a pixel (NaN and the like become 0)
 func px(v float64) float64 {
@@ -337,7 +360,7 @@ func (s *Store) Path() string { return filepath.Join(s.dir, FileName) }
 func (s *Store) Save(req Request, session, serverWeb string) (int, error) {
 	page, evs, dropped := Clean(req)
 	line, err := json.Marshal(Batch{Time: s.now().UTC().Format(time.RFC3339Nano), Session: session, ServerWeb: serverWeb,
-		Page: page, Events: evs, Views: CleanViews(req.Views), Dropped: dropped})
+		Page: page, Events: evs, Views: CleanViews(req.Views), Dropped: dropped, Connection: CleanConnection(req.Connection)})
 	if err != nil {
 		return 0, err
 	}

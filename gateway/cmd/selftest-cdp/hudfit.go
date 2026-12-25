@@ -21,19 +21,70 @@ type hudSize struct {
 	w, h   int
 	mobile bool
 	kbH    int // a simulated software keyboard this many pixels high (0: none)
+	ja     bool
 }
 
 // hudSizes: an iPhone held upright and sideways, upright with the iOS keyboard (F1), a folding phone opened fully,
-// half folded with the keyboard on the lower half, its narrowest and lowest windows, and a small desktop window.
+// half folded with the keyboard on the lower half, its narrowest and lowest windows, and a small desktop window. The
+// phones once more in Japanese, whose texts have other lengths.
 var hudSizes = []hudSize{
-	{"iphone-portrait", 390, 844, true, 0},
-	{"iphone-landscape", 844, 390, true, 0},
-	{"iphone-portrait-keyboard", 390, 844, true, 336},
-	{"duo-open", 816, 902, true, 0},
-	{"duo-half-folded-keyboard", 816, 902, true, 451},
-	{"duo-narrow", 382, 830, true, 0},
-	{"duo-low", 951, 368, true, 0},
-	{"desktop-small", 800, 600, false, 0},
+	{"iphone-portrait", 390, 844, true, 0, false},
+	{"iphone-landscape", 844, 390, true, 0, false},
+	{"iphone-portrait-keyboard", 390, 844, true, 336, false},
+	{"duo-open", 816, 902, true, 0, false},
+	{"duo-half-folded-keyboard", 816, 902, true, 451, false},
+	{"duo-low", 951, 368, true, 0, false},
+	{"desktop-small", 800, 600, false, 0, false},
+	{"duo-narrow", 382, 830, true, 0, false},
+	{"duo-narrow-ja", 382, 830, true, 0, true},
+	{"duo-open-ja", 816, 902, true, 0, true},
+	{"iphone-landscape-ja", 844, 390, true, 0, true},
+	{"iphone-portrait-ja", 390, 844, true, 0, true},
+}
+
+// longNoticesJS shows the longest texts that stay on the screen: the notice about an elevated window and the banner of
+// a settings change that could not be reverted, and the status line of a connection being prepared (hide: takes them
+// away again). It returns the ids of those that leave the screen or are cut off.
+const longNoticesJS = `((show) => {
+  window.__y2SelftestControl({type: 'input_blocked', active: show});
+  window.__y2SelftestTrial(show ? {remaining_ms: 0, revert_failed: true} : null);
+  return JSON.stringify(['input-blocked', 'settings-trial'].filter((id) => {
+    const e = document.getElementById(id), b = e.getBoundingClientRect();
+    if (!show) return !e.hidden;
+    return e.hidden || b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight ||
+      e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1;
+  }));
+})(%t)`
+
+// checkLongNotices checks that the long notices fit on the screen with the panel closed.
+func checkLongNotices(ctx context.Context, cdp *client, s hudSize) error {
+	if err := closeHud(ctx, cdp); err != nil {
+		return err
+	}
+	for _, show := range []bool{true, false} {
+		v, err := evaluate(ctx, cdp, fmt.Sprintf(longNoticesJS, show))
+		if err != nil {
+			return err
+		}
+		if v != "[]" {
+			return fmt.Errorf("[HUD tabs] %s: the long notices (shown: %t) do not fit or stay: %s", s.name, show, v)
+		}
+		if show && hudShots != "" {
+			time.Sleep(200 * time.Millisecond)
+			if err := saveShot(ctx, cdp, filepath.Join(hudShots, s.name+"-notices.png")); err != nil {
+				return err
+			}
+		}
+	}
+	fmt.Printf("  ✔ [HUD tabs] %s: the long notices are on the screen with their whole text\n", s.name)
+	return nil
+}
+
+// setHudLang chooses the display language on the device ("auto" is the one the checks run in).
+func setHudLang(ctx context.Context, cdp *client, lang string) error {
+	_, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const s = document.getElementById('lang-select');
+	  if (s.value !== '%s') { s.value = '%s'; s.dispatchEvent(new Event('change')); } return 'ok'; })()`, lang, lang))
+	return err
 }
 
 // hudFitJS measures the HUD with its panel open: whether the HUD, the panel or the shown tab scroll (either way),
@@ -48,6 +99,7 @@ const hudFitJS = `((visH) => {
   const cut = ctrls.filter((e) => { const b = r(e);
     return b.left < dr.left - 1 || b.right > dr.right + 1 || b.top < dr.top - 1 || b.bottom > dr.bottom + 1 ||
       b.top < -1 || b.bottom > visH + 1 || b.left < -1 || b.right > innerWidth + 1; })
+    .concat([...panel.querySelectorAll('.label')].filter((e) => e.scrollWidth > e.clientWidth + 1)) // runs into its control
     .map((e) => e.id || e.tagName.toLowerCase() + ':' + e.textContent.trim().slice(0, 24));
   const tabs = [...document.querySelectorAll('#hud-tabs [role=tab]')].filter((b) => !b.hidden).map((b) => b.dataset.tab);
   const shownHidden = [...hud.querySelectorAll('[hidden]')].filter((e) => e.getClientRects().length > 0).map((e) => e.id || e.tagName.toLowerCase());
@@ -184,6 +236,9 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 		if _, err := cdp.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": s.w, "height": s.h, "deviceScaleFactor": 2, "mobile": s.mobile}); err != nil {
 			return err
 		}
+		if err := setHudLang(ctx, cdp, map[bool]string{true: "ja", false: "auto"}[s.ja]); err != nil {
+			return err
+		}
 		time.Sleep(300 * time.Millisecond)
 		visH := s.h
 		if s.kbH > 0 {
@@ -246,6 +301,11 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 		fmt.Printf("  ✔ [HUD tabs] %s %dx%d%s: the bar and the tabs %s fit without scrolling, no control is cut off and no hidden one shows\n",
 			s.name, s.w, s.h, map[bool]string{true: fmt.Sprintf(" with a %d px keyboard", s.kbH), false: ""}[s.kbH > 0], strings.Join(tabs, ", "))
+		if s.ja {
+			if err := checkLongNotices(ctx, cdp, s); err != nil {
+				return err
+			}
+		}
 		if s.kbH > 0 {
 			// Close the keyboard with its button, as a user does (the input field loses the focus and the client
 			// releases what is pressed: wait for that, so that it is not taken for input by the checks after this)
@@ -276,6 +336,9 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 	fmt.Println("  ✔ [HUD tabs] the last tab opened is saved on the device")
 
 	// Back to an upright phone, the panel closed on the Status tab
+	if err := setHudLang(ctx, cdp, "auto"); err != nil {
+		return err
+	}
 	if err := openHudTab(ctx, cdp, "status"); err != nil {
 		return err
 	}

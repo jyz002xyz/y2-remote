@@ -128,6 +128,25 @@ func TestCleanViews(t *testing.T) {
 	}
 }
 
+// The steps of connecting keep only known states, the last ones, with coarse times.
+func TestCleanConnection(t *testing.T) {
+	in := []ConnStep{{At: 1, State: "zq7view"}, {At: 1299.7, State: "signaling"}, {At: -5, State: "connected"}}
+	got := CleanConnection(in)
+	if len(got) != 2 || got[0] != (ConnStep{At: 1200, State: "signaling"}) || got[1] != (ConnStep{At: 0, State: "connected"}) {
+		t.Fatalf("kept: %+v", got)
+	}
+	in = nil
+	for i := range maxConnSteps + 5 {
+		in = append(in, ConnStep{At: float64(100 * i), State: "connecting"})
+	}
+	if got = CleanConnection(in); len(got) != maxConnSteps || got[0].At != 500 {
+		t.Fatalf("%d steps kept, the first at %v", len(got), got[0].At)
+	}
+	if CleanConnection(nil) != nil {
+		t.Fatal("steps out of nothing")
+	}
+}
+
 func TestCleanLimitsAndBadPage(t *testing.T) {
 	var evs []Event
 	for i := 0; i < MaxEvents+5; i++ {

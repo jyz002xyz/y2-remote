@@ -245,7 +245,9 @@ func (c *cli) status() int {
 }
 
 func (c *cli) printTrial(w io.Writer, t *admin.Trial) {
-	if t.Phase == settings.PhaseTrial {
+	if t.RevertFailed && t.RemainingMS == 0 {
+		fmt.Fprintln(w, c.tr("Pending: the previous settings could not be restored; trying again (check the free space and the settings file, or keep the new settings: y2-remotectl config confirm)"))
+	} else if t.Phase == settings.PhaseTrial {
 		fmt.Fprintln(w, c.trf("Pending: %d s left (keep: y2-remotectl config confirm, undo: y2-remotectl config revert)", (t.RemainingMS+999)/1000))
 	} else {
 		fmt.Fprintln(w, c.tr("Pending: starting with the new settings"))

@@ -2,12 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-
-	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"net/http"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
@@ -129,10 +129,15 @@ type Info struct {
 	Helper  bool     // whether the helper is connected
 }
 
+// ErrNoTrial means there is no settings change awaiting confirmation (Confirm and RevertAndRestart of SettingsHooks).
+var ErrNoTrial = errors.New("no change is awaiting confirmation")
+
 // SettingsHooks expose the pending-confirmation state and confirm/revert from clients (connects the Manager in
 // gateway/internal/settings).
 type SettingsHooks interface {
 	TrialDeadline() (time.Time, bool)
+	// RevertFailed reports whether the previous settings could not be restored so far
+	RevertFailed() bool
 	Confirm(by string) error
 	// RevertAndRestart reverts to the previous settings and restarts shortly afterwards (so the HTTP response can be sent)
 	RevertAndRestart(by string) error
@@ -201,6 +206,8 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 			res["settings_trial"] = map[string]any{
 				"deadline":     d.UTC().Format(time.RFC3339),
 				"remaining_ms": max(time.Until(d).Milliseconds(), 0),
+				// the previous settings could not be restored; the gateway tries again
+				"revert_failed": s.cfg.Settings.RevertFailed(),
 			}
 		}
 	}
@@ -230,8 +237,17 @@ func (s *Server) handleSettings(revert bool) func(http.ResponseWriter, *http.Req
 		} else {
 			err = s.cfg.Settings.Confirm("client")
 		}
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrNoTrial):
 			writeJSONError(w, http.StatusConflict, "no_trial", err.Error())
+			return
+		case err != nil && revert: // the change is still pending
+			s.log.Error("a client could not revert the settings change", "session", audit.Ref(ss.ID), "err", err)
+			writeJSONError(w, http.StatusInternalServerError, "revert_failed", "the previous settings could not be restored")
+			return
+		case err != nil:
+			s.log.Error("a client could not confirm the settings change", "session", audit.Ref(ss.ID), "err", err)
+			writeJSONError(w, http.StatusInternalServerError, "confirm_failed", "the settings change could not be confirmed")
 			return
 		}
 		s.log.Info("client "+map[bool]string{false: "confirmed", true: "reverted"}[revert]+" the settings change", "session", audit.Ref(ss.ID))

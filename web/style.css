@@ -379,11 +379,13 @@ body.input-active #video {
 
 #hud .label {
   display: inline-block;
-  width: 3.5em;
+  box-sizing: border-box;
+  min-width: 3.5em; /* a longer label takes more, so that it does not run into the control after it */
+  padding-right: 0.4em;
   color: #9ab;
 }
 /* English labels are longer than the Japanese ones */
-html:lang(en) #hud .label { width: 5em; }
+html:lang(en) #hud .label { min-width: 5em; }
 
 #hud .echo {
   min-height: 1.4em; /* one line high even when empty (so that the HUD height does not change when something appears) */

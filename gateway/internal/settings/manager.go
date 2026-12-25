@@ -90,6 +90,8 @@ type Manager struct {
 	started time.Time
 	// restarting is set once a restart has been requested (other changes are refused)
 	restarting bool
+	// revertFailed is set while the pending change could not be reverted (shown to the owner; tried again later)
+	revertFailed bool
 }
 
 // New creates a Manager.
@@ -721,7 +723,7 @@ func (m *Manager) trialLocked() *admin.Trial {
 	if p == nil {
 		return nil
 	}
-	t := &admin.Trial{Phase: p.Phase, Deadline: p.Deadline, Changes: p.Changes}
+	t := &admin.Trial{Phase: p.Phase, Deadline: p.Deadline, Changes: p.Changes, RevertFailed: m.revertFailed}
 	if p.Phase == PhaseTrial {
 		t.RemainingMS = max(p.Deadline.Sub(m.opt.Now()).Milliseconds(), 0)
 	}
@@ -738,8 +740,15 @@ func (m *Manager) TrialDeadline() (time.Time, bool) {
 	return m.pending.Deadline, true
 }
 
+// RevertFailed reports whether the pending change could not be reverted so far (it is tried again).
+func (m *Manager) RevertFailed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pending != nil && m.revertFailed
+}
+
 // ErrNoTrial means there is no change awaiting confirmation.
-var ErrNoTrial = errors.New("no change is awaiting confirmation")
+var ErrNoTrial = server.ErrNoTrial
 
 // Confirm confirms the pending change.
 func (m *Manager) Confirm(by string) error {
@@ -755,7 +764,7 @@ func (m *Manager) Confirm(by string) error {
 		m.timer.Stop()
 	}
 	changes := m.pending.Changes
-	m.pending = nil
+	m.pending, m.revertFailed = nil, false
 	_ = saveLast(m.opt.StateDir, admin.Last{Result: "confirmed", By: orUnknown(by), At: m.opt.Now()})
 	m.opt.Audit("settings_confirm", map[string]any{"by": orUnknown(by), "changes": changes})
 	m.opt.Log.Info("settings change confirmed", "by", orUnknown(by))
@@ -783,12 +792,16 @@ func (m *Manager) revertLocked(reason, by, cause string) error {
 	if err := restoreFile(p); err != nil {
 		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
 		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
-		m.opt.Audit("settings_revert_failed", map[string]any{"reason": reason, "error": err.Error()})
+		if !m.revertFailed { // once, not with every new attempt
+			m.opt.Audit("settings_revert_failed", map[string]any{"reason": reason, "error": err.Error()})
+		}
+		m.revertFailed = true
 		return err
 	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		// A restart would find the change still pending
 		m.opt.Log.Error("cannot remove the pending state", "err", err)
+		m.revertFailed = true
 		return err
 	}
 	if m.timer != nil {

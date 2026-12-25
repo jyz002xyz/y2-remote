@@ -13,12 +13,17 @@ type fakeHooks struct {
 	deadline          time.Time
 	trial             bool
 	confirmed, revert []string
+	broken            error // the settings file cannot be written
 }
 
 func (f *fakeHooks) TrialDeadline() (time.Time, bool) { return f.deadline, f.trial }
+func (f *fakeHooks) RevertFailed() bool               { return f.broken != nil }
 func (f *fakeHooks) Confirm(by string) error {
 	if !f.trial {
-		return errors.New("no change is awaiting confirmation")
+		return ErrNoTrial
+	}
+	if f.broken != nil {
+		return f.broken
 	}
 	f.confirmed = append(f.confirmed, by)
 	f.trial = false
@@ -26,7 +31,10 @@ func (f *fakeHooks) Confirm(by string) error {
 }
 func (f *fakeHooks) RevertAndRestart(by string) error {
 	if !f.trial {
-		return errors.New("no change is awaiting confirmation")
+		return ErrNoTrial
+	}
+	if f.broken != nil {
+		return f.broken
 	}
 	f.revert = append(f.revert, by)
 	f.trial = false
@@ -75,6 +83,33 @@ func TestSettingsAPI(t *testing.T) {
 	hooks.trial = true
 	if rec := postSettings(h, "revert", origin, admin); rec.Code != http.StatusOK || len(hooks.revert) != 1 {
 		t.Fatalf("revert: %d %v", rec.Code, hooks.revert)
+	}
+}
+
+// When the settings file cannot be written, the client is told so (not "nothing is awaiting confirmation"), without
+// the path or the system's error text, and the session says that restoring failed.
+func TestSettingsAPIWriteFails(t *testing.T) {
+	hooks := &fakeHooks{trial: true, deadline: time.Now().Add(-time.Second), broken: errors.New("/home/u/gateway.conf: no space")}
+	cfg := base()
+	cfg.Settings = hooks
+	s := newTestServer(t, cfg)
+	admin := loginAs(t, s, "admin", true)
+	for action, code := range map[string]string{"confirm": "confirm_failed", "revert": "revert_failed"} {
+		rec := postSettings(s.Handler(), action, "http://localhost:8443", admin)
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"`+code+`"`) {
+			t.Errorf("%s: %d %s", action, rec.Code, rec.Body)
+		}
+		if strings.Contains(rec.Body.String(), "gateway.conf") {
+			t.Errorf("%s: the answer names the file: %s", action, rec.Body)
+		}
+	}
+	tr, ok := s.sessionExtra(true)["settings_trial"].(map[string]any)
+	if !ok || tr["revert_failed"] != true || tr["remaining_ms"].(int64) != 0 {
+		t.Fatalf("settings_trial %v", tr)
+	}
+	hooks.broken = nil
+	if tr := s.sessionExtra(true)["settings_trial"].(map[string]any); tr["revert_failed"] != false {
+		t.Fatalf("settings_trial %v", tr)
 	}
 }
 

@@ -84,9 +84,9 @@ test('the word being typed: letters and apostrophes, Backspace, breaks', () => {
   assert.equal(t.word(), 'Teh');
   t.back();
   assert.equal(t.word(), 'Te');
-  assert.equal(t.char(' '), 'Te'); // a break returns the word that ended
+  assert.deepEqual(t.char(' '), []);
   assert.equal(t.word(), '');
-  assert.equal(t.char("'"), ''); // an apostrophe does not start a word
+  assert.deepEqual(t.char("'"), []); // an apostrophe does not start a word
   assert.equal(t.word(), '');
   for (const c of "don't") t.char(c);
   assert.equal(t.word(), "don't");
@@ -97,18 +97,41 @@ test('the word being typed: letters and apostrophes, Backspace, breaks', () => {
   assert.deepEqual(S.replacement('teh', 'the'), { backspaces: 3, text: 'the ' });
 });
 
-test('only words standing apart are returned for learning, not pieces of a password', () => {
+test('only words of a sentence are returned for learning, not a password or passphrase', () => {
   const learned = (s) => {
     const t = S.createTracker();
-    // '\n' stands for Enter, which the page passes as ''
-    return [...s].map((c) => t.char(c === '\n' ? '' : c)).filter((w) => w);
+    // '\n' stands for Enter, which the page passes as ''; '\b' for input that clears the word (a tap on the trackpad)
+    return [...s].flatMap((c) => (c === '\b' ? t.clear() || [] : t.char(c === '\n' ? '' : c)));
   };
   assert.deepEqual(learned('see zorblax, then go.'), ['see', 'zorblax', 'then', 'go']);
-  assert.deepEqual(learned('hunter\n'), []); // followed by Enter: an answer to a prompt
-  assert.deepEqual(learned('hunter2 '), []);
-  assert.deepEqual(learned('12hunter '), []);
-  assert.deepEqual(learned('zor#blax-qux '), []);
-  assert.deepEqual(learned('hunter\nthe '), ['the']);
+  assert.deepEqual(learned('see zorblax,'), []); // not known yet
+  assert.deepEqual(learned('correct horse battery staple\n'), []);
+  assert.deepEqual(learned('correct horse battery staple!\n'), []);
+  assert.deepEqual(learned('correct horse battery staple \bthen, '), ['then']); // a button instead of Enter
+  assert.deepEqual(learned('correct.horse.battery.staple\n'), []);
+  assert.deepEqual(learned('hunter\n'), []);
+  assert.deepEqual(learned('hunter2, then '), []);
+  assert.deepEqual(learned('so, 12hunter zor#blax-qux '), ['so']);
+  assert.deepEqual(learned('well, yes\ncorrect horse '), ['well']); // each line has to prove itself
+});
+
+test('a word replaced by a suggestion counts like a typed one', () => {
+  const t = S.createTracker();
+  const type = (s) => [...s].flatMap((c) => t.char(c));
+  assert.deepEqual(type('teh'), []);
+  assert.deepEqual(t.replaced('the'), []);
+  assert.equal(t.word(), '');
+  assert.deepEqual(type('end, so'), ['the', 'end']);
+  assert.deepEqual(t.replaced('some'), ['some']);
+});
+
+test('words typed before learning was turned on are not learned', () => {
+  const t = S.createTracker();
+  const type = (s) => [...s].flatMap((c) => t.char(c));
+  assert.deepEqual(type('correct horse sta'), []);
+  t.dropHeld();
+  assert.equal(t.word(), 'sta');
+  assert.deepEqual(type('ple, '), ['staple']);
 });
 
 test('a word that is also a property name of every object', () => {

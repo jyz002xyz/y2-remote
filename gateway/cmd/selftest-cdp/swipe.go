@@ -115,11 +115,11 @@ func notebookSwipe(ctx context.Context, cdp *client, lines <-chan string) error 
 		return err
 	}
 
-	// 3. Learning: a swiped word counts when it ends
+	// 3. Learning: a swiped word counts when it ends in a sentence (the words before learning was turned on do not)
 	if err := js(`document.getElementById('sug-learn').click(), 'ok'`); err != nil {
 		return err
 	}
-	if err := tapPadKey(ctx, cdp, "k-Space"); err != nil {
+	if err := typePad(ctx, cdp, ", "); err != nil {
 		return err
 	}
 	if _, err := waitSuggest(ctx, cdp, "[swipe] learning on: the ended word was counted", func(s sugState) bool { return s.Learn && s.Learned == 1 }); err != nil {

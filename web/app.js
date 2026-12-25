@@ -151,11 +151,15 @@
     teardown();
     connectReason = reason || 'initial';
     showTextMethod(null); // switching lasts only for the session; a new connection waits for the helper's notice
-    setStatus(ui.conn, msg('Connecting to signaling…'), 'warn');
+    setStatus(ui.conn, msg('Preparing the connection…'), 'warn');
+    noteConnStep('signaling');
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Only the "Reconnect" button asks for sharing that was stopped on the host to start again (docs/IPC.md section 9.3)
     ws = new WebSocket(`${proto}//${location.host}/ws${reason === 'reconnect' ? '?resume=1' : ''}`, window.Y2Session.wsProtocols());
-    ws.onopen = startPeer;
+    ws.onopen = () => {
+      noteConnStep('signaling_open');
+      return startPeer();
+    };
     // Signaling messages are handled one at a time, in arrival order (an answer is applied before the candidates that
     // follow it). Candidates that arrive before the answer are held until it is applied (onSignal)
     let chain = Promise.resolve();
@@ -165,6 +169,7 @@
       chain = chain.then(() => onSignal(m));
     };
     ws.onclose = async () => {
+      noteConnStep('signaling_closed');
       if (!offlineSince) offlineSince = performance.now();
       teardown();
       if (idleClosed) {
@@ -371,6 +376,7 @@
     };
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
+      noteConnStep(s);
       setStatus(ui.conn, connLabel(s), s === 'connected' ? 'ok' : (s === 'failed' ? 'bad' : 'warn'));
       if (selftest) console.log('SELFTEST state=' + s);
       // While interrupted, input would wait in the browser and reach the host later, aimed at an old picture: it is
@@ -405,11 +411,18 @@
     send({ type: 'offer', sdp: lowLatency ? sdp : stripPlayoutDelay(sdp) });
   }
 
+  // The last steps of connecting under their technical names, for "Save diagnostics" (the page shows plain words)
+  const CONN_STEPS = 20; // as many as the gateway keeps
+  let connSteps = [];
+  function noteConnStep(state) {
+    connSteps = [...connSteps, { at: Math.round(performance.now()), state }].slice(-CONN_STEPS);
+  }
+
   // Text of the WebRTC connection state (unknown states are shown as they are)
   function connLabel(s) {
     switch (s) {
       case 'new': return msg('Preparing');
-      case 'connecting': return msg('Connecting WebRTC…');
+      case 'connecting': return msg('Connecting the video…');
       case 'connected': return msg('Connected');
       case 'disconnected': return msg('Interrupted');
       case 'failed': return msg('Failed');
@@ -1887,6 +1900,7 @@
       page: { web: webLoaded, platform: hostPlatform, layout: window.Y2KeyInput.hostLayout(), user_agent: navigator.userAgent.slice(0, 200) },
       events: diagEvents,
       views: [diagView('now'), diagKbView].filter(Boolean),
+      connection: connSteps,
     };
     try {
       const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
@@ -2417,7 +2431,7 @@
     inputBlocked = on;
     clearTimeout(inputBlockedTimer);
     if (on) {
-      I.setText(inputBlockedEl, msg('A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close that window or move it to the back at the computer'));
+      I.setText(inputBlockedEl, msg('A window running as administrator is in front, so the mouse and keys cannot reach the computer. Close or minimize that window at the computer'));
       const v = visibleArea();
       inputBlockedEl.style.top = v ? `calc(${Math.round(v.offsetTop) + 56}px + env(safe-area-inset-top))` : '';
       inputBlockedTimer = setTimeout(() => {
@@ -3241,9 +3255,9 @@
     return typeof l === 'string' && [...l].length === 1 ? l : '';
   }
 
-  function sugLearnWord(w) {
-    if (!sugLearn || !w || sugStopReason() !== '') return;
-    sugLearned = SG.learn(sugLearned, w);
+  function sugLearnWords(words) {
+    if (!sugLearn || !words.length || sugStopReason() !== '') return;
+    for (const w of words) sugLearned = SG.learn(sugLearned, w);
     try { localStorage.setItem(SUG_WORDS_KEY, JSON.stringify(sugLearned)); } catch (_) { /* private mode, full */ }
     if (selftest) console.log('SELFTEST suggest learned words=' + Object.keys(sugLearned).length);
   }
@@ -3257,8 +3271,7 @@
     if (k.code === 'Backspace') { sugTracker.back(); return; }
     const ch = padChar(k);
     if (ch === '' && !['Enter', 'Tab'].includes(k.code)) { sugTracker.clear(); return; } // the caret may move
-    const ended = sugTracker.char(ch);
-    if (ended) sugLearnWord(ended);
+    sugLearnWords(sugTracker.char(ch));
   }
 
   // Draws the strip for the word now
@@ -3298,8 +3311,7 @@
     } finally {
       sugSending = false;
     }
-    sugTracker.clear();
-    sugLearnWord(chosen);
+    sugLearnWords(sugTracker.replaced(chosen));
     if (selftest) console.log(`SELFTEST suggest applied backspaces=${r.backspaces} keys=${keys.length} kind=${i}`);
     sugShow();
   }
@@ -3370,7 +3382,7 @@
     const before = sugTracker.word();
     const keys = [...(before ? ' ' : '') + word].map((ch) => window.Y2KeyInput.charToKey(ch, layout));
     if (keys.some((k) => !k)) { showToast(msg('This word cannot be typed with the host keyboard layout'), 4000); return; }
-    if (before) sugLearnWord(sugTracker.char(' '));
+    if (before) sugLearnWords(sugTracker.char(' '));
     sugSending = true;
     try {
       for (const k of keys) sendSoft(softMods.press(k.code, k.shift), 'suggest');
@@ -3387,7 +3399,9 @@
   sugRefresh = () => { sugLoadDict(); sugShow(); };
   sugOnInput = (obj) => {
     if (sugSending || obj.src === 'notebook') return;
-    if (sugTracker.word() !== '') { sugTracker.clear(); sugShow(); }
+    const shown = sugTracker.word() !== '';
+    sugTracker.clear(); // also the words held back from learning
+    if (shown) sugShow();
   };
 
   async function sugLoadDict() {
@@ -3450,6 +3464,7 @@
   });
   sugLearnBox.addEventListener('change', () => {
     sugLearn = sugLearnBox.checked;
+    sugTracker.dropHeld(); // the words typed before do not count
     try {
       localStorage.setItem(SUG_LEARN_KEY, sugLearn ? '1' : '0');
       sugLearned = sugLearn ? SG.parseLearned(localStorage.getItem(SUG_WORDS_KEY)) : {};
@@ -4126,9 +4141,11 @@
       return JSON.stringify({ stage: r(stage), hud: r(hud), row: keyrow.hidden ? null : r(keyrow), visible: window.innerHeight - Math.max(0, kbH),
         layout: hud.dataset.layout || '', docked: keyrow.classList.contains('docked') });
     };
-    // Where the notice is, with what it must stay clear of (M-11, 2026-12-22)
+    // Shows the banner of a pending settings change (null hides it)
+    window.__y2SelftestTrial = (t) => { showSettingsTrial(t); return 'ok'; };
     // The web version: v is what the server is taken to report on later connections ('' for the real one)
     window.__y2SelftestWebVersion = (v) => { webFake = v || ''; return webLoaded; };
+    // Where the notice is, with what it must stay clear of (M-11, 2026-12-22)
     window.__y2SelftestToast = () => {
       placeToast();
       const r = (el) => { if (el.hidden || el.getClientRects().length === 0) return null; const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
@@ -4427,12 +4444,21 @@
   }
 
   // The banner while a settings change waits for confirmation (when connected with new settings). Counts down the time
-  // left and disappears at the deadline
+  // left and disappears at the deadline, when the gateway restarts with the previous settings. If those cannot be
+  // restored, the gateway keeps running and tries again: the banner then says so and stays
+  const TRIAL_RECHECK_MS = 5000;
   const trialBox = $('settings-trial');
   const trialText = $('settings-trial-text');
   let trialTimer = null;
   let trialDeadline = 0;
   function showSettingsTrial(t) {
+    if (t && t.revert_failed === true && t.remaining_ms === 0) {
+      hideSettingsTrial();
+      I.setText(trialText, msg('The previous settings could not be restored. Trying again.'));
+      trialBox.hidden = false;
+      setTimeout(recheckSettingsTrial, TRIAL_RECHECK_MS);
+      return;
+    }
     if (!t || typeof t.remaining_ms !== 'number' || t.remaining_ms <= 0) {
       hideSettingsTrial();
       return;
@@ -4440,7 +4466,11 @@
     trialDeadline = performance.now() + t.remaining_ms;
     const tick = () => {
       const left = Math.ceil((trialDeadline - performance.now()) / 1000);
-      if (left <= 0) { hideSettingsTrial(); return; }
+      if (left <= 0) {
+        hideSettingsTrial();
+        setTimeout(recheckSettingsTrial, TRIAL_RECHECK_MS);
+        return;
+      }
       I.setText(trialText, msg('Trying the new settings. They will be reverted in {seconds} s.', { seconds: left }));
     };
     tick();
@@ -4452,13 +4482,27 @@
     trialBox.hidden = true;
     if (trialTimer) { clearInterval(trialTimer); trialTimer = null; }
   }
+  // Asks whether the change is still pending
+  let trialChecking = false;
+  async function recheckSettingsTrial() {
+    if (trialChecking || trialTimer) return;
+    trialChecking = true;
+    let s = null;
+    try {
+      const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers() });
+      s = await r.json();
+    } catch (_) { /* the gateway is restarting: loadSession asks again when the page reconnects */ }
+    trialChecking = false;
+    if (!trialTimer) showSettingsTrial(s && s.settings_trial);
+  }
   async function settingsAction(action) {
     $('settings-keep').disabled = $('settings-revert').disabled = true;
     try {
       const r = await fetch('/api/settings/' + action, { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: '{}' });
       const j = await r.json().catch(() => ({}));
       if (selftest) console.log(`SELFTEST settings_${action} status=${r.status}`);
-      hideSettingsTrial();
+      // still pending when it could not be done (500): the banner and its buttons stay
+      if (r.ok || j.error === 'no_trial') hideSettingsTrial();
       if (r.ok) {
         showToast(action === 'confirm' ? msg('The new settings were kept.')
           : msg('Reverting to the previous settings. The page reconnects when the gateway has restarted.'), TOAST_MS, 'settings');

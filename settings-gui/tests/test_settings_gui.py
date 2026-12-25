@@ -18,7 +18,7 @@ sys.path.insert(0, GUI_DIR)
 
 from y2remote_settings import i18n, pofile, protocol  # noqa: E402
 from y2remote_settings.model import (  # noqa: E402
-    Item, SettingsModel, describe_last, local_check, parse_duration, restart_outcome)
+    Item, SettingsModel, describe_last, local_check, parse_duration, restart_outcome, revert_failed)
 
 ITEMS = [
     {"key": "listen", "kind": "server", "type": "addr", "value": "127.0.0.1:8443", "default": "127.0.0.1:8443",
@@ -274,6 +274,15 @@ class HelpersTest(BothLanguages):
         old = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now - 3600))
         self.assertIsNone(restart_outcome({"last": {"result": "reverted", "at": old}}, 0, now))
         self.assertIsNone(restart_outcome(None, 0, now))
+
+    def test_revert_failed(self):
+        self.assertTrue(revert_failed({"trial": {"phase": "trial", "remaining_ms": 0, "revert_failed": True}}))
+        # While there is time left, the usual countdown is shown
+        self.assertFalse(revert_failed({"trial": {"phase": "trial", "remaining_ms": 5000, "revert_failed": True}}))
+        # A gateway that does not send the field
+        self.assertFalse(revert_failed({"trial": {"phase": "trial", "remaining_ms": 0}}))
+        self.assertFalse(revert_failed({}))
+        self.assertFalse(revert_failed(None))
 
     def test_local_check_messages(self):
         enum = Item.from_dict(ITEMS[3])
