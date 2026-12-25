@@ -120,9 +120,12 @@ func Routers(index int, like netip.Addr) ([]netip.Addr, error) {
 
 // Neighbor is what the kernel knows about the hardware address of an address.
 type Neighbor struct {
-	MAC       string        // lower case, with colons
-	Reachable bool          // confirmed recently enough for the kernel; it does not ask again
-	Confirmed time.Duration // how long ago the neighbor last answered (time asleep does not count)
+	MAC       string // lower case, with colons
+	Reachable bool   // confirmed recently enough for the kernel; it does not ask again
+	// How long ago the neighbor last answered (time asleep does not count). The kernel also takes the word of local
+	// programs for it: TCP that makes progress, and any program that sends with MSG_CONFIRM
+	Confirmed time.Duration
+	Updated   time.Duration // how long ago the state of the entry changed; confirming a reachable entry does not count
 }
 
 // NeighborOf looks up an address on an interface. It returns nil if there is no usable entry; entries that were set by
@@ -139,11 +142,14 @@ func NeighborOf(index int, addr netip.Addr) (*Neighbor, error) {
 			return nil
 		}
 		mac, ci := a[unix.NDA_LLADDR], a[unix.NDA_CACHEINFO]
-		if len(mac) != 6 || len(ci) < 4 {
+		if len(mac) != 6 || len(ci) < 12 {
 			return errors.New("neighbor without a hardware address or times")
 		}
-		out = &Neighbor{MAC: net.HardwareAddr(mac).String(), Reachable: nd.State&unix.NUD_REACHABLE != 0,
-			Confirmed: time.Duration(binary.NativeEndian.Uint32(ci)) * (time.Second / 100)} // USER_HZ
+		ago := func(b []byte) time.Duration { // in USER_HZ
+			return time.Duration(binary.NativeEndian.Uint32(b)) * (time.Second / 100)
+		}
+		// struct nda_cacheinfo: confirmed, used, updated, refcnt
+		out = &Neighbor{MAC: net.HardwareAddr(mac).String(), Reachable: nd.State&unix.NUD_REACHABLE != 0, Confirmed: ago(ci), Updated: ago(ci[8:])}
 		return nil
 	})
 	return out, err

@@ -15,7 +15,7 @@ func runNetworks(args []string) int {
 	fs := flag.NewFlagSet("networks", flag.ExitOnError)
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway networks")
-		fmt.Fprintln(fs.Output(), "Lists the networks this computer is connected to now, with the allow-network line for each (changes nothing).")
+		fmt.Fprintln(fs.Output(), "Lists the networks this computer is connected to now, with the allow-network line for each. Changes no settings; it asks the routers whether they are there.")
 	}
 	_ = fs.Parse(args)
 	if fs.NArg() > 0 {
@@ -34,6 +34,9 @@ func runNetworks(args []string) int {
 
 func (r *report) networks(cs []lannet.Candidate, managed bool) {
 	pr := func(s string) { fmt.Fprintln(r.w, s) }
+	if len(cs) > 0 {
+		r.private()
+	}
 	if !managed {
 		pr(r.T("NetworkManager does not answer: Wi-Fi networks cannot be allowed."))
 		pr("")
@@ -65,9 +68,6 @@ func (r *report) networks(cs []lannet.Candidate, managed bool) {
 	if len(cs) == 0 {
 		pr(r.T("This computer is not connected to a network that could be allowed."))
 	}
-	if len(cs) > 0 {
-		r.private()
-	}
 	if !usable {
 		return
 	}
@@ -83,7 +83,8 @@ func (r *report) networks(cs []lannet.Candidate, managed bool) {
 
 // private reminds that the output describes the user's own network: people paste it into public bug reports.
 func (r *report) private() {
-	fmt.Fprintln(r.w, r.T("Before you show this output to others (in a bug report, for example), replace the names, addresses and identifiers in it: they describe your network."))
+	fmt.Fprintln(r.w, r.T("Before you show this output to others (in a bug report, for example), replace the names, the addresses, and what follows nm: and router: in it. They describe your network; the address of a router can even tell where it is."))
+	fmt.Fprintln(r.w)
 }
 
 // printable quotes names that contain anything but letters, digits, spaces and plain signs: the name of a Wi-Fi

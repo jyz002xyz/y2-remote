@@ -160,6 +160,7 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 6. 次からは `https://host1.tailnet-example.ts.net/` を開いてログインします。管理者のパスキーなら、`/admin` で登録済みのパスキーを確かめたり、消したりできます
 
 うまく動かないときは、`journalctl --user -u y2-remote-gateway -u y2-remote-helper` でログを見てください。
+ログやコマンドの出力には、自分のネットワークの名前やアドレスが入っています。人に見せるときは、書き換えてください。
 ホストからログアウトしている間もゲートウェイを動かしたいときは、`loginctl enable-linger` を実行します。
 
 ## 証明書の選び方

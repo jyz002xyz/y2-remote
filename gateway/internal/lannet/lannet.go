@@ -36,6 +36,7 @@ type Network struct {
 	last     moment    // as of the last check
 	doubtful time.Time // when a check noticed that the machine may be somewhere else; older answers do not count
 	answered time.Time // when the router last answered a ping (zero if it did not since doubtful)
+	pings    bool      // the router has answered a ping before
 }
 
 // moment is what changes when the machine may have been moved to another network.
@@ -177,10 +178,11 @@ func pickAddr(p netip.Prefix, have []netip.Addr) (netip.Addr, error) {
 const routerMaxAge = 58 * time.Second
 
 // freshRouter tells whether an answer from the router, confirmed ago, still counts. After a sleep or a disconnection
-// only answers since then do: the machine may have been carried elsewhere.
-func freshRouter(confirmed time.Duration, now, doubtful time.Time) bool {
+// only answers since then do: the machine may have been carried elsewhere. The state of the kernel's entry must then
+// also have changed since (updated ago; 0 to leave this out), because programs of this machine refresh the other time.
+func freshRouter(confirmed, updated time.Duration, now, doubtful time.Time) bool {
 	if confirmed > routerMaxAge {
 		return false
 	}
-	return doubtful.IsZero() || confirmed < now.Sub(doubtful)
+	return doubtful.IsZero() || max(confirmed, updated) < now.Sub(doubtful)
 }

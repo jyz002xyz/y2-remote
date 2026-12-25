@@ -117,13 +117,13 @@ jobs:
           cd gateway
           # TestRealNetworkManager looks at the NetworkManager of a developer's machine; the others use a stand-in
           go test -race -count=1 -v -skip '^TestRealNetworkManager$' \
-            ./internal/lannet ./internal/vpnnet ./internal/netutil 2>&1 | tee "$t/log"
+            ./internal/lannet ./internal/rtnl ./internal/vpnnet ./internal/netutil 2>&1 | tee "$t/log"
           go test -race -count=1 -v -run '^TestNetwork' ./internal/server 2>&1 | tee -a "$t/log"
           if grep -e '--- SKIP' "$t/log"; then
             echo "these tests were skipped" >&2
             exit 1
           fi
-          test "$(grep -c 'in the namespace:' "$t/log")" -ge 5
+          test "$(grep -c 'in the namespace:' "$t/log")" -ge 7
   selftest:
     permissions:
       contents: read

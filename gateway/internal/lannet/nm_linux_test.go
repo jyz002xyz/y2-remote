@@ -2,6 +2,7 @@ package lannet
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -300,6 +301,17 @@ func TestWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls, good atomic.Int64
+	var last, broken atomic.Bool
+	var bus atomic.Pointer[dbus.Conn]
+	connect := connectBus
+	connectBus = func() (*dbus.Conn, error) {
+		if broken.Load() {
+			return nil, errors.New("no bus")
+		}
+		c, err := connect()
+		bus.Store(c)
+		return c, err
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
@@ -307,6 +319,7 @@ func TestWatch(t *testing.T) {
 		defer close(done)
 		n.Watch(ctx, func(ok bool) {
 			calls.Add(1)
+			last.Store(ok)
 			if ok {
 				good.Add(1)
 			}
@@ -332,6 +345,11 @@ func TestWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	until("the end of NetworkManager was not reported", func() bool { return good.Load() > was })
+	broken.Store(true)
+	_ = bus.Load().Close()
+	until("the loss of the bus was not reported", func() bool { return !last.Load() })
+	broken.Store(false)
+	until("not watching again", last.Load)
 	cancel()
 	<-done
 }

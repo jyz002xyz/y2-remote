@@ -134,13 +134,16 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
   - `router:<mac>`: the default router of the interface has this hardware address in the kernel's neighbor table, confirmed within the
     last 58 seconds (the gateway makes the kernel ask again when needed). Required for wired networks. It can be forged.
     Every check also pings the router. The kernel sends the ping to the hardware address it has, so an answer confirms that address
-    at once; a router that used to answer and is silent for 5 seconds has to be confirmed by the kernel anew
+    at once; a router that used to answer and is silent for 5 seconds has to be confirmed by the kernel anew.
+    The kernel's times also depend on the other programs of the host, which are trusted here (as in [SECURITY.md](../SECURITY.md))
   - `if:<interface>` with `router:`: for wired networks without NetworkManager
-  - After the interface was disconnected and connected, or the computer slept, only an answer that came later counts
+  - After the gateway started, the interface was disconnected and connected, or the computer slept, only an answer that came later counts
 - The gateway is told by the kernel and by NetworkManager when something changes, and then checks at once; if it cannot be told, the network
   counts as not there. The time asleep is the difference between two clocks of the kernel. It is looked at for every connection and
   every packet, so nothing is accepted after waking up before the network was checked again
-- `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host; both only read
+- `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host.
+  Both change no settings. They ask the default routers whether they are there (a ping and an empty UDP packet); `doctor` also looks up the
+  `allow-host` names and opens the ports for a moment
 - **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update
 - ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated
 - The Host header is accepted only for the listen address, `localhost:<port>` on loopback, and the `allow-host` names (DNS rebinding protection)

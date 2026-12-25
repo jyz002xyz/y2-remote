@@ -73,6 +73,9 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "check-config" || os.Args[1] == "doctor") {
 		// The rest is parsed exactly like the gateway's own arguments
 		checkConfig, checkDoctor = true, os.Args[1] == "doctor"
+		if checkDoctor {
+			newReport(os.Stdout).private() // first, so that it is there however the command ends
+		}
 		os.Args = append(os.Args[:1:1], os.Args[2:]...)
 	}
 	os.Exit(runGateway())

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -238,6 +239,35 @@ func TestNetworkSockets(t *testing.T) {
 		b, _ := os.ReadFile(log)
 		if o, c := strings.Count(string(b), `"network_open"`), strings.Count(string(b), `"network_closed"`); o != 2 || c != 1 {
 			t.Errorf("audit log: %s", b)
+		}
+
+		// The sockets ask whether the computer slept, about each connection
+		run("ip link del vpn0")
+		wait("interface_missing")
+		cancel()
+		links()
+		st, err := g.check()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var valid atomic.Bool
+		valid.Store(true)
+		l, e, err := s.openNetwork(st, valid.Load)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		defer l.Close()
+		go func() { _ = g.serve(l) }()
+		for port, want := range map[string]string{"8443": "hello", "8444": "open"} {
+			valid.Store(true)
+			if r := result("vpn1 10.8.0.2 " + port); r != want {
+				t.Errorf("port %s: %s", port, r)
+			}
+			valid.Store(false)
+			if r := result("vpn1 10.8.0.2 " + port); r == want {
+				t.Errorf("port %s after a sleep: %s", port, r)
+			}
 		}
 	})
 }

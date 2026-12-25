@@ -78,18 +78,20 @@ func TestPickAddr(t *testing.T) {
 func TestFreshRouter(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
-		confirmed time.Duration
-		woke      time.Time
-		want      bool
+		confirmed, updated time.Duration
+		woke               time.Time
+		want               bool
 	}{
-		{0, time.Time{}, true},
-		{50 * time.Second, time.Time{}, true},
-		{60 * time.Second, time.Time{}, false}, // the kernel starts new entries at twice 30 seconds
-		{5 * time.Second, now.Add(-3 * time.Second), false},
-		{2 * time.Second, now.Add(-3 * time.Second), true},
-		{0, now, false},
+		{0, 0, time.Time{}, true},
+		{50 * time.Second, time.Hour, time.Time{}, true},
+		{60 * time.Second, 0, time.Time{}, false}, // the kernel starts new entries at twice 30 seconds
+		{5 * time.Second, 0, now.Add(-3 * time.Second), false},
+		{2 * time.Second, 0, now.Add(-3 * time.Second), true},
+		{2 * time.Second, 2 * time.Second, now.Add(-3 * time.Second), true},
+		{0, 5 * time.Second, now.Add(-3 * time.Second), false},
+		{0, 0, now, false},
 	} {
-		if got := freshRouter(c.confirmed, now, c.woke); got != c.want {
+		if got := freshRouter(c.confirmed, c.updated, now, c.woke); got != c.want {
 			t.Errorf("%+v: %v", c, got)
 		}
 	}

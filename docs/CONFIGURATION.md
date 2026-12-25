@@ -205,7 +205,7 @@ never enough: the network has to be recognized, and as long as it is not, the ga
 
 2. Put one of them into `gateway.conf` with `listen = network:8443`, `rp-id` and `allow-host` as for a VPN. Make the host's name point to
    its address in the LAN, and let the router always give the host the same address
-3. If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 from the range (with ufw: `sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp`,
+3. If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 from the range (with ufw: `sudo ufw allow in on enp3s0 from 192.168.1.0/24 to any port 8443 proto tcp`,
    and the same for `8444` with `proto tcp` and `proto udp`)
 4. Restart the gateway. If a device cannot connect, run `y2-remote-gateway doctor` on the host: it checks the settings, the network, the ports
    and the certificate, and says what to do
@@ -214,6 +214,8 @@ never enough: the network has to be recognized, and as long as it is not, the ga
 
 - **Every device in it reaches the login page**, including those of guests, household appliances and any device that was broken into. Let
   guests use a separate Wi-Fi (a guest network). Without your passkey nobody gets further
+- **Any device in it can also interrupt your connections**, and keep you out while it goes on, by disturbing how devices in a LAN find each
+  other. It does not get in that way
 - **Do not allow a Wi-Fi whose password others know**, such as that of a cafe or a hotel, or one you gave to guests. Whoever knows the password can set
   up a Wi-Fi that looks the same, and the gateway cannot tell the difference
 - For wired networks, the router is recognized by its hardware address. This keeps the gateway from listening by accident on another network. It
@@ -232,7 +234,7 @@ How a network is recognized:
   listening and ends the connections. After the computer has slept, it accepts nothing until the network was checked again
 - If the cable stays plugged in and only something behind it changes (a switch is connected to another network, for example), it takes some
   seconds until the gateway notices, or up to about a minute if your router does not answer pings. Until then, the login page can be
-  reached from the other network. After the router was away, it can take as long until the gateway listens again
+  reached from the other network. After the router was away, or the gateway was started, it can take as long until the gateway listens
 - Not possible: a wired network without a router, bridges and other virtual interfaces, Wi-Fi without NetworkManager
 - Only one network can be allowed. To use y2-remote at home and elsewhere, a VPN fits better
 

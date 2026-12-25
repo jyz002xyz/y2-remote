@@ -149,6 +149,7 @@ Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.
 6. From then on, open `https://host1.tailnet-example.ts.net/` and log in. Administrators can list and delete passkeys at `/admin`
 
 If it does not work, look at `journalctl --user -u y2-remote-gateway -u y2-remote-helper`.
+Logs and the output of the commands contain names and addresses of your network. Replace them before you show them to others.
 To keep the gateway running while you are logged out, run `loginctl enable-linger`.
 
 ## Choosing a certificate

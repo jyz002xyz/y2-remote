@@ -101,8 +101,8 @@ var messagesJA = lang.Pairs(
 	"ネットワークの状態を調べられませんでした（%s）",
 
 	// doctor and networks
-	"Before you show this output to others (in a bug report, for example), replace the names, addresses and identifiers in it: they describe your network.",
-	"この出力を不具合の報告などで人に見せるときは、名前、アドレス、識別子を書き換えてください。自分のネットワークの情報が入っています。",
+	"Before you show this output to others (in a bug report, for example), replace the names, the addresses, and what follows nm: and router: in it. They describe your network; the address of a router can even tell where it is.",
+	"この出力を不具合の報告などで人に見せるときは、名前、アドレス、nm: と router: の後ろを書き換えてください。自分のネットワークの情報です。ルーターのアドレスからは、置いてある場所まで分かることがあります。",
 
 	// networks
 	"The networks cannot be listed: %v",

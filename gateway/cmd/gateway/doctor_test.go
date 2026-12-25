@@ -75,7 +75,7 @@ func TestDoctor(t *testing.T) {
 		"firewall":         {func(d *doctor) { d.ufwConf = ufw }, nil, 0, "sudo ufw allow from 192.168.1.0/24 to 192.168.1.7 port 18544 proto udp"},
 	} {
 		code, got := run(c.mod, c.err)
-		if code != c.code || !strings.Contains(got, c.want) || !strings.Contains(got, "Before you show this output to others") {
+		if code != c.code || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %d\n%s", name, code, got)
 		}
 	}
@@ -94,6 +94,17 @@ func TestDoctor(t *testing.T) {
 	}
 }
 
+// The reminder comes first, however the command ends
+func TestDoctorReminder(t *testing.T) {
+	t.Setenv("LC_ALL", "C.UTF-8")
+	for _, args := range [][]string{{"doctor", "-config", "none"}, {"doctor", "-config", "/nonexistent/gateway.conf"}, {"doctor", "-config", "none", "extra"}} {
+		out, _, _ := runMain(t, args...)
+		if !strings.HasPrefix(string(out), "Before you show this output to others") {
+			t.Errorf("%v: %s", args, out)
+		}
+	}
+}
+
 func TestNetworksOutput(t *testing.T) {
 	cs := []lannet.Candidate{
 		{Kind: lannet.KindWifi, Interface: "wlan0", Name: "Home\x1b[31m", Address: netip.MustParseAddr("192.168.1.7"), Line: "192.168.1.0/24 nm:x"},
@@ -103,7 +114,7 @@ func TestNetworksOutput(t *testing.T) {
 		var b bytes.Buffer
 		(&report{Printer: lang.Printer{Lang: l, Catalogs: catalogs}, w: &b}).networks(cs, true)
 		s := b.String()
-		if !strings.Contains(s, private) || strings.Contains(s, "\x1b") || !strings.Contains(s, "\n  allow-network = 192.168.1.0/24 nm:x\n") || strings.Contains(s, "nm:y") {
+		if first, _, _ := strings.Cut(s, "\n"); !strings.Contains(first, private) || strings.Contains(s, "\x1b") || !strings.Contains(s, "\n  allow-network = 192.168.1.0/24 nm:x\n") || strings.Contains(s, "nm:y") {
 			t.Errorf("%s:\n%s", l, s)
 		}
 	}

@@ -161,7 +161,7 @@ func (n *Network) checkRouter(index int, own netip.Addr) error {
 		}
 		if try == 0 && nb != nil && nb.MAC == n.Router {
 			wait := 200 * time.Millisecond
-			if !n.answered.IsZero() {
+			if !n.answered.IsZero() || time.Since(n.doubtful) < 10*time.Second {
 				wait = time.Second
 			}
 			if echo(index, r, wait) {
@@ -169,7 +169,7 @@ func (n *Network) checkRouter(index int, own netip.Addr) error {
 					return err
 				}
 				if nb != nil && nb.MAC == n.Router { // it was not replaced meanwhile
-					n.answered = time.Now()
+					n.answered, n.pings = time.Now(), true
 					return nil
 				}
 			} else if !n.answered.IsZero() && time.Since(n.answered) > routerSilence {
@@ -179,7 +179,13 @@ func (n *Network) checkRouter(index int, own netip.Addr) error {
 		if nb == nil || !nb.Reachable {
 			nudge(index, r)
 		}
-		if nb != nil && freshRouter(nb.Confirmed, time.Now(), n.doubtful) {
+		// Without pings there is only the time of the confirmation: while TCP makes progress, the kernel never asks
+		// again, so waiting for a change of state could take forever
+		var updated time.Duration
+		if nb != nil && n.pings {
+			updated = nb.Updated
+		}
+		if nb != nil && freshRouter(nb.Confirmed, updated, time.Now(), n.doubtful) {
 			if nb.MAC != n.Router {
 				return ReasonRouterOther
 			}
@@ -208,6 +214,10 @@ func nudge(index int, r netip.Addr) {
 // Watch reports changes: ok is false while they cannot be seen, in which case the network must not be used.
 // It returns when ctx is done.
 func (n *Network) Watch(ctx context.Context, changed func(ok bool)) {
+	// What was before is not known: the computer may have slept or been carried elsewhere just now
+	n.mu.Lock()
+	n.doubt()
+	n.mu.Unlock()
 	var mu sync.Mutex
 	var kernel, manager bool
 	manager = n.UUID == ""

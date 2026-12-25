@@ -1,14 +1,18 @@
 package lannet
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netnstest"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
@@ -181,6 +185,20 @@ func TestCheckWired(t *testing.T) {
 		run("ip neigh flush dev eth7")
 		check("confirmed after waking up", nil)
 
+		// The gateway starts: what the kernel learned earlier may be from before a sleep or from another network
+		run(in + "ip link set r7 arp off")
+		check("still known", nil)
+		started := make(chan struct{})
+		ctx2, cancel2 := context.WithCancel(t.Context())
+		var once sync.Once
+		go n.Watch(ctx2, func(bool) { once.Do(func() { close(started) }) })
+		<-started
+		check("after the start", ReasonRouterUnknown)
+		cancel2()
+		run(in + "ip link set r7 arp on")
+		run("ip neigh flush dev eth7")
+		check("confirmed after the start", nil)
+
 		// The router is replaced without the link going down
 		run(in + "ip link set r7 address 02:00:5e:10:00:99")
 		run("ip neigh flush dev eth7")
@@ -215,6 +233,12 @@ func TestCheckWired(t *testing.T) {
 			t.Errorf("the kernel noticed the change by itself, so this tests nothing: %+v %v", nb, err)
 		}
 		check("still silent", ReasonRouterUnknown)
+		// Programs of this computer can tell the kernel that the router is there. That is not an answer from it
+		confirm(t, l.Index, "192.168.1.1")
+		if nb, err := rtnl.NeighborOf(l.Index, netip.MustParseAddr("192.168.1.1")); err != nil || nb == nil || nb.Confirmed > time.Second {
+			t.Errorf("the time was not refreshed, so this tests nothing: %+v %v", nb, err)
+		}
+		check("only a program says so", ReasonRouterUnknown)
 		run(in + "ip link set r7 address " + routerMAC)
 		run(in + "ip link set r7 arp on") // it has to find this side again
 		check("back", nil)
@@ -223,6 +247,86 @@ func TestCheckWired(t *testing.T) {
 		run(in + "ip link set r7 address 02:00:5e:10:00:99")
 		run("ip neigh flush dev eth7")
 		check("router replaced, with pings", ReasonRouterOther)
+	})
+}
+
+// confirm sends a packet with the flag that says that the neighbor is known to be there.
+func confirm(t *testing.T, index int, to string) {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_BINDTOIFINDEX, index); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Sendto(fd, []byte("x"), unix.MSG_CONFIRM, &unix.SockaddrInet4{Port: 9, Addr: netip.MustParseAddr(to).As4()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only the answer to the very packet that was sent counts, and only from the address that it was sent to
+func TestEchoMatches(t *testing.T) {
+	netnstest.Run(t, func(t *testing.T) {
+		for f, v := range map[string]string{"ping_group_range": "0 0", "icmp_echo_ignore_all": "1"} {
+			if err := os.WriteFile("/proc/sys/net/ipv4/"+f, []byte(v), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		netnstest.Command(t, "ip link set lo up")
+		raw := func(bind string) int {
+			fd, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.IPPROTO_ICMP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Bind(fd, &unix.SockaddrInet4{Addr: netip.MustParseAddr(bind).As4()}); err != nil {
+				t.Fatal(err)
+			}
+			return fd
+		}
+		in, other := raw("127.0.0.1"), raw("127.0.0.2")
+		var from, flip atomic.Int64
+		go func() { // answers in place of the kernel
+			b := make([]byte, 256)
+			for {
+				k, err := unix.Read(in, b)
+				if err != nil {
+					return
+				}
+				if k != 20+8+16 || b[20] != 8 {
+					continue
+				}
+				p := bytes.Clone(b[20:k])
+				p[0], p[2], p[3] = 0, 0, 0
+				p[len(p)-1] ^= byte(flip.Load())
+				var sum uint32
+				for i := 0; i < len(p); i += 2 {
+					sum += uint32(p[i])<<8 | uint32(p[i+1])
+				}
+				for sum>>16 != 0 {
+					sum = sum&0xffff + sum>>16
+				}
+				p[2], p[3] = byte(^sum>>8), byte(^sum)
+				_ = unix.Sendto(int(from.Load()), p, 0, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
+			}
+		}()
+		for _, c := range []struct {
+			what string
+			from int
+			flip int64
+			want bool
+		}{
+			{"the right answer", in, 0, true},
+			{"other data", in, 1, false},
+			{"another sender", other, 0, false},
+		} {
+			from.Store(int64(c.from))
+			flip.Store(c.flip)
+			if got := echo(1, netip.MustParseAddr("127.0.0.1"), 300*time.Millisecond); got != c.want {
+				t.Errorf("%s: %v", c.what, got)
+			}
+		}
 	})
 }
 
