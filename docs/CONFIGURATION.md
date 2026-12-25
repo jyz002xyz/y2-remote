@@ -230,6 +230,9 @@ How a network is recognized:
 - As with a VPN, the host itself cannot open the page under this name, and a host shared with others is not suitable
 - The gateway notices when the connection changes, and checks every 2 seconds. When the network is no longer recognized, it stops
   listening and ends the connections. After the computer has slept, it accepts nothing until the network was checked again
+- If the cable stays plugged in and only something behind it changes (a switch is connected to another network, for example), it can take
+  up to about a minute until the gateway notices. After the router was away or without NetworkManager after a sleep, it can also take up to
+  about a minute until it listens again
 - Not possible: a wired network without a router, bridges and other virtual interfaces, Wi-Fi without NetworkManager
 - Only one network can be allowed. To use y2-remote at home and elsewhere, a VPN fits better
 
