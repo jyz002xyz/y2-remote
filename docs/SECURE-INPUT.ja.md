@@ -71,7 +71,7 @@ HUD の「鍵入力」の欄（`web/keyinput.js`）を使えば避けられま�
 
 | メッセージ | 向き | 項目 |
 |---|---|---|
-| CONTROL `input_scene` | ヘルパー → ゲートウェイ → クライアント | `scene`：`normal` / `locked` / `password` / `unknown`（ロックの状態が不明）。画面共有の開始時と、場面が変わるたびに送る |
+| CONTROL `input_scene` | ヘルパー → ゲートウェイ → クライアント | `scene`：`normal` / `locked` / `password` / `unknown`（ロックの状態が不明。Windows のヘルパーでは、パスワードの欄にいるかどうか分からない）。画面共有の開始時と、場面が変わるたびに送る |
 | CONTROL `secure_input_refused` | ヘルパー → ゲートウェイ → クライアント | なし（内容も件数も含まない） |
 | CONTROL `host_layout` | ゲートウェイ → ヘルパー | `layout`：`us` / `jp`。`capture_start` のときと、設定が変わったときに送る |
 | CONTROL `input_counts_request` | ゲートウェイ → ヘルパー | なし |

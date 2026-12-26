@@ -33,7 +33,10 @@ const queryTimeoutMs = 1000
 // object is a COM interface pointer.
 type object struct{ vtbl *[64]uintptr }
 
-// call calls method n and returns its HRESULT as an error.
+// call calls method n and returns its HRESULT as an error. The directive keeps the variables whose addresses are in args
+// in place until it returns: this is not a call of package syscall itself, for which the compiler does so.
+//
+//go:uintptrescapes
 func (o *object) call(n int, args ...uintptr) error {
 	r, _, _ := syscall.SyscallN(o.vtbl[n], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	if int32(r) < 0 {
@@ -85,8 +88,8 @@ func passwordFocused(automation *object) (bool, error) {
 	if err := automation.call(automationFocusedElement, uintptr(unsafe.Pointer(&element))); err != nil {
 		return false, err
 	}
-	if element == nil {
-		return false, errors.New("nothing has the focus")
+	if element == nil { // nothing has the focus
+		return false, nil
 	}
 	defer element.release()
 	var is int32

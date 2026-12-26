@@ -73,8 +73,9 @@ type Config struct {
 	DetectLayout func() (layout, from string)
 	// PasswordFocused reports whether the focused element is a password field (UI Automation IsPassword). nil means it
 	// cannot be detected (the scene is then always normal on the default desktop; the key-input field is the fallback).
-	// With fresh it looks now (before committed text is typed); otherwise the answer may be a moment old
-	PasswordFocused func(fresh bool) bool
+	// known is false when it cannot be told at the moment. With fresh it looks now (before committed text is typed);
+	// otherwise the answer may be a moment old
+	PasswordFocused func(fresh bool) (password, known bool)
 	// Desktop is the input desktop state (secure helper only)
 	Desktop *desktop.State
 	// ForegroundElevated reports whether the foreground window belongs to a process with a higher integrity level
@@ -363,7 +364,7 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 		s.cp.moves.Injected(v.X, v.Y)
 		err = in.Wheel(v.X, v.Y, v.DX, v.DY)
 	case *ipc.Key:
-		scene := s.currentScene(false)
+		scene, _ := s.currentScene(false)
 		if v.Down && s.lockedForUser() {
 			return // see lockedForUser (key releases still go out, so that nothing stays pressed)
 		}
@@ -408,14 +409,17 @@ func (s *session) release(m ipc.Message) bool {
 // currentScene decides the scene at the time of injection and tells the gateway when it changed (before the input is
 // handled, so the client's HUD and the gateway's counting follow the decision). It is also called by the desktop
 // watcher, so the scene state is guarded by sceneMu. fresh: see Config.PasswordFocused.
-func (s *session) currentScene(fresh bool) string {
+//
+// unsure: the focus may be in a password field. The scene is unknown once that lasts; a program that is slow to answer
+// for once does not change it.
+func (s *session) currentScene(fresh bool) (scene string, unsure bool) {
 	s.sceneMu.Lock()
 	defer s.sceneMu.Unlock()
 	return s.currentSceneLocked(fresh)
 }
 
-func (s *session) currentSceneLocked(fresh bool) string {
-	scene := ipc.SceneNormal
+func (s *session) currentSceneLocked(fresh bool) (scene string, unsure bool) {
+	scene = ipc.SceneNormal
 	switch {
 	case s.h.cfg.Secure && (s.secureDesktopActive() || !s.elevated.Load()):
 		scene = ipc.SceneLocked
@@ -426,8 +430,14 @@ func (s *session) currentSceneLocked(fresh bool) string {
 		// the user helper sees the lock screen only as "another desktop" (a UAC prompt looks the same); the client
 		// says that input cannot be sent there (no secure_desktop capability)
 		scene = ipc.SceneLocked
-	case s.h.cfg.PasswordFocused != nil && s.h.cfg.PasswordFocused(fresh):
-		scene = ipc.ScenePassword
+	case s.h.cfg.PasswordFocused != nil:
+		password, known := s.h.cfg.PasswordFocused(fresh)
+		unsure = !known
+		if password {
+			scene = ipc.ScenePassword
+		} else if unsure && !(fresh && s.scene == ipc.SceneNormal) {
+			scene = ipc.SceneUnknown
+		}
 	}
 	if scene != s.scene {
 		s.scene = scene
@@ -441,7 +451,7 @@ func (s *session) currentSceneLocked(fresh bool) string {
 			s.log.Debug("cannot send input_scene", "err", err)
 		}
 	}
-	return scene
+	return scene, unsure
 }
 
 // text enters committed text. In secure scenes it is typed as keystrokes on the host's layout and nothing about it is
@@ -467,9 +477,10 @@ func (s *session) logElevatedText(path string, t *ipc.Text, scene string, err er
 }
 
 func (s *session) text(t *ipc.Text) error {
-	if scene := s.currentScene(true); s.lockedForUser() {
+	scene, unsure := s.currentScene(true)
+	if s.lockedForUser() {
 		return nil // see lockedForUser
-	} else if scene != ipc.SceneNormal {
+	} else if scene != ipc.SceneNormal && !unsure {
 		err := s.cp.in.TypeSecure(t.Text, s.lookup())
 		s.logElevatedText("typed as keystrokes (secure scene)", t, scene, err)
 		if input.IsUntypeable(err) {
@@ -489,6 +500,11 @@ func (s *session) text(t *ipc.Text) error {
 			s.counts.SecureInputSends++
 		}
 		return nil
+	}
+	if unsure {
+		// It may be a password: never through the clipboard, and nothing is logged or counted. Not as keystrokes either,
+		// which would refuse text for all the ordinary fields that cannot be told
+		return s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, s.lockedForUser)
 	}
 	s.log.Debug("TEXT", "seq", t.N, "method", s.method)
 	switch s.method {

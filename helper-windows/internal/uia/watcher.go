@@ -14,8 +14,8 @@ const (
 	// freshWait is how long a caller that needs a fresh answer waits for it. A program that does not respond must not
 	// hold up the input
 	freshWait = 150 * time.Millisecond
-	// keepOnError is how long the last answer stands while UI Automation cannot tell
-	keepOnError = 2 * time.Second
+	// keep is how long the last answer stands while there is no new one. After that it is not known
+	keep = 2 * time.Second
 )
 
 // Watcher keeps the last answer. The queries run one at a time on their own goroutine, because the program that has
@@ -27,6 +27,7 @@ type Watcher struct {
 	mu       sync.Mutex
 	password bool
 	known    time.Time     // when password was last read
+	failed   bool          // the last query ended with an error
 	tried    time.Time     // when the last query ended
 	asked    uint64        // number of the last request
 	answered uint64        // requests up to this one are answered by a query that started after them
@@ -51,13 +52,10 @@ func (w *Watcher) run(ctx context.Context) {
 		password, err := w.query()
 		now := time.Now()
 		w.mu.Lock()
-		switch {
-		case err == nil:
+		if err == nil {
 			w.password, w.known = password, now
-		case now.Sub(w.known) > keepOnError:
-			w.password = false
 		}
-		w.tried = now
+		w.failed, w.tried = err != nil, now
 		w.answered = upTo
 		close(w.changed)
 		w.changed = make(chan struct{})
@@ -75,16 +73,26 @@ func (w *Watcher) ask() uint64 {
 	return w.asked
 }
 
-// PasswordFocused reports whether the focus is in a password field. With fresh it waits (shortly) for a query that
-// starts now; otherwise it returns the last answer at once and refreshes it in the background when it is old.
-func (w *Watcher) PasswordFocused(fresh bool) bool {
+// last returns the last answer while it stands. The caller holds mu.
+func (w *Watcher) last() (password, known bool) {
+	if time.Since(w.known) > keep {
+		return false, false
+	}
+	return w.password, true
+}
+
+// PasswordFocused reports whether the focus is in a password field; known is false if that cannot be told. With fresh
+// it waits (shortly) for a query that starts now. If that gives no answer, the focus may have moved since the last one,
+// so only a last answer of "password field" still counts. Otherwise it returns the last answer at once and refreshes it
+// in the background when it is old.
+func (w *Watcher) PasswordFocused(fresh bool) (password, known bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !fresh {
 		if w.asked == w.answered && time.Since(w.tried) > maxAge {
 			w.ask()
 		}
-		return w.password
+		return w.last()
 	}
 	n := w.ask()
 	timeout := time.NewTimer(freshWait)
@@ -97,8 +105,13 @@ func (w *Watcher) PasswordFocused(fresh bool) bool {
 			w.mu.Lock()
 		case <-timeout.C:
 			w.mu.Lock()
-			return w.password
+			password, _ = w.last()
+			return password, password
 		}
 	}
-	return w.password
+	if w.failed {
+		password, _ = w.last()
+		return password, password
+	}
+	return w.password, true
 }

@@ -70,7 +70,7 @@ own keyboard of the notebook layout) for passwords typed on a phone or tablet.
 
 | Message | Direction | Fields |
 |---|---|---|
-| CONTROL `input_scene` | helper → gateway → client | `scene`: `normal` / `locked` / `password` / `unknown` (lock state unknown). Sent when screen sharing starts and on every change |
+| CONTROL `input_scene` | helper → gateway → client | `scene`: `normal` / `locked` / `password` / `unknown` (lock state unknown; from the Windows helper: it cannot be told whether a password field has the focus). Sent when screen sharing starts and on every change |
 | CONTROL `secure_input_refused` | helper → gateway → client | none (no content, no count) |
 | CONTROL `host_layout` | gateway → helper | `layout`: `us` / `jp` (sent at `capture_start` and when the setting changes) |
 | CONTROL `input_counts_request` | gateway → helper | none |

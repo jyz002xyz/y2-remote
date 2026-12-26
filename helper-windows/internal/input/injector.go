@@ -1,6 +1,7 @@
 package input
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -213,6 +214,9 @@ func (in *Injector) TypeSecure(text string, lookup KeyLookup) error {
 	}
 	serr := in.s.Send(ev)
 	clear(ev)
+	if errors.Is(serr, ErrNotNow) {
+		return fmt.Errorf("%w: %w", errTyping, ErrNotNow)
+	}
 	if serr != nil {
 		return errTyping
 	}
@@ -247,7 +251,11 @@ func (in *Injector) ReleaseAll() string {
 	in.mu.Unlock()
 	if len(ev) > 0 {
 		if err := in.s.Send(ev); err != nil {
-			in.log.Warn("releasing keys and buttons failed", "err", err)
+			level := slog.LevelWarn
+			if errors.Is(err, ErrNotNow) {
+				level = slog.LevelDebug // other users can read the event log: it would tell when the screen was locked
+			}
+			in.log.Log(context.Background(), level, "releasing keys and buttons failed", "err", err)
 		}
 	}
 	return fmt.Sprintf("keys=[%s] buttons=[%s]", strings.Join(names, ","), strings.Join(bnames, ","))

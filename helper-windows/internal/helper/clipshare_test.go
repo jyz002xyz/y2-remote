@@ -180,7 +180,7 @@ func TestClipboardSharingInPasswordField(t *testing.T) {
 	r := newRig(t, func(c *Config) {
 		c.ClipShare = share
 		c.ForegroundPoll = 5 * time.Millisecond
-		c.PasswordFocused = func(bool) bool { return password.Load() }
+		c.PasswordFocused = func(bool) (bool, bool) { return password.Load(), true }
 	})
 	r.send(&ipc.ClipControl{Kind: ipc.ClipPolicyKind, Policy: clipPolicy()})
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})

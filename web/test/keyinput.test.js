@@ -362,6 +362,7 @@ test('secure input scenes: a quiet notice for locked, password and unknown, noth
   assert.equal(I.text(K.sceneNotice('locked', 'windows'), true), 'Lock screen or administrator prompt: input cannot be sent (use the Windows computer)');
   assert.equal(I.text(K.sceneNotice('locked', 'windows', true), true), 'Lock screen: sent as keystrokes');
   assert.equal(I.text(K.sceneNotice('unknown'), true), 'Lock state unknown: use the key-input field for passwords');
+  assert.equal(I.text(K.sceneNotice('unknown', 'windows', true), true), 'Cannot tell password fields at the moment: use the key-input field for passwords');
   assert.match(I.text(K.refusedNotice(), true), /^This field cannot take these characters .*Japanese keyboard/);
   assert.deepEqual(K.SCENES, ['normal', 'locked', 'password', 'unknown']);
 });

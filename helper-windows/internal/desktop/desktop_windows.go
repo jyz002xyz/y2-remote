@@ -127,11 +127,16 @@ func NewThread(ctx context.Context, log *slog.Logger, onlySecure bool, other fun
 // otherAllowed reports whether a function may run on a desktop that is not the secure one (called on the thread).
 func (t *Thread) otherAllowed() bool { return t.other != nil && t.other() }
 
+// followWarnAfter is how long attaching to the input desktop has to fail before there is a warning.
+const followWarnAfter = 10 * time.Second
+
 func (t *Thread) loop(ctx context.Context, log *slog.Logger) {
 	runtime.LockOSThread()
 	// The thread is never unlocked: it ends with its desktop attached, and the runtime discards it
 	var cur windows.Handle
 	var curName string
+	var failing time.Time // since when follow fails
+	warned := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -142,10 +147,20 @@ func (t *Thread) loop(ctx context.Context, log *slog.Logger) {
 		case j := <-t.work:
 			h, name, err := follow(cur, curName)
 			if err != nil {
-				log.Warn("cannot switch the injection thread to the input desktop", "err", err)
+				// It fails for a moment while the desktops are being switched. Other users can read the event log, which is
+				// not to tell when that was
+				level := slog.LevelDebug
+				switch now := time.Now(); {
+				case failing.IsZero():
+					failing = now
+				case !warned && now.Sub(failing) > followWarnAfter:
+					level, warned = slog.LevelWarn, true
+				}
+				log.Log(ctx, level, "cannot switch the injection thread to the input desktop", "err", err)
 				j.errc <- err
 				continue
 			}
+			failing, warned = time.Time{}, false
 			if h != cur {
 				if cur != 0 {
 					closeDesktop(cur)

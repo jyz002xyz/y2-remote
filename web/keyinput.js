@@ -164,7 +164,11 @@
           return msg('Lock screen or administrator prompt: input cannot be sent (use the Windows computer)');
         }
         return msg('Lock screen: sent as keystrokes');
-      case 'unknown': return msg('Lock state unknown: use the key-input field for passwords');
+      case 'unknown':
+        if (platform === 'windows') { // it always knows the desktop, but not always the field
+          return msg('Cannot tell password fields at the moment: use the key-input field for passwords');
+        }
+        return msg('Lock state unknown: use the key-input field for passwords');
       default: return null;
     }
   }

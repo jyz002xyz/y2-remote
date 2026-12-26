@@ -335,7 +335,7 @@ func TestClipboardMethod(t *testing.T) {
 
 func TestPasswordScene(t *testing.T) {
 	var password atomic.Bool
-	r := newRig(t, func(c *Config) { c.PasswordFocused = func(bool) bool { return password.Load() } })
+	r := newRig(t, func(c *Config) { c.PasswordFocused = func(bool) (bool, bool) { return password.Load(), true } })
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 	r.expect(ipc.CtrlInputScene)
 	r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
@@ -378,12 +378,76 @@ func TestPasswordScene(t *testing.T) {
 
 // Committed text asks for a fresh answer about the password field: the client can have moved the focus just before
 func TestTextLooksAtTheFieldNow(t *testing.T) {
-	r := newRig(t, func(c *Config) { c.PasswordFocused = func(fresh bool) bool { return fresh } })
+	r := newRig(t, func(c *Config) { c.PasswordFocused = func(fresh bool) (bool, bool) { return fresh, true } })
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 	r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
 	r.send(&ipc.Text{Text: "a"})
 	if c := r.counts(); c != (ipc.InputCounts{SecureInputSends: 1}) {
 		t.Fatalf("counts %+v", c)
+	}
+}
+
+// While it cannot be told whether the field is one for passwords, text does not go through the clipboard, and nothing is
+// logged or counted. The scene changes only if that lasts
+func TestPasswordFieldUnknown(t *testing.T) {
+	var freshKnown, known atomic.Bool
+	known.Store(true)
+	freshKnown.Store(true)
+	r := newRig(t, func(c *Config) {
+		c.ForegroundPoll = 5 * time.Millisecond
+		c.PasswordFocused = func(fresh bool) (bool, bool) {
+			if fresh {
+				return false, freshKnown.Load()
+			}
+			return false, known.Load()
+		}
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("scene %+v", sc)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlSetTextMethod, Method: ipc.TextMethodClipboard})
+	r.send(&ipc.Text{Text: "ab"})
+	if c := r.counts(); c != (ipc.InputCounts{TextClipboard: 1, TextClipboardChars: 2}) {
+		t.Fatalf("counts %+v", c)
+	}
+	before := strings.Count(r.logs.String(), "TEXT")
+	check := func(what string) {
+		t.Helper()
+		r.sender.take()
+		r.send(&ipc.Text{Text: "パス"})
+		if c := r.counts(); c != (ipc.InputCounts{}) {
+			t.Errorf("%s: counts %+v", what, c)
+		}
+		if ev := r.sender.take(); len(ev) != 4 || ev[0].Flags&input.KeyUnicode == 0 {
+			t.Errorf("%s: sent %+v", what, ev)
+		}
+		r.clip.mu.Lock()
+		if r.clip.writes != 1 {
+			t.Errorf("%s: written to the clipboard", what)
+		}
+		r.clip.mu.Unlock()
+		if n := strings.Count(r.logs.String(), "TEXT"); n != before {
+			t.Errorf("%s: logged", what)
+		}
+	}
+	freshKnown.Store(false)
+	r.skipped = nil
+	check("a slow program")
+	for _, m := range r.skipped {
+		if c, ok := m.(*ipc.Control); ok && c.Kind == ipc.CtrlInputScene {
+			t.Errorf("a slow program: scene %q", c.Scene)
+		}
+	}
+	known.Store(false)
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneUnknown {
+		t.Fatalf("scene %+v", sc)
+	}
+	check("a program that does not answer")
+	known.Store(true)
+	freshKnown.Store(true)
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("scene %+v", sc)
 	}
 }
 
@@ -430,6 +494,33 @@ func TestSwitchesAreNotLogged(t *testing.T) {
 		if got := logs.String(); got != before {
 			t.Errorf("secure=%v: the switches are logged:\n%s", secure, strings.TrimPrefix(got, before))
 		}
+	}
+}
+
+// The same with keys held down when the lock screen comes, before the helper noticed it: neither input that fails nor
+// releasing the keys is logged
+func TestSwitchWithKeysHeldIsNotLogged(t *testing.T) {
+	var logs syncBuffer
+	sender := &refusingSender{}
+	r := newRig(t, func(c *Config) {
+		c.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		c.InputDesktopSecure = func() (bool, bool) { return false, true } // as long as it is not looked at again
+		c.PasswordFocused = func(bool) (bool, bool) { return true, true }
+		c.Sender = sender
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.send(&ipc.Key{Code: "MetaLeft", Down: true})
+	r.send(&ipc.Key{Code: "KeyL", Down: true})
+	r.counts()
+	before := logs.String()
+	sender.refuse.Store(true)
+	r.send(&ipc.Motion{X: 0.5, Y: 0.5})
+	r.send(&ipc.Text{Text: "a"})
+	r.send(&ipc.Control{Kind: ipc.CtrlReleaseAll})
+	r.counts()
+	if got := logs.String(); got != before {
+		t.Errorf("logged:\n%s", strings.TrimPrefix(got, before))
 	}
 }
 

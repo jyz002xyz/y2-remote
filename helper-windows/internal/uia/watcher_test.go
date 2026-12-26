@@ -3,6 +3,7 @@ package uia
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -32,7 +33,7 @@ func TestFresh(t *testing.T) {
 		w.PasswordFocused(false) // starts a query that sees no password field
 		synctest.Wait()
 		password.Store(true)
-		if !w.PasswordFocused(true) {
+		if p, known := w.PasswordFocused(true); !p || !known {
 			t.Fatal("the answer of the older query was used")
 		}
 	})
@@ -46,7 +47,7 @@ func TestCached(t *testing.T) {
 		time.Sleep(time.Second)
 		begin := time.Now()
 		for range 5 {
-			if w.PasswordFocused(false) {
+			if p, known := w.PasswordFocused(false); p || known {
 				t.Fatal("answered before the query")
 			}
 		}
@@ -54,7 +55,7 @@ func TestCached(t *testing.T) {
 			t.Fatal("waited")
 		}
 		time.Sleep(1010 * time.Millisecond)
-		if !w.PasswordFocused(false) || n.Load() != 1 {
+		if p, known := w.PasswordFocused(false); !p || !known || n.Load() != 1 {
 			t.Fatalf("queries %d, want 1 and its answer", n.Load())
 		}
 		synctest.Wait()
@@ -70,48 +71,58 @@ func TestCached(t *testing.T) {
 	})
 }
 
-// A program that does not respond holds up a caller only for a moment, and the last answer stands meanwhile
-func TestHung(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var hang atomic.Bool
-		w := start(t, func() (bool, error) {
-			if hang.Load() {
-				time.Sleep(time.Minute)
-			}
-			return true, nil
-		})
-		w.PasswordFocused(true)
-		hang.Store(true)
-		begin := time.Now()
-		if !w.PasswordFocused(true) {
-			t.Fatal("the last answer was dropped")
+// Without a new answer (a program that does not respond, or errors) a caller waits only for a moment. A password field
+// seen just before still counts, but not "no password field": the focus may have moved. Later nothing is known
+func TestNoAnswer(t *testing.T) {
+	for name, c := range map[string]struct {
+		delay time.Duration
+		err   error
+		waits time.Duration
+	}{
+		"slow":        {200 * time.Millisecond, nil, freshWait},
+		"hung":        {time.Minute, nil, freshWait},
+		"error":       {0, errors.New("no element"), 0},
+		"error, late": {time.Second, errors.New("no element"), freshWait},
+	} {
+		for _, before := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s after %v", name, before), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					var broken atomic.Bool
+					w := start(t, func() (bool, error) {
+						if !broken.Load() {
+							return before, nil
+						}
+						time.Sleep(c.delay)
+						return true, c.err
+					})
+					if p, known := w.PasswordFocused(true); p != before || !known {
+						t.Fatalf("at first: %v %v", p, known)
+					}
+					broken.Store(true)
+					begin := time.Now()
+					if p, known := w.PasswordFocused(true); p != before || known != before {
+						t.Errorf("fresh: %v %v", p, known)
+					}
+					if d := time.Since(begin); d != c.waits {
+						t.Errorf("waited %v", d)
+					}
+					if p, known := w.PasswordFocused(false); p != before || !known {
+						t.Errorf("not fresh: %v %v", p, known)
+					}
+					if name == "slow" { // it does answer
+						return
+					}
+					for range 10 { // as the helper asks while the screen is shared
+						time.Sleep(keep / 4)
+						w.PasswordFocused(false)
+					}
+					for _, fresh := range []bool{false, true} {
+						if p, known := w.PasswordFocused(fresh); p || known {
+							t.Errorf("later, fresh %v: %v %v", fresh, p, known)
+						}
+					}
+				})
+			})
 		}
-		if d := time.Since(begin); d != freshWait {
-			t.Fatalf("waited %v", d)
-		}
-	})
-}
-
-// Errors keep the last answer for a moment only: a stuck answer would refuse the clipboard for good
-func TestErrors(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var fail atomic.Bool
-		w := start(t, func() (bool, error) {
-			if fail.Load() {
-				return false, errors.New("no element")
-			}
-			return true, nil
-		})
-		if !w.PasswordFocused(true) {
-			t.Fatal("not detected")
-		}
-		fail.Store(true)
-		if !w.PasswordFocused(true) {
-			t.Fatal("dropped at the first error")
-		}
-		time.Sleep(keepOnError + time.Second)
-		if w.PasswordFocused(true) {
-			t.Fatal("kept for good")
-		}
-	})
+	}
 }

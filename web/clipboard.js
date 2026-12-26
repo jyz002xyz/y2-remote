@@ -346,7 +346,7 @@
     const eff = server.filter((k) => (s.device.to_client || []).includes(k));
     if (!eff.length) return { code: 'off-device', waiting: '', message: msg('From the host: turned off on this device ("To this device" below)') };
     if (s.scene === 'locked') return { code: 'locked', waiting: '', message: msg('From the host: paused while the host is locked') };
-    if (s.scene === 'unknown') return { code: 'unknown', waiting: '', message: msg('From the host: paused (the lock state of the host is unknown)') };
+    if (s.scene === 'unknown') return { code: 'unknown', waiting: '', message: msg('From the host: paused (the host may be locked or asking for a password)') };
     const autoKinds = s.auto ? eff.filter((k) => k !== 'file') : [];
     const tapKinds = eff.filter((k) => !autoKinds.includes(k));
     let code, how;

@@ -134,7 +134,7 @@ host, followed by what is waiting:
 | "From the host: when the host copies (text, images, files), a button appears in the HUD bar" | Safari (iPhone, iPad) and Firefox: tap "Copy to this device" or "Download" in the HUD bar |
 | "From the host: turned off on this device ("To this device" below)" | "To this device" is unchecked for every kind on this device |
 | "From the host: turned off on the server" | The server settings allow nothing from the host to the client |
-| "From the host: paused while the host is locked" / "paused (the lock state of the host is unknown)" | Nothing is exchanged while the host is locked or its lock state is unknown |
+| "From the host: paused while the host is locked" / "paused (the host may be locked or asking for a password)" | Nothing is exchanged while the host is locked, or while that cannot be told (on Windows: while it cannot be told whether a password field has the focus) |
 | "Waiting: none" / "Waiting: text" / "Waiting: files (2)" / "Waiting: not shared (marked as secret)" | What the host offered and this device has not copied or downloaded yet. Only the kind and the number of files: never contents, names or sizes |
 
 The list of kinds follows the server settings and this device's switches. The tab fits on the screen without scrolling

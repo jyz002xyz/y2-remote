@@ -226,11 +226,16 @@ font substitution (FontLink) entry, such as Consolas: change that application's 
 - **Password fields on the normal desktop**: the user helper asks UI Automation for the focused element
   (`IUIAutomation::GetFocusedElement`, `get_CurrentIsPassword`; nothing else about it is read); when it is a password
   field, the scene is `password` and the same conversion is used, and nothing new is exchanged through the clipboard. It
-  asks again before each committed text, and about every 100 ms during screen sharing. The program that has the focus
-  answers, so a query runs on a thread of its own, and the helper waits at most 150 ms for it; without an answer the
-  last one stands, for up to 2 seconds if there are errors. Checked on a Windows 11 VM with Windows Forms, WPF and
-  Edge. Not detected: programs that do not tell UI Automation about their password fields (for example, a prompt in a
-  terminal), and elevated windows. The scene is then `normal`, and the key-input field is the fallback
+  asks again before each committed text, and with each key and every half second during screen sharing (these use the
+  answer of the time before, so the scene can follow the focus up to about a second late). Checked on a Windows 11 VM with
+  Windows Forms, WPF and Edge. Not detected: programs that do not tell UI Automation about their password fields (for
+  example, a prompt in a terminal), and elevated windows. The scene is then `normal`, and the key-input field is the
+  fallback
+- **When there is no answer about the field**: the program that has the focus answers, so a query runs on a thread of its
+  own, and committed text waits at most 150 ms for it. If a password field was seen in the last 2 seconds, the text is
+  treated as text for one. Otherwise it is not known: the text is typed with Unicode input, never through the clipboard, and
+  is neither logged nor counted. If there is no answer for 2 seconds, the scene is `unknown`: clipboard sharing stops,
+  and the client shows "Cannot tell password fields at the moment: use the key-input field for passwords"
 - **Switching between the helpers** (decisions D22 and D23): the gateway service connects to both helpers of the
   console session (`auto` and `auto-secure`) and shows them to the rest of the gateway as one connection. While the
   secure helper reports (CONTROL `desktop`) that its desktop is the input desktop, video, input, the cursor and the

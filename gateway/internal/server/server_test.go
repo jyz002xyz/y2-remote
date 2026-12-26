@@ -257,6 +257,25 @@ func TestHostHeaderCheck(t *testing.T) {
 	}
 }
 
+// A service worker that something else left in the browser for this address gets one that removes it, whatever its path is
+func TestServiceWorkersAreRemoved(t *testing.T) {
+	h := newTestServer(t, base()).Handler()
+	for _, path := range []string{"/", "/sw.js", "/app.js", "/any/where.js", "/api/session"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "localhost:8443"
+		req.Header.Set("Service-Worker", "script")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.String() != removeServiceWorker ||
+			!strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %v", path, rec.Code, rec.Header())
+		}
+	}
+	if rec := get(h, "localhost:8443", "/sw.js", nil); rec.Code == http.StatusOK {
+		t.Error("served to a page")
+	}
+}
+
 // Without authentication, only the login page (and the files needed to show it) is served
 func TestPagesRequireSession(t *testing.T) {
 	s := newTestServer(t, base())

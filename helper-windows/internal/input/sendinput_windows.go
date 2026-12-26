@@ -65,9 +65,10 @@ var (
 // on the OS thread that was switched to the input desktop (internal/desktop).
 type SystemSender struct{}
 
-// ErrBlocked means SendInput inserted fewer events than given: the input was blocked, typically by UIPI (an elevated
-// window has the focus; docs/HELPER-WINDOWS.md D9) or because the thread's desktop is not the input desktop.
-var ErrBlocked = errors.New("SendInput did not insert all events")
+// ErrBlocked means SendInput inserted fewer events than given, because the thread's desktop is not the input desktop any
+// more (the lock screen or a UAC prompt). Input for an elevated window is dropped without an error (UIPI;
+// docs/HELPER-WINDOWS.md D9).
+var ErrBlocked = fmt.Errorf("SendInput did not insert all events: %w", ErrNotNow)
 
 // Send converts the events to INPUT structures and injects them in one call.
 func (SystemSender) Send(events []Event) error {

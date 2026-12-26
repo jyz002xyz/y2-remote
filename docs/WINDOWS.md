@@ -13,6 +13,10 @@ on a computer that you manage yourself.
 button to stop it. Everything on the screen can be seen from the device. If other people use the computer, tell them, and
 [stop y2-remote](#stop-sharing) while they do.
 
+**It is not meant for a computer on which people you do not trust have an account.** The device shows whatever is on the
+screen of the computer, whoever is signed in there. The other accounts can read in the event log when devices connected, and
+can keep y2-remote from working by taking the port or the names it uses while it is not running.
+
 ## What works
 
 - Windows 11 (x64). Nothing else has been tried
@@ -130,10 +134,14 @@ it, Tailscale connects only once somebody signs in.
 Stop y2-remote when somebody else is going to use the computer. In a terminal as administrator:
 
 ```powershell
+tailscale serve --https=443 off
 Stop-Service y2-remote-gateway, y2-remote-launcher
 ```
 
 - Connected devices are disconnected at once, and nobody can connect
+- The first line matters as much as the second. Without it, Tailscale goes on forwarding to a port that any program on the computer
+  can use while y2-remote is stopped, and your devices would open that program's page under the address they trust.
+  To use y2-remote again, start the services first, and then run `tailscale serve --bg --https=443 http://127.0.0.1:8443`
 - They stay stopped until you start them with `Start-Service y2-remote-gateway, y2-remote-launcher`, or **until Windows
   restarts: then they start again by themselves**
 - To keep them stopped after a restart too, also run

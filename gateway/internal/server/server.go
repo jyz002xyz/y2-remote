@@ -856,9 +856,25 @@ func (s *Server) Handler() http.Handler {
 		if r.TLS != nil {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
+		if r.Header.Get("Service-Worker") == "script" { // browsers send it with every check for a new version
+			h.Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = io.WriteString(w, removeServiceWorker)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
+
+// removeServiceWorker is served in place of every service worker. y2-remote has none: one that a browser has for this
+// address was left by something else that was reached here (another program on the port behind `tailscale serve`, for
+// example), and would go on changing the pages. This one takes its place, removes itself and loads the pages again.
+const removeServiceWorker = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  for (const k of await caches.keys()) await caches.delete(k);
+  await self.registration.unregister();
+  for (const c of await self.clients.matchAll({ type: 'window' })) await c.navigate(c.url);
+})()));
+`
 
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string) {
 	f, err := os.Open(filepath.Join(s.cfg.WebDir, name))
