@@ -13,6 +13,34 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+// A switch that ibus-daemon cancelled is asked for again, a few times; other errors are not
+func TestRetryCancelled(t *testing.T) {
+	defer func(d time.Duration) { cancelledWait = d }(cancelledWait)
+	cancelledWait = 0
+	cancelled := errors.New("Set global engine failed: Operation was cancelled")
+	other := errors.New("Cannot find engine x")
+	for _, c := range []struct {
+		errs  []error // of the calls, in order; the last one repeats
+		calls int
+		want  error
+	}{
+		{[]error{nil}, 1, nil},
+		{[]error{cancelled, cancelled, nil}, 3, nil},
+		{[]error{cancelled}, 5, cancelled},
+		{[]error{other}, 1, other},
+		{[]error{cancelled, other}, 2, other},
+	} {
+		calls := 0
+		err := retryCancelled(func() error {
+			calls++
+			return c.errs[min(calls, len(c.errs))-1]
+		})
+		if err != c.want || calls != c.calls {
+			t.Errorf("%v: %v after %d calls", c.errs, err, calls)
+		}
+	}
+}
+
 // The serialized form must match the IBusEngineDesc returned by ibus-daemon (1.5.34)
 func TestSignatures(t *testing.T) {
 	// Japanese committed text is the main use of this engine, so it is used as test data on purpose

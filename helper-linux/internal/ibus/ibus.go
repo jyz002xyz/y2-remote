@@ -593,7 +593,23 @@ func (b *Bus) GlobalEngine() (string, error) {
 
 // SetGlobalEngine switches the global engine.
 func (b *Bus) SetGlobalEngine(name string) error {
-	return b.conn.Object(ibusName, ibusPath).Call(ibusIface+".SetGlobalEngine", 0, name).Err
+	return retryCancelled(func() error {
+		return b.conn.Object(ibusName, ibusPath).Call(ibusIface+".SetGlobalEngine", 0, name).Err
+	})
+}
+
+// cancelledWait is how long retryCancelled waits before it asks again.
+var cancelledWait = 50 * time.Millisecond
+
+// retryCancelled asks again when ibus-daemon cancelled a switch. It does that when another one comes in meanwhile, for
+// example when GNOME Shell follows a window that gets the focus (measured 2026-12-27: about 1 of 60 starts).
+func retryCancelled(set func() error) error {
+	err := set()
+	for i := 0; i < 4 && err != nil && strings.Contains(err.Error(), "cancelled"); i++ {
+		time.Sleep(cancelledWait)
+		err = set()
+	}
+	return err
 }
 
 // purposeWait is how long WaitFocus waits for the purpose of the field once the engine has the focus. ibus-daemon sends
