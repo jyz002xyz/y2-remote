@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"slices"
@@ -334,7 +335,7 @@ func TestClipboardMethod(t *testing.T) {
 
 func TestPasswordScene(t *testing.T) {
 	var password atomic.Bool
-	r := newRig(t, func(c *Config) { c.PasswordFocused = password.Load })
+	r := newRig(t, func(c *Config) { c.PasswordFocused = func(bool) bool { return password.Load() } })
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 	r.expect(ipc.CtrlInputScene)
 	r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
@@ -373,6 +374,76 @@ func TestPasswordScene(t *testing.T) {
 			t.Fatalf("logs contain %q:\n%s", bad, logs)
 		}
 	}
+}
+
+// Committed text asks for a fresh answer about the password field: the client can have moved the focus just before
+func TestTextLooksAtTheFieldNow(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.PasswordFocused = func(fresh bool) bool { return fresh } })
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
+	r.send(&ipc.Text{Text: "a"})
+	if c := r.counts(); c != (ipc.InputCounts{SecureInputSends: 1}) {
+		t.Fatalf("counts %+v", c)
+	}
+}
+
+// Other users of the machine can read the event log: going to the lock screen, a UAC prompt or an elevated window and
+// back writes nothing there. The messages are what the gateway sends for these switches
+func TestSwitchesAreNotLogged(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		var logs syncBuffer
+		var locked, elevated atomic.Bool
+		st := &desktop.State{}
+		st.Set(false)
+		sender := &refusingSender{}
+		r := newRig(t, func(c *Config) {
+			c.Log = slog.New(slog.NewTextHandler(&logs, nil)) // as the helper logs without -debug
+			c.ForegroundPoll, c.ElevatedPoll = time.Millisecond, time.Millisecond
+			c.InputDesktopSecure = func() (bool, bool) { return locked.Load(), true }
+			c.ForegroundElevated = func() (bool, bool) { return elevated.Load(), true }
+			c.Sender = sender
+			if secure {
+				c.Secure, c.Desktop, c.Clipboard = true, st, nil
+				c.ElevatedFront = c.ForegroundElevated
+			}
+		})
+		r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
+		r.counts()
+		time.Sleep(20 * time.Millisecond)
+		before := logs.String()
+		for i := range 4 {
+			away := i%2 == 0
+			locked.Store(away)
+			st.Set(away)
+			elevated.Store(!away)
+			sender.refuse.Store(away)
+			time.Sleep(10 * time.Millisecond)
+			r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+			r.send(&ipc.Control{Kind: ipc.CtrlHostLayout, Layout: ipc.LayoutUS})
+			r.send(&ipc.Motion{X: 0.5, Y: 0.5})
+			r.send(&ipc.Button{X: 0.5, Y: 0.5, Buttons: 1})
+			r.send(&ipc.Key{Code: "ShiftLeft", Down: true})
+			r.send(&ipc.Control{Kind: ipc.CtrlReleaseAll})
+			r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
+			r.counts()
+		}
+		if got := logs.String(); got != before {
+			t.Errorf("secure=%v: the switches are logged:\n%s", secure, strings.TrimPrefix(got, before))
+		}
+	}
+}
+
+// refusingSender refuses input as the senders do right after the desktop or the window in front changed.
+type refusingSender struct {
+	fakeSender
+	refuse atomic.Bool
+}
+
+func (f *refusingSender) Send(ev []input.Event) error {
+	if f.refuse.Load() {
+		return fmt.Errorf("%w: test", input.ErrNotNow)
+	}
+	return f.fakeSender.Send(ev)
 }
 
 // While an elevated window is in the foreground the user helper sends input_blocked true, and false when it is gone;
@@ -608,6 +679,11 @@ func TestSecureHelperReleasesAfterElevatedLeaves(t *testing.T) {
 	}
 	if keyUps != 1 || buttonUps != 2 {
 		t.Fatalf("key releases %d, button releases %d, want 1 and 2: %+v", keyUps, buttonUps, ev)
+	}
+	r.send(&ipc.Button{X: 0.1, Y: 0.1, Buttons: 0}) // dropped: no button is down, so it only moves
+	r.counts()
+	if ev := r.sender.take(); len(ev) != 0 {
+		t.Fatalf("a button message that releases nothing moved the pointer: %+v", ev)
 	}
 }
 

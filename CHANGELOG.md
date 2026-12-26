@@ -21,6 +21,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - What you typed or clicked while the connection was interrupted for more than about 5 seconds no longer reaches the host late, when the
   connection is back. The page says that it was not sent
 - Documentation: do not make devices trust a self-signed certificate
+- Windows: `gateway enroll` and `y2-remotectl` now have to be run as administrator
+- Windows: password fields on the normal desktop are recognized. Text for them is typed as keystrokes, and the clipboard is not
+  exchanged meanwhile
+- Windows: connecting no longer sends what was copied on the computer before
+- Windows: the event log, which other users of the computer can read, no longer shows when the screen was locked or a UAC prompt was open
+- Windows: the services and helpers run with more of the restrictions that Windows offers, and another account can no longer take the
+  name of the secure helper's pipe
 
 ## 0.1.0-rc.2
 

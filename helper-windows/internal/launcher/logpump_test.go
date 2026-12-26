@@ -1,9 +1,12 @@
 package launcher
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -25,6 +28,26 @@ func TestPumpPrefixAndLevel(t *testing.T) {
 	want := []pumped{{"role=secure level=INFO msg=a", false}, {"role=secure level=WARN msg=b", true}, {"role=secure level=ERROR msg=c", true}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// A line of any length is cut, and the lines after it are still written
+func TestPumpAfterLongLine(t *testing.T) {
+	now := time.Unix(0, 0)
+	got := runPump(t, "level=INFO msg=a\n"+strings.Repeat("x", 3<<20)+"\nlevel=WARN msg=b\nlevel=INFO msg=unfinished", func() time.Time { return now })
+	if len(got) != 4 || got[1].line != "role=secure "+strings.Repeat("x", PumpMaxLine)+"…" ||
+		got[2] != (pumped{"role=secure level=WARN msg=b", true}) || got[3].line != "role=secure level=INFO msg=unfinished" {
+		t.Fatalf("%d lines, the last: %+v", len(got), got[len(got)-1])
+	}
+}
+
+// If reading fails, the log says that it ends here
+func TestPumpReadError(t *testing.T) {
+	var got []string
+	r := io.MultiReader(strings.NewReader("level=INFO msg=a\n"), iotest.ErrReader(errors.New("broken")))
+	Pump(r, "role=user ", func(l string, _ bool) { got = append(got, l) }, time.Now)
+	if len(got) != 2 || !strings.Contains(got[1], "cannot read the helper's log any more") {
+		t.Fatalf("%q", got)
 	}
 }
 

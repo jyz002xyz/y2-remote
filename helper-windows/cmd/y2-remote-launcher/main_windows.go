@@ -18,6 +18,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -33,6 +34,7 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/launcher"
+	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
 const serviceName = "y2-remote-launcher"
@@ -75,6 +77,13 @@ const (
 	disableMaxPrivilege = 0x1
 	// jobMemoryLimit bounds the memory of a helper and its y2-wincap child together
 	jobMemoryLimit = 2 << 30
+	// helperMitigations are the restrictions Windows applies to the helper process for as long as it runs
+	// (PROCESS_CREATION_MITIGATION_POLICY_* in WinBase.h, each ALWAYS_ON)
+	helperMitigations = 1<<32 | // EXTENSION_POINT_DISABLE: no window hooks or other legacy DLL injection
+		1<<36 | // PROHIBIT_DYNAMIC_CODE: no new executable memory
+		1<<44 | // BLOCK_NON_MICROSOFT_BINARIES: only DLLs signed by Microsoft are loaded
+		1<<52 | // IMAGE_LOAD_NO_REMOTE: no DLLs from network shares
+		1<<56 // IMAGE_LOAD_NO_LOW_LABEL: no DLLs written by low-integrity processes
 )
 
 func main() {
@@ -91,6 +100,9 @@ func main() {
 		out = recordWriter{sink: sink}
 	}
 	log := slog.New(slog.NewTextHandler(out, nil))
+	if err := ipc.HardenProcess(); err != nil {
+		log.Warn("cannot restrict the process", "err", err)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		log.Error("cannot locate the installation directory", "err", err)
@@ -266,7 +278,7 @@ func startInJob(tok windows.Token, exe, cmdline, desktop string, logs func(io.Re
 		return nil, err
 	}
 	// Only the pipe's write end is inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), whatever else is inheritable
-	attrs, err := windows.NewProcThreadAttributeList(1)
+	attrs, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
 		windows.CloseHandle(rd)
 		windows.CloseHandle(wr)
@@ -275,7 +287,11 @@ func startInJob(tok windows.Token, exe, cmdline, desktop string, logs func(io.Re
 	}
 	defer attrs.Delete()
 	inherit := []windows.Handle{wr}
-	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&inherit[0]), unsafe.Sizeof(inherit[0])); err != nil {
+	policy := uint64(helperMitigations)
+	if err := errors.Join(
+		attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&inherit[0]), unsafe.Sizeof(inherit[0])),
+		attrs.Update(windows.PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, unsafe.Pointer(&policy), unsafe.Sizeof(policy)),
+	); err != nil {
 		windows.CloseHandle(rd)
 		windows.CloseHandle(wr)
 		windows.CloseHandle(job)
@@ -328,24 +344,27 @@ type proc struct {
 	process windows.Handle
 	job     windows.Handle
 	done    chan struct{}
-	once    sync.Once
+
+	mu     sync.Mutex
+	closed bool // the handles are closed (another object may have the same handle values since)
 }
 
 func (p *proc) wait() {
 	_, _ = windows.WaitForSingleObject(p.process, windows.INFINITE)
-	p.close()
-}
-
-func (p *proc) close() {
-	p.once.Do(func() {
-		windows.CloseHandle(p.job) // kill-on-close: y2-wincap goes with it
-		windows.CloseHandle(p.process)
-		close(p.done)
-	})
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed = true
+	windows.CloseHandle(p.job) // kill-on-close: y2-wincap goes with it
+	windows.CloseHandle(p.process)
+	close(p.done)
 }
 
 func (p *proc) Done() <-chan struct{} { return p.done }
 
 func (p *proc) Kill() {
-	_ = windows.TerminateJobObject(p.job, 1)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed {
+		_ = windows.TerminateJobObject(p.job, 1)
+	}
 }

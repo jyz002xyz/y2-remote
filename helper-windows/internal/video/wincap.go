@@ -160,8 +160,9 @@ func (e *Encoder) Run(ctx context.Context, out func(Frame) error) error {
 			return err
 		}
 		if e.Blocked != nil && e.Blocked() {
-			// not a failure of y2-wincap: wait for the user's desktop (logged once per wait, without details)
-			e.Log.Info("the screen cannot be captured while another desktop is in front; waiting for it to return",
+			// not a failure of y2-wincap: wait for the user's desktop (at Debug: other users can read the event log, and
+			// it tells when the screen was locked)
+			e.Log.Debug("the screen cannot be captured while another desktop is in front; waiting for it to return",
 				"frames", n)
 			if !e.waitUnblocked(ctx) {
 				return nil

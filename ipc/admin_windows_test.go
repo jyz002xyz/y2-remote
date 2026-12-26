@@ -5,47 +5,87 @@ package ipc
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/jyz002xyz/y2-remote/ipc/internal/winacl"
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 	"golang.org/x/sys/windows"
 )
 
-func TestAdminClientAllowed(t *testing.T) {
-	person, _ := windows.StringToSid("S-1-5-21-1-2-3-1001")
-	system, _ := windows.StringToSid("S-1-5-18")
-	service, _ := winacl.ServiceSID("other-service")
-	cases := []struct {
-		name        string
-		admin       bool
-		user        *windows.SID
-		session     uint32
-		interactive bool
-		remote      bool
-		cs          uint32
-		allowed     bool
-		contains    string
-	}{
-		{"elevated administrator", true, person, 5, false, false, 1, true, ""},
-		{"elevated administrator, no console session", true, person, 5, true, true, noConsoleSession, true, ""},
-		{"console user in the console session", false, person, 1, true, false, 1, true, ""},
-		{"user of another session", false, person, 2, true, false, 1, false, "session 2"},
-		{"during a session switch", false, person, 1, true, false, noConsoleSession, false, "no session"},
-		{"Remote Desktop logon", false, person, 1, true, true, 1, false, "interactive"},
-		{"not an interactive logon", false, person, 1, false, false, 1, false, "interactive"},
-		{"SYSTEM in the console session", false, system, 1, true, false, 1, false, "personal"},
-		{"a service account in the console session", false, service, 1, true, false, 1, false, "personal"},
-		{"no user", false, nil, 1, true, false, 1, false, "personal"},
+// withoutElevation runs f on a thread whose token has the Administrators group for denying only, as a program that was
+// not elevated has it (also when the tests run elevated).
+func withoutElevation(t *testing.T, f func()) {
+	t.Helper()
+	admins, err := windows.StringToSid(winacl.SIDAdministrators)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		err := adminClientAllowed(c.admin, c.user, c.session, c.interactive, c.remote, c.cs)
-		if c.allowed != (err == nil) || (err != nil && (!errors.Is(err, ErrPipePeer) || !strings.Contains(err.Error(), c.contains))) {
-			t.Errorf("%s: %v", c.name, err)
+	var self, limited windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|
+		windows.TOKEN_ASSIGN_PRIMARY|windows.TOKEN_IMPERSONATE, &self); err != nil {
+		t.Fatal(err)
+	}
+	defer self.Close()
+	advapi := windows.NewLazySystemDLL("advapi32.dll")
+	deny := windows.SIDAndAttributes{Sid: admins}
+	if r, _, err := advapi.NewProc("CreateRestrictedToken").Call(uintptr(self), 0, 1, uintptr(unsafe.Pointer(&deny)),
+		0, 0, 0, 0, uintptr(unsafe.Pointer(&limited))); r == 0 {
+		t.Fatalf("CreateRestrictedToken: %v", err)
+	}
+	defer limited.Close()
+	runtime.LockOSThread()
+	if r, _, err := advapi.NewProc("ImpersonateLoggedOnUser").Call(uintptr(limited)); r == 0 {
+		runtime.UnlockOSThread()
+		t.Fatalf("ImpersonateLoggedOnUser: %v", err)
+	}
+	defer func() {
+		if err := windows.RevertToSelf(); err != nil {
+			panic(err)
 		}
+		runtime.UnlockOSThread()
+	}()
+	f()
+}
+
+// The admin pipe registers passkeys, which can operate UAC prompts: a program that was not elevated is refused even
+// when it can open the pipe and runs as the signed-in user in the console session
+func TestServiceAdminNeedsElevation(t *testing.T) {
+	name := testPipeName(t, PipeRoleUser)
+	l, err := newPipeListener(name, "D:P(A;;GA;;;"+selfUser(t).String()+")", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer l.Close()
+	l.check = checkServiceAdminClient
+	accepted := make(chan error, 1)
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			c.Close()
+		}
+		accepted <- err
+	}()
+	withoutElevation(t, func() {
+		c, err := dialPipeChecked(name, 2*time.Second, 0, func(windows.Handle) error { return nil })
+		if err != nil {
+			t.Errorf("cannot open the pipe: %v", err)
+			l.Close()
+			return
+		}
+		defer c.Close()
+		select {
+		case err := <-accepted:
+			if !errors.Is(err, ErrPipePeer) || !strings.Contains(err.Error(), "not an elevated administrator") {
+				t.Errorf("a client without elevation: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("no decision about the client")
+		}
+	})
 }
 
 func TestServiceAdminSDDL(t *testing.T) {
@@ -54,9 +94,8 @@ func TestServiceAdminSDDL(t *testing.T) {
 	if _, err := windows.SecurityDescriptorFromString(s); err != nil {
 		t.Fatalf("%s: %v", s, err)
 	}
-	// INTERACTIVE may open the pipe (Accept decides); network logons, everyone, authenticated users and Users may not
-	if !strings.HasPrefix(s, "D:P(D;;GA;;;NU)") || !strings.HasSuffix(s, "(A;;0x12019b;;;BA)(A;;0x12019b;;;IU)") || strings.Contains(s, ";;;WD)") ||
-		strings.Contains(s, ";;;AU)") || strings.Contains(s, ";;;BU)") || !strings.Contains(s, self.String()) {
+	// Only SYSTEM, the service and (enabled) Administrators may open the pipe
+	if want := "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + self.String() + ")(A;;0x12019b;;;BA)"; s != want {
 		t.Fatalf("unexpected DACL %s", s)
 	}
 }
@@ -182,8 +221,8 @@ func TestServiceAdminPipe(t *testing.T) {
 		t.Fatalf("client identification failed: %v", r.err)
 	case elevated && r.err != nil:
 		t.Fatalf("an elevated administrator was refused: %v", r.err)
-	case !elevated && r.err != nil && !errors.Is(r.err, ErrPipePeer):
-		t.Fatalf("not elevated: unexpected error %v", r.err)
+	case !elevated && !errors.Is(r.err, ErrPipePeer):
+		t.Fatalf("not elevated, but not refused: %v", r.err)
 	}
 	t.Logf("elevated=%v accept=%v", elevated, r.err)
 

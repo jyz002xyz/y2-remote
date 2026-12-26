@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -276,10 +277,17 @@ func Enroll(path string, isAdmin bool, label string) (Response, error) {
 // ErrUnavailable means the admin socket cannot be reached (the gateway is not running).
 var ErrUnavailable = errors.New("cannot connect to the gateway")
 
+// ErrDenied means this user may not use the admin socket (a gateway may be running). The gateway service on Windows
+// admits only programs run as administrator.
+var ErrDenied = errors.New("this user may not manage the gateway; on Windows, run this from a terminal opened as administrator")
+
 // Call sends a request to the admin socket and returns the response. If the response has Error, it also returns
 // an error with that text (along with the response).
 func Call(path string, req Request) (Response, error) {
 	c, err := ipc.DialSameUser(path)
+	if err != nil && errors.Is(err, os.ErrPermission) {
+		return Response{}, fmt.Errorf("%w (admin socket %s): %w", ErrDenied, path, err)
+	}
 	if err != nil {
 		return Response{}, fmt.Errorf("%w (admin socket %s; is the gateway running?): %w", ErrUnavailable, path, err)
 	}

@@ -8,7 +8,7 @@
 //   - -role secure: as SYSTEM with a restricted token, only while the Winlogon desktop (lock screen, sign-in, UAC) is
 //     the input desktop; it never uses the clipboard and types committed text as keystrokes
 //
-// Each creates its pipe (\\.\pipe\y2-remote-<session>-<role>) and accepts only the gateway service account. Capture and
+// Each creates its pipe (ipc.PipeName) and accepts only the gateway service account. Capture and
 // encoding run in y2-wincap.exe (capture-win/, D7) from the same directory.
 //
 // Logs go to standard error with key=value attributes.
@@ -38,6 +38,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/keylayout"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/power"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/uia"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/video"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
@@ -76,6 +77,11 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		return err
 	}
 	secure := role == ipc.PipeRoleSecure
+	// Both options are for tests. As SYSTEM, only the gateway service may connect and only the y2-wincap next to this
+	// program is started
+	if secure && (sidFlag != "" || wincap != "") {
+		return errors.New("-gateway-sid and -wincap cannot be used with -role secure")
+	}
 	sid, err := allowedSID(sidFlag)
 	if err != nil {
 		return err
@@ -120,10 +126,6 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		PasteSettle:  300 * time.Millisecond,
 		// measured on Windows 11 Notepad: 20 ms between characters still lost one now and then, 30 ms did not
 		UnicodePace: 40 * time.Millisecond,
-		// TODO: UI Automation (IUIAutomation::GetFocusedElement, UIA_IsPasswordPropertyId) for password fields on the
-		// normal desktop (docs/HELPER-WINDOWS.md section 5). Until then password fields are not detected and the
-		// key-input field of the client is the fallback.
-		PasswordFocused: nil,
 	}
 	if secure {
 		st := &desktop.State{}
@@ -157,6 +159,11 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		cfg.InputDesktopSecure = inputDesktopSecure
 		cfg.KeepAwake = power.KeepAwake
 		cfg.WakeDisplay = power.WakeDisplay
+		if w, err := uia.Start(ctx); err != nil {
+			log.Warn("password fields cannot be detected; use the key-input field of the client for passwords", "err", err)
+		} else {
+			cfg.PasswordFocused = w.PasswordFocused
+		}
 		share := clipboard.NewShare()
 		clip, err := clipboard.Open(ctx, share.Changed)
 		if err != nil {
@@ -168,10 +175,33 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		}
 	}
 
+	taken := false
+	// waitFree waits a moment after the pipe's name was found taken by another process (false: exiting). Exiting
+	// instead would only make the launcher start the helper again and again
+	waitFree := func(err error) bool {
+		if !taken {
+			taken = true
+			log.Warn("another process has the name of the helper's pipe; waiting for it to be free", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(time.Second):
+			return true
+		}
+	}
 	l, err := ipc.ListenPipe(name, sid)
+	// the secure helper's name cannot be taken: failing there means that this process is not an administrator
+	for !secure && errors.Is(err, ipc.ErrPipeTaken) {
+		if !waitFree(err) {
+			return nil
+		}
+		l, err = ipc.ListenPipe(name, sid)
+	}
 	if err != nil {
 		return err
 	}
+	taken = false
 	go func() { <-ctx.Done(); l.Close() }()
 	log.Info("listening", "pipe", name, "role", role, "session", session, "gateway_sid", sid.String(), "wincap", wincap)
 
@@ -187,8 +217,15 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 				log.Warn("connection rejected", "err", err)
 				continue
 			}
+			if !secure && errors.Is(err, ipc.ErrPipeTaken) && waitFree(err) {
+				continue
+			}
+			if ctx.Err() != nil {
+				break
+			}
 			return err
 		}
+		taken = false
 		if !busy.CompareAndSwap(false, true) {
 			log.Warn("a gateway is already connected; closing the new connection")
 			c.Close()
@@ -253,7 +290,16 @@ func (d *deskSender) Send(ev []input.Event) error {
 		do = d.t.DoRelease
 	}
 	if derr := do(d.ctx, func() { err = input.SystemSender{}.Send(ev) }); derr != nil {
-		return derr
+		return notNow(derr)
+	}
+	return err
+}
+
+// notNow marks the refusals that only mean that the user went to another desktop or window: they are not logged where
+// other users can read them (helper.go).
+func notNow(err error) error {
+	if errors.Is(err, desktop.ErrNotSecure) || errors.Is(err, desktop.ErrNotOther) {
+		return fmt.Errorf("%w: %w", input.ErrNotNow, err)
 	}
 	return err
 }

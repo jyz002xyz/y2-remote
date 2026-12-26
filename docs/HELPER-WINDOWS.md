@@ -49,11 +49,18 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
 
 ## 2. IPC over named pipes
 
-- Pipe names: `\\.\pipe\y2-remote-<session id>-user` and `…-secure`. Each helper creates its pipe with
-  `FILE_FLAG_FIRST_PIPE_INSTANCE` (fails if someone created the name first), `PIPE_REJECT_REMOTE_CLIENTS`, one instance,
-  and a DACL that allows only the gateway service SID (`S-1-5-80-…` of `NT SERVICE\y2-remote-gateway`) and SYSTEM
-- **The helper checks the gateway**: `GetNamedPipeClientProcessId` → `OpenProcessToken` → the token user must be the
-  gateway service SID; otherwise disconnect
+- Pipe names: `\\.\pipe\y2-remote-<session id>-user` and
+  `\\.\pipe\ProtectedPrefix\Administrators\y2-remote-<session id>-secure`. Windows lets only administrators and SYSTEM
+  create names below `ProtectedPrefix\Administrators`, so no other account can take the secure helper's name. Each
+  helper creates its pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE` (fails if someone created the name first),
+  `PIPE_REJECT_REMOTE_CLIENTS`, one connection at a time (a second instance waits, so that the name is never free), and
+  a DACL that allows only the gateway service SID (`S-1-5-80-…` of `NT SERVICE\y2-remote-gateway`), SYSTEM and the
+  helper's own account
+- The user helper is not an administrator and cannot create a protected name. If another account has taken its name, the
+  helper logs a warning and waits until the name is free. Accepted limit: meanwhile the normal desktop cannot be used
+  remotely; the other account receives nothing, because the gateway checks the helper (below)
+- **The helper checks the gateway**: it impersonates the client at the identification level and reads its token; the
+  token user must be the gateway service SID, otherwise it disconnects
 - **The gateway checks the helper** without opening the helper's process (the gateway service's account has no access
   to the processes of the signed-in user, and may not ask which user is signed in to a session): the session must be
   the active console session (nothing is accepted during a session switch or from other sessions, such as Remote
@@ -68,10 +75,9 @@ Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop
   a warning
 - Framing, HELLO, limits and strict parsing are exactly IPC v1. The IPC parser in the secure helper is the main attack
   surface that runs as SYSTEM, so it gets fuzz tests (`go test -fuzz`) in CI
-- The admin pipe of the gateway (enrollment, settings), `\\.\pipe\y2-remote-admin`: only an elevated administrator or
-  the person at the console may use it. The DACL lets Administrators and interactive logons open it, and the gateway
-  decides on the client token (an elevated administrator, or an interactive, non-Remote-Desktop logon of a personal
-  account in the active console session); `y2-remotectl` checks that the pipe is owned by the gateway service.
+- The admin pipe of the gateway (enrollment, settings), `\\.\pipe\y2-remote-admin`: only an elevated administrator may
+  use it. The DACL lets only Administrators open it, and the gateway checks the same on the client's token;
+  `y2-remotectl` checks that the pipe is owned by the gateway service.
   Details in [PLATFORMS.md](PLATFORMS.md) section 3.1 (D17)
 
 ## 3. Capture and encoding
@@ -120,8 +126,8 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
   position, so a scan code table is layout-independent. JIS keys: `IntlYen` 0x7D, `IntlRo` 0x73, `Lang1`/`Lang2`,
   `Convert` 0x79, `NonConvert` 0x7B, `KanaMode` 0x70
 - The secure helper sets its thread desktop to the input desktop before injecting (`SetThreadDesktop`)
-- **Ctrl+Alt+Del** cannot be synthesized with `SendInput`. When the client sends Ctrl+Alt+Delete, the secure helper calls
-  `SendSAS(FALSE)` (sas.dll), which needs the policy "Disable or enable software Secure Attention Sequence"
+- **Ctrl+Alt+Del** cannot be synthesized with `SendInput`. **Not implemented.** Design: when the client sends
+  Ctrl+Alt+Delete, the secure helper calls `SendSAS(FALSE)` (sas.dll), which needs the policy "Disable or enable software Secure Attention Sequence"
   (`SoftwareSASGeneration` = 1, services) set by the installer **(verify)**
 - **Elevated windows** on the normal desktop: a medium-integrity process cannot send input to a high-integrity window
   (UIPI). Options: (a) mark the user helper `uiAccess="true"` (requires an Authenticode signature trusted by the
@@ -218,9 +224,13 @@ font substitution (FontLink) entry, such as Consolas: change that application's 
   host's layout (JIS/US) and typed with `SendInput`; untypable characters are refused with `secure_input_refused`.
   Scene `locked`
 - **Password fields on the normal desktop**: the user helper asks UI Automation for the focused element
-  (`IUIAutomation::GetFocusedElement`, `UIA_IsPasswordPropertyId`) at each committed text; when it is a password field
-  the scene is `password` and the same conversion is used. UI Automation is COM: it is called from the C++ program of
-  D7 or through a small COM binding in Go; if it fails, the scene is `normal` and the key-input field is the fallback
+  (`IUIAutomation::GetFocusedElement`, `get_CurrentIsPassword`; nothing else about it is read); when it is a password
+  field, the scene is `password` and the same conversion is used, and nothing new is exchanged through the clipboard. It
+  asks again before each committed text, and about every 100 ms during screen sharing. The program that has the focus
+  answers, so a query runs on a thread of its own, and the helper waits at most 150 ms for it; without an answer the
+  last one stands, for up to 2 seconds if there are errors. Checked on a Windows 11 VM with Windows Forms, WPF and
+  Edge. Not detected: programs that do not tell UI Automation about their password fields (for example, a prompt in a
+  terminal), and elevated windows. The scene is then `normal`, and the key-input field is the fallback
 - **Switching between the helpers** (decisions D22 and D23): the gateway service connects to both helpers of the
   console session (`auto` and `auto-secure`) and shows them to the rest of the gateway as one connection. While the
   secure helper reports (CONTROL `desktop`) that its desktop is the input desktop, video, input, the cursor and the
@@ -241,16 +251,21 @@ font substitution (FontLink) entry, such as Consolas: change that application's 
   picture). When the `Default` desktop comes back, the helper asks y2-wincap to take the whole screen again 1 and 3
   seconds later (`refresh`), as the picture can stay black after unlocking otherwise
 - Counting and logging follow SECURE-INPUT.md (no content, no counts of characters or keys)
+- The event log can be read by the other users of the machine. The gateway and the helpers therefore write there nothing
+  that comes with a switch to the lock screen, a UAC prompt or an elevated window and back (starting and stopping screen
+  sharing on a helper, releasing keys, input that was refused in that moment); these records are at Debug
 
 ## 6. The secure helper's token
 
 The secure helper is the only code that runs as SYSTEM besides the launcher. To reduce what it can do:
 
 - The launcher starts it with a SYSTEM token from which all privileges except `SeChangeNotifyPrivilege` are removed
-  (`CreateRestrictedToken` with `DISABLE_MAX_PRIVILEGE`), at System integrity (needed for the Winlogon desktop)
-  **(verify that DXGI duplication and `SendInput` on the Winlogon desktop still work with it)**
-- A job object: no child processes, kill on job close, memory limit
-- Process mitigation policies (as for the gateway, section 9)
+  (`CreateRestrictedToken` with `DISABLE_MAX_PRIVILEGE`), at System integrity (needed for the Winlogon desktop).
+  DXGI duplication and `SendInput` on the Winlogon desktop work with it. Limit: the token is still that of SYSTEM, which
+  owns or may write many objects of the system; removing privileges does not take that away
+- A job object: at most two processes (the helper and its y2-wincap), kill on job close, memory limit
+- Process mitigation policies (as for the gateway, section 9), set by the launcher for both helpers. y2-wincap gets only
+  the restrictions on where DLLs come from: the graphics drivers it loads might not work with the others
 - It reads no files besides its executable and system DLLs, writes none, and opens no network sockets
 - Alternative to investigate: run it as a dedicated low-privileged account and have the launcher add that account to
   the DACLs of `winsta0` and the Winlogon desktop for the session. This removes SYSTEM from the helper but changes
@@ -261,7 +276,7 @@ The secure helper is the only code that runs as SYSTEM besides the launcher. To 
 | Threat | What it can do | Mitigation |
 |---|---|---|
 | W1: the gateway is compromised (remote code execution in the gateway) | Everything the gateway service account can do: read its own data (passkey public keys, audit log), use the network. Through the pipes: send input to the console session, **including the secure desktop** | The gateway has no channel to the launcher, so it cannot start anything or choose what runs. It cannot read the helpers' memory or files. The helpers accept only IPC v1 messages, parsed strictly (fuzzed). The result is the same as on Linux: a compromised gateway is equivalent to an authenticated remote user |
-| W2: another local account (not an administrator) | Squat the pipe names, connect to the pipes, bind the gateway's ports, read the gateway's files | `FILE_FLAG_FIRST_PIPE_INSTANCE` and the gateway's server-process check; pipe DACLs; `SO_EXCLUSIVEADDRUSE`; `%ProgramData%\y2-remote` DACLs |
+| W2: another local account (not an administrator) | Squat the pipe names, connect to the pipes, bind the gateway's ports, read the gateway's files | `FILE_FLAG_FIRST_PIPE_INSTANCE`, a protected name for the secure helper and the gateway's server-process check (taking the user helper's name can only keep it from being used, section 2); pipe DACLs; `SO_EXCLUSIVEADDRUSE`; `%ProgramData%\y2-remote` DACLs |
 | W3: another process of the same user | As on Linux, out of scope: it can already read the screen and send input as that user. The secure helper and the launcher are not reachable from it | Not weakening the boundary: the user helper has only the user's rights |
 | W4: an attacker who can start or replace files in the installation directory | Already an administrator | Out of scope |
 | W5: bugs in the secure helper | Code running as SYSTEM | Small scope, restricted token, job object, no file or network access, fuzzed parser. On the normal desktop it injects only while an elevated program's window is in front or under the mouse cursor (releases of keys and buttons excepted), checked on its injection thread before every injection, and it never types Unicode on the secure desktop (D25) |
@@ -309,7 +324,7 @@ Conditions (the same rules as `y2-capture`):
 | SR-06 port taken while stopped | Service recovery: restart after 1 s; a conflict is logged and audited as on Linux |
 | SR-09 safe file handling | `%ProgramData%\y2-remote` created by the installer with explicit DACLs and inheritance off; at run time the gateway checks owner and DACL (`GetSecurityInfo`), refuses reparse points (`FILE_FLAG_OPEN_REPARSE_POINT` + attribute check), creates files with an explicit security descriptor, replaces atomically with `MoveFileEx(MOVEFILE_REPLACE_EXISTING \| MOVEFILE_WRITE_THROUGH)` |
 | SR-13 provenance | Build provenance attestations; Authenticode signatures on releases |
-| SR-14 service hardening | Gateway: virtual account; required-privileges list with only `SeChangeNotifyPrivilege`; service SID type restricted **(verify)**; mitigation policies (`ProcessDynamicCodePolicy`, `ProcessSignaturePolicy` Microsoft-signed only, `ProcessImageLoadPolicy` no remote / low-label images, `ProcessChildProcessPolicy`, strict handle checks, extension points disabled). Launcher: no network, no IPC, the same mitigations |
+| SR-14 service hardening | Gateway: virtual account; required-privileges list with only `SeChangeNotifyPrivilege`; service SID type restricted **(verify)**; mitigation policies (`ProcessDynamicCodePolicy`, `ProcessSignaturePolicy` Microsoft-signed only, `ProcessImageLoadPolicy` no remote / low-label images, extension points disabled). Child processes are not forbidden: the gateway runs the `tailscale` command. Launcher: no network, no IPC, the same mitigations |
 | SR-19 no markup | Applies to a future settings GUI |
 
 ## 10. Distribution and signing

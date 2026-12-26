@@ -300,6 +300,33 @@ func TestTextUndeliveredForwarded(t *testing.T) {
 	}
 }
 
+// On Windows a switch to the lock screen or a UAC prompt and back writes nothing above Debug: the reports of the
+// helper that takes over come again each time
+func TestHelperSwitchNotLogged(t *testing.T) {
+	s := newTestServer(t, base())
+	logs := &lockedBuffer{}
+	s.log = slog.New(slog.NewTextHandler(logs, nil))
+	s.testToClient = func(any) {}
+	s.helperLevel = slog.LevelDebug // as New sets it on Windows
+	s.textMethodLog = newTextMethodLog()
+	withHelper(t, s, nil)
+	before := logs.String()
+	for i := range 4 {
+		method, scene := ipc.TextMethodClipboard, ipc.SceneNormal
+		if i%2 == 1 {
+			method, scene = ipc.TextMethodKeyEvent, ipc.SceneLocked
+		}
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlTextMethod, Method: method, Methods: []string{method}})
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlCursorMode, Mode: ipc.CursorModeClient, Modes: []string{ipc.CursorModeClient}})
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: scene})
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: new(i%2 == 0)})
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlVideoInfo, Width: 1280, Height: 720, FPS: i})
+	}
+	if got := logs.String(); got != before {
+		t.Fatalf("logged: %s", strings.TrimPrefix(got, before))
+	}
+}
+
 // input_blocked reaches the client, is logged once per change (without any window or program name; the message has
 // none) and is kept for replay until capturing stops
 func TestInputBlockedForwarded(t *testing.T) {

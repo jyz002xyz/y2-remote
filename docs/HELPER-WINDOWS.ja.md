@@ -48,11 +48,17 @@
 
 ## 2. 名前付きパイプでの IPC
 
-- パイプの名前：`\\.\pipe\y2-remote-<session id>-user` と `…-secure`。各 helper は、自分のパイプを
-  `FILE_FLAG_FIRST_PIPE_INSTANCE`（先に誰かがその名前を作っていれば失敗する）、`PIPE_REJECT_REMOTE_CLIENTS`、インスタンスは 1 つ、
-  ゲートウェイのサービス SID（`NT SERVICE\y2-remote-gateway` の `S-1-5-80-…`）と SYSTEM だけを許す DACL で作ります
-- **helper がゲートウェイを確かめる**：`GetNamedPipeClientProcessId` → `OpenProcessToken` → トークンのユーザーが
-  ゲートウェイのサービス SID であること。違えば切断します
+- パイプの名前：`\\.\pipe\y2-remote-<session id>-user` と
+  `\\.\pipe\ProtectedPrefix\Administrators\y2-remote-<session id>-secure`。`ProtectedPrefix\Administrators` の下の名前は、
+  Windows が管理者と SYSTEM にしか作らせないので、ほかのアカウントは helper（secure）の名前を先に取れません。各 helper は、自分のパイプを
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`（先に誰かがその名前を作っていれば失敗する）、`PIPE_REJECT_REMOTE_CLIENTS`、同時の接続は 1 つ
+  （名前が空く間がないよう、次を待つインスタンスをもう 1 つ持つ）、ゲートウェイのサービス SID（`NT SERVICE\y2-remote-gateway` の
+  `S-1-5-80-…`）と SYSTEM と helper 自身のアカウントだけを許す DACL で作ります
+- helper（user）は管理者ではないので、守られた名前を作れません。ほかのアカウントに名前を取られていたら、警告をログに出し、
+  空くまで待ちます。受け入れた限界：その間は、通常のデスクトップをリモートで使えません。名前を取ったアカウントには何も届きません
+  （次のとおり、ゲートウェイが helper を確かめるため）
+- **helper がゲートウェイを確かめる**：相手を識別のレベルで偽装してトークンを読みます。トークンのユーザーが
+  ゲートウェイのサービス SID でなければ切断します
 - **ゲートウェイが helper を確かめる**：helper のプロセスは開かずに確かめます（ゲートウェイのサービスのアカウントは、
   サインインしている利用者のプロセスを開けず、セッションにサインインしている利用者を問い合わせることもできません）。
   セッションがアクティブなコンソールのセッションであること（セッションの切り替えの間と、リモートデスクトップなどほかの
@@ -66,10 +72,8 @@
   の実行ファイルを別のアカウントとして起こした場合は区別できません。断った相手は、ゲートウェイのログに警告として出します
 - フレームの区切り、HELLO、上限、厳密な解析は、IPC v1 とまったく同じです。helper（secure）の IPC の解析部は、SYSTEM で動く
   主な攻撃面なので、CI でファズテスト（`go test -fuzz`）を行います
-- ゲートウェイの管理用のパイプ（登録、設定）`\\.\pipe\y2-remote-admin`：使えるのは、昇格した管理者と、
-  コンソールの前の人だけです。DACL は Administrators と対話のログオンに開くことを許し、ゲートウェイが接続の相手の
-  トークンで決めます（昇格した管理者か、アクティブなコンソールのセッションでの、リモートデスクトップでない対話の
-  ログオンの、人のアカウント）。`y2-remotectl` は、パイプの所有者がゲートウェイのサービスであることを確かめます。
+- ゲートウェイの管理用のパイプ（登録、設定）`\\.\pipe\y2-remote-admin`：使えるのは、昇格した管理者だけです。
+  DACL は Administrators にだけ開くことを許し、ゲートウェイは接続の相手のトークンでも同じことを確かめます。`y2-remotectl` は、パイプの所有者がゲートウェイのサービスであることを確かめます。
   詳しくは [PLATFORMS.md](PLATFORMS.ja.md) の 3.1 節（D17）
 
 ## 3. 画面の取得とエンコード
@@ -116,7 +120,7 @@ Desktop Duplication はフレームを返さず、実際のフレームだけを
   位置なので、スキャンコードの表はキー配列に依存しません。JIS のキー：`IntlYen` 0x7D、`IntlRo` 0x73、`Lang1`/`Lang2`、
   `Convert` 0x79、`NonConvert` 0x7B、`KanaMode` 0x70
 - helper（secure）は、注入の前にスレッドのデスクトップを入力のデスクトップにします（`SetThreadDesktop`）
-- **Ctrl+Alt+Del** は `SendInput` では作れません。クライアントが Ctrl+Alt+Delete を送ったときは、helper（secure）が
+- **Ctrl+Alt+Del** は `SendInput` では作れません。**未実装です。** 設計：クライアントが Ctrl+Alt+Delete を送ったときは、helper（secure）が
   `SendSAS(FALSE)`（sas.dll）を呼びます。これには、インストーラーが設定するポリシー「ソフトウェアによる Secure Attention Sequence の生成を無効または有効にする」
   （`SoftwareSASGeneration` = 1、サービス）が必要です **（要確認）**
 - 通常のデスクトップの **昇格したウィンドウ**：整合性レベルが中のプロセスは、整合性レベルが高のウィンドウに入力を送れません
@@ -205,10 +209,13 @@ A では、1 文字ずつ別の `SendInput` で、40 ms の間を空けて送り
 - **セキュアデスクトップ**（ロック画面、サインイン画面、UAC の確認画面）：helper（secure）が扱います。helper（secure）は、
   Unicode の入力もクリップボードも使いません。確定文字列は、共通の表 `ipc/keychars` でホストの配列（JIS/US）のスキャンコードに
   変え、`SendInput` で入力します。打てない文字は `secure_input_refused` で拒否します。場面は `locked` です
-- **通常のデスクトップのパスワードの欄**：helper（user）は、確定文字列のたびに、フォーカスのある要素を UI Automation に
-  たずねます（`IUIAutomation::GetFocusedElement`、`UIA_IsPasswordPropertyId`）。パスワードの欄なら場面は `password` で、
-  同じ変換を使います。UI Automation は COM なので、D7 の C++ のプログラムから呼ぶか、Go の小さな COM の結び付けで呼びます。
-  失敗したら場面は `normal` で、キー入力の欄が代わりの手段です
+- **通常のデスクトップのパスワードの欄**：helper（user）は、フォーカスのある要素を UI Automation に
+  たずねます（`IUIAutomation::GetFocusedElement`、`get_CurrentIsPassword`。ほかのことは読みません）。パスワードの欄なら場面は `password` で、
+  同じ変換を使い、クリップボードでの新しいやりとりもしません。たずねるのは、確定文字列のたびと、画面の共有中の約 100 ミリ秒ごとです。
+  答えるのはフォーカスのあるプログラムなので、専用のスレッドでたずね、待つのは 150 ミリ秒までにします。答えが来なければ直前の答えを使います
+  （誤りが続くときは 2 秒まで）。Windows 11 の VM で、Windows フォーム・WPF・Edge の欄を確かめました。見分けられないもの：
+  パスワードの欄だと UI Automation に知らせないプログラム（端末の中の入力待ちなど）と、昇格した窓。そのときの場面は `normal` で、
+  キー入力の欄が代わりの手段です
 - **helper の切り替え**（決定 D22・D23）：ゲートウェイのサービスは、コンソールのセッションの 2 つの helper（`auto` と
   `auto-secure`）につなぎ、ゲートウェイのほかの部分には 1 本の接続に見せます。helper（secure）が自分のデスクトップが入力の
   デスクトップだと知らせている間（CONTROL `desktop`）は、映像・入力・カーソル・場面を helper（secure）とやりとりし、それ以外は
@@ -233,10 +240,12 @@ A では、1 文字ずつ別の `SendInput` で、40 ms の間を空けて送り
 helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコードです。できることを減らすため、次のようにします。
 
 - ランチャーは、`SeChangeNotifyPrivilege` 以外のすべての特権を取り除いた SYSTEM のトークン
-  （`CreateRestrictedToken` に `DISABLE_MAX_PRIVILEGE`）で、System の整合性レベル（Winlogon のデスクトップに必要）で起動します
-  **（そのトークンでも、Winlogon のデスクトップで DXGI の複製と `SendInput` が動くことを要確認）**
-- ジョブオブジェクト：子プロセスを作れない、ジョブを閉じたら終了する、メモリーの上限
-- プロセスの緩和策のポリシー（ゲートウェイと同じ。9 章）
+  （`CreateRestrictedToken` に `DISABLE_MAX_PRIVILEGE`）で、System の整合性レベル（Winlogon のデスクトップに必要）で起動します。
+  このトークンでも、Winlogon のデスクトップで DXGI の複製と `SendInput` が動きます。限界：SYSTEM のトークンであることは変わりません。
+  SYSTEM が所有しているものや書けるものはシステムに多くあり、特権を取り除いてもそれは減りません
+- ジョブオブジェクト：プロセスは 2 つまで（helper と、その y2-wincap）、ジョブを閉じたら終了する、メモリーの上限
+- プロセスの緩和策のポリシー（ゲートウェイと同じ。9 章）。ランチャーが 2 つの helper に付けます。y2-wincap に効くのは、
+  DLL を読み込む場所の制限だけです（y2-wincap が読み込むグラフィックスのドライバーは、ほかの制限の下では動かないおそれがあるため）
 - 自分の実行ファイルとシステムの DLL のほかはファイルを読まず、書かず、ネットワークのソケットも開きません
 - 調べる価値のある代わりの案：低い権限の専用のアカウントで動かし、ランチャーがそのセッションの `winsta0` と Winlogon の
   デスクトップの DACL にそのアカウントを加える方法。helper から SYSTEM をなくせますが、デスクトップのセキュリティを変えるので、
@@ -247,7 +256,7 @@ helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコ
 | 脅威 | できること | 対策 |
 |---|---|---|
 | W1：ゲートウェイが侵害される（ゲートウェイでのリモートからのコード実行） | ゲートウェイのサービスアカウントにできることすべて：自分のデータ（パスキーの公開鍵、監査ログ）を読む、ネットワークを使う。パイプを通じて：コンソールセッションに入力を送る（**セキュアデスクトップを含む**） | ゲートウェイはランチャーとの通信の経路を持たないので、何かを起動したり、何を動かすかを選んだりできない。helper のメモリーやファイルは読めない。helper は IPC v1 のメッセージだけを受け付け、厳密に解析する（ファズテスト済み）。結果は Linux と同じで、侵害されたゲートウェイは、認証を通ったリモートの利用者と同等 |
-| W2：ほかのローカルのアカウント（管理者でない） | パイプの名前を先に取る、パイプに接続する、ゲートウェイのポートを先に取る、ゲートウェイのファイルを読む | `FILE_FLAG_FIRST_PIPE_INSTANCE` と、ゲートウェイによるサーバー側のプロセスの確認。パイプの DACL。`SO_EXCLUSIVEADDRUSE`。`%ProgramData%\y2-remote` の DACL |
+| W2：ほかのローカルのアカウント（管理者でない） | パイプの名前を先に取る、パイプに接続する、ゲートウェイのポートを先に取る、ゲートウェイのファイルを読む | `FILE_FLAG_FIRST_PIPE_INSTANCE`、helper（secure）の守られた名前、ゲートウェイによるサーバー側のプロセスの確認（helper（user）の名前を取っても、使えなくすることしかできない。2 章）。パイプの DACL。`SO_EXCLUSIVEADDRUSE`。`%ProgramData%\y2-remote` の DACL |
 | W3：同じユーザーの別のプロセス | Linux と同じく範囲外：その利用者として、すでに画面を読み、入力を送れる。helper（secure）とランチャーには、そこから届かない | 境界を弱めない：helper（user）は利用者の権限しか持たない |
 | W4：インストール先のディレクトリのファイルを起動・置き換えできる攻撃者 | すでに管理者 | 範囲外 |
 | W5：helper（secure）の不具合 | SYSTEM で動くコード | 役割を小さくする、制限したトークン、ジョブオブジェクト、ファイルとネットワークに触れない、ファズテストした解析部。通常のデスクトップには、昇格したプログラムの窓が前面かマウスのカーソルの下にある間だけ入れ（キーとボタンを離す入力は除く）、注入のたびに注入のスレッドの上で確かめる。セキュアデスクトップでは Unicode の入力を決して使わない（D25） |
@@ -292,7 +301,7 @@ helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコ
 | SR-06 停止中にポートを取られる | サービスの回復：1 秒後に再起動。衝突は Linux と同じくログと監査ログに残す |
 | SR-09 ファイルの安全な扱い | `%ProgramData%\y2-remote` は、インストーラーが明示的な DACL で、継承を切って作る。実行時には、ゲートウェイが所有者と DACL を確かめ（`GetSecurityInfo`）、リパースポイントを拒み（`FILE_FLAG_OPEN_REPARSE_POINT` + 属性の確認）、明示的なセキュリティ記述子でファイルを作り、`MoveFileEx(MOVEFILE_REPLACE_EXISTING \| MOVEFILE_WRITE_THROUGH)` で不可分に置き換える |
 | SR-13 来歴 | ビルドの来歴の証明（attestation）。リリースには Authenticode の署名 |
-| SR-14 サービスの強化 | ゲートウェイ：仮想アカウント。必要な特権の一覧は `SeChangeNotifyPrivilege` だけ。サービス SID の種類は restricted **（要確認）**。緩和策のポリシー（`ProcessDynamicCodePolicy`、`ProcessSignaturePolicy` は Microsoft の署名だけ、`ProcessImageLoadPolicy` はリモートと低いラベルのイメージを読まない、`ProcessChildProcessPolicy`、厳密なハンドルの確認、拡張ポイントの無効化）。ランチャー：ネットワークなし、IPC なし、同じ緩和策 |
+| SR-14 サービスの強化 | ゲートウェイ：仮想アカウント。必要な特権の一覧は `SeChangeNotifyPrivilege` だけ。サービス SID の種類は restricted **（要確認）**。緩和策のポリシー（`ProcessDynamicCodePolicy`、`ProcessSignaturePolicy` は Microsoft の署名だけ、`ProcessImageLoadPolicy` はリモートと低いラベルのイメージを読まない、拡張ポイントの無効化）。ゲートウェイは `tailscale` コマンドを実行するので、子プロセスは禁止しない。ランチャー：ネットワークなし、IPC なし、同じ緩和策 |
 | SR-19 マークアップなし | 将来の設定の GUI に当てはめる |
 
 ## 10. 配布と署名

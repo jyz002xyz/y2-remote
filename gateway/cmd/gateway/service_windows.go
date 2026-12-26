@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 
+	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
@@ -42,6 +43,9 @@ func runAsService() (bool, int) {
 	} else {
 		// the source is registered by the installer; without it there is nowhere to write
 		logOutput = io.Discard
+	}
+	if err := ipc.HardenProcess(); err != nil {
+		fmt.Fprintf(logOutput, "level=WARN msg=\"cannot restrict the process\" err=%q\n", err.Error())
 	}
 	s := &gatewayService{}
 	if err := svc.Run(serviceName, s); err != nil {

@@ -173,6 +173,38 @@ func TestClipboardSharing(t *testing.T) {
 	}
 }
 
+// While a password field has the focus, nothing new is exchanged through the clipboard in either direction
+func TestClipboardSharingInPasswordField(t *testing.T) {
+	share := &fakeShare{}
+	var password atomic.Bool
+	r := newRig(t, func(c *Config) {
+		c.ClipShare = share
+		c.ForegroundPoll = 5 * time.Millisecond
+		c.PasswordFocused = func(bool) bool { return password.Load() }
+	})
+	r.send(&ipc.ClipControl{Kind: ipc.ClipPolicyKind, Policy: clipPolicy()})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.expect(ipc.CtrlInputScene)
+	password.Store(true)
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.ScenePassword { // without any input from the client
+		t.Fatalf("scene %+v", sc)
+	}
+	r.send(&ipc.ClipControl{Kind: ipc.ClipOffer, ID: 1, ClipKind: ipc.ClipText, Items: []ipc.ClipItem{{Size: 1}}})
+	if rj := r.expectClip(ipc.ClipReject); rj.ID != 1 {
+		t.Fatalf("%+v", rj)
+	}
+	r.skipped = nil
+	share.copyOnHost("copied in the password field")
+	r.counts()
+	for _, m := range r.skipped {
+		if c, ok := m.(*ipc.ClipControl); ok && c.Kind == ipc.ClipAvailable {
+			t.Fatal("the host's content was announced while a password field had the focus")
+		}
+	}
+	password.Store(false)
+	r.expectClip(ipc.ClipAvailable)
+}
+
 // Switching away from the clipboard text method clears committed text only, not content from clipboard sharing
 func TestTextMethodSwitchKeepsSharedContent(t *testing.T) {
 	r := newRig(t, func(c *Config) { c.ClipShare = &fakeShare{} })

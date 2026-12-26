@@ -40,19 +40,19 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 
 | 項目 | Linux（現在） | macOS（設計） | Windows（設計） |
 |---|---|---|---|
-| IPC のトランスポート | Unix ソケット `$XDG_RUNTIME_DIR/y2-remote/helper.sock`（0600、ディレクトリは 0700） | 利用者ごとの一時ディレクトリ（`confstr(_CS_DARWIN_USER_TEMP_DIR)`、0700）の Unix ソケット：`…/T/y2-remote/helper.sock`。`sun_path` は 104 バイトまでなので、起動時にパスを確かめる | 名前付きパイプ `\\.\pipe\y2-remote-<session>-<role>`。明示的な DACL、`PIPE_REJECT_REMOTE_CLIENTS`、`FILE_FLAG_FIRST_PIPE_INSTANCE` を付ける |
+| IPC のトランスポート | Unix ソケット `$XDG_RUNTIME_DIR/y2-remote/helper.sock`（0600、ディレクトリは 0700） | 利用者ごとの一時ディレクトリ（`confstr(_CS_DARWIN_USER_TEMP_DIR)`、0700）の Unix ソケット：`…/T/y2-remote/helper.sock`。`sun_path` は 104 バイトまでなので、起動時にパスを確かめる | 名前付きパイプ `\\.\pipe\y2-remote-<session>-user` と `\\.\pipe\ProtectedPrefix\Administrators\y2-remote-<session>-secure`。明示的な DACL、`PIPE_REJECT_REMOTE_CLIENTS`、`FILE_FLAG_FIRST_PIPE_INSTANCE` を付ける |
 | 待ち受ける側 | ヘルパー | ヘルパー（Linux と同じ） | ヘルパーがパイプを作り、ゲートウェイが接続する |
 | ピアの確認 | `SO_PEERCRED`（UID） | `LOCAL_PEERCRED` / `getpeereid`（UID）。任意で相手のコード署名も確かめる（audit token → `SecCode`） | ヘルパーは相手のトークンを偽装（識別のレベル）で読み、ゲートウェイのサービス SID だけを受け付け、ゲートウェイはアクティブなコンソールのセッションの想定した種類のアカウント（人のアカウントか SYSTEM）**かつ**インストール先のディレクトリの中にあるヘルパーの実行ファイルだけを受け付ける |
-| 管理用ソケット | Unix ソケット、同じ規則 | Unix ソケット、同じ規則 | 名前付きパイプ。昇格した管理者と、コンソールのセッションの前の人 |
+| 管理用ソケット | Unix ソケット、同じ規則 | Unix ソケット、同じ規則 | 名前付きパイプ。昇格した管理者だけ |
 | 設定、パスキー | `~/.config/y2-remote`（0700） | `~/Library/Application Support/y2-remote`（0700） | `%ProgramData%\y2-remote\gateway`（DACL：SYSTEM、Administrators、ゲートウェイのサービス SID。継承なし） |
 | 状態、監査ログ | `~/.local/state/y2-remote` | `~/Library/Application Support/y2-remote/state` | `%ProgramData%\y2-remote\gateway\state` |
 | ログ | journal（stderr） | LaunchAgent で指定したファイルへの stderr（`~/Library/Logs/y2-remote/`） | Windows のイベントログ（Application、ソース `y2-remote-gateway` と `y2-remote-helper`） |
 | サービスの管理 | systemd のユーザーユニット | launchd の LaunchAgent（利用者ごと、`gui/<uid>` ドメイン） | サービスコントロールマネージャー（ゲートウェイと起動役のサービス） |
 | 異常終了の後の再起動（SR-06） | `RestartSec=1` | `KeepAlive` と `ThrottleInterval` 1（launchd の既定は 10 秒待つ） | 回復の操作：1 秒後に再起動 |
 | ループバックでの待ち受け（SR-01） | 127.0.0.1 と ::1 を同じポートで | 同じ（共通のコード） | 同じ。加えて、ほかのアカウントが同じポートを bind できないよう、待ち受けるすべてのソケットに `SO_EXCLUSIVEADDRUSE` を付ける |
-| Tailscale のアドレス（`listen = tailscale`） | `tailscale ip -4` | アプリのバンドルの中の Tailscale の CLI、または 100.64.0.0/10 のインターフェースのアドレス | 100.64.0.0/10 のインターフェースのアドレス（ゲートウェイが子プロセスを禁止できるよう、子プロセスを使わない） |
+| Tailscale のアドレス（`listen = tailscale`） | `tailscale ip -4` | アプリのバンドルの中の Tailscale の CLI、または 100.64.0.0/10 のインターフェースのアドレス | `tailscale ip -4` |
 | ファイルの安全（SR-09） | `O_NOFOLLOW`、開いた記述子での確認、アトミックな rename | 同じコード（darwin にも同じ呼び出しがある） | `FILE_FLAG_OPEN_REPARSE_POINT` を付けた `CreateFile` と再解析ポイントの確認、`GetSecurityInfo` での所有者と DACL の確認、明示的なセキュリティ記述子でのファイルの作成、アトミックな置き換えには `MoveFileEx` |
-| プロセスの強化（SR-14） | `NoNewPrivileges`、seccomp、`UMask=0077`、任意で `ProtectSystem`… | Hardened Runtime、LaunchAgent での `Umask` 0077、必要以上の entitlement を付けない。ゲートウェイの App Sandbox は要検討 | 仮想サービスアカウント、最小限の必要な特権の一覧、制限付きのサービス SID（要確認）、プロセスの緩和策のポリシー（動的なコードなし、子プロセスなし、Microsoft の署名付きの DLL のみ、リモートのイメージなし） |
+| プロセスの強化（SR-14） | `NoNewPrivileges`、seccomp、`UMask=0077`、任意で `ProtectSystem`… | Hardened Runtime、LaunchAgent での `Umask` 0077、必要以上の entitlement を付けない。ゲートウェイの App Sandbox は要検討 | 仮想サービスアカウント、最小限の必要な特権の一覧、制限付きのサービス SID（要確認）、プロセスの緩和策のポリシー（動的なコードなし、古い仕組みでの DLL の差し込みなし、Microsoft の署名付きの DLL のみ、リモートのイメージなし） |
 
 ### 3.1 ゲートウェイの実装の状況（2026-12-19）
 
@@ -80,18 +80,13 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
   - `FILE_FLAG_FIRST_PIPE_INSTANCE`（名前がすでにあれば、ゲートウェイはパイプなしで起動し、ログに出して、試し続ける）と `PIPE_REJECT_REMOTE_CLIENTS` で
     作る。ゲートウェイは次の接続を待つインスタンスを常に 1 つ持ち、動いている間は名前を空けない
   - 明示した保護された DACL：ネットワークログオンは拒否、SYSTEM とサービスのアカウントはフルアクセス、
-    Administrators と `INTERACTIVE` は読み書き（パイプのインスタンスを作る権利は含まない）。`INTERACTIVE` はパイプを開けるようにするだけで、通すかどうかは次の
-    点で決める（サービスのアカウントはコンソールにサインインしている利用者を問い合わせられないため、DACL にその
-    利用者を書けない）
+    Administrators は読み書き（パイプのインスタンスを作る権利は含まない）。昇格していないプログラムは開けない
   - ゲートウェイは、接続してきた相手を識別のレベルで偽装して（相手は `SECURITY_IDENTIFICATION` でパイプを開く）
-    トークンを読み、Administrators グループが有効（昇格した管理者）か、トークンがアクティブなコンソールのセッション
-    のもので（`WTSGetActiveConsoleSessionId`。セッションの切り替えの間は誰も通さない）、リモートデスクトップでない
-    対話のログオンで、利用者が人のアカウントのときだけ通す。コンソールの前の人はセッションで見分けるため、その人が
-    コンソールのセッションで別のアカウントとしてクライアントを起こした場合は区別できない（受け入れた限界）
+    トークンを読み、Administrators グループが有効（昇格した管理者）のときだけ通す
   - `y2-remotectl` は、パイプの所有者が `NT SERVICE\y2-remote-gateway` のときだけ使う（SID はサービスの名前から
     決まるので、サービスが一度も動いていなくても分かる）。ほかのアカウントが先に作ったパイプは断る
-  - 持ち主が受け入れた結果：**コンソールにサインインしている標準の利用者も、登録のトークン（管理者用を含む）を
-    作れる**。想定する使い方では、コンソールの前にいるのは機械の持ち主
+  - このため、`gateway enroll` と `y2-remotectl` は**管理者として**（管理者として開いた端末から）実行する。
+    0.1.0-rc.2 までは、コンソールにサインインしている人なら、管理者として開かなくても使えた
 - **管理用の窓口（Windows、手で動かすゲートウェイ）**（開発用）：名前付きパイプ
   `\\.\pipe\y2-remote-u-<利用者の SID>-admin`。Unix の管理用ソケットと同じ規則：`FILE_FLAG_FIRST_PIPE_INSTANCE`、
   `PIPE_REJECT_REMOTE_CLIENTS`、ネットワークログオンを拒みゲートウェイ自身の利用者だけを許す保護された DACL、
@@ -183,7 +178,7 @@ Windows では終了コード 75 で終わり、サービスの管理の側に�
 | D14 | 受け取ったファイルのフォルダー | **`~/Downloads/y2-remote`**（ディレクトリは 0700、ファイルは 0600） |
 | D15 | 画像 | **PNG をそのまま渡す** |
 | D16 | Windows：ゲートウェイの設定と状態の置き場所（3 回目の確認） | **`%ProgramData%\y2-remote\gateway`**。インストーラーが明示した DACL で作る。所有者が違うか DACL が広い既存のディレクトリは、直さずに断る（3.1 節） |
-| D17 | Windows：管理用パイプを使えるもの（3 回目の確認） | **昇格した管理者と、コンソールの前の人**（アクティブなコンソールのセッションでの、リモートデスクトップでない対話のログオン。サービスはコンソールの利用者を問い合わせられないため、セッションで見分ける）。そのため、コンソールの標準の利用者も登録のトークンを作れる（3.1 節） |
+| D17 | Windows：管理用パイプを使えるもの（3 回目の確認） | **昇格した管理者と、コンソールの前の人**（アクティブなコンソールのセッションでの、リモートデスクトップでない対話のログオン。サービスはコンソールの利用者を問い合わせられないため、セッションで見分ける）。そのため、コンソールの標準の利用者も登録のトークンを作れる。**2026-12-26 に変更：昇格した管理者だけ**（3.1 節） |
 | D18 | macOS と Windows：外から画面共有を止められたとき（3 回目の確認） | **Linux と同じ**（ヘルパーは終わらず、クライアントに知らせ、次の接続で作り直す。5 分に 3 回まで）。実機での確認の後に実装する。macOS で画面収録の許可を取り消されたときは別の知らせにする。macOS では、この別の知らせを除いて 2026-12-24 に実装した（メニューバーの「共有を停止」）。Windows ではまだ実装していない |
 | D19 | CI（3 回目の確認） | **足す**：y2-wincap の解析部の Linux での確認（`make -C capture-win check`）と、ゲートウェイと `ipc` の macOS・Windows 向けの build の govulncheck |
 | D20 | Windows：クリップボードの共有の範囲（2026-12-20） | **まず文字と PNG の画像を両方向**、Linux と共通のクリップボードの共有の部品（`ipc/clipshare`）で。ファイルは後で。ほかの形式だけの画像（ペイントや Print Screen の CF_DIB）は申し出ない |

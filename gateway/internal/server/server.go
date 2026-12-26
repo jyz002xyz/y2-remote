@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -283,8 +284,12 @@ type Server struct {
 	// read while holding the peer's mu, so this avoids creating a lock ordering)
 	textMethodNow atomic.Value
 	textMethodLog *ratelimit.Bucket // switches written to the logs, so that a faulty helper cannot fill the audit log
-	scrollPref    *ipc.Control      // scroll direction last reported by the helper (scroll_pref)
-	clients       int               // number of authenticated screen-sharing connections (handleWS); at 0 the helper is asked to stop capturing
+	// helperLevel is the log level of what a helper reports whenever sharing starts on it. It is Debug on Windows:
+	// there the reports come at every switch to the lock screen or a UAC prompt and back, and the other users of the
+	// machine can read the event log
+	helperLevel slog.Level
+	scrollPref  *ipc.Control // scroll direction last reported by the helper (scroll_pref)
+	clients     int          // number of authenticated screen-sharing connections (handleWS); at 0 the helper is asked to stop capturing
 	// inputScene is the secure input scene the helper reported last (input_scene; "" if none). Replayed when the
 	// control channel opens; never logged
 	inputScene string
@@ -344,6 +349,9 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, plan: plan, log: log, textMethodLog: newTextMethodLog()}
+	if runtime.GOOS == "windows" {
+		s.helperLevel = slog.LevelDebug
+	}
 	var closers []func()
 	defer func() {
 		if err != nil {
@@ -470,7 +478,7 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 			s.mu.Unlock()
 			if prev != plid {
-				s.log.Info("video H.264 profile-level-id (from SPS)", "profile_level_id", plid, "level", rtc.LevelName(plid), "previous", prev)
+				s.log.Log(context.Background(), s.helperLevel, "video H.264 profile-level-id (from SPS)", "profile_level_id", plid, "level", rtc.LevelName(plid), "previous", prev)
 			}
 		}
 	}
@@ -856,7 +864,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.videoInfo = &cp
 		s.mu.Unlock()
 		if prev == nil || prev.Width != cp.Width || prev.Height != cp.Height || prev.FPS != cp.FPS || prev.Encoder != cp.Encoder {
-			s.log.Info("helper video parameters", "size", fmt.Sprintf("%dx%d", c.Width, c.Height), "fps", c.FPS, "encoder", c.Encoder)
+			s.log.Log(context.Background(), s.helperLevel, "helper video parameters", "size", fmt.Sprintf("%dx%d", c.Width, c.Height), "fps", c.FPS, "encoder", c.Encoder)
 		}
 		s.sendToClient(videoInfoMsg(c))
 	case ipc.CtrlInputEcho:
@@ -870,7 +878,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		cur := s.cur
 		s.mu.Unlock()
 		if (prev == nil || prev.Method != c.Method) && s.textMethodLog.Allow() {
-			s.log.Info("committed-text input method", "method", c.Method, "methods", c.Methods)
+			s.log.Log(context.Background(), s.helperLevel, "committed-text input method", "method", c.Method, "methods", c.Methods)
 			// Record a switch (IBus <-> clipboard) with a timestamp. previous is empty for the first notice of a session
 			rec := map[string]any{"method": c.Method, "previous": ""}
 			if prev != nil {
@@ -890,7 +898,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.log.Info("host scroll direction", "natural", *c.Natural)
 		s.sendToClient(scrollPrefMsg(c))
 	case ipc.CtrlCursorMode:
-		s.log.Info("cursor drawing mode", "mode", c.Mode, "modes", c.Modes)
+		s.log.Log(context.Background(), s.helperLevel, "cursor drawing mode", "mode", c.Mode, "modes", c.Modes)
 		s.cursor.onMode(c)
 	case ipc.CtrlIMEReverted:
 		// The host input source (the IBus global engine) was changed from outside and the helper switched it back to
@@ -917,7 +925,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.inputBlocked = *c.Active
 		s.mu.Unlock()
 		if changed {
-			s.log.Info("helper reports injected input blocked by the host", "blocked", *c.Active)
+			s.log.Log(context.Background(), s.helperLevel, "helper reports injected input blocked by the host", "blocked", *c.Active)
 		}
 		s.sendToClient(inputBlockedMsg(*c.Active))
 	case ipc.CtrlInputCounts:

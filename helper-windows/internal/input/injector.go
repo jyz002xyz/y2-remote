@@ -24,6 +24,10 @@ type Sender interface {
 	CapsLock() bool
 }
 
+// ErrNotNow is wrapped by a Sender's error when the desktop or window in front changed and may not get this input any
+// more (an expected race, not a failure).
+var ErrNotNow = errors.New("the window or desktop in front changed")
+
 // Injector handles injection for one screen sharing period. Methods are called in order from the IPC receive
 // goroutine (SetMonitor from the metadata reader).
 type Injector struct {
@@ -105,11 +109,11 @@ func (in *Injector) Button(x, y float32, buttons uint8) error {
 	return nil
 }
 
-// ReleasesOnly reports whether changing the pressed buttons to buttons only releases some (presses none).
+// ReleasesOnly reports whether changing the pressed buttons to buttons releases at least one and presses none.
 func (in *Injector) ReleasesOnly(buttons uint8) bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	return buttons&^in.buttons == 0
+	return buttons&^in.buttons == 0 && buttons != in.buttons
 }
 
 // Wheel moves to (x, y) and then turns the wheel (vertical first, then horizontal).
