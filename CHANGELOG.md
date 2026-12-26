@@ -16,8 +16,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   words" and the switch now also apply to other tabs of the same browser, and a word next to a punctuation mark without a space is
   not learned
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
-- Ubuntu hosts: Japanese and other committed text was sometimes dropped after the text field on the host had just changed
-- Headless sessions: the first letter typed after connecting was usually lost
+- Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
+  lost before, mostly noticed in Chrome and Chromium
+- Headless sessions: the first letter you type after connecting now arrives. It was usually lost before
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
 - Documentation: do not make devices trust a self-signed certificate
