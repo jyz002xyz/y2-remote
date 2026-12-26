@@ -58,6 +58,8 @@ func main() {
 	flag.BoolVar(&checkClipboard, "clipboard", false, "also check clipboard sharing with the mock helper (text, image, files both ways, downloads, the device restriction, notices in English and Japanese) and the secure input and capture_closed notices (not with -video-only)")
 	flag.StringVar(&clipServer, "clipboard-server", "", "also check a restricted server clipboard policy: the kinds the gateway allows, e.g. \"to_host=text to_client=\" (start the gateway with the matching -clipboard-to-host/-clipboard-to-client)")
 	flag.BoolVar(&bigKeysOnly, "big-keys", false, "with -touch-url, check only the own keyboard's big keys there (instead of the key row, the notebook layout and the rest)")
+	flag.StringVar(&interruptICE, "interrupt", "", "with -video-only, also check interruptions of the connection: the gateway's ICE address, reached through a relay (sends input; scripts/selftest-interrupt.sh)")
+	flag.StringVar(&interruptMock, "interrupt-mock-log", "", "with -interrupt, the log of the mock helper")
 	flag.StringVar(&hudShots, "hud-shots", "", "directory for screenshots of the HUD tabs at each screen size of the fit check (created 0700, files 0600; empty: none)")
 	flag.Var(&chromeArgs, "chrome-arg", "extra argument for Chrome (repeatable; e.g. name resolution and certificate handling for the direct TLS check)")
 	flag.Parse()
@@ -161,6 +163,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-idle is used with -video-only")
 		os.Exit(2)
 	}
+	if (interruptICE == "") != (interruptMock == "") || (interruptICE != "" && !*videoOnly) {
+		fmt.Fprintln(os.Stderr, "-interrupt and -interrupt-mock-log go together and are used with -video-only")
+		os.Exit(2)
+	}
 	if (settingsCmd == "") != (settingsURL == "") || (settingsCmd != "" && !*videoOnly) {
 		fmt.Fprintln(os.Stderr, "-settings-cmd and -settings-url go together and are used with -video-only")
 		os.Exit(2)
@@ -192,6 +198,9 @@ func main() {
 				msg = "enrollment, login, video reception, idle warning and disconnect (no input sent)"
 			}
 		}
+	}
+	if interruptICE != "" {
+		msg = "enrollment, login, video reception, interruptions of the connection"
 	}
 	if checkIME {
 		msg += ", Japanese input (input field position, composition text, notice)"
@@ -482,6 +491,14 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	if err := emulateLanguage(ctx, cdp); err != nil {
 		return err
 	}
+	if interruptICE != "" {
+		if interruptNet, err = startRelay(interruptICE); err != nil {
+			return err
+		}
+		if _, err := cdp.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": relayJS(interruptNet.port())}); err != nil {
+			return err
+		}
+	}
 	steps := []struct {
 		method string
 		params any
@@ -536,6 +553,11 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	if clipServer != "" {
 		toHost, toClient, _ := parseClipServer(clipServer)
 		if err := runClipboardServer(ctx, cdp, lines, toHost, toClient); err != nil {
+			return err
+		}
+	}
+	if interruptICE != "" {
+		if err := runInterrupt(ctx, cdp, lines); err != nil {
 			return err
 		}
 	}
