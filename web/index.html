@@ -174,8 +174,7 @@
         <div id="clip-device" class="clip-device"></div></div>
     </div>
 
-    <!-- Settings (saved on the device). Settings added later (gestures, per passkey or per host OS) go here as more
-         .set groups -->
+    <!-- Settings (saved on the device; the gestures are kept by the gateway) -->
     <div id="tab-settings" class="tab" role="tabpanel" data-tab="settings" aria-labelledby="tab-btn-settings" hidden>
       <!-- Low-latency playback: set the receiver's wait (jitterBufferTarget) to 0 and have the gateway add playout-delay
            (minimum and maximum 0). Turn it off if network jitter causes more stutter (switching it re-establishes the
@@ -210,8 +209,27 @@
       <div class="set sug"><span class="label" data-i18n>Suggestions</span>
         <label><input id="sug-learn" type="checkbox"> <span data-i18n>Learn words</span></label>
         <button id="sug-forget" type="button" data-i18n>Forget learned words</button></div>
-      <div class="set hudpos"><button id="hud-reset" type="button" disabled data-i18n>Reset HUD position</button></div>
+      <div class="set hudpos"><button id="gest-open" type="button" data-i18n>Gestures…</button> <button id="hud-reset" type="button" disabled data-i18n>Reset HUD position</button></div>
       <div class="set links"><a href="/admin" data-i18n>Manage passkeys</a> <button id="logout" type="button" data-i18n>Log out</button></div>
+    </div>
+
+    <!-- Gestures: opened from the Settings tab ("Gestures…"), in its place. What some touch gestures do, kept by the
+         gateway for the passkey and the host's OS (GET and POST /api/prefs). app.js fills the lists; four-finger swipes
+         and the pointer speed are those of the notebook layout's trackpad -->
+    <div id="tab-gestures" class="tab" role="group" aria-label="Gestures" data-i18n-attr="aria-label" data-tab="gestures" hidden>
+      <div class="gest-head"><button id="gest-back" type="button" data-i18n>Back</button> <span id="gest-state"></span></div>
+      <div class="gest">
+        <label><span data-i18n>Long press</span><select data-gest="long_press"></select></label>
+        <label><span data-i18n>3-finger tap</span><select data-gest="tap3"></select></label>
+        <label><span data-i18n>4 fingers left (trackpad)</span><select data-gest="swipe_left"></select></label>
+        <label><span data-i18n>4 fingers right (trackpad)</span><select data-gest="swipe_right"></select></label>
+        <label><span data-i18n>4 fingers up (trackpad)</span><select data-gest="swipe_up"></select></label>
+        <label><span data-i18n>4 fingers down (trackpad)</span><select data-gest="swipe_down"></select></label>
+        <label><span data-i18n>Pointer speed (trackpad)</span><select data-gest="pointer"></select></label>
+        <label><span data-i18n>Scroll speed</span><select data-gest="scroll"></select></label>
+        <label><span data-i18n>Scroll direction</span><select data-gest="scroll_direction"></select></label>
+        <div class="gest-reset"><button id="gest-reset" type="button" data-i18n>Back to the defaults</button></div>
+      </div>
     </div>
   </div>
 </aside>

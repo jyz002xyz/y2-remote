@@ -219,6 +219,68 @@ test('lifting one finger during a two-finger scroll: the remaining finger does n
   assert.deepEqual(buttons(), []);
 });
 
+// ---- Gesture settings ----
+function withPrefs(create, prefs) {
+  const out = [];
+  let t = 1000;
+  const timers = [];
+  const r = create({ emit: (a) => out.push(a), now: () => t, setTimer: (fn, ms) => timers.push({ fn, at: t + ms }),
+    clearTimer: (id) => { if (id) timers[id - 1] = null; }, pref: (k) => T.prefValue(prefs, k) });
+  const wait = (ms) => { t += ms; timers.forEach((x, i) => { if (x && x.at <= t) { timers[i] = null; x.fn(); } }); };
+  const text = () => out.map((a) => (a.t === 'button' ? `b${a.b}` : a.t === 'gesture' ? a.action : a.t));
+  return { r, wait, text };
+}
+const tap3 = (r) => { for (const id of [1, 2, 3]) r.down(id, 100 * id, 100, id === 1); for (const id of [1, 2, 3]) r.up(id, 100 * id, 100); };
+
+test('cleanPrefs keeps only known settings and values that differ from the defaults', () => {
+  assert.deepEqual(T.cleanPrefs({ tap3: 'none', swipe_up: 'overview', long_press: 'keyboard', x: '1', scroll_wide: 2, __proto__: { swipe_down: 'hud' } }), { tap3: 'none' });
+  for (const bad of [null, undefined, 'x', 3, []]) assert.deepEqual(T.cleanPrefs(bad), {});
+  for (const [k, values] of Object.entries(T.GESTURE_CHOICES)) {
+    assert.equal(T.prefValue({}, k), values[0]);
+    assert.equal(T.prefValue(undefined, k), values[0]);
+    assert.equal(new Set(values).size, values.length, k);
+  }
+});
+
+test('three-finger tap: the chosen action, on the video and on the trackpad', () => {
+  for (const create of [T.createRecognizer, T.createTrackpad]) {
+    for (const [value, want] of [[undefined, ['b4', 'b0']], ['right', ['b2', 'b0']], ['hud', ['hud']], ['none', []]]) {
+      const { r, text } = withPrefs(create, value ? { tap3: value } : {});
+      tap3(r);
+      assert.deepEqual(text(), want, `${create.name} ${value}`);
+      assert.equal(r.held, 0);
+    }
+  }
+});
+
+test('long press: middle click, or nothing (then it is a tap, or the start of a drag)', () => {
+  let s = withPrefs(T.createRecognizer, { long_press: 'middle' });
+  s.r.down(1, 100, 100, true); s.wait(T.LONG_PRESS_MS + 10); s.r.up(1, 100, 100);
+  assert.deepEqual(s.text(), ['b4', 'b0']);
+  s = withPrefs(T.createRecognizer, { long_press: 'none' });
+  s.r.down(1, 100, 100, true); s.wait(T.LONG_PRESS_MS + 10);
+  assert.deepEqual(s.text(), []);
+  s.r.up(1, 100, 100);
+  assert.deepEqual(s.text(), ['b1', 'b0']);
+  s = withPrefs(T.createRecognizer, { long_press: 'none' });
+  s.r.down(1, 100, 100, true); s.wait(2000); s.r.move(1, 150, 100); s.r.up(1, 150, 100);
+  assert.deepEqual(s.text(), ['b1', 'move', 'b0']);
+});
+
+test('whatever the settings are, one and two fingers still click, right-click and scroll', () => {
+  const all = Object.fromEntries(Object.entries(T.GESTURE_CHOICES).map(([k, v]) => [k, v.includes('none') ? 'none' : v[1]]));
+  for (const create of [T.createRecognizer, T.createTrackpad]) {
+    const { r, wait, text } = withPrefs(create, all);
+    r.down(1, 100, 100, true); r.up(1, 100, 100);
+    wait(1000);
+    r.down(1, 100, 100, true); r.down(2, 200, 100, false); r.up(1, 100, 100); r.up(2, 200, 100);
+    assert.deepEqual(text(), ['b1', 'b0', 'b2', 'b0'], create.name);
+    wait(1000);
+    r.down(1, 100, 100, true); r.down(2, 200, 100, false); r.move(1, 100, 150); r.move(2, 200, 150);
+    assert.equal(text().at(-1), 'scroll', create.name);
+  }
+});
+
 test('reset: back to the initial state (when the page is hidden and the like)', () => {
   const { r, advance, buttons } = setup();
   r.down(1, 100, 100, true);

@@ -136,7 +136,15 @@ func openHudTab(ctx context.Context, cdp *client, t string) error {
 			return err
 		}
 	}
-	if err := tapElement(ctx, cdp, "tab-btn-"+t); err != nil {
+	btn := "tab-btn-" + t
+	if t == "gestures" {
+		if err := tapElement(ctx, cdp, "tab-btn-settings"); err != nil {
+			return err
+		}
+		time.Sleep(200 * time.Millisecond)
+		btn = "gest-open"
+	}
+	if err := tapElement(ctx, cdp, btn); err != nil {
 		return err
 	}
 	got, err := evaluate(ctx, cdp, `(() => { const p = [...document.querySelectorAll('#hud-details .tab')].find((e) => !e.hidden);
@@ -145,7 +153,7 @@ func openHudTab(ctx context.Context, cdp *client, t string) error {
 		return err
 	}
 	if got != t {
-		at, _ := evaluate(ctx, cdp, `['hud-more', 'tab-btn-`+t+`'].map((id) => { const r = document.getElementById(id).getBoundingClientRect();
+		at, _ := evaluate(ctx, cdp, `['hud-more', '`+btn+`'].map((id) => { const r = document.getElementById(id).getBoundingClientRect();
 		  const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
 		  return id + ' at ' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' under ' + (e ? e.id || e.tagName : 'nothing'); }).join('; ')`)
 		return fmt.Errorf("[HUD tabs] tapping the %s tab shows %q (details closed before: %s; %s)", t, got, closed, at)
@@ -280,7 +288,7 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 				return fmt.Errorf("cannot measure the HUD: %s", v)
 			}
 			if i == 0 {
-				tabs = f.Tabs
+				tabs = append(f.Tabs, "gestures") // opened from the Settings tab, the last one
 			}
 			fmt.Printf("  %s %dx%d keyboard %d, tab %s: placement %s (floating %v), HUD %v, panel %v, %d controls\n",
 				s.name, s.w, s.h, s.kbH, f.Tab, f.Layout, f.Float, f.Hud, f.Panel, f.Controls)

@@ -14,6 +14,8 @@
 // | Pinch                    | Zoom in/out (during a pinch, moving the fingers' center pans as well)   |
 // | Three-finger drag        | Pan (meaningful only while zoomed)                                      |
 //
+// The long press and the three-finger tap can be set to something else (GESTURE_CHOICES).
+//
 // Telling a two-finger scroll from a pinch: the "distance between the fingers" and the "fingers' center" when the second
 // finger touches are the reference; whichever threshold is crossed first decides, and it does not change until all
 // fingers lift (no switching midway).
@@ -52,9 +54,44 @@
 
   const LEFT = 1, RIGHT = 2, MIDDLE = 4;
 
-  // opts: { emit(action), now() → ms, setTimer(fn, ms) → id, clearTimer(id), log(msg)? }
+  // ---- Gesture settings ("Gestures" in the HUD, 2026-12-26) ----
+  // What can be chosen: for each setting the default, then the other values. Kept by the gateway per passkey and host OS
+  // (gateway/internal/prefs has the same table; its TestChoicesMatchTheClient reads this one, so it is written as JSON).
+  // One- and two-finger gestures are fixed (except the long press), so that clicking and scrolling always work.
+  // GESTURE_CHOICES begin
+  const GESTURE_CHOICES = {
+    "long_press": ["right", "middle", "none"],
+    "tap3": ["middle", "right", "prev_desktop", "next_desktop", "overview", "keyboard", "hud", "zoom_reset", "none"],
+    "swipe_left": ["prev_desktop", "next_desktop", "overview", "right", "middle", "keyboard", "hud", "zoom_reset", "none"],
+    "swipe_right": ["next_desktop", "prev_desktop", "overview", "right", "middle", "keyboard", "hud", "zoom_reset", "none"],
+    "swipe_up": ["overview", "prev_desktop", "next_desktop", "right", "middle", "keyboard", "hud", "zoom_reset", "none"],
+    "swipe_down": ["none", "overview", "prev_desktop", "next_desktop", "right", "middle", "keyboard", "hud", "zoom_reset"],
+    "scroll_direction": ["host", "reversed"],
+    "pointer_narrow": ["1", "0.5", "0.75", "1.5", "2", "3"],
+    "pointer_wide": ["1", "0.5", "0.75", "1.5", "2", "3"],
+    "scroll_narrow": ["1", "0.5", "0.75", "1.5", "2", "3"],
+    "scroll_wide": ["1", "0.5", "0.75", "1.5", "2", "3"]
+  };
+  // GESTURE_CHOICES end
+
+  // The settings in p that differ from the defaults, without unknown ones and values that are not in the table
+  function cleanPrefs(p) {
+    const out = {};
+    if (!p || typeof p !== 'object') return out;
+    for (const [k, values] of Object.entries(GESTURE_CHOICES)) {
+      const v = Object.hasOwn(p, k) ? p[k] : undefined;
+      if (values.indexOf(v) > 0) out[k] = v;
+    }
+    return out;
+  }
+  // The value of setting k with the settings p (cleanPrefs)
+  function prefValue(p, k) { return p && Object.hasOwn(p, k) ? p[k] : GESTURE_CHOICES[k][0]; }
+
+  // opts: { emit(action), now() → ms, setTimer(fn, ms) → id, clearTimer(id), pref(name) → value? }
+  // An action that is not a click is emitted as {t:'gesture', action, x, y}
   function createRecognizer(opts) {
     const emit = opts.emit;
+    const pref = opts.pref || ((k) => GESTURE_CHOICES[k][0]);
     const now = opts.now || (() => Date.now());
     const setTimer = opts.setTimer || ((fn, ms) => setTimeout(fn, ms));
     const clearTimer = opts.clearTimer || ((id) => clearTimeout(id));
@@ -91,6 +128,13 @@
     function click(bit, x, y) {
       setButtons(bit, x, y);
       setButtons(0, x, y);
+    }
+
+    function threeFingerTap(x, y) {
+      const a = pref('tap3');
+      if (a === 'middle') click(MIDDLE, x, y);
+      else if (a === 'right') click(RIGHT, x, y);
+      else if (a !== 'none') emit({ t: 'gesture', action: a, x, y });
     }
 
     function stopLong() {
@@ -143,11 +187,13 @@
         }
         lastTap = null;
         mode = 'pending';
+        const long = pref('long_press');
+        if (long === 'none') return; // a long press is then the same as a short one
         longTimer = setTimer(() => {
           longTimer = null;
           if (mode !== 'pending') return;
           mode = 'long';
-          click(RIGHT, first.x, first.y);
+          click(long === 'middle' ? MIDDLE : RIGHT, first.x, first.y);
         }, LONG_PRESS_MS);
         return;
       }
@@ -268,7 +314,7 @@
             if (touches.size === 0) {
               if (tm - t0 <= MULTI_TAP_MS && multiC) {
                 if (maxTouches === 2) click(RIGHT, multiC.x, multiC.y);
-                else if (maxTouches === 3) click(MIDDLE, multiC.x, multiC.y);
+                else if (maxTouches === 3) threeFingerTap(multiC.x, multiC.y);
               }
             } else if (multiC) {
               // Fingers lifting one by one: taking a new reference from the remaining fingers would misjudge, so only
@@ -280,7 +326,7 @@
           case 'multiUp':
             if (touches.size === 0 && tm - t0 <= MULTI_TAP_MS && base) {
               if (maxTouches === 2) click(RIGHT, base.cx, base.cy);
-              else if (maxTouches === 3) click(MIDDLE, base.cx, base.cy);
+              else if (maxTouches === 3) threeFingerTap(base.cx, base.cy);
             }
             break;
           case 'scroll':
@@ -326,8 +372,11 @@
   // the button and ignores the rest. Output: { t: 'move', dx, dy } (CSS px of finger movement), { t: 'button', b }
   // (bits as above, at the pointer), { t: 'scroll', dx, dy }, { t: 'swipe', dir } (left, right, up, down).
   const SWIPE_DIST = 40; // CSS px: four fingers moving this far is a swipe
+  // The three-finger tap follows the setting (as above, a 'gesture' has no position here); what a swipe does is up to the
+  // caller, which has the settings.
   function createTrackpad(opts) {
     const emit = opts.emit;
+    const pref = opts.pref || ((k) => GESTURE_CHOICES[k][0]);
     const now = opts.now || (() => Date.now());
     const touches = new Map(); // id -> { x, y }
     let mode = 'idle'; // idle | one | tapdrag | multi | scroll | drag3 | swipe | done
@@ -418,7 +467,12 @@
         lastTap = null;
       } else if (mode === 'multi' && !moved && quick) {
         if (maxTouches === 2) click(RIGHT);
-        else if (maxTouches === 3) click(MIDDLE);
+        else if (maxTouches === 3) {
+          const a = pref('tap3');
+          if (a === 'middle') click(MIDDLE);
+          else if (a === 'right') click(RIGHT);
+          else if (a !== 'none') emit({ t: 'gesture', action: a });
+        }
         lastTap = null;
       } else {
         lastTap = null;
@@ -438,7 +492,7 @@
   }
 
   const api = { createRecognizer, createTrackpad, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
-    PINCH_RATIO, SCROLL_SLOP, SWIPE_DIST };
+    PINCH_RATIO, SCROLL_SLOP, SWIPE_DIST, GESTURE_CHOICES, cleanPrefs, prefValue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Touch = api;
 })(typeof window !== 'undefined' ? window : this);

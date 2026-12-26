@@ -606,8 +606,18 @@ func TestAdminOperations(t *testing.T) {
 	}
 	// After re-authenticating (new session) deletion works, and sessions of the deleted credential are revoked
 	adm2 := newSession(t, s, "admin1", true)
+	var gone []string
+	s.OnDelete = func(id []byte) {
+		if _, ok := s.Store.Get(id); ok {
+			t.Error("OnDelete came before the passkey was removed")
+		}
+		gone = append(gone, string(id))
+	}
 	if w := call(t, s, "POST", "/api/credentials/delete", o, adm2.ID, `{"id":"`+phoneID+`"}`); w.Code != 200 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	if len(gone) != 1 || gone[0] != "phone" {
+		t.Fatalf("OnDelete: %q", gone)
 	}
 	if _, ok := s.Sessions.Get(usr.ID); ok {
 		t.Fatal("a session of the deleted credential remains")

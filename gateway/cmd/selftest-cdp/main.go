@@ -798,12 +798,18 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 		if err := runNotebook(ctx, cdp, lines); err != nil {
 			return err
 		}
+		if err := runGestureSave(ctx, cdp, lines); err != nil {
+			return err
+		}
 	}
 	if err := runLifecycle(ctx, cdp, lines); err != nil {
 		return err
 	}
 	if fault != "" {
 		return nil
+	}
+	if err := runGestureUse(ctx, cdp, lines); err != nil {
+		return err
 	}
 	return runHud(ctx, cdp, lines, url)
 }
