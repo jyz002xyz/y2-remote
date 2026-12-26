@@ -55,33 +55,90 @@ func TestParseAddressFile(t *testing.T) {
 	}
 }
 
+func twoEngines() (b *Bus, e1, e2 *Engine) {
+	b = &Bus{engines: map[dbus.ObjectPath]*Engine{}, focusCh: make(chan struct{}, 1)}
+	e1, e2 = &Engine{path: "/e/1", b: b}, &Engine{path: "/e/2", b: b}
+	b.engines[e1.path], b.engines[e2.path] = e1, e2
+	return b, e1, e2
+}
+
+// The calls of ibus-daemon are handled in goroutines, so in any order: the result is that of the order they were sent in
+func TestFocusInAnyOrder(t *testing.T) {
+	type call struct {
+		engine int
+		in     bool
+	}
+	for _, c := range []struct {
+		name  string
+		calls []call
+		want  int // the engine with the focus (0: none)
+	}{
+		{"out and in again", []call{{1, true}, {1, false}, {1, true}}, 1},
+		{"in, out, in, out", []call{{1, true}, {1, false}, {1, true}, {1, false}}, 0},
+		{"to the other engine", []call{{1, true}, {1, false}, {2, true}}, 2},
+		{"the other engine first, then out of the old one", []call{{1, true}, {2, true}, {1, false}}, 2},
+		{"there and back", []call{{1, true}, {1, false}, {2, true}, {2, false}, {1, true}}, 1},
+	} {
+		for _, first := range []uint32{1, 1<<32 - 2} { // serials wrap around, and 0 is not used
+			var try func(order, left []int)
+			try = func(order, left []int) {
+				if len(left) > 0 {
+					for i := range left {
+						rest := append(slices.Clone(left[:i]), left[i+1:]...)
+						try(append(slices.Clone(order), left[i]), rest)
+					}
+					return
+				}
+				b, e1, e2 := twoEngines()
+				es := []*Engine{nil, e1, e2}
+				for _, i := range order {
+					serial := first + uint32(i)
+					if serial < first {
+						serial++
+					}
+					b.engineFocus(es[c.calls[i].engine], serial, c.calls[i].in)
+				}
+				if got := b.focusedLocked(); got != es[c.want] {
+					t.Errorf("%s, handled in the order %v from serial %d: %v has the focus, want engine %d", c.name, order, first, got, c.want)
+				}
+			}
+			all := make([]int, len(c.calls))
+			for i := range all {
+				all[i] = i
+			}
+			try(nil, all)
+		}
+	}
+	// A FocusIn handled after its engine was destroyed
+	b, e1, _ := twoEngines()
+	delete(b.engines, e1.path)
+	b.engineFocus(e1, 1, true)
+	if b.Focused() {
+		t.Error("a destroyed engine has the focus")
+	}
+}
+
 func TestEngineKeysPassThroughAndFocus(t *testing.T) {
-	b := &Bus{engines: map[dbus.ObjectPath]*Engine{}, focusCh: make(chan struct{}, 1)}
-	e1 := &Engine{path: "/e/1", b: b}
-	e2 := &Engine{path: "/e/2", b: b}
+	b, e1, e2 := twoEngines()
 	if handled, _ := e1.ProcessKeyEvent(0x61, 30, 0); handled {
 		t.Error("keys must not be processed (passed through)")
 	}
 	if b.Focused() {
 		t.Fatal("no focus initially")
 	}
-	e1.FocusIn()
-	if !b.Focused() || b.focused != e1 {
+	b.engineFocus(e1, 1, true)
+	if !b.Focused() || b.focusedLocked() != e1 {
 		t.Fatal("e1 after FocusIn")
 	}
-	e2.FocusIn()
-	e1.FocusOut() // FocusOut of an older engine does not clear e2's focus
-	if b.focused != e2 {
+	b.engineFocus(e2, 2, true)
+	b.engineFocus(e1, 3, false) // FocusOut of an older engine does not clear e2's focus
+	if b.focusedLocked() != e2 {
 		t.Fatal("e2's focus should remain")
 	}
-	e2.FocusOut()
+	b.engineFocus(e2, 4, false)
 	if b.Focused() {
 		t.Fatal("no focus after FocusOut")
 	}
-	b.engines[e2.path] = e2
-	b.latest = e2
-	e2.FocusInId("/ic/1", "gnome-shell")
-	b.engines[e2.path] = e2
 	if v, _ := (engineProps{}).Get(engineIface, "FocusId"); v.Value() != false {
 		t.Error("FocusId must be false")
 	}
@@ -89,37 +146,33 @@ func TestEngineKeysPassThroughAndFocus(t *testing.T) {
 
 // The password state follows the focused engine's content type purpose (8 password, 9 PIN)
 func TestPasswordPurpose(t *testing.T) {
-	b := &Bus{engines: map[dbus.ObjectPath]*Engine{}, focusCh: make(chan struct{}, 1)}
+	b, e1, e2 := twoEngines()
 	var got []bool
 	b.WatchPassword(func(p bool) { got = append(got, p) })
-	e1 := &Engine{path: "/e/1", b: b}
-	e2 := &Engine{path: "/e/2", b: b}
-	e1.SetContentType(PurposePassword, 0) // not focused yet
+	e1.setPurpose(1, PurposePassword) // not focused yet
 	if b.Password() {
 		t.Fatal("password without focus")
 	}
-	e1.FocusIn()
-	e1.SetContentType(0, 0) // free form
-	e1.SetContentType(PurposePIN, 0)
-	e2.FocusIn() // another field (free form) gets the focus
-	e2.SetContentType(PurposePassword, 0)
-	e2.FocusOut()
+	b.engineFocus(e1, 2, true)
+	e1.setPurpose(3, 0) // free form
+	e1.setPurpose(4, PurposePIN)
+	b.engineFocus(e2, 5, true) // another field (free form) gets the focus
+	e2.setPurpose(7, PurposePassword)
+	e2.setPurpose(6, 0) // sent before the last one
+	b.engineFocus(e2, 8, false)
 	want := []bool{true, false, true, false, true, false}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 	// Destroying the focused engine ends the password state
-	e1.FocusIn()
-	e1.SetContentType(PurposePassword, 0)
-	b.mu.Lock()
-	b.engines[e1.path] = e1
-	b.mu.Unlock()
+	b.engineFocus(e1, 9, true)
+	e1.setPurpose(10, PurposePassword)
 	if !b.Password() {
 		t.Fatal("password expected")
 	}
 	b.mu.Lock()
 	delete(b.engines, e1.path)
-	b.focused = nil
+	b.lastIn = nil
 	b.mu.Unlock()
 	b.updatePassword()
 	if b.Password() {
