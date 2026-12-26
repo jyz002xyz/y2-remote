@@ -2,8 +2,8 @@
 
 [日本語版](HELPER-WINDOWS.ja.md)
 
-**Status: reviewed by the owner (2026-12-19); implementation in progress (skeleton).** Decisions common to macOS and
-Windows are in [PLATFORMS.md](PLATFORMS.md).
+**Status: reviewed by the owner (2026-12-19); implemented as a trial version.** How to use it is in
+[WINDOWS.md](WINDOWS.md). Decisions common to macOS and Windows are in [PLATFORMS.md](PLATFORMS.md).
 Items marked **(verify)** are assumptions to be checked in the test virtual machine.
 Target: Windows 11 (x64). The lock screen and the UAC prompt (the secure desktop) are handled from the first version.
 
@@ -343,8 +343,8 @@ Conditions (the same rules as `y2-capture`):
   - it does not set the SAS policy: Ctrl+Alt+Del is not implemented
   - it does not check the Windows version; only Windows 11 (x64) is supported
   - CI builds it, and installs, updates and removes it on the runner (`test-msi.ps1`)
-- **Code signing**: the first version is an unsigned trial version (**decision D8, 2026-12-23**), so Windows shows a
-  SmartScreen warning. Check the download with `SHA256SUMS` and `gh attestation verify`. `build-msi.ps1` calls a signing
+- **Code signing**: the first version is an unsigned trial version (**decision D8, 2026-12-23**), so Windows warns that
+  it does not know the publisher. How to check the download is in [WINDOWS.md](WINDOWS.md#2-check-the-file). `build-msi.ps1` calls a signing
   script for the executables and the installer if one is given (`Y2_SIGN_SCRIPT`)
 - `uiAccess` is not used (**decision, 2026-12-23**)
 

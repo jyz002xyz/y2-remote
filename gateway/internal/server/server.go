@@ -341,6 +341,9 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := plan.checkOS(runtime.GOOS); err != nil {
+		return nil, err
+	}
 	if cfg.HostLayout == "" {
 		cfg.HostLayout = DefaultHostLayout
 	}

@@ -56,7 +56,7 @@ y2-remote が受け持つのはリモートデスクトップだけです。端�
 | ヘッドレスセッション | GDM の `gnome-headless-session@.service` が要ります（GDM 50 で確認）。このユニットがない GDM では使えませんが、普段のデスクトップは共有できます |
 | GNOME 以外（KDE Plasma、wlroots 系など）、X11 のセッション | **対応しません**。Mutter の API を直接使っているためです |
 | macOS のホスト | 1 台の Mac（macOS 27.3）で動作を確認しました。署名したパッケージはまだありません |
-| Windows のホスト | 作業中です。パッケージはまだありません |
+| Windows のホスト | Windows 11（x64）の試用版。Tailscale だけで使えます。インストーラーに署名がないので、先に [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md) を読んでください |
 | 端末 | パソコンの Chrome・Edge・Firefox と、iPhone・iPad の Safari。パスキーを使えることが条件です |
 
 ## 導入（パッケージ）
@@ -235,7 +235,8 @@ Ubuntu のコンテナの中で作ります（[release.yml](https://github.com/j
 - [docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md)：設定と使い方
 - [docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)：動かしたまま設定を変える方法（コマンドの `y2-remotectl` と、設定のアプリ `y2-remote-settings`）
 - [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux と macOS。Windows は文字と画像）
-- [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面やパスワード欄に、安全に入力する仕組み（Linux は実装済み、macOS と Windows は設計だけ）
+- [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面やパスワード欄に、安全に入力する仕組み
+- [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md)：Windows のホスト（試用版）。インストーラーの確かめ方、設定、更新、削除
 - [contrib/system/README.ja.md](contrib/system/README.ja.md)：ヘッドレスセッションなど、システムの設定を変える手順（任意）
 - [SECURITY.ja.md](SECURITY.ja.md)：想定している攻撃、使うときのリスク、弱点の知らせ方
 - [CHANGELOG.ja.md](CHANGELOG.ja.md)：版ごとの変更と、分かっている制限
@@ -244,7 +245,7 @@ Ubuntu のコンテナの中で作ります（[release.yml](https://github.com/j
 
 - [docs/ARCHITECTURE.ja.md](docs/ARCHITECTURE.ja.md)：設計
 - [docs/IPC.ja.md](docs/IPC.ja.md)：ゲートウェイとヘルパーの間の通信（IPC）の仕様
-- macOS と Windows（作業中で、まだ使えません）：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決めたことと OS ごとの違い）、
+- macOS（作業中で、まだ使えません）と Windows：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決めたことと OS ごとの違い）、
   [docs/HELPER-MACOS.ja.md](docs/HELPER-MACOS.ja.md)、[docs/HELPER-WINDOWS.ja.md](docs/HELPER-WINDOWS.ja.md)
 
 ## ライセンス

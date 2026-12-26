@@ -73,8 +73,8 @@ Implemented in the gateway and the `ipc` module (unit tests on Linux, macOS and 
   directory). The gateway service may not ask which user is signed in to a session, so the user helper is recognised
   by its session and executable (details in [HELPER-WINDOWS.md](HELPER-WINDOWS.md) section 2). An explicit helper pipe
   name of the active console session may be given; for a `…-secure` pipe the owner must be SYSTEM. Nothing is accepted
-  during a session switch or from a session other than the console's. Choosing between the user and the secure helper
-  by the input desktop is not implemented yet
+  during a session switch or from a session other than the console's. With `auto` the gateway holds a connection to the
+  secure helper too and chooses between the two by the input desktop (D22, D23, D25)
 - **Admin endpoint, Windows, gateway service** (decided 2026-12-19): when the gateway runs as
   `NT SERVICE\y2-remote-gateway`, or when that service is installed (for `y2-remotectl`), the admin endpoint is
   `\\.\pipe\y2-remote-admin`:
@@ -151,11 +151,11 @@ Tailscale address without the CLI, and TLS default paths for macOS and Windows (
 everywhere; give `-tls-cert` and `-tls-key`). Restarting after a settings change re-executes the gateway on Linux and
 macOS; on Windows it exits with code 75 so that the service manager starts it again.
 
-Until the switch to the secure helper exists, the gateway service on Windows works with the user helper only: the
-lock screen's sign-in, a UAC prompt (Yes or No, or the credentials it asks for) and anything else that needs it (for
-example signing out another user) must be done at the Windows computer. The picture of the secure desktop is not
-shared either. The switch is planned to cover unlocking and UAC prompts (decided 2026-12-20); Ctrl+Alt+Del will not be
-sent.
+**Which networks the gateway listens on**: loopback and Tailscale on every operating system. A VPN or LAN of your own
+(`listen = network:…`) is implemented on Linux only; elsewhere the gateway refuses to start with it. The firewall rules of
+the Windows installer let in addresses of the tailnet only.
+
+The lock screen and UAC prompts are shared and take input through the secure helper (D22). Ctrl+Alt+Del is not sent.
 
 ## 4. Order of work (proposal)
 
