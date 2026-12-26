@@ -134,9 +134,20 @@ func notebookSwipe(ctx context.Context, cdp *client, lines <-chan string) error 
 
 	// 4. Not swipes
 	noSwipe := func(name, code, mods string, ids ...string) error {
-		drainLines(ctx, lines, 300*time.Millisecond)
-		if err := swipePad(ctx, cdp, nil, ids...); err != nil {
-			return err
+		// On a busy machine the drag may last longer than REPEAT_DELAY_MS (web/softkeys.js), and Space then rightly
+		// repeats: such a try says nothing
+		for try := 1; ; try++ {
+			drainLines(ctx, lines, 300*time.Millisecond)
+			start := time.Now()
+			if err := swipePad(ctx, cdp, nil, ids...); err != nil {
+				return err
+			}
+			// (swipePad waits 100 ms after lifting the finger)
+			if took := time.Since(start) - 100*time.Millisecond; took < 400*time.Millisecond {
+				break
+			} else if try == 10 {
+				return fmt.Errorf("[swipe] %s: this machine is too slow for the check (the drag took %v)", name, took)
+			}
 		}
 		if err := expect(ctx, lines, []check{{"[swipe] " + name + ": the first key only", keyEcho(code, "down", mods)}}); err != nil {
 			return err
