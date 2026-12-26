@@ -109,6 +109,14 @@ func TestCheckConfig(t *testing.T) {
 	if v := parse(out, code, stderr); code != 1 || !strings.Contains(v.Error, "clipboard-to-host") {
 		t.Fatalf("invalid clipboard kind: exit %d %q", code, v.Error)
 	}
+	// helper-trust = low needs a configured host-layout
+	out, code, stderr = runMain(t, "check-config", "-config", conf, "-helper-trust", "low")
+	if v := parse(out, code, stderr); code != 1 || !strings.Contains(v.Error, "requires host-layout") {
+		t.Fatalf("helper-trust without host-layout: exit %d %q", code, v.Error)
+	}
+	if v := parse(runMain(t, "check-config", "-config", conf, "-helper-trust", "low", "-host-layout", "us")); v.Error != "" {
+		t.Fatalf("helper-trust with host-layout: %q", v.Error)
+	}
 	// A problem is reported with exit code 1 (here: a certificate that cannot be read)
 	out, code, stderr = runMain(t, "check-config", "-config", conf, "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
 	if v := parse(out, code, stderr); code != 1 || v.Error == "" {

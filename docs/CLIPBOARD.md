@@ -41,7 +41,7 @@ client: the client asks with `clip_fetch`, then the helper is the sender.
 | `clip_end` | sender | `id`: all chunks were sent |
 | `clip_done` | receiver | `id`: the content was checked and committed (put on the clipboard, files saved). For files: `names`, the names as saved on the host (for the notification only) |
 | `clip_abort` | either | `id`, `reason` (`canceled`, `timeout`, `too_large`, `locked`, `disconnected`, `error`) |
-| `clip_available` | helper → client | The host clipboard changed: `kind` (`text` / `image` / `file`, or empty when there is nothing that can be shared), `items` (sizes, file names), `secret` (true when the content was marked secret by the application and is not shared). No content |
+| `clip_available` | helper → client | The host clipboard changed: `kind` (`text` / `image` / `file`, or empty when there is nothing that can be shared), `items` (sizes, file names), `secret` (true when the content was marked secret by the application and is not shared), `manual` (added by the gateway with `helper-trust = low`: do not copy without a tap). No content. The gateway passes on at most one in 250 ms, the newest |
 | `clip_fetch` | client → helper | `id`, `kind`: send the current host content of that kind |
 
 - No content is sent inline: every kind goes through chunks
@@ -119,6 +119,7 @@ Before receiving files the helper checks the free space of the destination (keep
 - So there is no permanent "from the host" button: a notification or the button in the HUD bar appears **when something
   is copied on the host**. In Chrome, text and images are written to this device's clipboard automatically and only the
   notification appears
+- With `helper-trust = low` ([CONFIGURATION.md](CONFIGURATION.md)) every browser works like Safari here: nothing is copied without a tap
 
 ### The Transfer tab
 

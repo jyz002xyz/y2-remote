@@ -679,6 +679,23 @@ func (p *Peer) ClipHelperPolicy() ipc.ClipPolicy { return p.clip.Effective() }
 // ClipCounts returns the counts of completed clipboard transfers of this connection.
 func (p *Peer) ClipCounts() ClipCounts { return p.clip.Counts() }
 
+// CopyByTapOnly tells the client with every clip_available not to copy by itself. Call it before HandleOffer.
+func (p *Peer) CopyByTapOnly() { p.copyByTap = true }
+
+// tapOnly is a message with "manual". It is not part of the IPC message: the helper has no say in it. A page from an
+// older version refuses the unknown field, and so copies nothing.
+type tapOnly struct {
+	*ipc.ClipControl
+	Manual bool `json:"manual"`
+}
+
+func (p *Peer) clipClientMsg(c *ipc.ClipControl) any {
+	if p.copyByTap && c.Kind == ipc.ClipAvailable {
+		return tapOnly{c, true}
+	}
+	return c
+}
+
 // flushClip sends what the tracker returned.
 func (p *Peer) flushClip(outs []clipOut) {
 	if len(outs) == 0 {
@@ -700,7 +717,7 @@ func (p *Peer) flushClip(outs []clipOut) {
 			}
 		case o.client != nil:
 			if open {
-				if b, err := json.Marshal(o.client); err == nil {
+				if b, err := json.Marshal(p.clipClientMsg(o.client)); err == nil {
 					_ = dc.SendText(string(b))
 				}
 			}

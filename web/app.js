@@ -492,6 +492,7 @@
 
   function onControl(m) {
     if (m.type === 'helper') {
+      clip.setByTap(m.copy_by_tap === true);
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         showGestures(); // the settings of this OS

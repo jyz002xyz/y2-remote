@@ -56,6 +56,7 @@ type Config struct {
 	WebDir       string // directory of the static client
 	Socket       string // helper IPC socket
 	AdminSocket  string // admin socket (issuing enrollment tokens)
+	HelperTrust  string // HelperTrustNormal (also when empty) or HelperTrustLow
 
 	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
 	// In the serve setup, specify the MagicDNS name used by tailscale serve.
@@ -326,6 +327,11 @@ type Server struct {
 	layoutLogged atomic.Value
 	// ownAudit reports whether the audit log was opened (and is to be closed) by the server itself
 	ownAudit bool
+
+	// Limits on what the helper causes (helpertrust.go)
+	helperLog        *ratelimit.Bucket
+	helperLogMissing atomic.Uint64
+	clipAnnounce     clipAnnouncer
 }
 
 // New validates the configuration and creates a Server. It opens the credential store, the audit log, the admin
@@ -353,7 +359,10 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err := ValidateIdle(cfg.IdleTimeout, cfg.IdleWarn); err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, plan: plan, log: log, textMethodLog: newTextMethodLog()}
+	s := &Server{cfg: cfg, plan: plan, log: log, textMethodLog: newTextMethodLog(), helperLog: ratelimit.New(helperLogRate, helperLogBurst)}
+	if s.lowTrust() {
+		log.Info("the helper is trusted less: no automatic copies to devices, and its text and keyboard layout are not used", "helper_trust", cfg.HelperTrust)
+	}
 	if runtime.GOOS == "windows" {
 		s.helperLevel = slog.LevelDebug
 	}
@@ -880,10 +889,13 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.videoInfo = &cp
 		s.mu.Unlock()
 		if prev == nil || prev.Width != cp.Width || prev.Height != cp.Height || prev.FPS != cp.FPS || prev.Encoder != cp.Encoder {
-			s.log.Log(context.Background(), s.helperLevel, "helper video parameters", "size", fmt.Sprintf("%dx%d", c.Width, c.Height), "fps", c.FPS, "encoder", c.Encoder)
+			s.logHelper(s.helperLevel, "helper video parameters", "size", fmt.Sprintf("%dx%d", c.Width, c.Height), "fps", c.FPS, "encoder", c.Encoder)
 		}
 		s.sendToClient(videoInfoMsg(c))
 	case ipc.CtrlInputEcho:
+		if s.lowTrust() { // it could pose as a message of y2-remote
+			return
+		}
 		s.sendToClient(map[string]any{"type": "input_echo", "text": c.Text})
 	case ipc.CtrlTextMethod:
 		s.mu.Lock()
@@ -894,7 +906,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		cur := s.cur
 		s.mu.Unlock()
 		if (prev == nil || prev.Method != c.Method) && s.textMethodLog.Allow() {
-			s.log.Log(context.Background(), s.helperLevel, "committed-text input method", "method", c.Method, "methods", c.Methods)
+			s.logHelper(s.helperLevel, "committed-text input method", "method", c.Method, "methods", c.Methods)
 			// Record a switch (IBus <-> clipboard) with a timestamp. previous is empty for the first notice of a session
 			rec := map[string]any{"method": c.Method, "previous": ""}
 			if prev != nil {
@@ -911,15 +923,15 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		cp := *c
 		s.scrollPref = &cp
 		s.mu.Unlock()
-		s.log.Info("host scroll direction", "natural", *c.Natural)
+		s.logHelper(slog.LevelInfo, "host scroll direction", "natural", *c.Natural)
 		s.sendToClient(scrollPrefMsg(c))
 	case ipc.CtrlCursorMode:
-		s.log.Log(context.Background(), s.helperLevel, "cursor drawing mode", "mode", c.Mode, "modes", c.Modes)
+		s.logHelper(s.helperLevel, "cursor drawing mode", "mode", c.Mode, "modes", c.Modes)
 		s.cursor.onMode(c)
 	case ipc.CtrlIMEReverted:
 		// The host input source (the IBus global engine) was changed from outside and the helper switched it back to
 		// y2-remote-commit. The client tells the user, once per connection, to use the local IME
-		s.log.Info("notifying the client that the helper restored the host input source")
+		s.logHelper(slog.LevelInfo, "notifying the client that the helper restored the host input source")
 		s.sendToClient(map[string]any{"type": "ime_reverted"})
 	case ipc.CtrlInputScene:
 		// Secure input scenes and refusals are passed on without any log line (docs/SECURE-INPUT.md)
@@ -941,7 +953,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.inputBlocked = *c.Active
 		s.mu.Unlock()
 		if changed {
-			s.log.Log(context.Background(), s.helperLevel, "helper reports injected input blocked by the host", "blocked", *c.Active)
+			s.logHelper(s.helperLevel, "helper reports injected input blocked by the host", "blocked", *c.Active)
 		}
 		s.sendToClient(inputBlockedMsg(*c.Active))
 	case ipc.CtrlInputCounts:
@@ -949,7 +961,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 	case ipc.CtrlCaptureClosed:
 		// The screen sharing session was closed on the host (e.g. GNOME's stop button); the helper keeps running.
 		// Sharing stays stopped until a client asks for it again ("Reconnect"; stopped.go)
-		s.log.Info("the host closed screen sharing", "reason", c.Reason)
+		s.logHelper(slog.LevelInfo, "the host closed screen sharing", "reason", c.Reason)
 		if s.setStopped(c.Reason) == "" {
 			s.audit.Write("sharing_stopped", map[string]any{"reason": c.Reason})
 		}
@@ -1006,7 +1018,7 @@ func (s *Server) helperStatusMsg() map[string]any {
 		caps = []string{}
 	}
 	return map[string]any{"type": "helper", "connected": st.Connected, "platform": st.Hello.Platform, "capabilities": caps,
-		"host_layout_info": s.hostLayout()}
+		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust()}
 }
 
 func (s *Server) pushHelperStatus() {
@@ -1022,6 +1034,7 @@ func (s *Server) pushHelperStatus() {
 		s.mu.Unlock()
 		s.cursor.reset()
 		s.counts.reset()
+		s.clipAnnounce.drop()
 	}
 	s.sendToClient(s.helperStatusMsg())
 	// The helper's capabilities may have changed: the client gets the server's clipboard policy again, and a newly
@@ -1653,6 +1666,9 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	ss.mu.Unlock()
 	if inputHold { // a page from an older version, still open, does not say so: its input is never held
 		p.AllowInputHold()
+	}
+	if s.lowTrust() {
+		p.CopyByTapOnly()
 	}
 
 	answer, err := p.HandleOffer(offer)

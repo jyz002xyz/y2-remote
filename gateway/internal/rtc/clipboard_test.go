@@ -21,6 +21,28 @@ func fullPolicy() ipc.ClipPolicy {
 		MaxText: 1 << 20, MaxImage: 32 << 20, MaxFile: 256 << 20, MaxFiles: 20, MaxTotal: 1 << 30, Rate: 8 << 20}
 }
 
+// With CopyByTapOnly every clip_available says "manual", and nothing else does
+func TestCopyByTapOnly(t *testing.T) {
+	avail := &ipc.ClipControl{Kind: ipc.ClipAvailable, ClipKind: ipc.ClipText, Items: []ipc.ClipItem{{Size: 3}}}
+	for _, c := range []struct {
+		tap  bool
+		m    *ipc.ClipControl
+		want string
+	}{
+		{false, avail, `{"type":"clip_available","kind":"text","items":[{"size":3}]}`},
+		{true, avail, `{"type":"clip_available","kind":"text","items":[{"size":3}],"manual":true}`},
+		{true, &ipc.ClipControl{Kind: ipc.ClipEnd, ID: 1}, `{"type":"clip_end","id":1}`},
+	} {
+		p := testPeer(nopSink{}, InputRate)
+		if c.tap {
+			p.CopyByTapOnly()
+		}
+		if b, err := json.Marshal(p.clipClientMsg(c.m)); err != nil || string(b) != c.want {
+			t.Errorf("got %s (%v), want %s", b, err, c.want)
+		}
+	}
+}
+
 // Text messages on the clipboard channel are limited in number
 func TestClipMessageRate(t *testing.T) {
 	p := testPeer(nopSink{}, InputRate)

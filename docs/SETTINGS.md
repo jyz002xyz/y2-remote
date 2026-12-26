@@ -65,7 +65,7 @@ All device defaults apply live. Clients receive them from `/api/session` (only a
 
 ### Settings that cannot be changed
 
-`allow-network` (and the value `network` of `listen` and `ice-ip`), `web`, `socket`, `admin-socket`, `cred-dir`, `audit-log`, and `debug` cannot be changed through the admin socket (change them in a configuration file or with flags). Neither can
+`allow-network` (and the value `network` of `listen` and `ice-ip`), `web`, `socket`, `admin-socket`, `cred-dir`, `audit-log`, `helper-trust`, and `debug` cannot be changed through the admin socket (change them in a configuration file or with flags). Neither can
 `settings-trial` (a configuration file or a flag) and `config` (a flag only).
 Settings given as command-line flags are also refused, because writing the file would have no effect (`config list` shows their source as "command-line").
 

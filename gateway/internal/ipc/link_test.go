@@ -351,6 +351,16 @@ func TestSendKeySourceResetOnReconnect(t *testing.T) {
 
 // A helper that floods the gateway with CONTROL messages is disconnected
 func TestControlFloodDisconnects(t *testing.T) {
+	t.Parallel()
+	for name, m := range map[string]proto.Message{
+		"control": &proto.Control{Kind: proto.CtrlTextUndelivered},
+		"clip":    &proto.ClipControl{Kind: proto.ClipAvailable},
+	} {
+		t.Run(name, func(t *testing.T) { t.Parallel(); testFlood(t, m) })
+	}
+}
+
+func testFlood(t *testing.T, m proto.Message) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")
 	ln, err := proto.Listen(path)
 	if err != nil {
@@ -364,20 +374,22 @@ func TestControlFloodDisconnects(t *testing.T) {
 			return
 		}
 		defer nc.Close()
-		c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleHelper, Platform: proto.PlatformMock}, 3*time.Second)
+		c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleHelper, Platform: proto.PlatformMock,
+			Capabilities: []string{proto.CapClipboard}}, 3*time.Second)
 		if err != nil {
 			return
 		}
 		n := 0
 		for ; n < 100*controlBurst; n++ {
-			if c.Send(&proto.Control{Kind: proto.CtrlTextUndelivered}) != nil {
+			if c.Send(m) != nil {
 				break
 			}
 		}
 		sent <- n
 	}()
 	received := 0
-	l := NewLink(path, Handlers{OnControl: func(*proto.Control) { received++ }}, slog.New(slog.DiscardHandler))
+	l := NewLink(path, Handlers{OnControl: func(*proto.Control) { received++ }, OnClipControl: func(*proto.ClipControl) { received++ }},
+		slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { l.Run(ctx); close(done) }()

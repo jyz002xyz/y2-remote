@@ -4,9 +4,10 @@
 # directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
 # also runs alone, in about a minute.
 #
-# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows]
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
+# low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default).
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,12 +15,16 @@ cd "$(dirname "$0")/.."
 y2_sandbox_init
 secs=${1:-180}
 port=${Y2_SELFTEST_INTERRUPT_PORT:-18493}
-mock_args=() cdp_args=() want_timeouts=1 # the one connection whose page does not answer
+mock_args=() gw_args=() cdp_args=() interrupt=1 want_timeouts=1 # the one connection whose page does not answer
 case ${2:-} in
   '') ;;
   windows)
     port=${Y2_SELFTEST_INTERRUPT_WINDOWS_PORT:-18503}
     mock_args=(-platform windows -input-scene normal -password-key F22) cdp_args=(-interrupt-windows) want_timeouts=0
+    ;;
+  low-trust)
+    port=${Y2_SELFTEST_LOW_TRUST_PORT:-18513}
+    gw_args=(-helper-trust low) cdp_args=(-clipboard-by-tap) interrupt=0 want_timeouts=0
     ;;
   *) echo "unknown variant $2" >&2; exit 2 ;;
 esac
@@ -60,7 +65,7 @@ fi
 
 env "${envs[@]}" "$bin"/mockhelper "${mock_args[@]}" >"$tmp/mock.log" 2>&1 &
 pids+=($!)
-env "${envs[@]}" "$bin"/gateway -dev-selftest -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$((port + 1))" -clipboard-rate 256KiB/s >"$tmp/gateway.log" 2>&1 &
+env "${envs[@]}" "$bin"/gateway -dev-selftest -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$((port + 1))" -clipboard-rate 256KiB/s "${gw_args[@]}" >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 50); do
   curl -fsS -o /dev/null -H "Host: localhost:$port" "http://127.0.0.1:$port/" 2>/dev/null && break
@@ -71,8 +76,8 @@ url=$(grep -o "http://localhost:$port/enroll#token=[A-Za-z0-9_-]*" <<<"$enroll_o
 url=${url/\#token=/#selftest\&video\&token=}
 
 status=0
-"$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -lang en -interrupt "127.0.0.1:$((port + 1))" \
-  -interrupt-mock-log "$tmp/mock.log" "${cdp_args[@]}" -timeout "${secs}s" || status=$?
+if ((interrupt)); then cdp_args+=(-interrupt "127.0.0.1:$((port + 1))" -interrupt-mock-log "$tmp/mock.log"); fi
+"$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -lang en "${cdp_args[@]}" -timeout "${secs}s" || status=$?
 n=$(grep -c '"reason":"input_resume_timeout"' "$tmp/state/y2-remote/audit.log" || true)
 if ((status == 0 && n != want_timeouts)); then
   echo "  ✘ [interrupted] $n connections in the audit log with reason input_resume_timeout, want $want_timeouts" >&2

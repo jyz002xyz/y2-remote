@@ -32,6 +32,12 @@ type testHelper struct {
 
 func startTestHelper(t *testing.T, path string, caps []string) *testHelper {
 	t.Helper()
+	return startTestHelperLayout(t, path, caps, "")
+}
+
+// startTestHelperLayout is startTestHelper for a helper that reports a keyboard layout.
+func startTestHelperLayout(t *testing.T, path string, caps []string, hostLayout string) *testHelper {
+	t.Helper()
 	l, err := ipc.Listen(path)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +48,7 @@ func startTestHelper(t *testing.T, path string, caps []string) *testHelper {
 		if err != nil {
 			return
 		}
-		c, err := ipc.Handshake(nc, ipc.Hello{Role: ipc.RoleHelper, Platform: ipc.PlatformMock, Capabilities: caps}, 3*time.Second)
+		c, err := ipc.Handshake(nc, ipc.Hello{Role: ipc.RoleHelper, Platform: ipc.PlatformMock, Capabilities: caps, HostLayout: hostLayout}, 3*time.Second)
 		if err != nil {
 			nc.Close()
 			return
