@@ -60,6 +60,7 @@ func main() {
 	flag.BoolVar(&bigKeysOnly, "big-keys", false, "with -touch-url, check only the own keyboard's big keys there (instead of the key row, the notebook layout and the rest)")
 	flag.StringVar(&interruptICE, "interrupt", "", "with -video-only, also check interruptions of the connection: the gateway's ICE address, reached through a relay (sends input; scripts/selftest-interrupt.sh)")
 	flag.StringVar(&interruptMock, "interrupt-mock-log", "", "with -interrupt, the log of the mock helper")
+	flag.BoolVar(&interruptWindows, "interrupt-windows", false, "with -interrupt, check instead the gestures' shortcuts for Windows, a password field, and touch gestures (the mock helper runs with -platform windows -input-scene normal -password-key F22)")
 	flag.StringVar(&hudShots, "hud-shots", "", "directory for screenshots of the HUD tabs at each screen size of the fit check (created 0700, files 0600; empty: none)")
 	flag.Var(&chromeArgs, "chrome-arg", "extra argument for Chrome (repeatable; e.g. name resolution and certificate handling for the direct TLS check)")
 	flag.Parse()

@@ -16,11 +16,13 @@ import (
 // interruption is what runInterrupt lends to the checks: interrupt cuts the connection until the gateway has noticed
 // (up: page to gateway, down: gateway to page), answered waits for the page's answer, works checks that keys arrive.
 type interruption struct {
+	os        string // the host's, as the gesture settings name it
 	mock      *mockLog
 	interrupt func(up, down bool, before, during, noticed func() error) (time.Time, error)
 	answered  func() error
 	works     func(name string, back time.Time) error
 	blind     func(on bool) error
+	key       func(typ, code, key string, vk int) error
 }
 
 func runInterruptTouch(ctx context.Context, cdp *client, lines <-chan string, in interruption) error {
@@ -32,6 +34,8 @@ func runInterruptTouch(ctx context.Context, cdp *client, lines <-chan string, in
 	}
 	// lift moves the finger that is still down and lifts it: neither may do anything, nor what was sent before
 	lift := func(name string, p [2]float64) error {
+		time.Sleep(300 * time.Millisecond)
+		before := strings.Count(in.mock.since(), "MOTION")
 		if err := touchEvent(ctx, cdp, "touchMove", [2]float64{p[0] + 60, p[1]}); err != nil {
 			return err
 		}
@@ -40,7 +44,7 @@ func runInterruptTouch(ctx context.Context, cdp *client, lines <-chan string, in
 			return err
 		}
 		time.Sleep(500 * time.Millisecond)
-		if s := in.mock.since(); regexp.MustCompile(`BUTTON|WHEEL|KEY `).MatchString(s) {
+		if s := in.mock.since(); regexp.MustCompile(`BUTTON|WHEEL|KEY `).MatchString(s) || strings.Count(s, "MOTION") != before {
 			return fmt.Errorf("[interrupted] %s: the helper got:\n%s", name, s)
 		}
 		return nil
@@ -62,7 +66,7 @@ func runInterruptTouch(ctx context.Context, cdp *client, lines <-chan string, in
 	}
 
 	// 1. Only the gateway notices: a three-finger tap set to a shortcut, then a long press whose finger stays down
-	if err := setGesture(ctx, cdp, lines, "tap3", "next_desktop"); err != nil {
+	if err := setGestureFor(ctx, cdp, lines, in.os, "tap3", "next_desktop"); err != nil {
 		return err
 	}
 	if err := in.blind(true); err != nil {
@@ -98,7 +102,7 @@ func runInterruptTouch(ctx context.Context, cdp *client, lines <-chan string, in
 	if err := in.works(name, back); err != nil {
 		return err
 	}
-	if s := in.mock.since(); strings.Contains(s, "PageDown") || strings.Contains(s, "MetaLeft") {
+	if s := in.mock.since(); strings.Contains(s, "MetaLeft") {
 		return fmt.Errorf("[interrupted] %s: the helper got:\n%s", name, s)
 	}
 
@@ -161,7 +165,91 @@ func runInterruptTouch(ctx context.Context, cdp *client, lines <-chan string, in
 	if _, err := evaluate(ctx, cdp, `(document.getElementById('zoom-reset').click(), document.getElementById('gest-reset').click(), 'ok')`); err != nil {
 		return err
 	}
-	return soonLine(ctx, lines, `^SELFTEST gestures save linux 200$`)
+	return soonLine(ctx, lines, `^SELFTEST gestures save `+in.os+` 200$`)
+}
+
+// runInterruptWindows is the run with a Windows host whose focused field takes a password (-interrupt-windows): the
+// shortcuts that the gestures send there, then text typed while the connection is interrupted, then the gestures above.
+func runInterruptWindows(ctx context.Context, cdp *client, lines <-chan string, in interruption) error {
+	for _, c := range []struct {
+		action string
+		keys   []string
+	}{
+		{"prev_desktop", []string{"MetaLeft", "ControlLeft", "ArrowLeft"}},
+		{"next_desktop", []string{"MetaLeft", "ControlLeft", "ArrowRight"}},
+		{"overview", []string{"MetaLeft", "Tab"}},
+	} {
+		if err := setGestureFor(ctx, cdp, lines, in.os, "tap3", c.action); err != nil {
+			return err
+		}
+		var pts [][2]float64
+		for _, nx := range []float64{0.3, 0.5, 0.4} {
+			x, y, err := videoPoint(ctx, cdp, nx, 0.7)
+			if err != nil {
+				return err
+			}
+			pts = append(pts, [2]float64{x, y})
+		}
+		in.mock.mark()
+		if err := gesture(ctx, cdp, pts, 0, 0, 1, 1); err != nil {
+			return err
+		}
+		re := ""
+		for _, k := range c.keys {
+			re += `KEY ` + k + ` down.*\n(.*\n)*`
+		}
+		for i := len(c.keys) - 1; i >= 0; i-- {
+			re += `KEY ` + c.keys[i] + ` up.*\n(.*\n)*`
+		}
+		if err := in.mock.wait(ctx, re, 5*time.Second); err != nil {
+			return fmt.Errorf("[gestures] Windows, %s: %w", c.action, err)
+		}
+		if n := strings.Count(in.mock.since(), "KEY "); n != 2*len(c.keys) {
+			return fmt.Errorf("[gestures] Windows, %s: %d key events, want %d:\n%s", c.action, n, 2*len(c.keys), in.mock.since())
+		}
+		fmt.Printf("  ✔ [gestures] Windows, %s: %s, released in reverse\n", c.action, strings.Join(c.keys, " "))
+	}
+
+	// The mock refuses text that is not ASCII in a password field, so its refusal tells that text reached it
+	text := func(s string) error {
+		_, err := cdp.call(ctx, "Input.insertText", map[string]any{"text": s})
+		return err
+	}
+	password := func(scene string) error { // the mock's -password-key; it shows no keys in a password field
+		if err := errors.Join(in.key("rawKeyDown", "F22", "F22", 133), in.key("keyUp", "F22", "F22", 133)); err != nil {
+			return err
+		}
+		return in.mock.wait(ctx, `INPUT_SCENE `+scene, 5*time.Second)
+	}
+	const name = "a password field: text typed meanwhile did not arrive"
+	back, err := in.interrupt(true, true, func() error { return password("password") }, func() error {
+		if err := clickVideo(ctx, cdp, 0.5, 0.5); err != nil {
+			return err
+		}
+		return text("古い")
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if err := in.answered(); err != nil {
+		return err
+	}
+	if err := errors.Join(clickVideo(ctx, cdp, 0.5, 0.5), text("新しい")); err != nil {
+		return err
+	}
+	if err := in.mock.wait(ctx, `SECURE_INPUT_REFUSED`, 5*time.Second); err != nil {
+		return fmt.Errorf("[interrupted] text after it, in a password field: %w", err)
+	}
+	if err := password("normal"); err != nil {
+		return err
+	}
+	if n := strings.Count(in.mock.since(), "SECURE_INPUT_REFUSED"); n != 1 {
+		return fmt.Errorf("[interrupted] %s: %d texts arrived, want only the one typed afterwards:\n%s", name, n, in.mock.since())
+	}
+	if err := in.works(name+", and what was typed afterwards did", back); err != nil {
+		return err
+	}
+	return runInterruptTouch(ctx, cdp, lines, in)
 }
 
 func soonLine(ctx context.Context, lines <-chan string, re string) error {

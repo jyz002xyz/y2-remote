@@ -59,13 +59,15 @@ var hostLayout string
 // clipboardOn is -clipboard (declare the clipboard capability and share clipboard content in memory).
 // clipboardFiles is -clipboard-files (also declare clipboard_files; off simulates a helper that shares text and
 // images only, like the Windows helper).
-// inputScene is -input-scene (declare secure_input and report this scene; empty: not declared).
+// inputScene is -input-scene (declare secure_input and report this scene; empty: not declared). passwordKey
+// is -password-key (switches between the scenes normal and password).
 // inputCounts is -input-counts (declare input_counts and count keys and text).
 // noFrames is -no-frames (screen sharing starts but no video frame is ever sent).
 var (
 	clipboardOn    bool
 	clipboardFiles bool
 	inputScene     string
+	passwordKey    string
 	inputCounts    bool
 	noFrames       bool
 )
@@ -103,11 +105,16 @@ func main() {
 	flag.BoolVar(&clipboardOn, "clipboard", true, "declare the clipboard capability (content received from the client becomes the mock host clipboard, in memory only)")
 	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
+	flag.StringVar(&passwordKey, "password-key", "", "with -input-scene normal, each press of this KeyboardEvent.code switches between the scenes normal and password (empty: never)")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
 	flag.Parse()
 	if inputScene != "" && !ipc.IsScene(inputScene) {
 		fmt.Fprintln(os.Stderr, "-input-scene must be normal, locked, password or unknown")
+		os.Exit(2)
+	}
+	if passwordKey != "" && inputScene != ipc.SceneNormal {
+		fmt.Fprintln(os.Stderr, "-password-key needs -input-scene normal")
 		os.Exit(2)
 	}
 	if *cursorFlag != "none" {
@@ -315,6 +322,18 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			}
 		case *ipc.Key:
 			held.key(v.Code, v.Down)
+			if passwordKey != "" && v.Code == passwordKey {
+				if v.Down {
+					secure = !secure
+					sc := ipc.SceneNormal
+					if secure {
+						sc = ipc.ScenePassword
+					}
+					fmt.Println("INPUT_SCENE " + sc)
+					_ = c.Send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: sc})
+				}
+				continue
+			}
 			if secure {
 				// Like the real helper: nothing about input in a secure scene is shown
 				if v.Down && counts.SecureInputSends == 0 {

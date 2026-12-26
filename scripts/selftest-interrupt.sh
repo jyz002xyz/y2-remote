@@ -4,7 +4,9 @@
 # directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
 # also runs alone, in about a minute.
 #
-# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)]
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows]
+# windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
+# touch gestures there and what happens to text for a password field.
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,6 +14,15 @@ cd "$(dirname "$0")/.."
 y2_sandbox_init
 secs=${1:-180}
 port=${Y2_SELFTEST_INTERRUPT_PORT:-18493}
+mock_args=() cdp_args=() want_timeouts=1 # the one connection whose page does not answer
+case ${2:-} in
+  '') ;;
+  windows)
+    port=${Y2_SELFTEST_INTERRUPT_WINDOWS_PORT:-18503}
+    mock_args=(-platform windows -input-scene normal -password-key F22) cdp_args=(-interrupt-windows) want_timeouts=0
+    ;;
+  *) echo "unknown variant $2" >&2; exit 2 ;;
+esac
 
 chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
 if [[ -z $chrome ]]; then
@@ -47,7 +58,7 @@ if [[ -z $bin ]]; then
   CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
 fi
 
-env "${envs[@]}" "$bin"/mockhelper >"$tmp/mock.log" 2>&1 &
+env "${envs[@]}" "$bin"/mockhelper "${mock_args[@]}" >"$tmp/mock.log" 2>&1 &
 pids+=($!)
 env "${envs[@]}" "$bin"/gateway -dev-selftest -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$((port + 1))" -clipboard-rate 256KiB/s >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
@@ -61,11 +72,10 @@ url=${url/\#token=/#selftest\&video\&token=}
 
 status=0
 "$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -lang en -interrupt "127.0.0.1:$((port + 1))" \
-  -interrupt-mock-log "$tmp/mock.log" -timeout "${secs}s" || status=$?
-# The one connection whose page did not answer
+  -interrupt-mock-log "$tmp/mock.log" "${cdp_args[@]}" -timeout "${secs}s" || status=$?
 n=$(grep -c '"reason":"input_resume_timeout"' "$tmp/state/y2-remote/audit.log" || true)
-if ((status == 0 && n != 1)); then
-  echo "  ✘ [interrupted] $n connections in the audit log with reason input_resume_timeout, want 1" >&2
+if ((status == 0 && n != want_timeouts)); then
+  echo "  ✘ [interrupted] $n connections in the audit log with reason input_resume_timeout, want $want_timeouts" >&2
   status=1
 fi
 grep -E 'msg="(WebRTC connection state|input resumed)' "$tmp/gateway.log" | sed -E 's/^time=[^T]*T([^+ ]*)[^ ]* level=[A-Z]+ /    \1 /; s/ session=[^ ]*//' || true

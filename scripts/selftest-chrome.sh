@@ -69,6 +69,9 @@ pids+=("$big_pid")
 Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh >"$tmp/interrupt.log" 2>&1 &
 int_pid=$!
 pids+=("$int_pid")
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 windows >"$tmp/interrupt-windows.log" 2>&1 &
+intwin_pid=$!
+pids+=("$intwin_pid")
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
@@ -203,7 +206,9 @@ if ((status == 0)); then
     fi
   done
   # The input path log must not contain what was typed (the Japanese words are the test input of selftest-cdp)
-  if grep 'msg="input path"' "$tmp/gateway.log" | grep -qE '日本語|かな|KeyZ|abc'; then
+  # A random identifier may contain "abc" by chance (session=55dabcb8d9547303)
+  no_ids() { sed -E 's/\b[0-9a-f]{8,}\b//g' "$@"; }
+  if grep 'msg="input path"' "$tmp/gateway.log" | no_ids | grep -E '日本語|かな|KeyZ|abc' >/dev/null; then
     echo "  ✘ [path] the input path log contains the typed content" >&2
     status=1
   fi
@@ -245,7 +250,7 @@ if ((status == 0)); then
   elif ! grep -qE '"connection":\[.*"state":"signaling_open".*"state":"connected"' "$diagf"; then
     echo "  ✘ [diag] the diagnostics file does not have the steps of connecting" >&2
     status=1
-  elif grep -qE 'zq7diag|日本|abc' "$diagf"; then
+  elif no_ids "$diagf" | grep -E 'zq7diag|日本|abc' >/dev/null; then
     echo "  ✘ [diag] the diagnostics file contains typed text" >&2
     status=1
   else
@@ -632,7 +637,8 @@ wait "$big_pid" || status=1
 cat "$tmp/big.log"
 echo "=== interruptions of the connection (ran beside the checks above)"
 wait "$int_pid" || status=1
-cat "$tmp/interrupt.log"
+wait "$intwin_pid" || status=1
+cat "$tmp/interrupt.log" "$tmp/interrupt-windows.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

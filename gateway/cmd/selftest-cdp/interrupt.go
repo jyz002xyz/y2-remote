@@ -23,6 +23,8 @@ var (
 	interruptICE  string // -interrupt: the gateway's ICE address
 	interruptMock string // -interrupt-mock-log: the mock helper's log
 	interruptNet  *udpRelay
+
+	interruptWindows bool // -interrupt-windows
 )
 
 // udpRelay passes UDP to one address. The browser uses several local ports, and each gets a socket of its own.
@@ -225,6 +227,10 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 	answered := func() error {
 		return soon([]check{{"the page answered the gateway's question", regexp.MustCompile(`^SELFTEST input_hold answered id=\d+$`)}})
 	}
+	blind := func(on bool) error { return js(fmt.Sprintf(`(window.__y2Interrupt.blind = %v, 'ok')`, on)) }
+	if interruptWindows {
+		return runInterruptWindows(ctx, cdp, lines, interruption{"windows", mock, interrupt, answered, works, blind, keyEv})
+	}
 	const lost = "The connection was interrupted. What you typed or clicked meanwhile was not sent"
 
 	fmt.Println("--- interruptions of the connection, through a relay")
@@ -271,7 +277,6 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 
 	// 2. Only the gateway notices, during a Japanese composition: text committed meanwhile is old, and what is still
 	// being composed arrives once it is committed
-	blind := func(on bool) error { return js(fmt.Sprintf(`(window.__y2Interrupt.blind = %v, 'ok')`, on)) }
 	if err := blind(true); err != nil {
 		return err
 	}
@@ -365,7 +370,7 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	if err := runInterruptTouch(ctx, cdp, lines, interruption{mock, interrupt, answered, works, blind}); err != nil {
+	if err := runInterruptTouch(ctx, cdp, lines, interruption{"linux", mock, interrupt, answered, works, blind, keyEv}); err != nil {
 		return err
 	}
 

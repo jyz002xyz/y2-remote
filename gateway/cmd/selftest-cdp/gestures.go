@@ -13,6 +13,11 @@ import (
 
 // setGesture chooses value in the list for a setting, as a tap in the list does, and waits until it is saved.
 func setGesture(ctx context.Context, cdp *client, lines <-chan string, name, value string) error {
+	return setGestureFor(ctx, cdp, lines, "linux", name, value)
+}
+
+// setGestureFor is setGesture with the host's OS, for which the choice has to be saved.
+func setGestureFor(ctx context.Context, cdp *client, lines <-chan string, os, name, value string) error {
 	got, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const s = document.querySelector('#tab-gestures select[data-gest=%s]');
 	  if (s.disabled) return 'disabled';
 	  s.value = '%s'; s.dispatchEvent(new Event('change')); return s.value; })()`, name, value))
@@ -22,7 +27,7 @@ func setGesture(ctx context.Context, cdp *client, lines <-chan string, name, val
 	if got != value {
 		return fmt.Errorf("[gestures] %s: cannot choose %q (%s)", name, value, got)
 	}
-	return expect(ctx, lines, []check{{"[gestures] " + name + " = " + value + " was saved", regexp.MustCompile(`^SELFTEST gestures save linux 200$`)}})
+	return expect(ctx, lines, []check{{"[gestures] " + name + " = " + value + " was saved", regexp.MustCompile(`^SELFTEST gestures save ` + os + ` 200$`)}})
 }
 
 // keptGestures returns what the gateway keeps for this passkey.
