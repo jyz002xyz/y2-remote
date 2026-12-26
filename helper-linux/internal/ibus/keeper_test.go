@@ -1,10 +1,13 @@
 package ibus
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -201,7 +204,11 @@ type fakeFields struct {
 	password bool
 	lost     int // password fields that turn out to be gone while settling
 	settled  int
+	looks    []string
 }
+
+func (r *fakeFields) BeginLook() { r.looks = append(r.looks, "begin") }
+func (r *fakeFields) EndLook()   { r.looks = append(r.looks, "end") }
 
 func (r *fakeFields) Password() bool           { return r.password && r.d.global == EngineName }
 func (r *fakeFields) WatchPassword(func(bool)) {}
@@ -229,6 +236,7 @@ func TestToPassword(t *testing.T) {
 		{"password field in GNOME Shell", "xkb:us::eng", true, 0, true, "xkb:us::eng", 0},
 		{"password field, switched again meanwhile", "xkb:us::eng", true, 1, true, "xkb:us::eng", 0},
 		{"password field, another input method", "anthy", true, 0, true, EngineName, 0},
+		{"password field, switched again every time", "xkb:us::eng", true, 9, true, "xkb:us::eng", 0},
 	} {
 		d := &fakeDaemon{global: "xkb:jp::jpn"}
 		k, _ := newKeeper(d, statePath(t))
@@ -246,7 +254,60 @@ func TestToPassword(t *testing.T) {
 		if got := cm.ToPassword(); got != c.want || d.global != c.after || n != c.reverted {
 			t.Errorf("%s: %v, engine %q, reported %d times", c.name, got, d.global, n)
 		}
+		if !slices.Equal(r.looks, []string{"begin", "end"}) {
+			t.Errorf("%s: looks %v", c.name, r.looks)
+		}
 		k.Stop()
+	}
+}
+
+// Nothing is logged with the texts for a password field, however many there are. That the input source changed is logged
+// once, and again after y2-remote-commit was selected for an ordinary field
+func TestToPasswordLogsNothing(t *testing.T) {
+	d := &fakeDaemon{global: "xkb:jp::jpn"}
+	k, _ := newKeeper(d, statePath(t))
+	var logs bytes.Buffer
+	k.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r := &fakeFields{fakeReg: &fakeReg{d: d}, password: true}
+	k.Connect = func(func(string)) (Registered, error) { return r, nil }
+	cm, err := k.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := func() int { defer logs.Reset(); return strings.Count(logs.String(), "\n") }
+	selectLayout := func() { d.global = "xkb:us::eng"; k.onChanged(d.global) } // GNOME Shell, and the signal
+	lines()
+	selectLayout()
+	if n := lines(); n != 1 {
+		t.Fatalf("%d lines for the first change", n)
+	}
+	for range 3 {
+		if !cm.ToPassword() {
+			t.Fatal("not recognized")
+		}
+		k.onChanged(d.global) // of Yield
+		selectLayout()
+	}
+	if n := lines(); n != 0 {
+		t.Fatalf("%d lines in a password field", n)
+	}
+	r.password = false
+	if cm.ToPassword() || lines() != 1 {
+		t.Fatal("an ordinary field: one line for switching back expected")
+	}
+	selectLayout()
+	if n := lines(); n != 1 {
+		t.Fatalf("%d lines for the next change", n)
+	}
+	// Without a line before: Yield is not logged either
+	r.password = true
+	cm.CommitText("a") // logs that it switched back
+	lines()
+	d.global = "xkb:us::eng" // the signal is late
+	cm.ToPassword()
+	k.onChanged(d.global)
+	if n := lines(); n != 0 {
+		t.Fatalf("%d lines for a late signal", n)
 	}
 }
 

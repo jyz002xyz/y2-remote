@@ -186,6 +186,70 @@ func TestPasswordFieldTypesKeystrokes(t *testing.T) {
 	}
 }
 
+// fakeFieldReg is an IBus connection that sees a password field, as long as y2-remote-commit is selected.
+type fakeFieldReg struct {
+	*fakeReg
+	password bool
+	looks    int
+}
+
+func (r *fakeFieldReg) Password() bool           { return r.password && r.global == ibus.EngineName }
+func (r *fakeFieldReg) SettlePassword()          {}
+func (r *fakeFieldReg) WatchPassword(func(bool)) {}
+func (r *fakeFieldReg) BeginLook()               { r.looks++ }
+func (r *fakeFieldReg) EndLook()                 {}
+
+// Text for a password field for which GNOME Shell selected a keyboard layout is typed as keys, with both methods, and
+// leaves nothing but one secure input send
+func TestTextForPasswordFieldInGnomeShell(t *testing.T) {
+	for _, method := range []string{ipc.TextMethodIBus, ipc.TextMethodClipboard} {
+		t.Run(method, func(t *testing.T) {
+			e := newSecureEnv(t, ipc.LayoutJP)
+			r := &fakeFieldReg{fakeReg: &fakeReg{global: "xkb:us::eng"}, password: true}
+			h := newTestHelper(t, "auto", nil, nil)
+			h.log = e.h.log
+			h.keeper.Log = e.h.log
+			h.keeper.Connect = func(func(string)) (ibus.Registered, error) { return r, nil }
+			e.h = h
+			h.setupText(e.cp)
+			h.setTextMethod(e.cp, method)
+			e.logs.Reset()
+			e.sent.controls()
+			for _, s := range []string{"a", "あ", "b"} {
+				r.global = "xkb:us::eng"
+				e.text(s)
+			}
+			if got := e.s.takeKeys(); !slices.Equal(got, []string{"30 true", "30 false", "48 true", "48 false"}) {
+				t.Errorf("keys %v", got)
+			}
+			if len(r.commits) != 0 || len(e.s.clip) != 0 || r.global != "xkb:us::eng" {
+				t.Errorf("committed %v, clipboard %v, engine %s", r.commits, e.s.clip, r.global)
+			}
+			if got := e.sent.controls(); !slices.Equal(got, []string{"secure_input_refused"}) {
+				t.Errorf("sent %v", got)
+			}
+			if e.l.counts != (ipc.InputCounts{SecureInputSends: 1}) || e.logs.Len() != 0 {
+				t.Errorf("counts %+v, log:\n%s", e.l.counts, e.logs)
+			}
+			// An ordinary field in between: the next password field counts again
+			r.password = false
+			e.text("c")
+			r.password = true
+			e.text("d")
+			if e.l.counts.SecureInputSends != 2 {
+				t.Errorf("counts %+v", e.l.counts)
+			}
+			// On the lock screen the engine is left alone
+			looks := r.looks
+			e.lock.signal(scene.Locked)
+			e.text("e")
+			if r.looks != looks {
+				t.Error("looked for a field while locked")
+			}
+		})
+	}
+}
+
 // Text that cannot be typed on the host layout (kana, kanji) is refused as a whole
 func TestSecureRefusesUntypeable(t *testing.T) {
 	e := newSecureEnv(t, ipc.LayoutJP)

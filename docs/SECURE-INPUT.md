@@ -53,7 +53,7 @@ own keyboard of the notebook layout) for passwords typed on a phone or tablet.
 | Neither `org.gnome.ScreenSaver` nor logind answers | Lock state `unknown`: input uses the normal path, but the **clipboard is never used** (no clipboard text method, no clipboard sharing), so that a password can never end up on the clipboard. The HUD says "Lock state unknown: use the key-input field for passwords" |
 | IBus is not usable (clipboard text method only) | Password fields in applications cannot be detected (the lock screen still can). The HUD says so once; the key-input field is the fallback |
 | The application does not set the purpose of its password field | Not detected; same fallback. GTK, GNOME Shell (St) and Chromium/Firefox set it |
-| Another input source is selected on the host. GNOME Shell does this by itself while a password field has the focus | The helper cannot see the field. Right before each committed text it switches back and looks again, so committed text is handled as described above. Between texts the scene can be `normal`: keys are then counted, clipboard sharing is not paused, and the HUD does not show the password field. Use the key-input field for passwords |
+| Another input source is selected on the host. GNOME Shell does this by itself while a password field has the focus | The helper cannot see the field. Right before each committed text it switches back and looks again, so committed text is handled as described above (with the clipboard method too, so the input source is switched back there as well). Between texts the scene can be `normal`: keys are then counted, clipboard sharing is not paused, and the HUD does not show the password field. Use the key-input field for passwords |
 
 ### Order of decisions
 

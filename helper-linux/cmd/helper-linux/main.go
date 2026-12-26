@@ -397,6 +397,7 @@ type capture struct {
 	clip         *clipshare.Manager // clipboard sharing
 	scene        *scene.Tracker     // secure input scene
 	securePeriod uint64             // last scene period counted in secure_input_sends
+	passwordRun  bool               // no text for an ordinary field came since text for a password field was counted
 
 	// Host cursor (cursor_metadata). cursorModes are the drawing modes usable in this session (ipc.CursorMode*)
 	cursorModes []string
@@ -1105,9 +1106,17 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		sc, period := cp.scene.SceneForText()
 		// With the lock state unknown the clipboard is never used, so the clipboard method types keystrokes too
 		if secure = password || scene.Secure(sc) || (sc == ipc.SceneUnknown && cp.method == ipc.TextMethodClipboard); secure {
+			// Texts for password fields one after the other count once, whatever the scene says
+			if password && cp.passwordRun {
+				period = cp.securePeriod
+			} else if password && !scene.Secure(sc) {
+				cp.securePeriod = 0
+			}
 			err = h.typeSecure(l, cp, v.Text, period)
+			cp.passwordRun = cp.passwordRun || password && cp.securePeriod == period
 			break
 		}
+		cp.passwordRun = false
 		// The content is never logged (only the length)
 		h.log.Debug("TEXT", "seq", v.N, "bytes", len(v.Text))
 		err = in.Text(v.Text)

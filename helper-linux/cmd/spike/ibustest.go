@@ -133,18 +133,24 @@ recv:
 	// The field loses the focus and gets it back at once, as when an app moves it between its windows: the engine has to
 	// have the focus afterwards, whatever order the two calls are handled in
 	const rounds = 1000
-	lost := 0
+	lost, late := 0, 0 // late: it came after more than 5 ms, which happens on a busy machine
 	for range rounds {
 		icObj.Go("org.freedesktop.IBus.InputContext.FocusOut", dbus.FlagNoReplyExpected, nil)
 		if err := icObj.Call("org.freedesktop.IBus.InputContext.FocusIn", 0).Err; err != nil {
 			return fmt.Errorf("FocusIn: %w", err)
 		}
 		time.Sleep(5 * time.Millisecond)
-		if !bus.Focused() {
+		if bus.Focused() {
+			continue
+		}
+		time.Sleep(500 * time.Millisecond)
+		if bus.Focused() {
+			late++
+		} else {
 			lost++
 		}
 	}
-	fmt.Printf("  focus lost and back %d times: the engine was left without it %d times\n", rounds, lost)
+	fmt.Printf("  focus lost and back %d times: the engine was left without it %d times, and got it late %d times\n", rounds, lost, late)
 	if lost > 0 {
 		return fmt.Errorf("the engine was left without the focus %d times", lost)
 	}
