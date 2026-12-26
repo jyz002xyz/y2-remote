@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
@@ -44,6 +45,21 @@ type Switcher struct {
 	before  string // engine name before switching (non-empty only while switched)
 	outside string // engine name that Reassert last replaced
 	on      bool
+
+	away atomic.Bool // see changedOutside
+}
+
+// changedOutside reports whether to log that another engine was selected: once, until logBack. In password fields
+// nothing may be logged with every input, so ToPassword does not call logBack there.
+func (s *Switcher) changedOutside() bool { return !s.away.Swap(true) }
+
+// logBack logs that Reassert switched back.
+func (s *Switcher) logBack() {
+	s.mu.Lock()
+	was := s.outside
+	s.mu.Unlock()
+	s.away.Store(false)
+	s.Log.Warn("IBus global engine was changed from outside; switched back to y2-remote-commit", "was", orNone(was))
 }
 
 // Recover restores the global engine to the recorded value if a previous run failed to restore it.
@@ -102,13 +118,15 @@ func (s *Switcher) Activate() error {
 		return fmt.Errorf("cannot switch the global engine: %w", err)
 	}
 	s.before, s.on = cur, true
+	s.away.Store(false)
 	s.Log.Info("switched the IBus global engine (Japanese conversion with the local keyboard is unavailable while connected)",
 		"engine", EngineName, "before", orNone(cur))
 	return nil
 }
 
 // Reassert switches back to y2-remote-commit if the global engine was changed from outside while switched (called
-// right before delivering committed text). Returns true if it switched back.
+// right before delivering committed text). Returns true if it switched back; the caller logs that (logBack), unless the
+// text goes to a password field.
 func (s *Switcher) Reassert() (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -125,7 +143,6 @@ func (s *Switcher) Reassert() (bool, error) {
 	if err := s.API.SetGlobalEngine(EngineName); err != nil {
 		return false, err
 	}
-	s.Log.Warn("IBus global engine was changed from outside; switched back to y2-remote-commit", "was", orNone(cur))
 	s.outside = cur
 	return true, nil
 }
@@ -242,37 +259,49 @@ type Committer struct {
 // before deciding how to enter the text. The field is only known while y2-remote-commit is the engine, so that is
 // switched back first if it was changed from outside. For a password field the other keyboard layout is then selected
 // again: GNOME Shell would do so with the first key, and keys typed while the engine changes can get lost or swapped.
+//
+// Looking leaves no trace of a password field: it is not logged, and WatchPassword does not report the short moment.
+// Both would happen with every text, so that the characters could be counted.
 func (c *Committer) ToPassword() bool {
 	pb, ok := c.Bus.(PasswordBus)
 	if !ok {
 		return false
 	}
-	switched := false
+	pb.BeginLook()
+	defer pb.EndLook()
+	switched, seen := false, false
 	for range 3 { // the engine can be changed again while waiting
 		re, err := c.Switcher.Reassert()
 		if err != nil {
-			return pb.Password()
+			return seen || pb.Password()
 		}
 		if re {
 			switched = true
 			c.Bus.WaitFocus(c.FocusWait)
 		}
-		if pb.Password() {
-			pb.SettlePassword()
-			if !pb.Password() {
-				continue
+		if !pb.Password() {
+			if switched {
+				c.Switcher.logBack()
+				if c.OnReassert != nil {
+					c.OnReassert()
+				}
 			}
-			if switched && c.Switcher.Yield() {
+			return false
+		}
+		seen = true
+		pb.SettlePassword()
+		if !pb.Password() {
+			continue
+		}
+		if switched {
+			c.Switcher.changedOutside() // Yield is not to be logged
+			if c.Switcher.Yield() {
 				time.Sleep(yieldWait)
 			}
-			return true
 		}
-		break
+		return true
 	}
-	if switched && c.OnReassert != nil {
-		c.OnReassert()
-	}
-	return false
+	return true
 }
 
 // yieldWait is waited after Yield before keys are typed.
@@ -284,8 +313,11 @@ func (c *Committer) CommitText(text string) error {
 	if err != nil {
 		return err
 	}
-	if re && c.OnReassert != nil {
-		c.OnReassert()
+	if re {
+		c.Switcher.logBack()
+		if c.OnReassert != nil {
+			c.OnReassert()
+		}
 	}
 	if re || !c.Bus.Focused() {
 		c.Bus.WaitFocus(c.FocusWait)

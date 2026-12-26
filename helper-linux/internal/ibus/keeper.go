@@ -97,6 +97,8 @@ type PasswordBus interface {
 	Password() bool
 	SettlePassword() // waits while Password is about to change
 	WatchPassword(fn func(bool))
+	BeginLook() // until EndLook, WatchPassword reports no changes
+	EndLook()   // reports what changed
 }
 
 // WatchPassword sets fn to be called whenever the focused field becomes or stops being a password or PIN field (also
@@ -114,9 +116,9 @@ func (k *Keeper) WatchPassword(fn func(bool)) bool {
 
 func (k *Keeper) onChanged(name string) {
 	k.mu.Lock()
-	active := k.active
+	active, sw := k.active, k.sw
 	k.mu.Unlock()
-	if active && name != EngineName {
+	if active && name != EngineName && sw != nil && sw.changedOutside() {
 		k.Log.Info("IBus global engine changed (will switch back to y2-remote-commit before the next committed text)", "engine", name)
 	}
 }

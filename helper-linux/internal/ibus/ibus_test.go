@@ -261,6 +261,52 @@ func TestContentTypeAndSenders(t *testing.T) {
 	}
 }
 
+// While the engine is selected only to see the field, no change is reported; afterwards only what lasts
+func TestLook(t *testing.T) {
+	passwordHold = 20 * time.Millisecond
+	defer func() { passwordHold = 0 }()
+	for _, c := range []struct {
+		name          string
+		before, after bool // password field reported before; purpose seen while looking
+		yielded       bool
+		want          []bool
+	}{
+		{"password field, layout selected again", false, true, true, nil},
+		{"password field, engine kept", false, true, false, []bool{true}},
+		{"known password field, layout selected again", true, true, true, []bool{true, false}},
+		{"known password field, engine kept", true, true, false, []bool{true}},
+		{"ordinary field", false, false, false, nil},
+	} {
+		b, e1, e2 := twoEngines()
+		var got []bool
+		b.WatchPassword(func(p bool) { got = append(got, p) }) // called while pmu is held
+		if c.before {
+			b.engineFocus(e1, 1, true)
+			e1.setPurpose(2, PurposePassword)
+		}
+		b.BeginLook()
+		b.engineFocus(e1, 3, false)
+		b.engineFocus(e2, 4, true)
+		if c.after {
+			e2.setPurpose(5, PurposePassword)
+		}
+		b.SettlePassword()
+		if b.Password() != c.after {
+			t.Errorf("%s: seen %v", c.name, b.Password())
+		}
+		if c.yielded {
+			b.engineFocus(e2, 6, false)
+		}
+		b.EndLook()
+		time.Sleep(2 * passwordHold)
+		b.pmu.Lock()
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: reported %v", c.name, got)
+		}
+		b.pmu.Unlock()
+	}
+}
+
 // A password field that is an ordinary one for a moment, or loses the engine, stays one until it is clear
 func TestPasswordHold(t *testing.T) {
 	passwordHold = 50 * time.Millisecond

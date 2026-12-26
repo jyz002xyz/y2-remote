@@ -434,6 +434,8 @@ type Bus struct {
 	password bool        // the focused engine's field is a password or PIN field
 	pwHold   *time.Timer // password is about to become false
 	pwWatch  func(bool)
+	reported bool // what pwWatch was told last
+	looking  bool // between BeginLook and EndLook
 }
 
 // passwordHold is how long a password field is still reported after the engine lost it. With every character typed
@@ -465,10 +467,32 @@ func (b *Bus) Password() bool {
 func (b *Bus) WatchPassword(fn func(bool)) {
 	b.pmu.Lock()
 	defer b.pmu.Unlock()
-	b.pwWatch = fn
-	if fn != nil && b.password {
-		fn(true)
+	b.pwWatch, b.reported = fn, false
+	b.reportLocked()
+}
+
+// reportLocked tells pwWatch when password differs from what it was told last (call with pmu held).
+func (b *Bus) reportLocked() {
+	if b.pwWatch != nil && !b.looking && b.reported != b.password {
+		b.reported = b.password
+		b.pwWatch(b.password)
 	}
+}
+
+// BeginLook holds back the reports of WatchPassword until EndLook, while the engine is selected only to see the field.
+func (b *Bus) BeginLook() {
+	b.pmu.Lock()
+	defer b.pmu.Unlock()
+	b.looking = true
+}
+
+// EndLook ends BeginLook and reports the state if it changed. A password field that was only seen while looking is not
+// reported if another engine was selected again before.
+func (b *Bus) EndLook() {
+	b.pmu.Lock()
+	b.looking = false
+	b.pmu.Unlock()
+	b.updatePassword()
 }
 
 // updatePassword recomputes Password after a focus or content type change and reports a change.
@@ -492,13 +516,8 @@ func (b *Bus) recomputePassword(held bool) {
 		b.pwHold.Stop()
 		b.pwHold = nil
 	}
-	if p == b.password {
-		return
-	}
 	b.password = p
-	if b.pwWatch != nil {
-		b.pwWatch(p)
-	}
+	b.reportLocked()
 }
 
 // Connect connects to the IBus private bus and registers the component and the engine.
