@@ -32,6 +32,9 @@ func TestCopyByTapOnly(t *testing.T) {
 		{false, avail, `{"type":"clip_available","kind":"text","items":[{"size":3}]}`},
 		{true, avail, `{"type":"clip_available","kind":"text","items":[{"size":3}],"manual":true}`},
 		{true, &ipc.ClipControl{Kind: ipc.ClipEnd, ID: 1}, `{"type":"clip_end","id":1}`},
+		// the client shows the names of received files: they come from the helper
+		{false, &ipc.ClipControl{Kind: ipc.ClipDone, ID: 1, Names: []string{"a (2).txt"}}, `{"type":"clip_done","id":1,"names":["a (2).txt"]}`},
+		{true, &ipc.ClipControl{Kind: ipc.ClipDone, ID: 1, Names: []string{"a (2).txt"}}, `{"type":"clip_done","id":1}`},
 	} {
 		p := testPeer(nopSink{}, InputRate)
 		if c.tap {
@@ -346,6 +349,76 @@ func TestClipStallTimeout(t *testing.T) {
 	mustClient(t, tr, &ipc.ClipControl{Kind: ipc.ClipFetch, ID: 2, ClipKind: ipc.ClipText}, "helper:clip_fetch#2")
 	clk.advance(ClipStallTimeout)
 	expectOuts(t, tr.CheckStall(), "client:clip_abort#2:timeout", "helper:clip_abort#2:timeout")
+}
+
+// With CopyByTapOnly, text and images arrive soon after the tap or not at all, however steadily they come in
+func TestClipTapDeadline(t *testing.T) {
+	timeout := []string{"client:clip_abort#1:timeout", "helper:clip_abort#1:timeout"}
+	start := func(t *testing.T, tapOnly bool, kind string, size int64) (*ClipTracker, *clock) {
+		p := testPeer(nopSink{}, InputRate)
+		tr, clk := newTracker(fullPolicy())
+		p.clip = tr
+		if tapOnly {
+			p.CopyByTapOnly()
+		}
+		mustClient(t, tr, &ipc.ClipControl{Kind: ipc.ClipFetch, ID: 1, ClipKind: kind}, "helper:clip_fetch#1")
+		clk.advance(5 * time.Second)
+		mustHelper(t, tr, offer(1, kind, size), "client:clip_offer#1")
+		mustClient(t, tr, ctl(ipc.ClipAccept, 1), "helper:clip_accept#1")
+		mustHelper(t, tr, chunk(1, 0, 0, 1), "client:chunk#1")
+		return tr, clk
+	}
+	t.Run("checked every second", func(t *testing.T) {
+		tr, clk := start(t, true, ipc.ClipText, 100)
+		clk.advance(4 * time.Second)
+		expectOuts(t, tr.CheckStall())
+		clk.advance(2 * time.Second)
+		expectOuts(t, tr.CheckStall(), timeout...)
+	})
+	t.Run("checked with every message", func(t *testing.T) {
+		tr, clk := start(t, true, ipc.ClipText, 3)
+		clk.advance(4 * time.Second)
+		mustHelper(t, tr, chunk(1, 0, 1, 1), "client:chunk#1")
+		clk.advance(2 * time.Second)
+		mustHelper(t, tr, chunk(1, 0, 2, 1), timeout...)
+		tr, clk = start(t, true, ipc.ClipText, 1)
+		clk.advance(6 * time.Second)
+		mustHelper(t, tr, ctl(ipc.ClipEnd, 1), timeout...)
+	})
+	t.Run("late offer", func(t *testing.T) {
+		tr, clk := newTracker(fullPolicy())
+		tr.tapOnly = true
+		mustClient(t, tr, &ipc.ClipControl{Kind: ipc.ClipFetch, ID: 1, ClipKind: ipc.ClipText}, "helper:clip_fetch#1")
+		clk.advance(clipTapTime)
+		mustHelper(t, tr, offer(1, ipc.ClipText, 1), timeout...)
+	})
+	t.Run("a large image has more time", func(t *testing.T) {
+		tr, clk := start(t, true, ipc.ClipImage, 32<<20) // 10 + 16 seconds after the fetch
+		clk.advance(20 * time.Second)
+		expectOuts(t, tr.CheckStall())
+		clk.advance(time.Second)
+		expectOuts(t, tr.CheckStall(), timeout...)
+	})
+	t.Run("the browser may take its time", func(t *testing.T) {
+		tr, clk := start(t, true, ipc.ClipText, 1)
+		mustHelper(t, tr, ctl(ipc.ClipEnd, 1), "client:clip_end#1")
+		clk.advance(29 * time.Second)
+		expectOuts(t, tr.CheckStall())
+		mustClient(t, tr, ctl(ipc.ClipDone, 1), "helper:clip_done#1")
+	})
+	for name, c := range map[string]struct {
+		tapOnly bool
+		kind    string
+	}{"other helpers": {false, ipc.ClipText}, "downloads": {true, ipc.ClipFile}} {
+		t.Run(name, func(t *testing.T) {
+			tr, clk := start(t, c.tapOnly, c.kind, 100)
+			for i := range 20 {
+				clk.advance(20 * time.Second)
+				expectOuts(t, tr.CheckStall())
+				mustHelper(t, tr, chunk(1, 0, uint64(i+1), 1), "client:chunk#1")
+			}
+		})
+	}
 }
 
 // A device restriction can only remove kinds: it cannot enable what the server disabled

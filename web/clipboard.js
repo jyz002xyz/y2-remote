@@ -313,6 +313,7 @@
     sentNoKey: (kind) => msg('Sent to the host\'s clipboard ({what}), but not pasted, because the connection was interrupted. Paste it on the host.', { what: what(kind) }),
     copied: (kind) => msg('Copied from host: {what}', { what: what(kind) }),
     downloaded: (names) => msg('Downloaded from host: {names}', { names: names.join(', ') }),
+    downloadedN: (n) => msg('Downloaded from host: files ({n})', { n }),
     notSent: (kind, names, reason) => msg('Not sent to the host ({what}): {reason}', { what: what(kind, names), reason: reasonMsg(reason) }),
     notReceived: (kind, reason) => msg('Not received from the host ({what}): {reason}', { what: what(kind), reason: reasonMsg(reason) }),
     available: (a) => (a.kind === 'file' ? msg('Host clipboard: files ({n})', { n: a.items.length })
@@ -570,7 +571,8 @@
       if (inb) return fail('busy');
       const id = newId();
       return new Promise((resolve) => {
-        inb = { id, kind, state: 'fetching', asm: null, commit, resolve, timer: 0, quiet: !!opts.quiet };
+        inb = { id, kind, state: 'fetching', asm: null, commit, resolve, timer: 0, quiet: !!opts.quiet,
+          unnamed: !!(avail && avail.manual) }; // the names come from a helper that is trusted less: not shown
         armIn();
         env.sendJSON({ type: 'clip_fetch', id, kind });
         log(`clip fetch kind=${kind}`);
@@ -641,7 +643,8 @@
       if (inb !== t) return;
       env.sendJSON({ type: 'clip_done', id: t.id });
       inb = null;
-      env.notify(t.kind === 'file' ? notices.downloaded(content.files.map((f) => f.name)) : notices.copied(t.kind), 'ok');
+      env.notify(t.kind !== 'file' ? notices.copied(t.kind) : t.unnamed ? notices.downloadedN(content.files.length)
+        : notices.downloaded(content.files.map((f) => f.name)), 'ok');
       log(`clip received kind=${t.kind} items=${t.items.length}`);
       env.changed();
       t.resolve(true);

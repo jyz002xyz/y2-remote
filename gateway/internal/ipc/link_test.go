@@ -355,6 +355,9 @@ func TestControlFloodDisconnects(t *testing.T) {
 	for name, m := range map[string]proto.Message{
 		"control": &proto.Control{Kind: proto.CtrlTextUndelivered},
 		"clip":    &proto.ClipControl{Kind: proto.ClipAvailable},
+		"cursor shape": &proto.CursorShape{ID: 1, Width: 1, Height: 1, DispW: 0.1, DispH: 0.1,
+			PNG: []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00")},
+		"cursor state": &proto.CursorState{Visible: true, ID: 1, X: 0.5, Y: 0.5},
 	} {
 		t.Run(name, func(t *testing.T) { testFlood(t, m) })
 	}
@@ -389,7 +392,8 @@ func testFlood(t *testing.T, m proto.Message) {
 		sent <- n
 	}()
 	received := 0
-	l := NewLink(path, Handlers{OnControl: func(*proto.Control) { received++ }, OnClipControl: func(*proto.ClipControl) { received++ }},
+	l := NewLink(path, Handlers{OnControl: func(*proto.Control) { received++ }, OnClipControl: func(*proto.ClipControl) { received++ },
+		OnCursorShape: func(*proto.CursorShape) { received++ }, OnCursorState: func(*proto.CursorState) { received++ }},
 		slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

@@ -93,6 +93,24 @@ func TestInputHold(t *testing.T) {
 	})
 }
 
+// An answer whose sequence number does not follow is not used: something before it is missing
+func TestInputHoldAnswerOutOfOrder(t *testing.T) {
+	rec := &recSink{}
+	p := holdPeer(t, rec, true)
+	p.resumeTimeout = time.Hour
+	if err := send(t, p, LabelInput, keyMsg(1, "KeyA", true)); err != nil {
+		t.Fatal(err)
+	}
+	p.followState(stDisconnected, is(stDisconnected))
+	p.followState(stConnected, is(stConnected))
+	if err := send(t, p, LabelInput, resumeMsg(5, 1)); err == nil {
+		t.Error("no error")
+	}
+	if !p.hold.held {
+		t.Error("input passes again")
+	}
+}
+
 // A page from an older version does not know the question: its input is never held
 func TestInputHoldOldPage(t *testing.T) {
 	rec := &recSink{}
@@ -386,6 +404,11 @@ func TestInputHoldRealInterruption(t *testing.T) {
 			p, err = e.NewPeer(rec, discardLogger(), Hooks{
 				OnState: func(s webrtc.PeerConnectionState) {
 					if s == stDisconnected {
+						p.mu.Lock()
+						if !p.hold.held { // otherwise old input could press keys again after the release
+							t.Error("released before the input is held")
+						}
+						p.mu.Unlock()
 						p.ReleaseAll("client not responding")
 					}
 					states <- s

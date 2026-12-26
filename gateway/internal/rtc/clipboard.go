@@ -30,6 +30,10 @@ const LabelClipboard = "clipboard"
 const (
 	// ClipStallTimeout aborts a transfer that made no progress for this long (both sides get clip_abort timeout).
 	ClipStallTimeout = 30 * time.Second
+	// With CopyByTapOnly, text and images have to arrive soon after the tap (clip_fetch): within clipTapTime plus the
+	// time their size takes at clipTapRate. They are what was tapped for, not something that comes much later.
+	clipTapTime = 10 * time.Second
+	clipTapRate = 2 << 20 // bytes/second
 	// ClipMaxClientBuffered is the most the gateway buffers on the clipboard channel towards the client. A transfer
 	// from the host that would exceed it is aborted (error) instead of buffering without bound.
 	ClipMaxClientBuffered = 4 << 20
@@ -216,7 +220,10 @@ type clipXfer struct {
 	item  int   // index of the item the next chunk belongs to
 	off   int64 // offset of the next chunk within that item
 	last  time.Time
+	until time.Time // with tapOnly: when it has to be complete (zero: no limit)
 }
+
+func (x *clipXfer) overdue(now time.Time) bool { return !x.until.IsZero() && !now.Before(x.until) }
 
 // skipEmpty moves to the next item that still expects data (empty files have no chunks).
 func (x *clipXfer) skipEmpty() {
@@ -259,6 +266,7 @@ type ClipTracker struct {
 	gone     [2]uint32 // the last finished or aborted id per direction (late messages for it are dropped quietly)
 	counts   ClipCounts
 	closed   bool
+	tapOnly  bool // see Peer.CopyByTapOnly
 	// buffered returns the amount buffered on the clipboard channel towards the client (nil: 0)
 	buffered func() uint64
 	// pacing of client -> host chunks (token bucket in bytes)
@@ -454,7 +462,11 @@ func (t *ClipTracker) FromClient(m ClipClientMsg) ([]clipOut, error) {
 		case !eff.Allows(false, c.ClipKind):
 			return []clipOut{{client: rejectTo(c.ID, "disabled")}}, nil
 		}
-		t.x[dirToClient] = &clipXfer{id: c.ID, kind: c.ClipKind, state: stFetching, last: now}
+		x := &clipXfer{id: c.ID, kind: c.ClipKind, state: stFetching, last: now}
+		if t.tapOnly && x.kind != ipc.ClipFile { // files are downloads: they do not replace the clipboard
+			x.until = now.Add(clipTapTime)
+		}
+		t.x[dirToClient] = x
 		return []clipOut{{helper: c}}, nil
 	case ipc.ClipEnd:
 		x := t.current(dirToHost, c.ID)
@@ -512,6 +524,9 @@ func (t *ClipTracker) FromHelper(m ipc.Message) ([]clipOut, error) {
 		if x == nil || x.state != stSending {
 			return nil, t.unexpected(d.ID)
 		}
+		if x.overdue(now) {
+			return t.abortLocked(dirToClient, "timeout", true, true), nil
+		}
 		if reason := x.chunk(d); reason != "" {
 			return t.abortLocked(dirToClient, reason, true, true), ErrClipViolation
 		}
@@ -538,6 +553,9 @@ func (t *ClipTracker) FromHelper(m ipc.Message) ([]clipOut, error) {
 		if x == nil || x.state != stFetching || c.ClipKind != x.kind {
 			return nil, t.unexpected(c.ID)
 		}
+		if x.overdue(now) {
+			return t.abortLocked(dirToClient, "timeout", true, true), nil
+		}
 		if r := eff.CheckItems(c.ClipKind, c.Items); r != "" || !eff.Allows(false, c.ClipKind) {
 			if r == "" {
 				r = "disabled"
@@ -546,6 +564,9 @@ func (t *ClipTracker) FromHelper(m ipc.Message) ([]clipOut, error) {
 			return []clipOut{{helper: rejectTo(c.ID, r)}, {client: rejectTo(c.ID, r)}}, nil
 		}
 		x.items, x.state, x.last = c.Items, stOffered, now
+		if !x.until.IsZero() { // text and images have one item
+			x.until = x.until.Add(time.Duration(c.Items[0].Size) * time.Second / clipTapRate)
+		}
 		return []clipOut{{client: c}}, nil
 	case ipc.ClipReject:
 		if x := t.current(dirToHost, c.ID); x != nil && x.state == stOffered {
@@ -570,9 +591,13 @@ func (t *ClipTracker) FromHelper(m ipc.Message) ([]clipOut, error) {
 		if x == nil || x.state != stSending {
 			return nil, t.unexpected(c.ID)
 		}
+		if x.overdue(now) {
+			return t.abortLocked(dirToClient, "timeout", true, true), nil
+		}
 		if !x.complete() {
 			return t.abortLocked(dirToClient, "error", true, true), ErrClipViolation
 		}
+		x.until = time.Time{} // it is all there: how long the browser takes to store it is not limited by this
 		x.state, x.last = stEnded, now
 		return []clipOut{{client: c}}, nil
 	case ipc.ClipDone:
@@ -595,7 +620,7 @@ func (t *ClipTracker) FromHelper(m ipc.Message) ([]clipOut, error) {
 	return nil, ErrClipUnexpected
 }
 
-// CheckStall aborts transfers without progress for ClipStallTimeout (timeout, to both sides).
+// CheckStall aborts transfers that are overdue or without progress for ClipStallTimeout (timeout, to both sides).
 func (t *ClipTracker) CheckStall() []clipOut {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -605,7 +630,7 @@ func (t *ClipTracker) CheckStall() []clipOut {
 	now := t.now()
 	var outs []clipOut
 	for d, x := range t.x {
-		if x != nil && now.Sub(x.last) >= ClipStallTimeout {
+		if x != nil && (x.overdue(now) || now.Sub(x.last) >= ClipStallTimeout) {
 			outs = append(outs, t.abortLocked(clipDir(d), "timeout", true, true)...)
 		}
 	}
@@ -679,8 +704,15 @@ func (p *Peer) ClipHelperPolicy() ipc.ClipPolicy { return p.clip.Effective() }
 // ClipCounts returns the counts of completed clipboard transfers of this connection.
 func (p *Peer) ClipCounts() ClipCounts { return p.clip.Counts() }
 
-// CopyByTapOnly tells the client with every clip_available not to copy by itself. Call it before HandleOffer.
-func (p *Peer) CopyByTapOnly() { p.copyByTap = true }
+// CopyByTapOnly is for a helper that is trusted less. The client is told with every clip_available not to copy by
+// itself, what it then fetches has to arrive soon, and the names that the helper gave to received files are not passed
+// on, because the client would show them. Call it before HandleOffer.
+func (p *Peer) CopyByTapOnly() {
+	p.copyByTap = true
+	p.clip.mu.Lock()
+	p.clip.tapOnly = true
+	p.clip.mu.Unlock()
+}
 
 // tapOnly is a message with "manual". It is not part of the IPC message: the helper has no say in it. A page from an
 // older version refuses the unknown field, and so copies nothing.
@@ -690,8 +722,14 @@ type tapOnly struct {
 }
 
 func (p *Peer) clipClientMsg(c *ipc.ClipControl) any {
-	if p.copyByTap && c.Kind == ipc.ClipAvailable {
+	if !p.copyByTap {
+		return c
+	}
+	switch c.Kind {
+	case ipc.ClipAvailable:
 		return tapOnly{c, true}
+	case ipc.ClipDone:
+		return &ipc.ClipControl{Kind: c.Kind, ID: c.ID}
 	}
 	return c
 }

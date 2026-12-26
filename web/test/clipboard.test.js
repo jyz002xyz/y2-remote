@@ -572,6 +572,21 @@ test('clip_available with "manual" (the gateway trusts the helper less) is kept 
   assert.equal(C.parseControl(J({ type: 'clip_fetch', id: 1, kind: 'text', manual: true })), null);
 });
 
+test('a download names its files, unless the helper is trusted less', async () => {
+  for (const [manual, want] of [[undefined, 'Downloaded from host: a text.txt'], [true, 'Downloaded from host: files (1)']]) {
+    const { env, ctrl } = started();
+    ctrl.onMessage(J({ type: 'clip_available', kind: 'file', items: [{ size: 0, name: 'a text.txt' }], manual }));
+    let saved;
+    const p = ctrl.fetch('file', async (c) => { saved = c.files.map((f) => f.name); });
+    const id = lastJSON(env).id;
+    ctrl.onMessage(J({ type: 'clip_offer', id, kind: 'file', items: [{ size: 0, name: 'a text.txt' }] }));
+    ctrl.onMessage(J({ type: 'clip_end', id }));
+    assert.equal(await p, true);
+    assert.deepEqual(saved, ['a text.txt']);
+    assert.equal(env.notices.at(-1).en, want);
+  }
+});
+
 test('invalid messages from the gateway are ignored', () => {
   const { env, ctrl } = started();
   const before = env.json.length;

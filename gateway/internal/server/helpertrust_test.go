@@ -60,6 +60,57 @@ func TestHelperLogLimited(t *testing.T) {
 	}
 }
 
+// Whatever a helper reports over and over, it does not fill the log
+func TestHelperReportsLimited(t *testing.T) {
+	frame := func(level byte) *ipc.VideoFrame {
+		return &ipc.VideoFrame{Keyframe: true, Data: []byte{0, 0, 0, 1, 0x67, 0x42, 0xc0, level, 0x8d, 0, 0, 1, 0x65, 0x88}}
+	}
+	yes, no := true, false
+	for name, report := range map[string]func(s *Server, i int){
+		"SPS": func(s *Server, i int) { s.onHelperVideo(frame(byte(0x1e + i%2))) },
+		"video_info": func(s *Server, i int) {
+			s.onHelperControl(&ipc.Control{Kind: ipc.CtrlVideoInfo, Width: 640 + 2*(i%2), Height: 480, FPS: 60, Encoder: "x"})
+		},
+		"text_method": func(s *Server, i int) {
+			s.onHelperControl(&ipc.Control{Kind: ipc.CtrlTextMethod, Method: []string{"ibus", "clipboard"}[i%2]})
+		},
+		"scroll_pref": func(s *Server, i int) { s.onHelperControl(&ipc.Control{Kind: ipc.CtrlScrollPref, Natural: &yes}) },
+		"ime":         func(s *Server, i int) { s.onHelperControl(&ipc.Control{Kind: ipc.CtrlIMEReverted}) },
+		"blocked": func(s *Server, i int) {
+			s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputBlocked, Active: []*bool{&yes, &no}[i%2]})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestServer(t, base())
+			var out bytes.Buffer
+			now := time.Now()
+			s.log = slog.New(slog.NewTextHandler(&out, nil))
+			s.helperLog = ratelimit.New(helperLogRate, helperLogBurst).WithClock(func() time.Time { return now })
+			s.textMethodLog = newTextMethodLog()
+			s.plidCh = make(chan struct{})
+			s.testToClient = func(any) {}
+			for i := range 1000 {
+				report(s, i)
+			}
+			if n := strings.Count(out.String(), "\n"); n == 0 || n > helperLogBurst {
+				t.Errorf("%d lines", n)
+			}
+		})
+	}
+}
+
+// Free text of a helper that is trusted less is not shown
+func TestLowTrustInputEcho(t *testing.T) {
+	for trust, want := range map[string]int{HelperTrustNormal: 1, HelperTrustLow: 0} {
+		sent := 0
+		s := &Server{cfg: Config{HelperTrust: trust}, testToClient: func(any) { sent++ }}
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlInputEcho, Text: "x"})
+		if sent != want {
+			t.Errorf("%s: %d messages to the client, want %d", trust, sent, want)
+		}
+	}
+}
+
 // Many copies on the host in a short time: the client hears of the first at once and of the last a little later
 func TestClipAnnouncer(t *testing.T) {
 	var a clipAnnouncer
@@ -93,6 +144,20 @@ func TestClipAnnouncer(t *testing.T) {
 	if n := count(); n != 3 {
 		t.Errorf("%d messages after drop, want 3", n)
 	}
+}
+
+// Every clip_available of the helper goes through the limit
+func TestClipAnnounceUsed(t *testing.T) {
+	s := &Server{}
+	for range 2 {
+		s.onHelperClip(&ipc.ClipControl{Kind: ipc.ClipAvailable})
+	}
+	s.clipAnnounce.mu.Lock()
+	if s.clipAnnounce.pending == nil {
+		t.Error("the second one does not wait")
+	}
+	s.clipAnnounce.mu.Unlock()
+	s.clipAnnounce.drop()
 }
 
 // What the helper says about the keyboard layout counts only with normal trust

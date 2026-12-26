@@ -61,7 +61,8 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 - **Old input after an interruption**: the input channel retransmits, so what was typed or clicked before the browser noticed an interruption would arrive once the connection is back, aimed at an old picture.
   When the gateway notices an interruption (after about 5 seconds), it discards input. Once the connection is back, it sends `input_hold` with a number on the control channel, and the page answers with `resume` and that number on the input channel.
   The channel is ordered, so everything before the answer is old and is discarded, and input passes again from there. If something was discarded, the page says so. Without an answer within 5 seconds the gateway closes the connection (`input_resume_timeout` in the audit log), and the page connects again.
-  A page from an older version does not announce that it can answer, and its input is not held. Interruptions shorter than about 5 seconds are not noticed: their input arrives late
+  A page from an older version does not announce that it can answer, and its input is not held. Interruptions shorter than about 5 seconds are not noticed: their input arrives late.
+  The same goes for input that is delayed while other packets of the connection still get through. Only the input and motion channels are held, not the clipboard
 - **Rate limits**: per peer, motion 240/s and input 100/s. Releases of held keys/buttons are not limited
 - **Committed text (Japanese input, etc.)**: text converted and committed by the client-side IME or software keyboard is sent.
   The helper inserts it with `CommitText` as a minimal IBus engine (y2-remote-commit). It switches the global engine only while connected and restores it on disconnect.

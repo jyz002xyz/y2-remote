@@ -217,6 +217,7 @@
     'Sent to the host\'s clipboard ({what}), but not pasted, because the connection was interrupted. Paste it on the host.': 'ホストのクリップボードへ送りました（{what}）。接続が途切れたため、貼り付けはしていません。ホストで貼り付けてください。',
     'Copied from host: {what}': 'ホストからコピーしました：{what}',
     'Downloaded from host: {names}': 'ホストからダウンロードしました：{names}',
+    'Downloaded from host: files ({n})': 'ホストからダウンロードしました：ファイル（{n} 件）',
     'Not sent to the host ({what}): {reason}': 'ホストへ送れませんでした（{what}）：{reason}',
     'Not received from the host ({what}): {reason}': 'ホストから受け取れませんでした（{what}）：{reason}',
     'Host clipboard: files ({n})': 'ホストのクリップボード：ファイル（{n} 件）',

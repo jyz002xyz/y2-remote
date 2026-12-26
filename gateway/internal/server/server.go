@@ -501,7 +501,7 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 			s.mu.Unlock()
 			if prev != plid {
-				s.log.Log(context.Background(), s.helperLevel, "video H.264 profile-level-id (from SPS)", "profile_level_id", plid, "level", rtc.LevelName(plid), "previous", prev)
+				s.logHelper(s.helperLevel, "video H.264 profile-level-id (from SPS)", "profile_level_id", plid, "level", rtc.LevelName(plid), "previous", prev)
 			}
 		}
 	}
