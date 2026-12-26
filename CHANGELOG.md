@@ -17,6 +17,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   not learned
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Ubuntu hosts: Japanese and other committed text was sometimes dropped after the text field on the host had just changed
+- Headless sessions: the first letter typed after connecting was usually lost
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
 - Documentation: do not make devices trust a self-signed certificate
