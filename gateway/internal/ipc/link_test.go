@@ -356,7 +356,7 @@ func TestControlFloodDisconnects(t *testing.T) {
 		"control": &proto.Control{Kind: proto.CtrlTextUndelivered},
 		"clip":    &proto.ClipControl{Kind: proto.ClipAvailable},
 	} {
-		t.Run(name, func(t *testing.T) { t.Parallel(); testFlood(t, m) })
+		t.Run(name, func(t *testing.T) { testFlood(t, m) })
 	}
 }
 
@@ -367,6 +367,7 @@ func testFlood(t *testing.T, m proto.Message) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	t.Parallel() // only now: Listen changes the umask of the whole process for a moment, which directories made meanwhile get
 	sent := make(chan int, 1)
 	go func() {
 		nc, err := proto.AcceptChecked(ln)
