@@ -55,4 +55,5 @@ settings), and do not run a local helper for that user (both would use the same 
 - The gateway checks only that the socket's peer runs as its own user (here: systemd, then ssh). That the other end is
   the right machine and the right helper rests on the pinned host key and on the restricted key
 - Treat the helper of another machine as less trusted than a local one if that machine is exposed (for example a
-  machine used to visit untrusted sites): turn clipboard sharing off in this gateway's settings until you need it
+  machine used to visit untrusted sites): set `helper-trust = low` and `host-layout` in this gateway's settings
+  ([CONFIGURATION.md](../../docs/CONFIGURATION.md)), and turn clipboard sharing off until you need it
