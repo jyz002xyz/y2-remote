@@ -365,6 +365,10 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
+	if err := runInterruptTouch(ctx, cdp, lines, interruption{mock, interrupt, answered, works, blind}); err != nil {
+		return err
+	}
+
 	// 5. The page does not answer: the gateway closes the connection, and the page connects again by itself
 	if err := js(`(window.__y2Interrupt.blind = false, window.__y2Interrupt.answer = false,window.__y2Interrupt.old = true, 'ok')`); err != nil {
 		return err
