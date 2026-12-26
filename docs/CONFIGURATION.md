@@ -114,6 +114,20 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   With them, the gateway can write only to the runtime directory, `~/.config/y2-remote` and `~/.local/state/y2-remote`;
   the helper only to the runtime directory, `~/.local/state/y2-remote` and `~/.cache` (GStreamer and driver caches)
 
+  When y2-remote was installed from the package, a service with this drop-in refuses to start: `config file /etc/y2-remote/… is owned by
+  uid 65534`. Inside the user namespace root's files show no owner that could be checked. Let the service read only a
+  configuration file of your own:
+
+  ```sh
+  mkdir -p -m 700 ~/.config/y2-remote
+  cp -n /etc/y2-remote/helper.conf /etc/y2-remote/gateway.conf ~/.config/y2-remote/
+  printf '[Service]\nExecStart=\nExecStart=/usr/libexec/y2-remote/helper-linux -config %%h/.config/y2-remote/helper.conf\n' \
+    > ~/.config/systemd/user/y2-remote-helper.service.d/own-config.conf
+  printf '[Service]\nExecStart=\nExecStart=/usr/bin/y2-remote-gateway -config %%h/.config/y2-remote/gateway.conf\n' \
+    > ~/.config/systemd/user/y2-remote-gateway.service.d/own-config.conf
+  systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
+  ```
+
 ## 3. Choosing a setup
 
 ### Local setup (browser on the same machine; no configuration needed)

@@ -91,7 +91,8 @@ helper_log() {
   grep -E "IBus|committed text|released|screen sharing|injection failed|WARN|ERROR" "$1" | short_time | cut -c1-220 || true
 }
 helper() { # helper-linux with a temporary XDG_STATE_HOME (the IBus engine record goes there)
-  XDG_STATE_HOME="$tmp/state" "$bin/helper-linux" "$@"
+  # exec: "helper &" runs in a subshell, and the kill in stop_pids must reach the helper itself
+  XDG_STATE_HOME="$tmp/state" exec "$bin/helper-linux" "$@"
 }
 wait_focus() { # $1: testwin-focus / termwin-focus, $2: directory
   local _

@@ -167,6 +167,11 @@ says() { sed -n '/^# On an update/,$p' "$work/ctl/postinst" | sh -s -- "$@" | gr
 grep -vE '^ *(#|echo )' "$work/ctl/postinst" | grep -qE 'systemctl|enable|logind|gdm|loginctl' && ng "postinst changes the system configuration" || ok "postinst only creates the group and the certificate directory"
 # y2-capture's libraries
 ldd "$work/x/usr/libexec/y2-remote/y2-capture" | grep -q 'not found' && ng "a library of y2-capture is not found" || ok "every library of y2-capture is found"
+# The same .deb also runs on Debian 13 (glibc 2.41). y2-capture is the only program linked against the build system's
+# libraries; one that needs a newer glibc would install there and then not start
+glibc=$(LC_ALL=C grep -aoE 'GLIBC_[0-9]+(\.[0-9]+)+' "$work/x/usr/libexec/y2-remote/y2-capture" | sort -Vu | tail -1)
+[[ -n $glibc && $(printf '%s\n' "$glibc" GLIBC_2.41 | sort -V | tail -1) == GLIBC_2.41 ]] &&
+  ok "y2-capture needs no newer glibc than Debian 13 has (${glibc#GLIBC_})" || ng "y2-capture needs glibc ${glibc#GLIBC_}; Debian 13 has 2.41"
 
 echo "=== 3. .rpm (not for distribution; only checks that it can be built)"
 if command make -s rpm VERSION=0.0.0~test NFPM="$nfpm" >"$work/rpm.log" 2>&1; then

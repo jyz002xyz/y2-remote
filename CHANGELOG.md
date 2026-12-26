@@ -23,6 +23,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - What you typed or clicked while the connection was interrupted for more than about 5 seconds no longer reaches the host late, when the
   connection is back. The page says that it was not sent
 - Documentation: do not make devices trust a self-signed certificate
+- Documentation: the .deb also works on Debian 13, and how to use the optional sandbox drop-ins with the package's configuration files
 - Windows: `gateway enroll` and `y2-remotectl` now have to be run as administrator
 - Windows: password fields on the normal desktop are recognized. Text for them is typed as keystrokes, and the clipboard is not
   exchanged meanwhile
