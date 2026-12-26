@@ -195,6 +195,61 @@ func TestKeeperRespectsUserChoice(t *testing.T) {
 	}
 }
 
+// fakeFields is a connection whose field is a password field, as long as our engine is selected
+type fakeFields struct {
+	*fakeReg
+	password bool
+	lost     int // password fields that turn out to be gone while settling
+	settled  int
+}
+
+func (r *fakeFields) Password() bool           { return r.password && r.d.global == EngineName }
+func (r *fakeFields) WatchPassword(func(bool)) {}
+func (r *fakeFields) SettlePassword() {
+	r.settled++
+	if r.settled <= r.lost {
+		r.d.global = "xkb:us::eng" // GNOME Shell selected the layout again
+	}
+}
+
+// ToPassword looks with our engine, and leaves the layout that GNOME Shell selected for typing the keys
+func TestToPassword(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		global   string // "" for our engine
+		password bool
+		lost     int
+		want     bool
+		after    string
+		reverted int
+	}{
+		{"ordinary field", "", false, 0, false, EngineName, 0},
+		{"ordinary field, input source switched", "anthy", false, 0, false, EngineName, 1},
+		{"password field, our engine", "", true, 0, true, EngineName, 0},
+		{"password field in GNOME Shell", "xkb:us::eng", true, 0, true, "xkb:us::eng", 0},
+		{"password field, switched again meanwhile", "xkb:us::eng", true, 1, true, "xkb:us::eng", 0},
+		{"password field, another input method", "anthy", true, 0, true, EngineName, 0},
+	} {
+		d := &fakeDaemon{global: "xkb:jp::jpn"}
+		k, _ := newKeeper(d, statePath(t))
+		r := &fakeFields{fakeReg: &fakeReg{d: d}, password: c.password, lost: c.lost}
+		k.Connect = func(func(string)) (Registered, error) { return r, nil }
+		cm, err := k.Start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		cm.OnReassert = func() { n++ }
+		if c.global != "" {
+			d.global = c.global
+		}
+		if got := cm.ToPassword(); got != c.want || d.global != c.after || n != c.reverted {
+			t.Errorf("%s: %v, engine %q, reported %d times", c.name, got, d.global, n)
+		}
+		k.Stop()
+	}
+}
+
 // OnReassert is called only when a global engine changed from outside is switched back before committed text (added
 // 2026-12-19)
 func TestCommitterOnReassert(t *testing.T) {

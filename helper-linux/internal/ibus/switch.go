@@ -40,9 +40,10 @@ type Switcher struct {
 	State string // path of the record file
 	Log   *slog.Logger
 
-	mu     sync.Mutex
-	before string // engine name before switching (non-empty only while switched)
-	on     bool
+	mu      sync.Mutex
+	before  string // engine name before switching (non-empty only while switched)
+	outside string // engine name that Reassert last replaced
+	on      bool
 }
 
 // Recover restores the global engine to the recorded value if a previous run failed to restore it.
@@ -125,7 +126,16 @@ func (s *Switcher) Reassert() (bool, error) {
 		return false, err
 	}
 	s.Log.Warn("IBus global engine was changed from outside; switched back to y2-remote-commit", "was", orNone(cur))
+	s.outside = cur
 	return true, nil
+}
+
+// Yield selects the engine again that Reassert last replaced, if it is a plain keyboard layout ("xkb:…"), and reports
+// whether it did.
+func (s *Switcher) Yield() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.on && strings.HasPrefix(s.outside, "xkb:") && s.API.SetGlobalEngine(s.outside) == nil
 }
 
 // Restore switches back to the engine from before switching and removes the record. Returns the name of the engine
@@ -227,6 +237,46 @@ type Committer struct {
 	// 2026-12-19)
 	OnReassert func()
 }
+
+// ToPassword reports whether committed text would go to a password or PIN field, where it is to be typed as keys. Call it
+// before deciding how to enter the text. The field is only known while y2-remote-commit is the engine, so that is
+// switched back first if it was changed from outside. For a password field the other keyboard layout is then selected
+// again: GNOME Shell would do so with the first key, and keys typed while the engine changes can get lost or swapped.
+func (c *Committer) ToPassword() bool {
+	pb, ok := c.Bus.(PasswordBus)
+	if !ok {
+		return false
+	}
+	switched := false
+	for range 3 { // the engine can be changed again while waiting
+		re, err := c.Switcher.Reassert()
+		if err != nil {
+			return pb.Password()
+		}
+		if re {
+			switched = true
+			c.Bus.WaitFocus(c.FocusWait)
+		}
+		if pb.Password() {
+			pb.SettlePassword()
+			if !pb.Password() {
+				continue
+			}
+			if switched && c.Switcher.Yield() {
+				time.Sleep(yieldWait)
+			}
+			return true
+		}
+		break
+	}
+	if switched && c.OnReassert != nil {
+		c.OnReassert()
+	}
+	return false
+}
+
+// yieldWait is waited after Yield before keys are typed.
+const yieldWait = 100 * time.Millisecond
 
 // CommitText delivers committed text. If the global engine was changed from outside, it is switched back first.
 func (c *Committer) CommitText(text string) error {

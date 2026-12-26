@@ -30,7 +30,7 @@ HUD の「鍵入力」の欄（`web/keyinput.js`）を使えば避けられま�
 | 場面 | Linux（GNOME）での見分け方 |
 |---|---|
 | `locked` | セッションがロックされている。`org.gnome.ScreenSaver` の `GetActive` / `ActiveChanged`（セッションバス）か、logind のセッションの `LockedHint`（システムバス）で分かる |
-| `password` | フォーカスがパスワードか PIN の欄にある。`y2-remote-commit` のエンジンにフォーカスがあり、欄の用途（`SetContentType` の purpose）が `IBUS_INPUT_PURPOSE_PASSWORD`（8）か `IBUS_INPUT_PURPOSE_PIN`（9） |
+| `password` | フォーカスがパスワードか PIN の欄にある。`y2-remote-commit` のエンジンにフォーカスがあり、欄の用途（プロパティ `ContentType` の purpose）が `IBUS_INPUT_PURPOSE_PASSWORD`（8）か `IBUS_INPUT_PURPOSE_PIN`（9） |
 | `normal` | どちらでもない |
 
 安全な入力の場面では、ヘルパーは次のように動きます。
@@ -55,11 +55,12 @@ HUD の「鍵入力」の欄（`web/keyinput.js`）を使えば避けられま�
 | `org.gnome.ScreenSaver` も logind も応答しない | ロックの状態は `unknown` になる。入力は通常の方法で送るが、**クリップボードは決して使わない**（文字入力の方式としても、共有としても）。パスワードがクリップボードに入るのを防ぐため。HUD には「ロックの状態が不明：パスワードは鍵入力の欄から送ってください」と出る |
 | IBus を使えない（文字入力の方式がクリップボードだけ） | アプリのパスワードの欄を検出できない。ロック画面は検出できる。HUD に 1 度だけ知らせる。「鍵入力」の欄を使う |
 | アプリが、パスワードの欄に用途を設定していない | 検出できない。同じく「鍵入力」の欄を使う。GTK、GNOME Shell（St）、Chromium、Firefox は用途を設定している |
+| ホストで別の入力ソースが選ばれている。パスワードの欄にフォーカスがある間は、GNOME Shell が自分で切り替える | ヘルパーから欄が見えない。確定した文字列を送る直前に、毎回エンジンを戻して確かめ直すので、確定した文字列は上のとおりに扱われる。その間のキー入力では場面が `normal` のことがあり、キーは件数に入り、クリップボードの共有は止まらず、HUD にも「パスワードの欄」と出ない。パスワードは「鍵入力」の欄から送る |
 
 ### 判断のタイミング
 
 - 場面は、**ヘルパーが、入力をホストに送る瞬間に**判断します。KEY と TEXT の 1 件ごとに、場面の情報を保護するロック（排他制御）を取って行います
-  - 場面の変化は D-Bus で届きます。IBus は、ヘルパーのプロセスの中にあるエンジンの `SetContentType` と `FocusIn`/`FocusOut` を呼びます。ScreenSaver と logind はシグナルを送ります
+  - 場面の変化は D-Bus で届きます。IBus は、ヘルパーのプロセスの中にあるエンジンの `ContentType` を設定し、`FocusIn`/`FocusOut` を呼びます。ScreenSaver と logind はシグナルを送ります
   - TEXT では、控えてある状態が `normal` のとき、ロックの状態をその場で読み直します
 - 同じ理由で、入力の件数もヘルパーが数えます
   - `input_counts` の機能を宣言したヘルパーは、キーと確定した文字列を自分で数え、ゲートウェイに求められたら答えます（CONTROL の `input_counts_request` → `input_counts`。前に求められてからの件数）

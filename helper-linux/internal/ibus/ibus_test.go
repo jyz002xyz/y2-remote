@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -54,6 +55,8 @@ func TestParseAddressFile(t *testing.T) {
 		t.Error("no address must be an error")
 	}
 }
+
+func init() { passwordHold = 0 } // TestPasswordHold sets it
 
 func twoEngines() (b *Bus, e1, e2 *Engine) {
 	b = &Bus{engines: map[dbus.ObjectPath]*Engine{}, focusCh: make(chan struct{}, 1)}
@@ -159,6 +162,9 @@ func TestPasswordPurpose(t *testing.T) {
 	b.engineFocus(e2, 5, true) // another field (free form) gets the focus
 	e2.setPurpose(7, PurposePassword)
 	e2.setPurpose(6, 0) // sent before the last one
+	if !b.Password() {
+		t.Error("an older call ended the password field")
+	}
 	b.engineFocus(e2, 8, false)
 	want := []bool{true, false, true, false, true, false}
 	if !slices.Equal(got, want) {
@@ -177,6 +183,111 @@ func TestPasswordPurpose(t *testing.T) {
 	b.updatePassword()
 	if b.Password() {
 		t.Fatal("password after the engine went away")
+	}
+}
+
+// The purpose comes as the property ContentType. Only the calls of ibus-daemon itself count
+func TestContentTypeAndSenders(t *testing.T) {
+	b, e, _ := twoEngines()
+	props := engineProps{e}
+	call := func(sender string) dbus.Message {
+		return dbus.Message{Headers: map[dbus.HeaderField]dbus.Variant{dbus.FieldSender: dbus.MakeVariant(sender)}}
+	}
+	daemon, other := call("org.freedesktop.DBus"), call(":1.5")
+	contentType := func(purpose uint32) dbus.Variant { return dbus.MakeVariant([]any{purpose, uint32(0)}) }
+	set := func(m dbus.Message, iface, name string, v dbus.Variant) {
+		t.Helper()
+		if err := props.Set(m, iface, name, v); err != nil {
+			t.Fatal(err)
+		}
+		e.purposeAt = 0 // these messages have no serials
+	}
+	e.FocusIn(other)
+	if b.Focused() {
+		t.Error("FocusIn of another connection")
+	}
+	b.engineFocus(e, 1, true)
+	for _, v := range []dbus.Variant{dbus.MakeVariant(uint32(8)), dbus.MakeVariant([]any{uint32(8)}), dbus.MakeVariant([]any{"8", "0"}), {}} {
+		if set(daemon, engineIface, "ContentType", v); b.Password() {
+			t.Errorf("%v made it a password field", v)
+		}
+	}
+	set(daemon, engineIface, "Other", contentType(PurposePassword))
+	set(daemon, serviceIface, "ContentType", contentType(PurposePassword))
+	set(other, engineIface, "ContentType", contentType(PurposePassword))
+	if b.Password() {
+		t.Error("another property, interface or sender made it a password field")
+	}
+	set(daemon, engineIface, "ContentType", contentType(PurposePassword))
+	if !b.Password() {
+		t.Error("not a password field")
+	}
+	set(other, engineIface, "ContentType", contentType(0))
+	e.FocusOut(other)
+	engineService{e}.Destroy(other)
+	if !b.Password() {
+		t.Error("another connection ended the password field")
+	}
+	if set(daemon, engineIface, "ContentType", contentType(0)); b.Password() {
+		t.Error("still a password field")
+	}
+}
+
+// A password field that is an ordinary one for a moment, or loses the engine, stays one until it is clear
+func TestPasswordHold(t *testing.T) {
+	passwordHold = 50 * time.Millisecond
+	defer func() { passwordHold = 0 }()
+	b, e1, e2 := twoEngines()
+	var got []bool
+	b.WatchPassword(func(p bool) { got = append(got, p) }) // called while pmu is held
+	b.engineFocus(e1, 1, true)
+	e1.setPurpose(2, PurposePassword)
+	e1.setPurpose(3, 0)
+	e1.setPurpose(4, PurposePassword)
+	b.SettlePassword()
+	time.Sleep(2 * passwordHold)
+	b.engineFocus(e1, 5, false)
+	b.engineFocus(e2, 6, true)
+	e2.setPurpose(7, PurposePassword)
+	b.SettlePassword()
+	if !b.Password() {
+		t.Error("the field is still a password field")
+	}
+	e2.setPurpose(8, 0)
+	if !b.Password() {
+		t.Error("ended at once")
+	}
+	b.SettlePassword()
+	if b.Password() {
+		t.Error("did not end")
+	}
+	b.pmu.Lock()
+	defer b.pmu.Unlock()
+	if !slices.Equal(got, []bool{true, false}) {
+		t.Errorf("reported %v", got)
+	}
+}
+
+// After switching the engine back, WaitFocus also waits for the purpose of the field
+func TestWaitFocusPurpose(t *testing.T) {
+	b, e, _ := twoEngines()
+	go func() {
+		b.engineFocus(e, 1, true)
+		time.Sleep(20 * time.Millisecond)
+		e.setPurpose(2, PurposePassword)
+	}()
+	if !b.WaitFocus(time.Second) || !b.Password() {
+		t.Errorf("focus %v, password %v", b.Focused(), b.Password())
+	}
+	b, e, _ = twoEngines()
+	b.engineFocus(e, 1, true) // and the purpose never comes
+	start := time.Now()
+	if !b.WaitFocus(5*time.Second) || time.Since(start) > 2*time.Second {
+		t.Errorf("focus %v after %v", b.Focused(), time.Since(start))
+	}
+	b, _, _ = twoEngines()
+	if b.WaitFocus(10 * time.Millisecond) {
+		t.Error("focus without a FocusIn")
 	}
 }
 
