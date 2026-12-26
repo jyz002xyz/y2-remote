@@ -18,6 +18,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   words" and the switch now also apply to other tabs of the same browser, and a word next to a punctuation mark without a space is
   not learned
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
+- Ubuntu hosts: Japanese and other committed text was sometimes dropped after the text field on the host had just changed
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
 - What you typed or clicked while the connection was interrupted for more than about 5 seconds no longer reaches the host late, when the

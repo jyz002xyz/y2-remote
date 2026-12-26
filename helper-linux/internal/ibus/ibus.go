@@ -244,13 +244,22 @@ func EngineNameOf(v dbus.Variant) (string, error) {
 // Engine is one instance of the y2-remote-commit engine (created by ibus-daemon with CreateEngine).
 // It does not process keys; it only delivers committed text.
 type Engine struct {
-	path    dbus.ObjectPath
-	b       *Bus
-	mu      sync.Mutex
-	focus   bool
-	active  bool
-	purpose uint32 // content type purpose of the input field (SetContentType)
+	path      dbus.ObjectPath
+	b         *Bus
+	outAt     uint32 // serial of the newest FocusOut (guarded by Bus.mu)
+	mu        sync.Mutex
+	active    bool
+	purpose   uint32 // content type purpose of the input field (SetContentType)
+	purposeAt uint32 // serial of the call that set it
 }
+
+// The D-Bus library runs every incoming call in a goroutine of its own, so calls that ibus-daemon sends one right after
+// the other can be handled in another order: a FocusOut and the FocusIn after it left the engine without focus, and
+// committed text was dropped (measured 2026-12-26). The calls all come from ibus-daemon over one connection, where
+// their serials grow, so what the newest call says counts.
+
+// newer reports whether serial a was sent after b (0: no call yet). Serials wrap around.
+func newer(a, b uint32) bool { return b == 0 || int32(a-b) > 0 }
 
 // Input purposes (IBusInputPurpose) that mark a secure input field (docs/SECURE-INPUT.md).
 const (
@@ -260,12 +269,18 @@ const (
 
 // SetContentType records the purpose of the focused input field (IBusInputPurpose) and its hints (unused). Password
 // and PIN fields make the scene "password".
-func (e *Engine) SetContentType(purpose, hints uint32) *dbus.Error {
+func (e *Engine) SetContentType(m dbus.Message, purpose, hints uint32) *dbus.Error {
+	e.setPurpose(m.Serial(), purpose)
+	return nil
+}
+
+func (e *Engine) setPurpose(serial, purpose uint32) {
 	e.mu.Lock()
-	e.purpose = purpose
+	if newer(serial, e.purposeAt) {
+		e.purpose, e.purposeAt = purpose, serial
+	}
 	e.mu.Unlock()
 	e.b.updatePassword()
-	return nil
 }
 
 func (e *Engine) isPassword() bool {
@@ -279,15 +294,23 @@ func (e *Engine) ProcessKeyEvent(keyval, keycode, state uint32) (bool, *dbus.Err
 	return false, nil
 }
 
-func (e *Engine) FocusIn() *dbus.Error { e.setFocus(true); return nil }
+func (e *Engine) FocusIn(m dbus.Message) *dbus.Error {
+	e.b.engineFocus(e, m.Serial(), true)
+	return nil
+}
 
-func (e *Engine) FocusOut() *dbus.Error { e.setFocus(false); return nil }
+func (e *Engine) FocusOut(m dbus.Message) *dbus.Error {
+	e.b.engineFocus(e, m.Serial(), false)
+	return nil
+}
 
 // FocusInId and FocusOutId are for engines whose FocusId property is true (this engine returns false, so they are
 // not expected to be called).
-func (e *Engine) FocusInId(objectPath, client string) *dbus.Error { e.setFocus(true); return nil }
+func (e *Engine) FocusInId(m dbus.Message, objectPath, client string) *dbus.Error {
+	return e.FocusIn(m)
+}
 
-func (e *Engine) FocusOutId(objectPath string) *dbus.Error { e.setFocus(false); return nil }
+func (e *Engine) FocusOutId(m dbus.Message, objectPath string) *dbus.Error { return e.FocusOut(m) }
 
 func (e *Engine) Enable() *dbus.Error {
 	e.mu.Lock()
@@ -301,13 +324,6 @@ func (e *Engine) Disable() *dbus.Error {
 	e.active = false
 	e.mu.Unlock()
 	return nil
-}
-
-func (e *Engine) setFocus(f bool) {
-	e.mu.Lock()
-	e.focus = f
-	e.mu.Unlock()
-	e.b.engineFocus(e, f)
 }
 
 // The following do nothing (so calls do not fail).
@@ -382,7 +398,8 @@ type Bus struct {
 	mu      sync.Mutex
 	n       int
 	engines map[dbus.ObjectPath]*Engine
-	focused *Engine // engine that last got FocusIn (nil after FocusOut)
+	lastIn  *Engine // engine that last got FocusIn; it has the focus unless a FocusOut came after that (focusedLocked)
+	inAt    uint32  // serial of that FocusIn
 	latest  *Engine // engine created last
 	focusCh chan struct{}
 	changed func(string) // GlobalEngineChanged
@@ -414,7 +431,7 @@ func (b *Bus) updatePassword() {
 	b.pmu.Lock() // lock order: pmu, mu, Engine.mu
 	defer b.pmu.Unlock()
 	b.mu.Lock()
-	e := b.focused
+	e := b.focusedLocked()
 	b.mu.Unlock()
 	p := e != nil && e.isPassword()
 	if p == b.password {
@@ -526,7 +543,7 @@ func (b *Bus) WaitFocus(d time.Duration) bool {
 	deadline := time.After(d)
 	for {
 		b.mu.Lock()
-		f := b.focused != nil
+		f := b.focusedLocked() != nil
 		b.mu.Unlock()
 		if f {
 			return true
@@ -542,7 +559,7 @@ func (b *Bus) WaitFocus(d time.Duration) bool {
 // Commit delivers committed text with CommitText from the focused engine (or, if none, the engine created last).
 func (b *Bus) Commit(text string) error {
 	b.mu.Lock()
-	e := b.focused
+	e := b.focusedLocked()
 	if e == nil {
 		e = b.latest
 	}
@@ -557,7 +574,15 @@ func (b *Bus) Commit(text string) error {
 func (b *Bus) Focused() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.focused != nil
+	return b.focusedLocked() != nil
+}
+
+// focusedLocked returns the engine that has the focus, or nil.
+func (b *Bus) focusedLocked() *Engine {
+	if b.lastIn == nil || b.lastIn.outAt != 0 && newer(b.lastIn.outAt, b.inAt) {
+		return nil
+	}
+	return b.lastIn
 }
 
 func (b *Bus) createEngine() (dbus.ObjectPath, error) {
@@ -582,8 +607,8 @@ func (b *Bus) createEngine() (dbus.ObjectPath, error) {
 func (b *Bus) destroyEngine(e *Engine) {
 	b.mu.Lock()
 	delete(b.engines, e.path)
-	if b.focused == e {
-		b.focused = nil
+	if b.lastIn == e {
+		b.lastIn = nil
 	}
 	if b.latest == e {
 		b.latest = nil
@@ -595,12 +620,15 @@ func (b *Bus) destroyEngine(e *Engine) {
 	}
 }
 
-func (b *Bus) engineFocus(e *Engine, f bool) {
+// engineFocus handles FocusIn (f) and FocusOut of e, whose call had this serial.
+func (b *Bus) engineFocus(e *Engine, serial uint32, f bool) {
 	b.mu.Lock()
 	if f {
-		b.focused = e
-	} else if b.focused == e {
-		b.focused = nil
+		if b.engines[e.path] == e && newer(serial, b.inAt) { // not destroyed meanwhile
+			b.lastIn, b.inAt = e, serial
+		}
+	} else if newer(serial, e.outAt) {
+		e.outAt = serial
 	}
 	b.mu.Unlock()
 	b.updatePassword()
