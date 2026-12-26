@@ -9,6 +9,10 @@ How to install, use, update and remove y2-remote on a Windows computer. The desi
 when you open it ([The warnings](#the-warnings)). Install it only after [checking the file](#2-check-the-file), and only
 on a computer that you manage yourself.
 
+**Nobody at the computer is told that it is being shared.** There is no sign on its screen while a device is connected, and no
+button to stop it. Everything on the screen can be seen from the device. If other people use the computer, tell them, and
+[stop y2-remote](#stop-sharing) while they do.
+
 ## What works
 
 - Windows 11 (x64). Nothing else has been tried
@@ -21,7 +25,7 @@ on a computer that you manage yourself.
 - The session at the computer itself. Remote Desktop sessions are not shared
 
 Everything you do from a device is visible on the computer's screen, and anyone there can use the mouse and the keyboard
-at the same time. y2-remote shows no sign on the screen that a device is connected.
+at the same time.
 
 ## 1. Before you start
 
@@ -121,8 +125,25 @@ programs of the computer cannot change these settings.
 To connect after a restart before anybody has signed in, also turn on "Run unattended" in Tailscale's preferences. Without
 it, Tailscale connects only once somebody signs in.
 
-To stop y2-remote for a while, for example because somebody else uses the computer:
-`Stop-Service y2-remote-gateway, y2-remote-launcher`. They start again with Windows, or with `Start-Service`.
+### Stop sharing
+
+Stop y2-remote when somebody else is going to use the computer. In a terminal as administrator:
+
+```powershell
+Stop-Service y2-remote-gateway, y2-remote-launcher
+```
+
+- Connected devices are disconnected at once, and nobody can connect
+- They stay stopped until you start them with `Start-Service y2-remote-gateway, y2-remote-launcher`, or **until Windows
+  restarts: then they start again by themselves**
+- To keep them stopped after a restart too, also run
+  `'y2-remote-gateway', 'y2-remote-launcher' | Set-Service -StartupType Disabled`. To use y2-remote again, set `Automatic` in the same
+  way and start them. Installing an update also starts them again
+
+This needs administrator rights. Somebody without them cannot stop y2-remote: ending its programs in Task Manager does not help,
+because they are started again. They can disconnect the computer from the network, or shut it down.
+
+### If it does not work
 
 If it does not work, look at the records of both programs. They contain names and addresses of your network: replace
 them before you show them to others.

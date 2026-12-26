@@ -218,7 +218,7 @@ jobs:
           shopt -s nullglob
           msi=(*.msi)
           notes="Package for Ubuntu 26.04 (.deb)."
-          if ((${#msi[@]})); then notes+=" Trial installer for Windows 11 (.msi): it is not signed, so Windows cannot tell who made it. Before you open it, check it as described in https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/WINDOWS.md."; fi
+          if ((${#msi[@]})); then notes+=" Trial installer for Windows 11 (.msi): it is not signed, so Windows cannot tell who made it. Before you open it, check it as described in https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/WINDOWS.md. Nobody at the Windows computer is told that it is being shared: there is no sign on its screen and no button to stop it."; fi
           pkg=(*.pkg)
           if ((${#pkg[@]})); then notes+=" Package for macOS 14 or later (.pkg)."; fi
           notes+=" Verify where a file comes from with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref $GITHUB_REF\` (build provenance); SHA256SUMS only shows that a download is complete."

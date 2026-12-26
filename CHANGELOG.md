@@ -28,8 +28,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   connection is back. The page says that it was not sent
 - Documentation: do not make devices trust a self-signed certificate
 - Documentation: the .deb also works on Debian 13, and how to use the optional sandbox drop-ins with the package's configuration files
-- Windows 11 (x64) hosts: a trial version, through Tailscale only. The installer is not signed: read
-  [docs/WINDOWS.md](docs/WINDOWS.md) before opening it
+- Windows 11 (x64) hosts: a trial version, through Tailscale only. The installer is not signed, and **nobody at the
+  computer is told that it is being shared**: read [docs/WINDOWS.md](docs/WINDOWS.md) before opening it
 - Windows and macOS: the gateway refuses to start with `listen = network:…`, which is implemented on Linux only. It ran without
   listening before
 - Windows: `gateway enroll` and `y2-remotectl` now have to be run as administrator
