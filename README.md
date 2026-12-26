@@ -50,6 +50,7 @@ Logs and the audit log are always in English.
 | | Status |
 |---|---|
 | Ubuntu 26.04 LTS (GNOME 50, GDM 50, PipeWire 1.6, GStreamer 1.28) | **Supported** — verified; this is the development and test environment. A .deb is provided |
+| Debian 13 (GNOME 48, GDM 48, PipeWire 1.4, GStreamer 1.26) | The same .deb installs and works (tried in one virtual machine: video with x264, input, text). GDM 48 has no headless session, so only the regular desktop can be shared. In Chromium, Japanese and other committed text sometimes did not arrive; pasting through the clipboard worked every time ("Text" in the Input tab) |
 | Current Fedora (GNOME) | **Unverified**, and no package is provided. `make rpm` builds an .rpm from source, but nobody has tested it. H.264 requires RPM Fusion: Fedora's official repositories have no H.264 encoder, so you need `gstreamer1-plugin-x264` from RPM Fusion or a VA-API driver with H.264 encoding |
 | Other GNOME (Wayland) distributions | Expected to work when built from source (unverified). Uses the Mutter ScreenCast / RemoteDesktop APIs, PipeWire, and GStreamer |
 | Headless session | Requires GDM's `gnome-headless-session@.service` (verified with GDM 50). Not available on GDM versions without this unit; sharing the regular desktop still works |

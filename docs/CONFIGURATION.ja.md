@@ -148,6 +148,19 @@ systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # �
 - ゲートウェイ：実行時のディレクトリ、`~/.config/y2-remote`、`~/.local/state/y2-remote`
 - ヘルパー：実行時のディレクトリ、`~/.local/state/y2-remote`、`~/.cache`（GStreamer とドライバーのキャッシュ）
 
+パッケージで入れたときは、このドロップインを置くと、サービスが `config file /etc/y2-remote/… is owned by uid 65534` と出して起動しません。
+ユーザー名前空間の中では、root のファイルの所有者を確かめられないためです。自分の設定ファイルだけを読むようにしてください。
+
+```sh
+mkdir -p -m 700 ~/.config/y2-remote
+cp -n /etc/y2-remote/helper.conf /etc/y2-remote/gateway.conf ~/.config/y2-remote/
+printf '[Service]\nExecStart=\nExecStart=/usr/libexec/y2-remote/helper-linux -config %%h/.config/y2-remote/helper.conf\n' \
+  > ~/.config/systemd/user/y2-remote-helper.service.d/own-config.conf
+printf '[Service]\nExecStart=\nExecStart=/usr/bin/y2-remote-gateway -config %%h/.config/y2-remote/gateway.conf\n' \
+  > ~/.config/systemd/user/y2-remote-gateway.service.d/own-config.conf
+systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
+```
+
 ## 3. 構成を選ぶ
 
 | 構成 | 使う場面 | 証明書 |

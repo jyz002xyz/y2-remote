@@ -50,6 +50,7 @@ y2-remote が受け持つのはリモートデスクトップだけです。端�
 | | 状態 |
 |---|---|
 | Ubuntu 26.04 LTS（GNOME 50、GDM 50、PipeWire 1.6、GStreamer 1.28） | **対応**。開発と確認に使っている環境です。.deb を配布しています |
+| Debian 13（GNOME 48、GDM 48、PipeWire 1.4、GStreamer 1.26） | 同じ .deb が入り、動きます（1 台の仮想マシンで、x264 の映像、入力、文字を確認）。GDM 48 にはヘッドレスセッションがないので、共有できるのは普段のデスクトップだけです。Chromium では、日本語などの確定した文字列がときどき届きませんでした。クリップボードで貼り付ける方式なら届きます（「入力」タブで切り替え） |
 | Fedora の現行版（GNOME） | **未確認**。パッケージは配布していません。`make rpm` で .rpm を作れますが、動作は誰も確かめていません。Fedora の公式リポジトリには H.264 のエンコーダがないので、RPM Fusion の `gstreamer1-plugin-x264` か、H.264 のエンコードに対応した VA-API のドライバが要ります |
 | GNOME（Wayland）を使うほかのディストリビューション | 未確認。ソースから作れば動く見込みです。Mutter の ScreenCast / RemoteDesktop の API、PipeWire、GStreamer を使います |
 | ヘッドレスセッション | GDM の `gnome-headless-session@.service` が要ります（GDM 50 で確認）。このユニットがない GDM では使えませんが、普段のデスクトップは共有できます |

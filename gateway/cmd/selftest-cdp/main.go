@@ -446,8 +446,9 @@ func run(chromePath, url, touchURL string, faults []string, timeout, linger time
 
 func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []string, linger time.Duration) (err error) {
 
+	// --password-store=basic: in a session that logged in automatically, Chrome would ask for a keyring password and wait
 	args := []string{"--headless=new", "--disable-gpu", "--no-first-run",
-		"--no-default-browser-check", "--remote-debugging-port=0"}
+		"--no-default-browser-check", "--password-store=basic", "--remote-debugging-port=0"}
 	if os.Geteuid() == 0 {
 		// As root, Chrome starts only without the sandbox (e.g. CI containers). Used only in tests
 		args = append(args, "--no-sandbox")

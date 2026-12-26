@@ -19,6 +19,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
 - Documentation: do not make devices trust a self-signed certificate
+- Documentation: the .deb also works on Debian 13, and how to use the optional sandbox drop-ins with the package's configuration files
 
 ## 0.1.0-rc.2
 
