@@ -20,7 +20,12 @@ const (
 // maxSessionID bounds the session id in pipe names (Windows session ids are small; 65535 leaves ample headroom).
 const maxSessionID = 65535
 
-// PipeName returns the name of a helper pipe: \\.\pipe\y2-remote-<session>-<role>.
+// adminPipePrefix is a part of the pipe namespace in which Windows lets only administrators and SYSTEM create names.
+const adminPipePrefix = `ProtectedPrefix\Administrators\`
+
+// PipeName returns the name of a helper pipe: \\.\pipe\y2-remote-<session>-user, or
+// \\.\pipe\ProtectedPrefix\Administrators\y2-remote-<session>-secure, a name no other account can take first. The user
+// helper is not an administrator and cannot create names there.
 func PipeName(session uint32, role string) (string, error) {
 	if session > maxSessionID {
 		return "", fmt.Errorf("session id out of range (%d)", session)
@@ -28,10 +33,14 @@ func PipeName(session uint32, role string) (string, error) {
 	if role != PipeRoleUser && role != PipeRoleSecure {
 		return "", fmt.Errorf("unknown pipe role %q", role)
 	}
-	return `\\.\pipe\y2-remote-` + strconv.FormatUint(uint64(session), 10) + "-" + role, nil
+	prefix := ""
+	if role == PipeRoleSecure {
+		prefix = adminPipePrefix
+	}
+	return `\\.\pipe\` + prefix + `y2-remote-` + strconv.FormatUint(uint64(session), 10) + "-" + role, nil
 }
 
-var pipeNameRE = regexp.MustCompile(`^\\\\\.\\pipe\\y2-remote-(0|[1-9][0-9]{0,4})-(user|secure)$`)
+var pipeNameRE = regexp.MustCompile(`^\\\\\.\\pipe\\(?:ProtectedPrefix\\Administrators\\)?y2-remote-(0|[1-9][0-9]{0,4})-(user|secure)$`)
 
 // ParsePipeName checks that name is a helper pipe name made by PipeName and returns its session id and role.
 func ParsePipeName(name string) (session uint32, role string, err error) {
@@ -42,6 +51,9 @@ func ParsePipeName(name string) (session uint32, role string, err error) {
 	n, err := strconv.ParseUint(m[1], 10, 32)
 	if err != nil || n > maxSessionID {
 		return 0, "", fmt.Errorf("session id out of range in %q", name)
+	}
+	if want, err := PipeName(uint32(n), m[2]); err != nil || name != want {
+		return 0, "", fmt.Errorf("not a y2-remote helper pipe name: %q", name)
 	}
 	return uint32(n), m[2], nil
 }

@@ -102,7 +102,8 @@ func TestOnlyReleases(t *testing.T) {
 		{"nothing", nil, false},
 		{"key release", []Event{keyUp}, true},
 		{"every button release with the move to it", append([]Event{move}, buttonEvents(0x1f, 0)...), true},
-		{"move alone", []Event{move}, true},
+		{"move alone", []Event{move}, false},
+		{"two moves", []Event{move, move}, false},
 		{"release_all: keys and buttons", append([]Event{keyUp}, buttonEvents(ipc.ButtonLeft|ipc.ButtonRight, 0)...), true},
 		{"key press", []Event{{Scan: 0x1e, Flags: KeyScanCode}}, false},
 		{"key press and release", []Event{{Scan: 0x1e, Flags: KeyScanCode}, {Scan: 0x1e, Flags: KeyScanCode | KeyUp}}, false},
@@ -110,11 +111,28 @@ func TestOnlyReleases(t *testing.T) {
 		{"button press", append([]Event{move}, buttonEvents(0, ipc.ButtonLeft)...), false},
 		{"press of one button, release of another", buttonEvents(ipc.ButtonLeft, ipc.ButtonRight), false},
 		{"wheel", wheelEvents(-120, 0), false},
-		{"relative move", []Event{{Mouse: true, DX: 5, Flags: MouseMove}}, true},
+		{"relative move", []Event{{Mouse: true, DX: 5, Flags: MouseMove}}, false},
 	} {
 		if got := OnlyReleases(tc.ev); got != tc.want {
 			t.Errorf("%s: OnlyReleases(%+v) = %v, want %v", tc.name, tc.ev, got, tc.want)
 		}
+	}
+}
+
+func TestReleasesOnly(t *testing.T) {
+	in := &Injector{buttons: ipc.ButtonLeft | ipc.ButtonRight}
+	for buttons, want := range map[uint8]bool{
+		0:                                 true,
+		ipc.ButtonLeft:                    true,
+		ipc.ButtonLeft | ipc.ButtonRight:  false, // nothing changes: only a move
+		ipc.ButtonLeft | ipc.ButtonMiddle: false,
+	} {
+		if got := in.ReleasesOnly(buttons); got != want {
+			t.Errorf("ReleasesOnly(%#x) = %v", buttons, got)
+		}
+	}
+	if (&Injector{}).ReleasesOnly(0) {
+		t.Error("no button is down, but a move counts as a release")
 	}
 }
 

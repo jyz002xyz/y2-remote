@@ -26,13 +26,18 @@ import (
 // server only if the pipe is owned by the expected account (SYSTEM, or for the user helper any personal account) and
 // the server process runs in the expected session (the active console session) from an
 // executable inside the installation directory (checkPipeServer; none of it needs a handle to the server process,
-// which the gateway service cannot open). This defeats pipe-name squatting by another local account.
+// which the gateway service cannot open). This defeats pipe-name squatting by another local account: it gets no input
+// and shows no picture. It can still take the name of the user helper's pipe first; the helper then waits until the
+// name is free. The secure helper's name cannot be taken (PipeName).
 //
 // Handles are opened for overlapped I/O and wrapped in an os.File, which puts them on the runtime poller, so read and
 // write deadlines work as on the Unix socket.
 
 // ErrPipePeer means the process at the other end of a pipe is not the expected one.
 var ErrPipePeer = errors.New("ipc: pipe peer is not the expected process")
+
+// ErrPipeTaken means a pipe cannot be created because its name exists already.
+var ErrPipeTaken = errors.New("another process may own the name")
 
 const (
 	pipeBufferSize = 64 << 10
@@ -136,8 +141,11 @@ func (l *PipeListener) create(first bool) (windows.Handle, error) {
 	h, err := windows.CreateNamedPipe(name, mode,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
 		pipeMaxInstances, pipeBufferSize, pipeBufferSize, 0, l.sa)
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_PIPE_BUSY) {
+		return windows.InvalidHandle, fmt.Errorf("ipc: cannot create pipe %s (%w): %w", l.name, ErrPipeTaken, err)
+	}
 	if err != nil {
-		return windows.InvalidHandle, fmt.Errorf("ipc: cannot create pipe %s (another process may own the name): %w", l.name, err)
+		return windows.InvalidHandle, fmt.Errorf("ipc: cannot create pipe %s: %w", l.name, err)
 	}
 	return h, nil
 }

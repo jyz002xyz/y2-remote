@@ -133,11 +133,12 @@ func TestDialHelperRefusesOtherSessions(t *testing.T) {
 	for _, role := range []string{PipeRoleUser, PipeRoleSecure} {
 		name := testPipeName(t, role)
 		l, err := ListenPipe(name, selfUser(t))
-		if err != nil {
+		if err == nil {
+			defer l.Close()
+		} else if role != PipeRoleSecure { // that one needs an elevated administrator; dialling is refused before it anyway
 			t.Fatal(err)
 		}
 		c, err := DialHelper(name)
-		l.Close()
 		if err == nil {
 			c.Close()
 			t.Fatalf("%s: a helper pipe outside the console session was accepted", role)

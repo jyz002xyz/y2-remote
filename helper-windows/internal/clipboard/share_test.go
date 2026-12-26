@@ -118,7 +118,7 @@ func TestShareReadWrite(t *testing.T) {
 	}
 }
 
-// Changes are reported in order from one goroutine, only while watched; Watch reports the current content at once
+// Changes are reported in order from one goroutine, only while watched; what was copied before Watch is not reported
 func TestShareWatch(t *testing.T) {
 	a := &fakeAccess{info: Info{Kinds: []string{KindText}}}
 	s := NewShare()
@@ -143,6 +143,12 @@ func TestShareWatch(t *testing.T) {
 		}
 		return nil
 	}
+	select {
+	case m := <-got:
+		t.Fatalf("reported what was there before: %v", m)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.Changed()
 	if m := wait(); !slices.Equal(m, []string{MIMEText}) {
 		t.Fatalf("first report %v", m)
 	}

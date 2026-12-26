@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/ipc/internal/winacl"
 	"golang.org/x/sys/windows"
 )
 
@@ -122,8 +123,51 @@ func TestPipeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPipeNextInstanceAfterClose(t *testing.T) {
+// Only administrators can create the pipe of the secure helper: no other account can take its name first
+func TestSecurePipeNeedsAdministrator(t *testing.T) {
 	name := testPipeName(t, PipeRoleSecure)
+	withoutElevation(t, func() {
+		if l, err := ListenPipe(name, selfUser(t)); err == nil {
+			l.Close()
+			t.Error("a program that was not elevated created the secure helper's pipe")
+		} else if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+	owner, err := winacl.DefaultOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !winacl.IsSystemOrAdministrators(owner) {
+		t.Skip("creating the pipe needs an elevated administrator")
+	}
+	l, err := ListenPipe(name, selfUser(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+}
+
+// A name that is taken is told apart from other failures (the helper then waits for it)
+func TestPipeTaken(t *testing.T) {
+	name := testPipeName(t, PipeRoleUser)
+	l, err := ListenPipe(name, selfUser(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListenPipe(name, selfUser(t)); !errors.Is(err, ErrPipeTaken) {
+		t.Fatalf("taken: %v", err)
+	}
+	l.Close()
+	l, err = ListenPipe(name, selfUser(t))
+	if err != nil {
+		t.Fatalf("free again: %v", err)
+	}
+	l.Close()
+}
+
+func TestPipeNextInstanceAfterClose(t *testing.T) {
+	name := testPipeName(t, PipeRoleUser)
 	l, err := ListenPipe(name, selfUser(t))
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +320,7 @@ func TestPipeForOtherAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := testPipeName(t, PipeRoleSecure)
+	name := testPipeName(t, PipeRoleUser)
 	l, err := ListenPipe(name, system)
 	if err != nil {
 		t.Fatal(err)

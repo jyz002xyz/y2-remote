@@ -40,8 +40,9 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"y2-remotectl: invalid arguments: %s": "y2-remotectl: 引数が不正です: %s",
 
 	// connection
-	"The gateway is not running (cannot connect to the admin socket).": "ゲートウェイが起動していません（管理用ソケットに接続できません）。",
-	"To start it: systemctl --user start y2-remote-gateway.service":    "起動するには: systemctl --user start y2-remote-gateway.service",
+	"You may not manage the gateway. On Windows, run this from a terminal opened as administrator.": "ゲートウェイを管理する権限がありません。Windows では、管理者として開いたターミナルから実行してください。",
+	"The gateway is not running (cannot connect to the admin socket).":                              "ゲートウェイが起動していません（管理用ソケットに接続できません）。",
+	"To start it: systemctl --user start y2-remote-gateway.service":                                 "起動するには: systemctl --user start y2-remote-gateway.service",
 
 	// status
 	"Gateway: running (PID %d, version %s, started %s)":                   "ゲートウェイ: 動作中（PID %d、版 %s、起動 %s）",

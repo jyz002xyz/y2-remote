@@ -96,7 +96,7 @@ func TestResolveHelperAddr(t *testing.T) {
 	if _, _, _, err := resolveHelperAddr(HelperAuto, active(maxSessionID+1)); err == nil {
 		t.Error("an out-of-range session was accepted")
 	}
-	s, role, ok, err := resolveHelperAddr(`\\.\pipe\y2-remote-2-secure`, active(3))
+	s, role, ok, err := resolveHelperAddr(`\\.\pipe\ProtectedPrefix\Administrators\y2-remote-2-secure`, active(3))
 	if err != nil || !ok || s != 2 || role != PipeRoleSecure {
 		t.Errorf("explicit name: %d %q %v %v", s, role, ok, err)
 	}

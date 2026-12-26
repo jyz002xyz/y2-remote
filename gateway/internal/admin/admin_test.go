@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -140,6 +141,25 @@ func TestSettingsHandlerOverSocket(t *testing.T) {
 	resp, _ = Call(path, Request{Cmd: "status", By: "Bad Name"})
 	if resp.Code != "invalid" || got.Cmd != "" {
 		t.Fatalf("invalid by was accepted %+v", resp)
+	}
+}
+
+// A socket this user may not open is not reported as a gateway that does not run
+func TestCallDenied(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs file permissions that apply to this user")
+	}
+	path := filepath.Join(t.TempDir(), "admin.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Call(path, Request{Cmd: "status"}); !errors.Is(err, ErrDenied) || errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err %v", err)
 	}
 }
 

@@ -57,13 +57,15 @@ func (s *Share) Changed() {
 	}
 }
 
-// Watch sets the function told about owner changes (nil stops) and reports the current content to it.
+// Watch sets the function told about owner changes from now on (nil stops). What was copied before is not reported:
+// connecting alone must not send it to the client.
 func (s *Share) Watch(fn func(own bool, mimes []string)) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.fn = fn
-	s.mu.Unlock()
-	if fn != nil {
-		s.Changed()
+	select {
+	case <-s.kick: // a change from before
+	default:
 	}
 }
 

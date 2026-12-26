@@ -188,6 +188,10 @@ func (c *cli) run(args []string) int {
 func (c *cli) call(req admin.Request) (admin.Response, int) {
 	req.By = by
 	resp, err := admin.Call(c.sock, req)
+	if errors.Is(err, admin.ErrDenied) {
+		fmt.Fprintln(c.errOut, c.tr("You may not manage the gateway. On Windows, run this from a terminal opened as administrator."))
+		return resp, exitNoGW
+	}
 	if errors.Is(err, admin.ErrUnavailable) {
 		fmt.Fprintln(c.errOut, c.tr("The gateway is not running (cannot connect to the admin socket)."))
 		fmt.Fprintln(c.errOut, c.tr("To start it: systemctl --user start y2-remote-gateway.service"))

@@ -8,7 +8,7 @@ func TestPipeName(t *testing.T) {
 		t.Fatalf("PipeName = %q, %v", n, err)
 	}
 	n, err = PipeName(0, PipeRoleSecure)
-	if err != nil || n != `\\.\pipe\y2-remote-0-secure` {
+	if err != nil || n != `\\.\pipe\ProtectedPrefix\Administrators\y2-remote-0-secure` {
 		t.Fatalf("PipeName = %q, %v", n, err)
 	}
 	for _, bad := range []struct {
@@ -19,13 +19,15 @@ func TestPipeName(t *testing.T) {
 			t.Errorf("PipeName(%d, %q) accepted", bad.s, bad.role)
 		}
 	}
-	s, r, err := ParsePipeName(`\\.\pipe\y2-remote-12-secure`)
+	s, r, err := ParsePipeName(`\\.\pipe\ProtectedPrefix\Administrators\y2-remote-12-secure`)
 	if err != nil || s != 12 || r != PipeRoleSecure {
 		t.Fatalf("ParsePipeName = %d %q %v", s, r, err)
 	}
 	for _, bad := range []string{
 		`\\.\pipe\y2-remote-01-user`, `\\.\pipe\y2-remote-1-admin`, `\\host\pipe\y2-remote-1-user`,
 		`\\.\pipe\y2-remote-99999-user`, `\\.\pipe\y2-remote-1-user\x`, `\\.\pipe\y2-remote--1-user`, ``,
+		`\\.\pipe\y2-remote-12-secure`, // any account can create this one
+		`\\.\pipe\ProtectedPrefix\Administrators\y2-remote-1-user`,
 	} {
 		if _, _, err := ParsePipeName(bad); err == nil {
 			t.Errorf("ParsePipeName(%q) accepted", bad)
