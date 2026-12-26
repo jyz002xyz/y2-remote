@@ -128,6 +128,17 @@ body.input-active #video {
 }
 #hud.dragging #hud-grip { background: #3a8; color: #fff; cursor: grabbing; }
 #hud .hudpos { margin-top: 6px; }
+/* Gestures: two columns, each list under its name, so that all of them fit on a phone held either way */
+#hud .gest-head { margin-bottom: 4px; }
+#hud .gest-head button, #hud .gest-reset button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+#hud .tab > .gest { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+#hud .gest label { display: block; min-width: 0; }
+#hud .gest label span { display: block; font-size: 11px; color: #9ab; overflow: hidden; text-overflow: ellipsis; }
+#hud .gest select { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
+#hud .gest-reset { align-self: end; min-width: 0; }
+#hud .gest-reset button { max-width: 100%; margin: 0; }
+#gest-state { color: #9ab; font-size: 12px; }
+#gest-state.bad { color: #f77; }
 
 /* While the software keyboard is open (F1): only the bar, inside the visible area above the key row. app.js sets left,
    top, width and max-height from window.visualViewport (web/layout.js) */

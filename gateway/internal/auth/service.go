@@ -73,6 +73,7 @@ type Service struct {
 	Tokens   *Tokens
 	Sessions *Sessions
 	Limiter  *Limiter
+	OnDelete func(credID []byte) // called after a passkey was deleted and its sessions revoked (set before serving)
 	audit    *audit.Log
 	log      *slog.Logger
 	now      func() time.Time
@@ -790,6 +791,9 @@ func (s *Service) handleDelete(w http.ResponseWriter, r *http.Request, body []by
 		return
 	}
 	n := s.Sessions.RevokeCredential(id)
+	if s.OnDelete != nil {
+		s.OnDelete(id)
+	}
 	s.audit.Write("admin_delete", map[string]any{"session": audit.Ref(ss.ID), "credential": req.ID, "label": rec.Label, "admin": rec.Admin, "revoked_sessions": n})
 	s.log.Info("passkey deleted", "label", rec.Label)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_sessions": n})

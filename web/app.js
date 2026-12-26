@@ -36,6 +36,7 @@
   const reconnectBtn = $('reconnect');
   const zoomBtn = $('zoom-reset');
   let touchRec = null; // touch recognizer (created below; web/touch.js)
+  let gestures = {};   // the gesture settings by host OS, only what differs from the defaults ("Gesture settings" below)
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
   const lowlatBox = $('lowlat');
@@ -146,6 +147,7 @@
 
   function connect(reason) {
     if (reason && reason !== 'initial') checkWebVersion();
+    loadGestures();
     clearTimeout(retryTimer);
     retryTimer = null;
     teardown();
@@ -492,6 +494,7 @@
     if (m.type === 'helper') {
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
+        showGestures(); // the settings of this OS
         if (window.Y2KeyInput) window.Y2KeyInput.setHostPlatform(hostPlatform);
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
         if (helperState === 'down') awaitNewPicture();
@@ -1132,12 +1135,15 @@
         break;
       case 'scroll': {
         // Fingers moving up (dy < 0) move the content up with natural scrolling = scroll down (wheel dy > 0)
-        const k = hostPxPerCssPx() * SCROLL_PER_HOST_PX * (scrollNatural ? -1 : 1);
+        const k = hostPxPerCssPx() * SCROLL_PER_HOST_PX * scrollFactor();
         [ptr.x, ptr.y] = normalize(a.x, a.y);
         ptr.wx += a.dx * k;
         ptr.wy += a.dy * k;
         break;
       }
+      case 'gesture': // a gesture set to something other than a click
+        runGesture(a.action);
+        break;
       case 'viewStart':
         viewBase = { ...view };
         break;
@@ -1152,7 +1158,7 @@
     }
   }
 
-  touchRec = window.Y2Touch.createRecognizer({ emit: (a) => attempt('touch', () => onTouchAction(a)) });
+  touchRec = window.Y2Touch.createRecognizer({ emit: (a) => attempt('touch', () => onTouchAction(a)), pref: gesturePref });
 
   // ---------------- Video zoom (client side only; nothing is sent to the host) ----------------
   // #video gets a transform (translate and scale, origin at the top left). normalize uses getBoundingClientRect, so the
@@ -1264,6 +1270,7 @@
   function tabUsable(t) { return !tabBtns[t].hidden; }
 
   function showTab(t, save) {
+    $('tab-gestures').hidden = true; // it stands in for the Settings tab ("Gesture settings" below)
     if (save) wantTab = t;
     if (!tabUsable(t)) t = 'status';
     hudTab = t;
@@ -3929,7 +3936,7 @@
       case 'move': {
         // the pointer moves by the finger movement (with acceleration) in host pixels, then is sent as a position
         const dist = Math.hypot(a.dx, a.dy);
-        const gain = PAD_GAIN * Math.min(PAD_ACCEL_MAX, 1 + dist * PAD_ACCEL);
+        const gain = PAD_GAIN * Math.min(PAD_ACCEL_MAX, 1 + dist * PAD_ACCEL) * gestureSpeed('pointer');
         const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
         ptr.x = Math.min(1, Math.max(0, ptr.x + (a.dx * gain) / vw));
         ptr.y = Math.min(1, Math.max(0, ptr.y + (a.dy * gain) / vh));
@@ -3945,22 +3952,172 @@
         if (selftest) console.log(`SELFTEST notebook button b=${a.b}`);
         break;
       case 'scroll': {
-        const k = SCROLL_PER_HOST_PX * PAD_GAIN * (scrollNatural ? -1 : 1);
+        const k = SCROLL_PER_HOST_PX * PAD_GAIN * scrollFactor();
         ptr.wx += a.dx * k;
         ptr.wy += a.dy * k;
         break;
       }
       case 'swipe': {
-        const codes = window.Y2SoftKeys.swipeKeys(hostPlatform, a.dir);
-        if (codes && softMods) sendSoft(softMods.combo(codes), 'notebook');
+        runGesture(gesturePref('swipe_' + a.dir));
         if (selftest) console.log(`SELFTEST notebook swipe ${a.dir}`);
         break;
       }
+      case 'gesture': // the three-finger tap, set to something other than a click
+        runGesture(a.action);
+        break;
       default:
     }
   }
-  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now() });
+  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref });
   padReset = () => { padTouches.clear(); keyPad.reset(); trackpad.reset(); };
+
+  // ---------------- Gesture settings ("Gestures…" in the Settings tab, 2026-12-26) ----------------
+  // What some touch gestures do (web/touch.js GESTURE_CHOICES). The gateway keeps them for the passkey, one set for each
+  // OS of a host, so every browser that logs in with the passkey has them (GET and POST /api/prefs). A change works at
+  // once and is saved a moment later; if it cannot be saved, it lasts until the page is closed.
+  // The speeds are kept once for windows narrower than 600 px and once for wider ones (Y2Layout.widthClass).
+  // The basic gestures cannot be changed, so whatever is chosen here, this panel can be opened and used
+  const gestSelects = [...document.querySelectorAll('#tab-gestures select')];
+  const gestState = $('gest-state');
+  const GEST_SAVE_MS = 600, GEST_RETRY_MS = 5000;
+  const gestDirty = new Set(); // the OSes with changes not saved yet
+  let gestTimer = null, gestSaving = false, gestLoads = 0;
+  let gestNote = 'saved';      // saved | saving | failed
+  const gestTexts = {
+    right: msg('Right click'), middle: msg('Middle click'), prev_desktop: msg('Previous desktop'), next_desktop: msg('Next desktop'),
+    overview: msg('Show all windows'), keyboard: msg('Keyboard'), hud: msg('Open or close this panel'), zoom_reset: msg('Reset zoom'),
+    none: msg('Nothing'), host: msg('As on the host'), reversed: msg('Reversed'),
+  };
+
+  function gestOS() { return window.Y2SoftKeys.osOf(hostPlatform); }
+  // pointer and scroll stand for the setting of this window's width
+  function gestKey(name) { return name === 'pointer' || name === 'scroll' ? `${name}_${window.Y2Layout.widthClass(window.innerWidth)}` : name; }
+  function gesturePref(name) { return window.Y2Touch.prefValue(gestures[gestOS()], gestKey(name)); }
+  function gestureSpeed(name) { return Number(gesturePref(name)); }
+  // The sign and speed of scrolling with fingers (natural: the content follows the fingers)
+  function scrollFactor() {
+    const natural = scrollNatural !== (gesturePref('scroll_direction') === 'reversed');
+    return (natural ? -1 : 1) * gestureSpeed('scroll');
+  }
+
+  const GEST_SWIPE = { prev_desktop: 'left', next_desktop: 'right', overview: 'up' }; // the direction of Y2SoftKeys.swipeKeys
+  function runGesture(action) {
+    if (selftest) console.log('SELFTEST gesture ' + action);
+    if (GEST_SWIPE[action]) {
+      const codes = window.Y2SoftKeys.swipeKeys(hostPlatform, GEST_SWIPE[action]);
+      if (codes && softMods) sendSoft(softMods.combo(codes), 'notebook');
+      return;
+    }
+    switch (action) {
+      case 'right':
+      case 'middle': // a four-finger swipe: a click where the pointer is
+        sendMotionNow();
+        sendButtons(action === 'right' ? 2 : 4);
+        sendButtons(0);
+        break;
+      case 'keyboard': kbdBtn.click(); break;
+      case 'hud': moreBtn.click(); break;
+      case 'zoom_reset': zoomBtn.click(); break;
+      default: // none
+    }
+  }
+
+  for (const sel of gestSelects) {
+    const speed = sel.dataset.gest === 'pointer' || sel.dataset.gest === 'scroll';
+    const values = window.Y2Touch.GESTURE_CHOICES[speed ? sel.dataset.gest + '_wide' : sel.dataset.gest];
+    for (const v of speed ? [...values].sort((a, b) => a - b) : values) {
+      const o = document.createElement('option');
+      o.value = v;
+      I.setText(o, speed ? v + '×' : gestTexts[v]);
+      sel.append(o);
+    }
+    sel.addEventListener('change', () => {
+      const os = gestOS();
+      gestures[os] = window.Y2Touch.cleanPrefs({ ...gestures[os], [gestKey(sel.dataset.gest)]: sel.value });
+      gesturesChanged(os);
+    });
+  }
+  function gesturesChanged(os) {
+    gestDirty.add(os);
+    gestNote = 'saving';
+    showGestures();
+    if (selftest) console.log(`SELFTEST gestures ${os} ${JSON.stringify(gestures[os])}`);
+    clearTimeout(gestTimer);
+    gestTimer = setTimeout(saveGestures, GEST_SAVE_MS);
+  }
+  $('gest-reset').addEventListener('click', () => {
+    gestures[gestOS()] = {};
+    gesturesChanged(gestOS());
+  });
+
+  function showGestures() {
+    for (const sel of gestSelects) {
+      sel.disabled = !hostPlatform; // which OS it is comes with the connection
+      sel.value = gesturePref(sel.dataset.gest);
+    }
+    $('gest-reset').disabled = !hostPlatform || !Object.keys(gestures[gestOS()] || {}).length;
+    const os = OS_NAMES[gestOS()];
+    gestState.className = hostPlatform && gestNote === 'failed' ? 'bad' : '';
+    I.setText(gestState, !hostPlatform ? msg('Available once the host is connected')
+      : gestNote === 'failed' ? msg('Not saved: used until this page is closed')
+        : gestNote === 'saving' ? msg('{os} hosts: saving…', { os }) : msg('{os} hosts: saved', { os }));
+  }
+
+  // Takes the settings from the gateway, unless something was changed here meanwhile (that is about to be saved)
+  async function loadGestures() {
+    const n = ++gestLoads;
+    try {
+      const r = await fetch('/api/prefs', { credentials: 'same-origin', headers: window.Y2Session.headers() });
+      const got = r.ok ? (await r.json()).prefs : null;
+      if (!got || n !== gestLoads || gestDirty.size || gestSaving) return;
+      const next = {};
+      for (const os of Object.keys(OS_NAMES)) next[os] = window.Y2Touch.cleanPrefs(got[os]);
+      gestures = next;
+      gestNote = 'saved';
+      showGestures();
+      if (selftest) console.log('SELFTEST gestures loaded ' + JSON.stringify(gestures));
+    } catch (_) { /* the defaults, or what the page has; asked again on the next connection */ }
+  }
+
+  async function saveGestures() {
+    clearTimeout(gestTimer);
+    gestTimer = null;
+    if (gestSaving || !gestDirty.size) return;
+    const [os] = gestDirty;
+    gestDirty.delete(os);
+    gestLoads++; // an answer on its way has the old settings
+    gestSaving = true;
+    let status = 0;
+    try {
+      const r = await fetch('/api/prefs', { method: 'POST', credentials: 'same-origin', keepalive: true,
+        headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ platform: os, prefs: gestures[os] || {} }) });
+      status = r.status;
+    } catch (_) { /* no answer */ }
+    gestSaving = false;
+    const again = status === 0 || status === 429; // the network, or too many saves: try again
+    if (again) gestDirty.add(os);
+    if (status !== 200) gestNote = 'failed';
+    else if (!gestDirty.size) gestNote = 'saved';
+    if (gestDirty.size && !gestTimer) gestTimer = setTimeout(saveGestures, again ? GEST_RETRY_MS : GEST_SAVE_MS);
+    showGestures();
+    if (selftest) console.log(`SELFTEST gestures save ${os} ${status}`);
+  }
+  window.addEventListener('pagehide', () => { if (gestTimer) saveGestures(); });
+  window.addEventListener('resize', showGestures); // the speeds of the other width
+
+  // the focus stays where it is, as with the tabs: a software keyboard that is open stays open
+  for (const id of ['gest-open', 'gest-back', 'gest-reset']) {
+    for (const t of ['pointerdown', 'mousedown']) $(id).addEventListener(t, (ev) => ev.preventDefault());
+  }
+  $('gest-open').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    showGestures();
+    tabPanels.settings.hidden = true;
+    $('tab-gestures').hidden = false;
+    queueLayout();
+  });
+  $('gest-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
+  showGestures();
 
   // ---- fingers on the bottom part ----
   const padPoints = new Map(); // pointer id -> { x, y } (the latest position, for a G2 hand-over)

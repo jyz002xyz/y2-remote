@@ -37,6 +37,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/diag"
 	gwipc "github.com/jyz002xyz/y2-remote/gateway/internal/ipc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/prefs"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/ratelimit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
@@ -261,6 +262,7 @@ type Server struct {
 	dicts  dictCache       // dictionaries checked against their names (dict.go)
 	conv   convState       // Japanese conversion (convapi.go)
 	diag   *diag.Store     // input diagnostics (POST /api/diag; nil: not kept)
+	prefs  *prefs.Store    // gesture settings (prefsapi.go; nil: not kept)
 	cfg    Config
 	plan   *Plan
 	log    *slog.Logger
@@ -409,6 +411,15 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 		return nil, err
 	}
 	s.auth.Sessions.OnRevoke = s.onSessionRevoked
+	// The gesture settings are kept in the state directory too, by RP ID like the passkeys (internal/prefs). Nothing
+	// else depends on them, so a problem with their file does not keep the gateway from starting
+	if p := s.audit.Path(); p != "" {
+		if s.prefs, err = prefs.Open(filepath.Join(filepath.Dir(p), "prefs"), cfg.RPID, credentialIDs(store), log); err != nil {
+			log.Warn("the gesture settings cannot be used", "err", err)
+			s.prefs, err = nil, nil
+		}
+	}
+	s.auth.OnDelete = s.forgetPrefs
 
 	if plan.Network == nil {
 		e, err := rtc.NewEngine(plan.ICEIP, cfg.ICEPort)
@@ -783,6 +794,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/confirm", s.auth.Post(s.handleSettings(false)))
 	mux.HandleFunc("POST /api/settings/revert", s.auth.Post(s.handleSettings(true)))
 	mux.HandleFunc("POST /api/diag", s.auth.Post(s.handleDiag))
+	mux.HandleFunc("GET /api/prefs", s.handlePrefsGet)
+	mux.HandleFunc("POST /api/prefs", s.auth.Post(s.handlePrefsSave))
 	mux.HandleFunc("POST /api/conv", s.auth.Post(s.handleConv))
 	mux.HandleFunc("GET /dict/{name}", s.handleDict)
 	mux.HandleFunc("GET /ws", s.handleWS)

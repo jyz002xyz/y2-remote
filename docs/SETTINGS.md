@@ -161,6 +161,7 @@ systemctl --user start y2-remote-gateway.service
 | `settings_confirm` | `by` (`y2-remotectl`, `y2-remote-settings`, `client`), `changes` |
 | `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `changes`, `error` (why it could not start) |
 | `settings_revert_failed` | The previous settings could not be written back (recorded once; the gateway tries again). `reason`, `error` |
+| `prefs_changed` | The gesture settings of a passkey were saved (section 8). `credential`, `platform`, `changed` (the names of the settings that changed, not their values) |
 
 Keys that contain secrets are marked so that their values are not recorded (none of the current keys contain secrets; certificates and keys are handled only as **paths**).
 
@@ -299,6 +300,18 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     from the Mozc dictionary files, see NOTICE; scripts/dict-ja/build.sh) is read by the gateway at the first
     conversion (under a second, about 70 MiB of memory), only when its name carries the start of its content's SHA-256;
     it is not served to the browser. `/api/session` carries `conv: true` when a dictionary is there
+- Gestures: "Gestures…" in the Settings tab chooses what some gestures do. What one and two fingers do (click, drag, right click,
+  scroll, zoom) cannot be changed, so no choice leaves a device without a click
+  - Long press on the video: right click (the default), middle click or nothing
+  - Three-finger tap, and four fingers left, right, up and down on the trackpad of the notebook layout: right click, middle click,
+    previous or next desktop, show the windows, open the keyboard, open or close the panel, reset the zoom, or nothing. The defaults
+    are a middle click, the previous and next desktop, the windows, and nothing
+  - Speed of the pointer (on the trackpad) and of scrolling: 0.5 to 3 times. Windows narrower than 600 px and wider ones have their own
+  - Scroll direction: as the host's own setting (the default), or reversed
+  - A change is used at once and saved by itself. The gateway keeps the choices for the passkey used to log in, one set for each
+    operating system of the host (`prefs/<rp-id>.json` in its state directory, 0600; only what differs from the defaults), so every
+    browser that logs in with the same passkey gets them the next time it connects. Deleting the passkey deletes them. They are read
+    and saved with `GET` and `POST /api/prefs`; only values from the lists above are accepted
 - Page version: `/api/session` carries `web_version`, a short fingerprint of the content of the web files the gateway serves
   (also logged at start as `web files ... web_version=`). The Status tab shows the version the page was loaded with ("Page").
   Reconnecting does not load the page again, so each later connection asks again; when the server's files changed, the row
