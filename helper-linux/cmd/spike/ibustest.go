@@ -145,6 +145,21 @@ recv:
 		}
 	}
 	fmt.Printf("  focus lost and back %d times: the engine was left without it %d times\n", rounds, lost)
+	if lost > 0 {
+		return fmt.Errorf("the engine was left without the focus %d times", lost)
+	}
+	// The purpose of the field reaches the engine: password (8), free form (0), PIN (9), free form
+	for _, purpose := range []uint32{8, 0, 9, 0} {
+		v := dbus.MakeVariant(struct{ Purpose, Hints uint32 }{purpose, 0})
+		if err := icObj.SetProperty("org.freedesktop.IBus.InputContext.ContentType", v); err != nil {
+			return fmt.Errorf("ContentType: %w", err)
+		}
+		time.Sleep(400 * time.Millisecond)
+		if got, want := bus.Password(), purpose != 0; got != want {
+			return fmt.Errorf("a field with the purpose %d: password=%v, want %v", purpose, got, want)
+		}
+	}
+	fmt.Println("  password and PIN fields are recognized")
 	restored, err := sw.Restore()
 	if err != nil {
 		return err

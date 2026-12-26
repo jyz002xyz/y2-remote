@@ -249,14 +249,21 @@ type Engine struct {
 	outAt     uint32 // serial of the newest FocusOut (guarded by Bus.mu)
 	mu        sync.Mutex
 	active    bool
-	purpose   uint32 // content type purpose of the input field (SetContentType)
+	purpose   uint32 // content type purpose of the input field (the property ContentType)
 	purposeAt uint32 // serial of the call that set it
 }
 
 // The D-Bus library runs every incoming call in a goroutine of its own, so calls that ibus-daemon sends one right after
 // the other can be handled in another order: a FocusOut and the FocusIn after it left the engine without focus, and
-// committed text was dropped (measured 2026-12-26). The calls all come from ibus-daemon over one connection, where
-// their serials grow, so what the newest call says counts.
+// committed text was dropped (measured 2026-12-26). The calls of ibus-daemon itself have growing serials, so what the
+// newest call says counts. Calls that it only passes on have the serials of their senders: they are ignored.
+
+// fromDaemon reports whether m was sent by ibus-daemon itself. When it passes on a call of another connection, it sets
+// the sender to that connection's unique name (":1.5"); its own calls have "org.freedesktop.DBus".
+func fromDaemon(m dbus.Message) bool {
+	s, _ := m.Headers[dbus.FieldSender].Value().(string)
+	return !strings.HasPrefix(s, ":")
+}
 
 // newer reports whether serial a was sent after b (0: no call yet). Serials wrap around.
 func newer(a, b uint32) bool { return b == 0 || int32(a-b) > 0 }
@@ -267,13 +274,8 @@ const (
 	PurposePIN      = 9
 )
 
-// SetContentType records the purpose of the focused input field (IBusInputPurpose) and its hints (unused). Password
-// and PIN fields make the scene "password".
-func (e *Engine) SetContentType(m dbus.Message, purpose, hints uint32) *dbus.Error {
-	e.setPurpose(m.Serial(), purpose)
-	return nil
-}
-
+// setPurpose records the purpose of the focused input field (IBusInputPurpose). Password and PIN fields make the scene
+// "password".
 func (e *Engine) setPurpose(serial, purpose uint32) {
 	e.mu.Lock()
 	if newer(serial, e.purposeAt) {
@@ -281,6 +283,13 @@ func (e *Engine) setPurpose(serial, purpose uint32) {
 	}
 	e.mu.Unlock()
 	e.b.updatePassword()
+	e.b.wake()
+}
+
+func (e *Engine) purposeKnown() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.purposeAt != 0
 }
 
 func (e *Engine) isPassword() bool {
@@ -295,12 +304,16 @@ func (e *Engine) ProcessKeyEvent(keyval, keycode, state uint32) (bool, *dbus.Err
 }
 
 func (e *Engine) FocusIn(m dbus.Message) *dbus.Error {
-	e.b.engineFocus(e, m.Serial(), true)
+	if fromDaemon(m) {
+		e.b.engineFocus(e, m.Serial(), true)
+	}
 	return nil
 }
 
 func (e *Engine) FocusOut(m dbus.Message) *dbus.Error {
-	e.b.engineFocus(e, m.Serial(), false)
+	if fromDaemon(m) {
+		e.b.engineFocus(e, m.Serial(), false)
+	}
 	return nil
 }
 
@@ -351,13 +364,16 @@ func (e *Engine) PanelExtensionRegisterKeys(d dbus.Variant) *dbus.Error { return
 // engineService is org.freedesktop.IBus.Service (Destroy).
 type engineService struct{ e *Engine }
 
-func (s engineService) Destroy() *dbus.Error {
-	s.e.b.destroyEngine(s.e)
+func (s engineService) Destroy(m dbus.Message) *dbus.Error {
+	if fromDaemon(m) {
+		s.e.b.destroyEngine(s.e)
+	}
 	return nil
 }
 
-// engineProps is org.freedesktop.DBus.Properties. FocusId and ActiveSurroundingText are false.
-type engineProps struct{}
+// engineProps is org.freedesktop.DBus.Properties. FocusId and ActiveSurroundingText are false. ibus-daemon sets
+// ContentType to the purpose and the hints of the input field, only when they differ from what it set last.
+type engineProps struct{ e *Engine }
 
 func (engineProps) Get(iface, name string) (dbus.Variant, *dbus.Error) {
 	switch name {
@@ -371,7 +387,17 @@ func (engineProps) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
 	return map[string]dbus.Variant{"FocusId": dbus.MakeVariant(false), "ActiveSurroundingText": dbus.MakeVariant(false)}, nil
 }
 
-func (engineProps) Set(iface, name string, v dbus.Variant) *dbus.Error { return nil }
+func (p engineProps) Set(m dbus.Message, iface, name string, v dbus.Variant) *dbus.Error {
+	if iface != engineIface || name != "ContentType" || !fromDaemon(m) {
+		return nil
+	}
+	if t, ok := v.Value().([]any); ok && len(t) == 2 { // (uu): purpose, hints
+		if purpose, ok := t[0].(uint32); ok {
+			p.e.setPurpose(m.Serial(), purpose)
+		}
+	}
+	return nil
+}
 
 // factory is org.freedesktop.IBus.Factory.
 type factory struct{ b *Bus }
@@ -404,9 +430,28 @@ type Bus struct {
 	focusCh chan struct{}
 	changed func(string) // GlobalEngineChanged
 
-	pmu      sync.Mutex // guards password and pwWatch; held while pwWatch runs, so changes are reported in order
-	password bool       // the focused engine's field is a password or PIN field
+	pmu      sync.Mutex  // guards the following; held while pwWatch runs, so changes are reported in order
+	password bool        // the focused engine's field is a password or PIN field
+	pwHold   *time.Timer // password is about to become false
 	pwWatch  func(bool)
+}
+
+// passwordHold is how long a password field is still reported after the engine lost it. With every character typed
+// into such a field, Chromium makes it an ordinary field and a password field again within a few milliseconds, and
+// GNOME Shell then selects another engine.
+var passwordHold = 150 * time.Millisecond
+
+// SettlePassword waits until it is clear whether a password field that the engine lost is really gone.
+func (b *Bus) SettlePassword() {
+	for range 20 {
+		b.pmu.Lock()
+		pending := b.pwHold != nil
+		b.pmu.Unlock()
+		if !pending {
+			return
+		}
+		time.Sleep(passwordHold / 10)
+	}
 }
 
 // Password reports whether the focused input field is a password or PIN field.
@@ -427,13 +472,26 @@ func (b *Bus) WatchPassword(fn func(bool)) {
 }
 
 // updatePassword recomputes Password after a focus or content type change and reports a change.
-func (b *Bus) updatePassword() {
+func (b *Bus) updatePassword() { b.recomputePassword(false) }
+
+// recomputePassword is updatePassword; held: passwordHold has passed.
+func (b *Bus) recomputePassword(held bool) {
 	b.pmu.Lock() // lock order: pmu, mu, Engine.mu
 	defer b.pmu.Unlock()
 	b.mu.Lock()
 	e := b.focusedLocked()
 	b.mu.Unlock()
 	p := e != nil && e.isPassword()
+	if b.password && !p && !held && passwordHold > 0 {
+		if b.pwHold == nil {
+			b.pwHold = time.AfterFunc(passwordHold, func() { b.recomputePassword(true) })
+		}
+		return
+	}
+	if b.pwHold != nil {
+		b.pwHold.Stop()
+		b.pwHold = nil
+	}
 	if p == b.password {
 		return
 	}
@@ -538,20 +596,37 @@ func (b *Bus) SetGlobalEngine(name string) error {
 	return b.conn.Object(ibusName, ibusPath).Call(ibusIface+".SetGlobalEngine", 0, name).Err
 }
 
-// WaitFocus waits up to d for the y2-remote-commit engine to get focus.
+// purposeWait is how long WaitFocus waits for the purpose of the field once the engine has the focus. ibus-daemon sends
+// it to every new engine right after the focus.
+const purposeWait = 100 * time.Millisecond
+
+// WaitFocus waits up to d for the y2-remote-commit engine to get focus, and then for the purpose of the field, so that
+// Password is right (and was reported) when it returns.
 func (b *Bus) WaitFocus(d time.Duration) bool {
 	deadline := time.After(d)
+	var purpose <-chan time.Time
 	for {
 		b.mu.Lock()
-		f := b.focusedLocked() != nil
+		e := b.focusedLocked()
 		b.mu.Unlock()
-		if f {
-			return true
+		if e != nil {
+			if e.purposeKnown() {
+				b.updatePassword()
+				return true
+			}
+			if purpose == nil {
+				purpose = time.After(purposeWait)
+			}
 		}
 		select {
 		case <-b.focusCh:
+		case <-purpose:
+			if e != nil {
+				return true
+			}
+			purpose = nil
 		case <-deadline:
-			return false
+			return e != nil
 		}
 	}
 }
@@ -598,7 +673,7 @@ func (b *Bus) createEngine() (dbus.ObjectPath, error) {
 	if err := b.conn.Export(engineService{e}, e.path, serviceIface); err != nil {
 		return "", err
 	}
-	if err := b.conn.Export(engineProps{}, e.path, propsIface); err != nil {
+	if err := b.conn.Export(engineProps{e}, e.path, propsIface); err != nil {
 		return "", err
 	}
 	return e.path, nil
@@ -633,9 +708,14 @@ func (b *Bus) engineFocus(e *Engine, serial uint32, f bool) {
 	b.mu.Unlock()
 	b.updatePassword()
 	if f {
-		select {
-		case b.focusCh <- struct{}{}:
-		default:
-		}
+		b.wake()
+	}
+}
+
+// wake makes WaitFocus look again.
+func (b *Bus) wake() {
+	select {
+	case b.focusCh <- struct{}{}:
+	default:
 	}
 }

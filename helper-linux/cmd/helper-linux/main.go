@@ -1095,9 +1095,16 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 			l.counts.Keys++
 		}
 	case *ipc.Text:
+		password := false
+		if cm, ok := cp.committer.(*ibus.Committer); ok {
+			// The scene can be out of date: GNOME Shell selects another engine in password fields
+			if sc, _ := cp.scene.Scene(); sc != ipc.SceneLocked {
+				password = cm.ToPassword()
+			}
+		}
 		sc, period := cp.scene.SceneForText()
 		// With the lock state unknown the clipboard is never used, so the clipboard method types keystrokes too
-		if secure = scene.Secure(sc) || (sc == ipc.SceneUnknown && cp.method == ipc.TextMethodClipboard); secure {
+		if secure = password || scene.Secure(sc) || (sc == ipc.SceneUnknown && cp.method == ipc.TextMethodClipboard); secure {
 			err = h.typeSecure(l, cp, v.Text, period)
 			break
 		}

@@ -95,6 +95,7 @@ func (k *Keeper) openLocked() error {
 // PasswordBus reports whether the focused input field is a password or PIN field (implemented by *Bus).
 type PasswordBus interface {
 	Password() bool
+	SettlePassword() // waits while Password is about to change
 	WatchPassword(fn func(bool))
 }
 

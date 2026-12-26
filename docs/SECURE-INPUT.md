@@ -20,7 +20,7 @@ The helper decides whether input goes to a **secure input scene**:
 | Scene | Linux (GNOME) |
 |---|---|
 | `locked` | The session is locked: `org.gnome.ScreenSaver` `GetActive` / `ActiveChanged` (session bus), or the logind session's `LockedHint` (system bus) |
-| `password` | The focused field is a password or PIN field: the `y2-remote-commit` engine has focus and its content type purpose (`SetContentType`) is `IBUS_INPUT_PURPOSE_PASSWORD` (8) or `IBUS_INPUT_PURPOSE_PIN` (9) |
+| `password` | The focused field is a password or PIN field: the `y2-remote-commit` engine has focus and the purpose in its `ContentType` property is `IBUS_INPUT_PURPOSE_PASSWORD` (8) or `IBUS_INPUT_PURPOSE_PIN` (9) |
 | `normal` | Neither |
 
 In a secure input scene the helper:
@@ -53,11 +53,12 @@ own keyboard of the notebook layout) for passwords typed on a phone or tablet.
 | Neither `org.gnome.ScreenSaver` nor logind answers | Lock state `unknown`: input uses the normal path, but the **clipboard is never used** (no clipboard text method, no clipboard sharing), so that a password can never end up on the clipboard. The HUD says "Lock state unknown: use the key-input field for passwords" |
 | IBus is not usable (clipboard text method only) | Password fields in applications cannot be detected (the lock screen still can). The HUD says so once; the key-input field is the fallback |
 | The application does not set the purpose of its password field | Not detected; same fallback. GTK, GNOME Shell (St) and Chromium/Firefox set it |
+| Another input source is selected on the host. GNOME Shell does this by itself while a password field has the focus | The helper cannot see the field. Right before each committed text it switches back and looks again, so committed text is handled as described above. Between texts the scene can be `normal`: keys are then counted, clipboard sharing is not paused, and the HUD does not show the password field. Use the key-input field for passwords |
 
 ### Order of decisions
 
 - The decision is made **in the helper, at the time of injection**, for every KEY and TEXT, under the lock that guards
-  the scene. Scene changes come from D-Bus (IBus calls the engine's `SetContentType` and `FocusIn`/`FocusOut` in the
+  the scene. Scene changes come from D-Bus (IBus sets the engine's `ContentType` and calls its `FocusIn`/`FocusOut` in the
   helper's own process; ScreenSaver and logind send signals), and for TEXT the lock state is also read synchronously
   when the cached state is `normal`
 - Counting is done by the helper for the same reason: a helper that declares the `input_counts` capability counts keys
