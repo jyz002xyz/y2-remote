@@ -22,6 +22,12 @@ func h264Cap(profileLevelID string) webrtc.RTPCodecCapability {
 	return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: h264Fmtp(profileLevelID)}
 }
 
+// sctpRTOMax limits the pause between two retransmissions on the data channels, which doubles each time while the
+// connection is interrupted (by default up to 60 s). After it, nothing new goes out before the next retransmission if a
+// packet's worth is waiting, not even the question of hold.go, whose answer is due within resumeTimeout. The browser may
+// pause too before it retransmits the answer.
+const sctpRTOMax = time.Second
+
 // Engine holds the WebRTC API settings and ICE sockets shared by all peers. Each peer has its own video track
 // and send queue.
 type Engine struct {
@@ -94,6 +100,7 @@ func newEngine(ip net.IP, port int, listen func(network, addr string) (net.Liste
 	}))
 	// Browsers are always the side that opens ICE-TCP connections; the gateway opens none
 	se.DisableActiveTCP(true)
+	se.SetSCTPRTOMax(sctpRTOMax)
 
 	e := &Engine{
 		se:       se,

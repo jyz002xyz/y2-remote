@@ -302,12 +302,16 @@ func TestInputHoldRealInterruption(t *testing.T) {
 		up, down bool
 		answers  bool
 		longer   time.Duration // the interruption goes on after the gateway noticed it
+		sending  bool          // the gateway has a full packet to retransmit, as the statistics of some seconds are
 	}{
-		{"both directions", true, true, true, 0},
-		{"only the gateway notices", true, false, true, 0},
-		{"the page does not answer", true, true, false, 0},
+		{"both directions", true, true, true, 0, false},
+		{"only the gateway notices", true, false, true, 0, false},
+		{"the page does not answer", true, true, false, 0, false},
 		// The pauses between two retransmissions have grown by then
-		{"for longer", true, true, true, 13 * time.Second},
+		{"for longer", true, true, true, 13 * time.Second, false},
+		// Without sctpRTOMax, the gateway would retransmit after 1, 3, 7, 15 and then only 31 seconds, and the question
+		// would wait for that: after a timeout, no more than one packet may be on its way
+		{"while the gateway was sending", true, true, true, 11 * time.Second, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -324,6 +328,9 @@ func TestInputHoldRealInterruption(t *testing.T) {
 			se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
 			se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 			se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+			if c.sending {
+				se.SetSCTPRTOMax(time.Second) // only the gateway's pauses are to matter
+			}
 			m := &webrtc.MediaEngine{}
 			if err := m.RegisterDefaultCodecs(); err != nil {
 				t.Fatal(err)
@@ -450,6 +457,9 @@ func TestInputHoldRealInterruption(t *testing.T) {
 
 			rl.up.Store(c.up)
 			rl.down.Store(c.down)
+			if c.sending {
+				p.SendControl(map[string]any{"type": "stats", "filler": strings.Repeat("x", 1150)})
+			}
 			key("KeyO")
 			time.Sleep(time.Second)
 			key("KeyO")
