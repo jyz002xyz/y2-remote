@@ -72,6 +72,10 @@ pids+=("$int_pid")
 Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 windows >"$tmp/interrupt-windows.log" 2>&1 &
 intwin_pid=$!
 pids+=("$intwin_pid")
+# A gateway that trusts its helper less
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 low-trust >"$tmp/low-trust.log" 2>&1 &
+low_pid=$!
+pids+=("$low_pid")
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
@@ -639,6 +643,9 @@ echo "=== interruptions of the connection (ran beside the checks above)"
 wait "$int_pid" || status=1
 wait "$intwin_pid" || status=1
 cat "$tmp/interrupt.log" "$tmp/interrupt-windows.log"
+echo "=== a helper that is trusted less (ran beside the checks above)"
+wait "$low_pid" || status=1
+cat "$tmp/low-trust.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

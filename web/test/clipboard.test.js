@@ -555,13 +555,21 @@ test('host -> client: a kind turned off is not fetched; one fetch at a time', as
 test('clip_available is passed on (no content); secret announcements carry nothing', () => {
   const { env, ctrl } = started();
   ctrl.onMessage(J({ type: 'clip_available', kind: 'file', items: [{ size: 5, name: 'r.pdf' }] }));
-  assert.deepEqual(env.availables.at(-1), { kind: 'file', items: [{ size: 5, name: 'r.pdf' }], secret: false });
+  assert.deepEqual(env.availables.at(-1), { kind: 'file', items: [{ size: 5, name: 'r.pdf' }], secret: false, manual: false });
   assert.equal(I.text(C.notices.available(ctrl.available()), true), 'Host clipboard: files (1)');
   ctrl.onMessage(J({ type: 'clip_available', secret: true }));
   assert.deepEqual(ctrl.available(), { kind: '', items: [], secret: true });
   ctrl.onMessage(J({ type: 'clip_available' }));
-  assert.deepEqual(ctrl.available(), { kind: '', items: [], secret: false });
+  assert.deepEqual(ctrl.available(), { kind: '', items: [], secret: false, manual: false });
   assert.ok(env.logs.every((l) => !l.includes('r.pdf')));
+});
+
+test('clip_available with "manual" (the gateway trusts the helper less) is kept as such', () => {
+  const { ctrl } = started();
+  ctrl.onMessage(J({ type: 'clip_available', kind: 'text', items: [{ size: 5 }], manual: true }));
+  assert.equal(ctrl.available().manual, true);
+  assert.equal(C.parseControl(J({ type: 'clip_available', manual: 'yes' })), null);
+  assert.equal(C.parseControl(J({ type: 'clip_fetch', id: 1, kind: 'text', manual: true })), null);
 });
 
 test('invalid messages from the gateway are ignored', () => {

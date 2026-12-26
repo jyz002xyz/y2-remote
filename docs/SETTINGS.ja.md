@@ -81,7 +81,7 @@
 
 次の項目は、CLI と GUI では変えられません。
 
-- `allow-network`（と、`listen`・`ice-ip` の値 `network`）、`web`、`socket`、`admin-socket`、`cred-dir`、`audit-log`、`debug`：管理用ソケットからは変えられません。設定ファイルかフラグで変えてください
+- `allow-network`（と、`listen`・`ice-ip` の値 `network`）、`web`、`socket`、`admin-socket`、`cred-dir`、`audit-log`、`helper-trust`、`debug`：管理用ソケットからは変えられません。設定ファイルかフラグで変えてください
 - `settings-trial`（設定ファイルかフラグで変える）と、`config`（フラグだけで指定する）
 - コマンドラインのフラグで指定した項目：ファイルに書いても効かないので、変更を断ります。`config list` では、値の出どころが「コマンドライン」と出ます
 

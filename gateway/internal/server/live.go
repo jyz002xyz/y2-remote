@@ -93,7 +93,7 @@ func resolveHostLayout(l Live, detected, from string) HostLayoutInfo {
 // hostLayout returns the layout in use now (the live settings and the connected helper's report).
 func (s *Server) hostLayout() HostLayoutInfo {
 	var detected, from string
-	if s.link != nil {
+	if s.link != nil && !s.lowTrust() {
 		if st := s.link.Status(); st.Connected {
 			detected, from = st.Hello.HostLayout, st.Hello.HostLayoutFrom
 		}

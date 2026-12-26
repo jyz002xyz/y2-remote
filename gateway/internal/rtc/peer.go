@@ -229,6 +229,7 @@ type Peer struct {
 	// clip follows clipboard transfers (clipboard.go). clipDone is closed when the peer closes (stops the stall
 	// check); clipSleep waits for the pacing of client -> host chunks (replaced in tests)
 	clip      *ClipTracker
+	copyByTap bool // CopyByTapOnly
 	clipDone  chan struct{}
 	clipSleep func(time.Duration)
 

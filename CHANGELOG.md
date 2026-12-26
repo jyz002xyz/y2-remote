@@ -12,6 +12,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) first. Linux only
 - `y2-remote-gateway networks` prints the settings for the networks the host is connected to, and `y2-remote-gateway doctor` looks for
   what keeps devices from connecting and says what to do
+- `helper-trust = low` is for a host that may be taken over, such as a virtual machine used to open untrusted files: nothing copied
+  there reaches your device's clipboard without a tap ([Configuration](docs/CONFIGURATION.md))
 - "Gestures…" in the Settings tab chooses what a long press, a three-finger tap and four-finger swipes do, and the speed and direction
   of scrolling. The choices are kept for your passkey, so your other browsers get them too ([Client](docs/SETTINGS.md#8-client))
 - "Learn words": the words learned so far are forgotten once, because older versions learned them by looser rules. "Forget learned

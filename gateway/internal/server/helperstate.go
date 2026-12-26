@@ -188,9 +188,16 @@ func (s *Server) sendHostLayout() {
 
 // onHelperClip passes clipboard messages from the helper to the current client (dropped if there is none).
 func (s *Server) onHelperClip(m ipc.Message) {
-	if p := s.curPeer(); p != nil {
-		p.HandleHelperClip(m)
+	send := func(m ipc.Message) {
+		if p := s.curPeer(); p != nil {
+			p.HandleHelperClip(m)
+		}
 	}
+	if c, ok := m.(*ipc.ClipControl); ok && c.Kind == ipc.ClipAvailable {
+		s.clipAnnounce.pass(m, send)
+		return
+	}
+	send(m)
 }
 
 // inputBlockedMsg is the control message for the client (input_blocked; carries no window or program name).

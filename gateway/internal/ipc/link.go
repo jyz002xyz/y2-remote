@@ -18,9 +18,13 @@ import (
 // keyframeInterval is the minimum interval between keyframe requests, so a burst of PLIs does not stall the encoder.
 const keyframeInterval = 500 * time.Millisecond
 
-// Limits on the CONTROL messages of a helper, far above what one sends (state changes, and one or two for each
-// committed text). Most of them cause a log line or a message to the client.
+// Limits on the messages of a helper, far above what one sends: state changes, one or two for each committed text, some
+// for each clipboard transfer (not its contents), and each new cursor shape. Most of them cause a log line or a message
+// to the client. Cursor states come with the frames, and at most the newest in 33 ms goes to the client.
 const (
+	cursorRate  = 1000 // CURSOR_STATE, per second
+	cursorBurst = 5000
+
 	controlRate  = 200 // per second
 	controlBurst = 1000
 )
@@ -267,7 +271,16 @@ func (l *Link) serve(ctx context.Context, c *proto.Conn, quiet bool) {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
 
-	controls := ratelimit.New(controlRate, controlBurst)
+	controls, cursors := ratelimit.New(controlRate, controlBurst), ratelimit.New(cursorRate, cursorBurst)
+	tooMany := func(m proto.Message) bool {
+		switch m.(type) {
+		case *proto.Control, *proto.ClipControl, *proto.CursorShape:
+			return !controls.Allow()
+		case *proto.CursorState:
+			return !cursors.Allow()
+		}
+		return false
+	}
 recv:
 	for {
 		m, err := c.Recv()
@@ -284,7 +297,7 @@ recv:
 			}
 			break recv
 		}
-		if _, ok := m.(*proto.Control); ok && !controls.Allow() {
+		if tooMany(m) {
 			l.log.Error("too many messages from the helper; disconnecting")
 			break recv
 		}

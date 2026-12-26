@@ -112,6 +112,7 @@ func runGateway() int {
 	flag.String(conffile.FlagName, "", "configuration file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("gateway"), " and ")+")")
 	hostLayout := flag.String("host-layout", server.DefaultHostLayout, "host keyboard layout (us or jp), used by the key input field to convert characters to keys")
 	sock := flag.String("socket", defSock, "helper IPC socket")
+	helperTrust := flag.String("helper-trust", server.HelperTrustNormal, "how far the helper is trusted: normal, or low for a helper in another machine that may be taken over (requires -host-layout; nothing copied on the host reaches a device's clipboard without a tap)")
 	adminSock := flag.String("admin-socket", defAdmin, "admin socket (used by gateway enroll)")
 	rpID := flag.String("rp-id", "localhost", "WebAuthn RP ID (with localhost, open http://localhost:<port>)")
 	rpName := flag.String("rp-name", "y2-remote", "WebAuthn RP display name")
@@ -306,6 +307,9 @@ func runGateway() int {
 	if err != nil {
 		return fail(1, "refusing to start", err)
 	}
+	if err := server.CheckHelperTrust(*helperTrust, explicit["host-layout"]); err != nil {
+		return fail(2, "refusing to start", err)
+	}
 	if _, onNetwork, _ := server.NetworkListenPort(*listen); !onNetwork && len(allowNetwork) > 0 {
 		log.Warn("allow-network is not used because listen is not network:<port>")
 	}
@@ -318,7 +322,7 @@ func runGateway() int {
 	s, err := server.New(server.Config{
 		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
-		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork,
+		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust,
 		IdleTimeout: idleT, IdleWarn: idleW, HostLayout: *hostLayout,
 		DevSelftest:  *devSelftest,
 		OnListening:  mgr.Listening,
@@ -397,6 +401,9 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	cert, key := tlsFiles(listen, get("tls-cert"), get("tls-key"), explicit["tls-cert"] || explicit["tls-key"])
+	if err := server.CheckHelperTrust(get("helper-trust"), explicit["host-layout"]); err != nil && code == 0 {
+		problem(err)
+	}
 	idleTimeout, _ := time.ParseDuration(get("idle-timeout"))
 	idleWarn, _ := time.ParseDuration(get("idle-warn"))
 	idleT, idleW, err := server.EffectiveIdle(idleTimeout, idleWarn)

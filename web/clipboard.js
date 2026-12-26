@@ -80,7 +80,7 @@
   const RULES = {
     clip_policy: { policy: 'req' },
     clip_offer: { id: 'req', kind: 'req', items: 'req' },
-    clip_available: { kind: 'opt', items: 'opt', secret: 'opt' },
+    clip_available: { kind: 'opt', items: 'opt', secret: 'opt', manual: 'opt' }, // manual: from the gateway, not the helper
     clip_accept: { id: 'req' },
     clip_end: { id: 'req' },
     clip_done: { id: 'req', names: 'opt' },
@@ -88,7 +88,7 @@
     clip_abort: { id: 'req', reason: 'req' },
     clip_fetch: { id: 'req', kind: 'req' },
   };
-  const FIELDS = ['id', 'kind', 'items', 'reason', 'names', 'secret', 'policy'];
+  const FIELDS = ['id', 'kind', 'items', 'reason', 'names', 'secret', 'manual', 'policy'];
   const present = (v) => v !== undefined && v !== null && v !== 0 && v !== '' && v !== false;
 
   function validItems(kind, items) {
@@ -119,7 +119,7 @@
       case 'clip_offer':
         return validItems(m.kind, m.items) ? m : null;
       case 'clip_available':
-        if (present(m.secret) && m.secret !== true) return null;
+        if ((present(m.secret) && m.secret !== true) || (present(m.manual) && m.manual !== true)) return null;
         if (!present(m.kind)) return present(m.items) ? null : m;
         return validItems(m.kind, m.items) ? m : null;
       case 'clip_done':
@@ -695,7 +695,7 @@
           onEnd(m);
           break;
         case 'clip_available':
-          avail = m.secret ? { kind: '', items: [], secret: true } : { kind: m.kind || '', items: m.items || [], secret: false };
+          avail = m.secret ? { kind: '', items: [], secret: true } : { kind: m.kind || '', items: m.items || [], secret: false, manual: m.manual === true };
           log(`clip available kind=${avail.kind || 'none'} items=${avail.items.length} secret=${avail.secret}`);
           if (env.available) env.available(avail);
           env.changed();
@@ -931,6 +931,7 @@
     const dom = opts.dom;
     const nav = typeof navigator !== 'undefined' ? navigator : null;
     const auto = autoCopySupported(nav);
+    let byTap = false;      // the gateway wants a tap for every copy (what is announced then says "manual" too)
     let pendingAuto = null; // newest announcement waiting for the page to get the focus back (automatic copies)
     let lowWaiters = [];
     let current = null;     // the clipboard DataChannel of the current connection
@@ -1157,7 +1158,7 @@
     function onAvailable(a) {
       pendingAuto = null;
       if (a.secret) { opts.notify(notices.secret(), 'warn'); return; }
-      if (!auto || (a.kind !== 'text' && a.kind !== 'image') || !ctrl.effective().to_client.includes(a.kind)) return;
+      if (!auto || a.manual || (a.kind !== 'text' && a.kind !== 'image') || !ctrl.effective().to_client.includes(a.kind)) return;
       if (document.hasFocus() && document.visibilityState === 'visible' && !ctrl.busy().in) fetchAuto(a);
       else pendingAuto = a; // only the newest is kept
     }
@@ -1300,7 +1301,7 @@
       dom.bar.hidden = !show;
       // The line in the clipboard row: what happens with copies made on the host (kinds and counts only)
       if (dom.state) {
-        const st = hostState({ server, device: dev, scene: opts.scene ? opts.scene() : 'normal', auto, available: a });
+        const st = hostState({ server, device: dev, scene: opts.scene ? opts.scene() : 'normal', auto: auto && !byTap, available: a });
         I.setText(dom.state, st ? st.message : '');
         dom.state.dataset.state = st ? st.code : '';
         dom.state.dataset.waiting = st ? st.waiting : '';
@@ -1308,8 +1309,14 @@
       }
     }
 
+    function setByTap(on) {
+      if (byTap === on) return;
+      byTap = on;
+      render();
+    }
+
     render();
-    return { ctrl, attach, detach, render, auto, interrupted: ctrl.interrupted };
+    return { ctrl, attach, detach, render, auto, setByTap, interrupted: ctrl.interrupted };
   }
 
   const api = {
