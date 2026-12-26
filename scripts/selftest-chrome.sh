@@ -65,6 +65,10 @@ CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
 Y2_SELFTEST_BIN="$bin" ./scripts/selftest-bigkeys.sh >"$tmp/big.log" 2>&1 &
 big_pid=$!
 pids+=("$big_pid")
+# Input when the connection is interrupted, in the same way
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh >"$tmp/interrupt.log" 2>&1 &
+int_pid=$!
+pids+=("$int_pid")
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
@@ -626,6 +630,9 @@ done
 echo "=== big keys (ran beside the checks above)"
 wait "$big_pid" || status=1
 cat "$tmp/big.log"
+echo "=== interruptions of the connection (ran beside the checks above)"
+wait "$int_pid" || status=1
+cat "$tmp/interrupt.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

@@ -18,6 +18,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
+- What you typed or clicked while the connection was interrupted for more than about 5 seconds no longer reaches the host late, when the
+  connection is back. The page says that it was not sent
 - Documentation: do not make devices trust a self-signed certificate
 
 ## 0.1.0-rc.2

@@ -408,7 +408,7 @@
 
     await pc.setLocalDescription(await pc.createOffer());
     const sdp = pc.localDescription.sdp;
-    send({ type: 'offer', sdp: lowLatency ? sdp : stripPlayoutDelay(sdp) });
+    send({ type: 'offer', sdp: lowLatency ? sdp : stripPlayoutDelay(sdp), input_hold: true });
   }
 
   // The last steps of connecting under their technical names, for "Save diagnostics" (the page shows plain words)
@@ -543,6 +543,11 @@
       // second; nothing about the text)
       showToast(msg('No text input field is selected on the host, so the text could not be sent'), TOAST_MS, 'undelivered');
       if (selftest) console.log('SELFTEST text_undelivered shown');
+    } else if (m.type === 'input_hold') {
+      onInputHold(m.id);
+    } else if (m.type === 'input_dropped') {
+      showToast(msg('The connection was interrupted. What you typed or clicked meanwhile was not sent'), TOAST_MS, 'dropped');
+      if (selftest) console.log('SELFTEST input_dropped shown');
     } else if (m.type === 'input_blocked') {
       showInputBlocked(m.active === true);
     } else if (m.type === 'capture_closed') {
@@ -751,6 +756,22 @@
   // ---------------- input channel (with sequence numbers) ----------------
 
   let inputDirty = false; // whether input was sent since the last release_all
+  let holds = 0; // how many times the gateway held the input (input_hold)
+
+  // input_hold: the gateway noticed an interruption (this page may not have) and discards input until it reads this
+  // answer. The input channel is ordered, so what was sent before the answer counts as old. Everything starts over as
+  // after an interruption noticed here. The answer does not go through sendInput: it has to be sent in every state
+  function onInputHold(id) {
+    holds++; // a password being sent stops, as its first part is lost
+    clip.interrupted(true); // a transfer goes on, but its paste key is left to the user
+    clip.interrupted(interrupted);
+    inputDirty = true;
+    releaseAll('input held');
+    const c = ch.input;
+    if (!c || c.readyState !== 'open') return; // the gateway closes the connection when no answer comes
+    c.send(JSON.stringify({ t: 'resume', id, seq: ++inSeq }));
+    if (selftest) console.log('SELFTEST input_hold answered id=' + id);
+  }
 
   function sendInput(obj) {
     if (interrupted) {
@@ -787,8 +808,10 @@
     releaseAll('keyfield'); // release keys still held down (Shift and so on) first
     let r;
     let first = true;
+    const holdsBefore = holds;
     try {
       r = await window.Y2KeyInput.submit(kf.input, kf.enter.checked, (k) => {
+        if (holds !== holdsBefore) return false;
         const ok = sendInput({ t: 'key', code: k.code, down: k.down, mods: k.mods, src: first ? 'keyfield.start' : 'keyfield' });
         if (ok) first = false;
         return ok;
@@ -4383,11 +4406,16 @@
         clientX: r.left + r.width * fx, clientY: r.top + r.height * fy }));
     };
     const cssApplied = () => /image-set\(|url\(/.test(getComputedStyle(video).cursor);
+    // Moves again until it is seen: a movement on the host side can come right after ours, between two looks
+    const moveUntilCss = (fx, fy) => waitFor(() => {
+      if (hostCursor.desc.startsWith('css kind=mouse')) return true;
+      moveMouse(fx, fy);
+      return false;
+    }, 3000);
     if (!cursorMode || !cursorMode.modes.includes('embedded')) return;
     // Headless Chrome starts as a device without a mouse (touch drawing). Mouse movement switches to mouse drawing
     await waitFor(() => cursorMode.mode === 'client' && hostCursor.desc.startsWith('overlay'), 8000);
-    moveMouse(0.3, 0.3);
-    await waitFor(() => hostCursor.desc.startsWith('css kind=mouse'), 3000);
+    await moveUntilCss(0.3, 0.3);
     console.log('SELFTEST cursor css applied=' + cssApplied());
     // Host-side movement (every 3 seconds with the mock) draws it on top at that position
     await waitFor(() => hostCursor.desc === 'overlay kind=mouse pos=host', 5000);
@@ -4400,8 +4428,7 @@
     console.log(`SELFTEST cursor off css=${cssApplied()} overlay=${!$('host-cursor').hidden}`);
     curBox.click();
     await waitFor(() => cursorMode && cursorMode.mode === 'client', 3000);
-    moveMouse(0.6, 0.4);
-    await waitFor(() => hostCursor.desc.startsWith('css kind=mouse'), 3000);
+    await moveUntilCss(0.6, 0.4);
     console.log(`SELFTEST cursor restored css=${cssApplied()} same_connection=${pc === pcBefore && pc.connectionState === 'connected'}`);
   }
 

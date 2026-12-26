@@ -139,7 +139,9 @@ type Hooks struct {
 	OnICEState    func(webrtc.ICEConnectionState)       // ICE connection state change (to record why a connection ended)
 	OnClientEvent func(event string)                    // client event notification (client_event; one of ClientEvents)
 	OnCursorOpen  func()                                // cursor channel opened (to send the last cursor state)
-	TextMethod    func() string                         // how the helper currently enters committed text (ipc.TextMethod*; "" if unknown)
+	// OnResumeTimeout: the page did not answer input_hold, and the connection has to be ended (nil: the peer closes itself)
+	OnResumeTimeout func()
+	TextMethod      func() string // how the helper currently enters committed text (ipc.TextMethod*; "" if unknown)
 	// HelperCounts reports whether the helper counts keys and committed text itself (capability input_counts). Then
 	// the peer neither counts them nor writes its per-input debug line for them (docs/SECURE-INPUT.md section 2)
 	HelperCounts func() bool
@@ -213,6 +215,7 @@ type Peer struct {
 	dirty     bool // whether input was sent to the helper since the last release_all
 	halted    bool // nothing from the client is passed on any more (Halt, Close)
 	closed    bool
+	hold      inputHold // after an interruption: input is discarded until the page marks where the old input ends (hold.go)
 	offerFP   string
 	plid      string // video profile-level-id (written to the answer's fmtp)
 	logAt     map[string]time.Time
@@ -228,6 +231,8 @@ type Peer struct {
 	clip      *ClipTracker
 	clipDone  chan struct{}
 	clipSleep func(time.Duration)
+
+	resumeTimeout time.Duration // resumeTimeout (replaced in tests)
 }
 
 // offClipPolicy is the policy when the server gives none: nothing is shared.
@@ -288,6 +293,8 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 		plid:     profileLevelID,
 		clip:     newClipTracker(hooks),
 		clipDone: make(chan struct{}),
+
+		resumeTimeout: resumeTimeout,
 	}
 	p.video = newVideoQueue(track, sink.RequestKeyframe)
 	go p.readRTCP(sender)
@@ -304,6 +311,7 @@ func (e *Engine) NewPeerH264(profileLevelID string, sink Sink, log *slog.Logger,
 			sink.RequestKeyframe()
 			go p.reportDTLS(sender)
 		}
+		p.followState(s, pc.ConnectionState) // before the hook, which releases what is held down
 		if hooks.OnState != nil {
 			hooks.OnState(s)
 		}
@@ -698,6 +706,9 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		p.reportClientEvent(meta.ClientEvent)
 		return nil
 	}
+	if meta.Resume != 0 {
+		return p.resume(meta.Seq, meta.Resume)
+	}
 	if (label == LabelMotion || label == LabelInput) && !isReleaseAll(m) {
 		// For the idle disconnect decision (content is not inspected). release_all is not counted because the
 		// client sends it automatically, e.g. when the page is hidden
@@ -716,6 +727,12 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 	case LabelMotion:
 		if !p.motionRL.Allow() {
 			return nil // the drop count appears in Stats
+		}
+		p.mu.Lock()
+		held := p.hold.held
+		p.mu.Unlock()
+		if held {
+			return nil // it can wait in the browser too, until it is sent for the first time
 		}
 		return p.sendIfOpen(m)
 	case LabelControl:
@@ -798,7 +815,7 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message, helperCounts b
 			return err
 		}
 		p.mu.Lock()
-		if p.halted || (!p.dirty && !p.releaseRL.Allow()) {
+		if p.halted || p.hold.held || (!p.dirty && !p.releaseRL.Allow()) {
 			p.mu.Unlock()
 			return nil
 		}
@@ -815,6 +832,11 @@ func (p *Peer) handleInput(seq uint64, src string, m ipc.Message, helperCounts b
 	}
 	if err := p.checkSeqLocked(seq); err != nil {
 		return err
+	}
+	if p.hold.held {
+		// Releases too: everything was released when the interruption was noticed
+		p.hold.dropped = true
+		return nil
 	}
 	// Releases of held keys and buttons are exempt from the rate limit (dropping them would leave them held; their
 	// number is bounded by what is held)
@@ -945,6 +967,7 @@ type inputMsg struct {
 	Down *bool    `json:"down"`
 	Mods uint8    `json:"mods"`
 	Text string   `json:"text"`
+	ID   *uint64  `json:"id"` // resume: the id of the input_hold it answers
 }
 
 type controlMsg struct {
@@ -965,6 +988,7 @@ type Meta struct {
 	Src         string       // which event the input was sent from (optional; logged only with -debug)
 	ClientError *ClientError // control client_error (the IPC message is nil in this case)
 	ClientEvent string       // control client_event (the IPC message is nil in this case)
+	Resume      uint64       // input resume: the id it answers (the IPC message is nil in this case)
 }
 
 // ClientError is a report of an exception raised in the client's input handling.
@@ -1029,6 +1053,16 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 			return nil, Meta{}, errors.New("invalid src format")
 		}
 		meta.Seq, meta.Src = *v.Seq, v.Src
+		if v.T == "resume" {
+			if v.ID == nil || *v.ID == 0 || v.Src != "" || v.X != nil || v.Y != nil || v.B != nil || v.DX != 0 || v.DY != 0 ||
+				v.Code != "" || v.Down != nil || v.Mods != 0 || v.Text != "" {
+				return nil, Meta{}, errors.New("resume needs an id of 1 or greater and nothing else")
+			}
+			return nil, Meta{Seq: meta.Seq, Resume: *v.ID}, nil
+		}
+		if v.ID != nil {
+			return nil, Meta{}, errors.New("id belongs to resume only")
+		}
 		var err error
 		if m, err = parseInput(&v, meta.Seq); err != nil {
 			return nil, Meta{}, err

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Checks what happens to input when the connection is interrupted and comes back, in headless Chrome through a relay
+# that drops packets (gateway/cmd/selftest-cdp/interrupt.go), with a gateway and a mock helper of its own: temporary
+# directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
+# also runs alone, in about a minute.
+#
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)]
+# Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/lib/test-sandbox.sh
+y2_sandbox_init
+secs=${1:-180}
+port=${Y2_SELFTEST_INTERRUPT_PORT:-18493}
+
+chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
+if [[ -z $chrome ]]; then
+  echo "Chrome/Chromium not found" >&2
+  exit 1
+fi
+
+tmp=$(mktemp -d /tmp/y2-selftest-int.XXXXXX)
+mkdir -m 700 "$tmp/run"
+envs=(XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_STATE_HOME="$tmp/state")
+pids=()
+# shellcheck disable=SC2329 # called from the trap
+cleanup() {
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+  pkill -KILL -f -- "--user-data-dir=$tmp/chrome/" 2>/dev/null || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+export Y2_SELFTEST_PROFILE_ROOT="$tmp/chrome"
+# Refuse to start if any path used below overlaps the resident y2-remote's sockets, configuration or state
+y2_sandbox_guard "$tmp" "$tmp/run" "$tmp/config" "$tmp/state" "$tmp/run/y2-remote" "$tmp/config/y2-remote" "$tmp/state/y2-remote" \
+  "$tmp/state/y2-remote/audit.log" "$tmp/config/y2-remote/credentials" "$Y2_SELFTEST_PROFILE_ROOT"
+
+bin=${Y2_SELFTEST_BIN:-}
+if [[ -z $bin ]]; then
+  bin="$tmp/bin"
+  mkdir -p "$bin"
+  CGO_ENABLED=0 go build -o "$bin/gateway" ./gateway/cmd/gateway
+  CGO_ENABLED=0 go build -o "$bin/mockhelper" ./mockhelper
+  CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
+fi
+
+env "${envs[@]}" "$bin"/mockhelper >"$tmp/mock.log" 2>&1 &
+pids+=($!)
+env "${envs[@]}" "$bin"/gateway -dev-selftest -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$((port + 1))" -clipboard-rate 256KiB/s >"$tmp/gateway.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 1 50); do
+  curl -fsS -o /dev/null -H "Host: localhost:$port" "http://127.0.0.1:$port/" 2>/dev/null && break
+  sleep 0.2
+done
+enroll_out=$(env "${envs[@]}" "$bin"/gateway enroll --admin --label selftest-interrupt)
+url=$(grep -o "http://localhost:$port/enroll#token=[A-Za-z0-9_-]*" <<<"$enroll_out")
+url=${url/\#token=/#selftest\&video\&token=}
+
+status=0
+"$bin"/selftest-cdp -chrome "$chrome" -url "$url" -video-only -lang en -interrupt "127.0.0.1:$((port + 1))" \
+  -interrupt-mock-log "$tmp/mock.log" -timeout "${secs}s" || status=$?
+# The one connection whose page did not answer
+n=$(grep -c '"reason":"input_resume_timeout"' "$tmp/state/y2-remote/audit.log" || true)
+if ((status == 0 && n != 1)); then
+  echo "  ✘ [interrupted] $n connections in the audit log with reason input_resume_timeout, want 1" >&2
+  status=1
+fi
+grep -E 'msg="(WebRTC connection state|input resumed)' "$tmp/gateway.log" | sed -E 's/^time=[^T]*T([^+ ]*)[^ ]* level=[A-Z]+ /    \1 /; s/ session=[^ ]*//' || true
+if ((status != 0)); then
+  echo "--- gateway log (interruptions)" >&2
+  tail -n 40 "$tmp/gateway.log" >&2
+fi
+exit "$status"

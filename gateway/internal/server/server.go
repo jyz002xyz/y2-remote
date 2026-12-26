@@ -1220,6 +1220,7 @@ type signalMsg struct {
 	Candidate *webrtc.ICECandidateInit `json:"candidate,omitempty"`
 	Message   string                   `json:"message,omitempty"`
 	Code      string                   `json:"code,omitempty"`
+	InputHold bool                     `json:"input_hold,omitempty"` // offer: the page answers the control message input_hold
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -1377,7 +1378,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// SDP is accepted only from the authenticated /ws (DTLS binding; docs/ARCHITECTURE.md)
-			if err := s.startPeer(ss, m.SDP); err != nil {
+			if err := s.startPeer(ss, m.SDP, m.InputHold); err != nil {
 				ss.log.Warn("failed to handle offer", "err", err)
 				ss.end("offer_failed")
 				ss.send(signalMsg{Type: "error", Message: "cannot handle the offer"})
@@ -1524,7 +1525,7 @@ func newConnID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (s *Server) startPeer(ss *session, offer string) error {
+func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	ref := audit.Ref(ss.sid)
 	var p *rtc.Peer
 	plid := s.profileLevelID(ss)
@@ -1608,6 +1609,10 @@ func (s *Server) startPeer(ss *session, offer string) error {
 			s.cursor.controlOpen()
 		},
 		OnCursorOpen: s.cursor.cursorOpen,
+		OnResumeTimeout: func() { // the page connects again by itself
+			ss.end("input_resume_timeout")
+			ss.cancel()
+		},
 		OnReleaseAll: func(reason string) {
 			s.audit.Write("release_all", map[string]any{"session": ref, "reason": reason})
 		},
@@ -1622,6 +1627,9 @@ func (s *Server) startPeer(ss *session, offer string) error {
 	ss.mu.Lock()
 	ss.p = p
 	ss.mu.Unlock()
+	if inputHold { // a page from an older version, still open, does not say so: its input is never held
+		p.AllowInputHold()
+	}
 
 	answer, err := p.HandleOffer(offer)
 	if err != nil {
