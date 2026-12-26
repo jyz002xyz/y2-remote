@@ -4,6 +4,25 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
+## Unreleased
+
+- The gateway can listen on your own WireGuard (or TUN) VPN instead of Tailscale: `listen = network:8443` with `allow-network`.
+  It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
+- It can also listen on your own LAN, only while it recognizes that network. Every device in the LAN then reaches the login page: read
+  [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) first. Linux only
+- `y2-remote-gateway networks` prints the settings for the networks the host is connected to, and `y2-remote-gateway doctor` looks for
+  what keeps devices from connecting and says what to do
+- "Learn words": the words learned so far are forgotten once, because older versions learned them by looser rules. "Forget learned
+  words" and the switch now also apply to other tabs of the same browser, and a word next to a punctuation mark without a space is
+  not learned
+- Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
+- Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
+  lost before, mostly noticed in Chrome and Chromium
+- Headless sessions: the first letter you type after connecting now arrives. It was usually lost before
+- Keeping new settings after the gateway got halfway through reverting them really keeps them
+- The audit log names the sources with the most failures also when their lines are left out
+- Documentation: do not make devices trust a self-signed certificate
+
 ## 0.1.0-rc.2
 
 The second pre-release. The limitations of 0.1.0-rc.1 still apply. To update, install the new .deb the same way and restart the

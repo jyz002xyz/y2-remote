@@ -7,6 +7,7 @@ toolchain go1.26.12
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/go-webauthn/webauthn v0.18.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jyz002xyz/y2-remote/ipc v0.0.0
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/interceptor v0.1.53

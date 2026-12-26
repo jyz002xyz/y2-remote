@@ -116,6 +116,29 @@ func TestCheckConfig(t *testing.T) {
 	}
 }
 
+// The allowed network: refused without allow-network, and always with TLS
+func TestCheckConfigNetwork(t *testing.T) {
+	run := func(args ...string) string {
+		t.Helper()
+		out, code, _ := runMain(t, append([]string{"check-config", "-config", "none", "-listen", "network:18471", "-rp-id", "example.net", "-allow-host", "host1.example.net"}, args...)...)
+		if code != 1 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		return string(out)
+	}
+	if out := run(); !strings.Contains(out, "requires allow-network") {
+		t.Error(out)
+	}
+	if out := run("-allow-network", "10.8.0.0/24"); !strings.Contains(out, "must be a range and what identifies the network") {
+		t.Error(out)
+	}
+	// Here only the certificate is missing. The interface is not there either, which is no error
+	out := run("-allow-network", "10.8.0.0/24 if:y2none0", "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
+	if !strings.Contains(out, "/nonexistent/c.pem") || !strings.Contains(out, `"allowed": "10.8.0.0/24 if:y2none0"`) {
+		t.Error(out)
+	}
+}
+
 func TestTLSFiles(t *testing.T) {
 	const c, k = tlscert.DefaultCert, tlscert.DefaultKey
 	cases := []struct {
@@ -126,6 +149,7 @@ func TestTLSFiles(t *testing.T) {
 		want     string
 	}{
 		{"direct TLS (Tailscale address) uses the default certificate", "100.100.10.20:8443", c, false, c},
+		{"an allowed network uses the default certificate", "network:8443", c, false, c},
 		{"direct TLS with an explicit certificate", "100.100.10.20:8443", "/tmp/x.pem", true, "/tmp/x.pem"},
 		{"local and serve setups are plain text", "127.0.0.1:8443", c, false, ""},
 		{"loopback uses TLS when set explicitly", "127.0.0.1:18453", "/tmp/x.pem", true, "/tmp/x.pem"},

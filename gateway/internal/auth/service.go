@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +57,8 @@ type Config struct {
 	// If PerSourceLimit is true, failures are counted per source IP (direct TLS listener).
 	// If false, a single shared counter is used (serve setup, where every source appears as 127.0.0.1)
 	PerSourceLimit bool
+	// VPN is the range of the VPN the gateway listens on, if any: each address in it is a source (netutil.Source)
+	VPN netip.Prefix
 
 	// Selftest reports, through /api/session, that the browser client may run its built-in selftests (development
 	// and CI only; the gateway's -dev-selftest flag)
@@ -141,9 +144,9 @@ func NewService(cfg Config, store *Store, al *audit.Log, log *slog.Logger) (*Ser
 		cfg: cfg, wa: wa, Store: store, Tokens: NewTokens(), Sessions: NewSessions(), Limiter: NewLimiter(),
 		audit: al, log: log, now: time.Now, sealKey: aead, used: map[string]time.Time{},
 	}
-	s.failures = newFailureLog(func(n int) {
-		s.audit.Write("failures_omitted", map[string]any{"count": n})
-		s.log.Warn("authentication failures were not logged one by one", "count", n)
+	s.failures = newFailureLog(func(n, sources int, most map[string]int) {
+		s.audit.Write("failures_omitted", map[string]any{"count": n, "sources": sources, "most": most})
+		s.log.Warn("authentication failures were not logged one by one", "count", n, "sources", sources, "most", most)
 	})
 	return s, nil
 }
@@ -378,7 +381,7 @@ func (s *Service) sourceKey(r *http.Request) string {
 	if !s.cfg.PerSourceLimit {
 		return GlobalKey
 	}
-	return SourceKey(r.RemoteAddr)
+	return SourceKey(r.RemoteAddr, s.cfg.VPN)
 }
 
 // fail records a failed enrollment or login and answers it.
@@ -402,12 +405,12 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reaso
 	}
 	locked := s.Limiter.Fail(key)
 	fields := map[string]any{"reason": reason, "source": key, "remote": r.RemoteAddr}
-	if s.failures.allow(1) {
+	if s.failures.allow(key, 1) {
 		s.audit.Write(event, fields)
 		s.log.Warn("authentication failed", "event", event, "reason", reason, "source", key, "err", err)
 	}
 	if locked {
-		if s.failures.allow(0) {
+		if s.failures.allow(key, 0) {
 			s.audit.Write("lockout", map[string]any{"source": key, "seconds": int(LockoutPeriod.Seconds())})
 			s.log.Warn("repeated authentication failures; failing attempts are now refused", "source", key, "period", LockoutPeriod)
 		}
@@ -418,7 +421,7 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, key, event, reaso
 
 // reportRefused records how many failures there were during the lockout that has ended.
 func (s *Service) reportRefused(key string) {
-	if n := s.Limiter.TakeRefused(key); n > 0 && s.failures.allow(n) {
+	if n := s.Limiter.TakeRefused(key); n > 0 && s.failures.allow(key, n) {
 		s.audit.Write("lockout_ended", map[string]any{"source": key, "refused": n})
 		s.log.Warn("failing attempts were refused during the lockout", "source", key, "count", n)
 	}

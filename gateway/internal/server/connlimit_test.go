@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"testing"
 )
 
@@ -76,6 +77,42 @@ func TestConnLimitManySources(t *testing.T) {
 	}
 	if n := l.c.count(); n != maxConns {
 		t.Fatalf("open connections: %d", n)
+	}
+	check()
+}
+
+// Many sources that hold a few connections each do not get those of the owner's browser closed while it loads the page
+func TestConnLimitFewPerSource(t *testing.T) {
+	for _, each := range []int{1, 4, fewConns, fewConns + 1} {
+		l := newLimitTest(t)
+		ws, lc := l.open("100.64.0.1")
+		l.c.connState(lc, http.StateHijacked)
+		for i := range maxConns {
+			l.open(fmt.Sprintf("100.64.%d.%d", 1+i/each/250, i/each%250))
+		}
+		var page []*fakeConn
+		for range 6 {
+			f, _ := l.open("100.64.0.1")
+			page = append(page, f)
+		}
+		for i, f := range append(page, ws) {
+			if f.closed {
+				t.Errorf("%d per source: connection %d of the owner was closed", each, i)
+			}
+		}
+		if n := l.c.count(); n != maxConns {
+			t.Errorf("%d per source: open connections: %d", each, n)
+		}
+	}
+}
+
+// Each device of an IPv6 VPN is a source of its own
+func TestConnLimitVPN(t *testing.T) {
+	l := newLimitTest(t)
+	l.c.vpn = netip.MustParsePrefix("fd00:1234::/64")
+	check := l.owner("fd00:1234::10")
+	for range 2 * maxConns {
+		l.open("fd00:1234::66")
 	}
 	check()
 }

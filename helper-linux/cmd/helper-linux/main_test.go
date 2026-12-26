@@ -167,6 +167,32 @@ func TestTextMethodSwitch(t *testing.T) {
 }
 
 // Stopping screen sharing clears the clipboard written for committed text (nothing happens if nothing was written)
+type streamSession struct {
+	fakeSession
+	st backend.Stream
+}
+
+func (s *streamSession) Stream() backend.Stream { return s.st }
+
+// Without a real screen the virtual keyboard is there before the first key; a real screen is not woken up
+func TestAddKeyboard(t *testing.T) {
+	press := []string{"240 true", "240 false"}
+	for _, c := range []struct {
+		st   backend.Stream
+		want []string
+	}{
+		{backend.Stream{Name: "virtual monitor 1280x720", Virtual: true}, press},
+		{backend.Stream{Name: "Meta-0"}, press},
+		{backend.Stream{Name: "eDP-1"}, nil},
+	} {
+		s := &streamSession{st: c.st}
+		(&helper{log: slog.New(slog.NewTextHandler(io.Discard, nil))}).addKeyboard(s)
+		if got := s.takeKeys(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: keys %v, want %v", c.st.Name, got, c.want)
+		}
+	}
+}
+
 func TestStopCaptureClearsClipboard(t *testing.T) {
 	for _, wrote := range []bool{false, true} {
 		h := newTestHelper(t, "clipboard", nil, nil)

@@ -72,6 +72,7 @@ type Options struct {
 	Now              func() time.Time
 	Audit            func(event string, fields map[string]any)
 	Prober           Prober
+	AllowNetwork     []string // allow-network, for the checks across settings (it cannot be changed here)
 	ResolveTailscale func(v string, withPort bool) (string, error)
 	LoadCert         func(cert, key string) error
 	Restart          func() // requests a restart (gateway main)
@@ -92,6 +93,9 @@ type Manager struct {
 	restarting bool
 	// revertFailed is set while the pending change could not be reverted (shown to the owner; tried again later)
 	revertFailed bool
+	// tried is the content of the settings file with the pending change, kept when the previous content was written back
+	// but the revert could not be completed: Confirm needs it (nil otherwise)
+	tried []byte
 }
 
 // New creates a Manager.
@@ -417,7 +421,11 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 		return []admin.FieldError{fieldErr("ice-ip", "%v", err)}
 	}
 	icePort, _ := strconv.Atoi(get("ice-port"))
-	lip, lport, err := server.ValidateListen(listen)
+	var lip net.IP
+	lport, onNetwork, err := server.NetworkListenPort(listen)
+	if !onNetwork {
+		lip, lport, err = server.ValidateListen(listen)
+	}
 	if err != nil {
 		return []admin.FieldError{fieldErr("listen", "%v", err)}
 	}
@@ -426,7 +434,8 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	if !lip.IsLoopback() || present("tls-cert", layers) || present("tls-key", layers) {
 		cert, key = get("tls-cert"), get("tls-key")
 	}
-	cfg := server.Config{Listen: listen, ICEIP: iceIP, ICEPort: icePort, AllowHosts: allowHosts, RPID: get("rp-id"), TLSCert: cert, TLSKey: key}
+	cfg := server.Config{Listen: listen, ICEIP: iceIP, ICEPort: icePort, AllowHosts: allowHosts, RPID: get("rp-id"), TLSCert: cert, TLSKey: key,
+		AllowNetwork: m.opt.AllowNetwork}
 	if _, err := server.MakePlan(cfg); err != nil {
 		errs = append(errs, fieldErr("", "%v", err))
 		return errs
@@ -455,12 +464,13 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 		iceIPUsed = lip.String()
 	}
 	iceAddr := net.JoinHostPort(iceIPUsed, strconv.Itoa(icePort))
-	if (changed["listen"]) && !sameAddr(listen, cur.Listen) {
+	// On an allowed network there may be no address to try now; the gateway keeps trying to listen there anyway
+	if changed["listen"] && !onNetwork && !sameAddr(listen, cur.Listen) {
 		if err := m.opt.Prober.TCP(listen); err != nil {
 			errs = append(errs, fieldErr("listen", "%s is in use by another program (%v)", listen, err))
 		}
 	}
-	if (changed["listen"] || changed["ice-ip"] || changed["ice-port"]) && !sameAddr(iceAddr, cur.ICE) {
+	if (changed["listen"] || changed["ice-ip"] || changed["ice-port"]) && !onNetwork && !sameAddr(iceAddr, cur.ICE) {
 		if err := m.opt.Prober.UDP(iceAddr); err != nil {
 			errs = append(errs, fieldErr("ice-port", "%s (UDP) is in use by another program (%v)", iceAddr, err))
 		} else if err := m.opt.Prober.TCP(iceAddr); err != nil {
@@ -757,6 +767,12 @@ func (m *Manager) Confirm(by string) error {
 	if m.pending == nil || m.pending.Phase != PhaseTrial || m.restarting {
 		return ErrNoTrial
 	}
+	if m.tried != nil { // a revert got halfway: the settings to keep are no longer in the file
+		if err := conffile.WriteAtomic(m.pending.File, m.tried); err != nil {
+			return fmt.Errorf("cannot write the settings file: %w", err)
+		}
+		m.tried = nil
+	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		return err
 	}
@@ -789,21 +805,29 @@ func (m *Manager) Revert(by string) error {
 // caller restarts). After an error the change is still pending and its timer still runs.
 func (m *Manager) revertLocked(reason, by, cause string) error {
 	p := m.pending
-	if err := restoreFile(p); err != nil {
-		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
-		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
+	failed := func(err error) error {
 		if !m.revertFailed { // once, not with every new attempt
 			m.opt.Audit("settings_revert_failed", map[string]any{"reason": reason, "error": err.Error()})
 		}
 		m.revertFailed = true
 		return err
 	}
+	tried := m.tried
+	if tried == nil {
+		tried, _ = os.ReadFile(p.File) // on an error there is nothing to keep, and restoring the file is what counts
+	}
+	if err := restoreFile(p); err != nil {
+		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
+		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
+		return failed(err)
+	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		// A restart would find the change still pending
 		m.opt.Log.Error("cannot remove the pending state", "err", err)
-		m.revertFailed = true
-		return err
+		m.tried = tried
+		return failed(fmt.Errorf("the previous settings were written back, but the change is still recorded as pending: %w", err))
 	}
+	m.tried = nil
 	if m.timer != nil {
 		m.timer.Stop()
 	}
@@ -836,6 +860,7 @@ func (m *Manager) Status() admin.Status {
 	if m.info != nil {
 		i := m.info.Info()
 		st.URLs, st.Clients, st.Helper = i.URLs, i.Clients, i.Helper
+		st.Network, st.NetworkState = i.Network, i.NetworkState
 	}
 	return st
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -174,6 +175,29 @@ func TestFailureFlood(t *testing.T) {
 	}
 	if got := ev["login_failure"] + omitted; got != failures {
 		t.Fatalf("%d failures are accounted for, want %d (%v)", got, failures, ev)
+	}
+}
+
+// The report about omitted failures names the sources with the most
+func TestFailureLogReport(t *testing.T) {
+	var total, sources int
+	var most map[string]int
+	f := newFailureLog(func(n, s int, m map[string]int) { total, sources, most = n, s, m })
+	for f.allow("early", 1) {
+	}
+	for i := range 7 {
+		for range i + 1 {
+			f.allow(fmt.Sprintf("s%d", i), 1)
+		}
+	}
+	f.flush(map[string]int{"s0": 10})
+	want := map[string]int{"s0": 11, "s6": 7, "s5": 6, "s4": 5, "s3": 4}
+	if total != 1+28+10 || sources != 8 || !maps.Equal(most, want) {
+		t.Fatalf("total %d, sources %d, most %v", total, sources, most)
+	}
+	total = 0
+	if f.flush(nil); total != 0 {
+		t.Fatal("reported twice")
 	}
 }
 

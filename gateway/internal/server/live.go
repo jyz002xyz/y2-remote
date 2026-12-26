@@ -127,6 +127,9 @@ type Info struct {
 	ICE     string   // ICE address
 	Clients int      // connected screen-sharing clients
 	Helper  bool     // whether the helper is connected
+
+	Network      string // the allowed network ("" unless listening on one)
+	NetworkState string // "open", or why it is closed (vpnnet.Reason and network.go)
 }
 
 // ErrNoTrial means there is no settings change awaiting confirmation (Confirm and RevertAndRestart of SettingsHooks).
@@ -187,8 +190,11 @@ func (s *Server) Info() Info {
 	clients := s.clients
 	s.mu.Unlock()
 	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: clients}
-	if s.engine != nil {
-		i.ICE = s.engine.Addr()
+	if e := s.engine.Load(); e != nil {
+		i.ICE = e.Addr()
+	}
+	if s.gate != nil {
+		i.Network, i.NetworkState = s.plan.Network.String(), s.gate.status()
 	}
 	if s.link != nil {
 		i.Helper = s.link.Status().Connected

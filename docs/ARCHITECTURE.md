@@ -107,8 +107,8 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - State-changing APIs require an exact Origin match and JSON. `/ws` requires a valid session with its binding and an exact Origin match
 - **Login and enrollment ceremonies** are not kept on the server: the challenge state is sealed (authenticated encryption with a key made at startup) and returned to the browser, so starting many ceremonies uses no server memory. A completed ceremony cannot be used again
 - **DTLS binding**: offers are accepted only from an authenticated `/ws`; the fingerprint of the DTLS remote certificate is checked against the one in the offer and recorded in the audit log
-- **Failure limits**: after 5 failed logins or enrollments, further failing attempts get 429 for 5 minutes (counted per source with direct TLS: an IPv4 address, an IPv6 address of Tailscale, or a /64 of other IPv6 addresses; and globally on loopback, where `tailscale serve` hides the source). A valid passkey or enrollment token is still accepted while the limit is in effect, so failures by someone else cannot lock you out
-- **Audit log**: `~/.local/state/y2-remote/audit.log` (JSON Lines, 0600). Enrollment, login, admin operations, connections and disconnections (with the reason and per-input-path counts), etc. At 16 MiB the file becomes `audit.log.1` (one old file is kept). Attempts refused while an address is locked out are not recorded one by one; `lockout_ended` gives their number. The lines about failures are also limited for all sources together (100, then one a minute); `failures_omitted` gives the number left out. Successful logins, enrollments and admin operations are always recorded
+- **Failure limits**: after 5 failed logins or enrollments, further failing attempts get 429 for 5 minutes (counted per source with direct TLS: an IPv4 address, an IPv6 address of Tailscale or of the VPN in `allow-network`, or a /64 of other IPv6 addresses; and globally on loopback, where `tailscale serve` hides the source). A valid passkey or enrollment token is still accepted while the limit is in effect, so failures by someone else cannot lock you out
+- **Audit log**: `~/.local/state/y2-remote/audit.log` (JSON Lines, 0600). Enrollment, login, admin operations, connections and disconnections (with the reason and per-input-path counts), etc. At 16 MiB the file becomes `audit.log.1` (one old file is kept). Attempts refused while an address is locked out are not recorded one by one; `lockout_ended` gives their number. The lines about failures are also limited for all sources together (100, then one a minute); `failures_omitted` gives the number left out, the number of their sources, and the sources with the most. Successful logins, enrollments and admin operations are always recorded
   The content of input, the kinds of keys, and the number of characters or keys sent via the key-input field are not recorded
 
 ## 5. Network
@@ -118,13 +118,39 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
   On a Tailscale address, HTTP and ICE accept only peers whose address is in those ranges: an operating system may also accept traffic for the address that arrives on another interface, for example from the LAN. This looks at the peer's address, not at the interface, and is an addition to TLS and the passkey, not a replacement.
   (Devices behind a Tailscale subnet router that does not translate addresses, `--snat-subnet-routes=false`, are refused too.)
   `0.0.0.0`, host names, LAN IPs, etc. cause startup to be refused
+- With `listen = network:<port>`, the gateway listens on the VPN given by `allow-network` instead (Linux; `gateway/internal/vpnnet`,
+  `gateway/internal/server/network.go`). The rule is: when in doubt, closed. It listens only while a check of the interface
+  (repeated every 2 seconds) says that it is a WireGuard or TUN interface, is up, and has exactly one address in the range. The
+  sockets are bound to that interface and accept only peers in the range, except addresses of this machine (Linux delivers its own
+  traffic to itself as if it came in through the interface). A failed check closes the listeners, all connections
+  they accepted and the screen sharing; so does the absence of a successful check for 10 seconds, watched separately in case a
+  check hangs. The gateway itself keeps running and opens the sockets again when the network is back. The audit log has
+  `network_open`, and `network_closed` with the reason
+- `allow-network` can also name a LAN (`gateway/internal/lannet`). The same rule and the same sockets apply; what differs is the check,
+  because a LAN's address range identifies nothing:
+  - `nm:<uuid>`: NetworkManager (asked over D-Bus; it must run as root) says that this connection is active on the interface. For
+    Wi-Fi the settings in use must be WPA2 or WPA3 Personal: the handshake then proves that the access point knows the password too.
+    The state is read before and after, and must be the same
+  - `router:<mac>`: the default router of the interface has this hardware address in the kernel's neighbor table, confirmed within the
+    last 58 seconds (the gateway makes the kernel ask again when needed). Required for wired networks. It can be forged.
+    Every check also pings the router. The kernel sends the ping to the hardware address it has, so an answer confirms that address
+    at once; a router that used to answer and is silent for 5 seconds has to be confirmed by the kernel anew.
+    The kernel's times also depend on the other programs of the host, which are trusted here (as in [SECURITY.md](../SECURITY.md))
+  - `if:<interface>` with `router:`: for wired networks without NetworkManager
+  - After the gateway started, the interface was disconnected and connected, or the computer slept, only an answer that came later counts
+- The gateway is told by the kernel and by NetworkManager when something changes, and then checks at once; if it cannot be told, the network
+  counts as not there. The time asleep is the difference between two clocks of the kernel. It is looked at for every connection and
+  every packet, so nothing is accepted after waking up before the network was checked again
+- `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host.
+  Both change no settings. They ask the default routers whether they are there (a ping and an empty UDP packet); `doctor` also looks up the
+  `allow-host` names and opens the ports for a moment
 - **TLS is mandatory for anything other than loopback** (startup is refused if the certificate cannot be read). The gateway does not issue certificates itself; it reads ones placed by another mechanism and reloads them when it detects an update
 - ICE candidates are only host candidates for `ice-ip` (the `listen` IP if unspecified). No mDNS candidates are generated
 - The Host header is accepted only for the listen address, `localhost:<port>` on loopback, and the `allow-host` names (DNS rebinding protection)
 - **On loopback the gateway holds the port on both 127.0.0.1 and ::1**, whichever of the two `listen` names. Browsers resolve `localhost` to both, so a port left free on one of them could be taken by another program. If either address is already in use, startup is refused (logged, and recorded as `listen_conflict` in the audit log). Without IPv6, only 127.0.0.1 is used
-- HTTP connections use HTTP/1.1 and have time limits (10 seconds for the request header, 30 seconds for the request, 60 seconds for the response, 90 seconds idle; WebSocket connections are exempt after the upgrade), a 16 KiB header limit, and at most 256 simultaneous connections, 64 of them from one source (loopback is exempt from the latter). At a limit, a new connection replaces the oldest one that is not a WebSocket, taken from the source with the most connections, so holding connections open does not keep you out and does not end a connection in use. ICE over TCP has its own limits (128 connections, 16 per address) of the same kind
+- HTTP connections use HTTP/1.1 and have time limits (10 seconds for the request header, 30 seconds for the request, 60 seconds for the response, 90 seconds idle; WebSocket connections are exempt after the upgrade), a 16 KiB header limit, and at most 256 simultaneous connections, 64 of them from one source (loopback is exempt from the latter). At a limit, a new connection replaces the oldest one that is not a WebSocket, taken from the source with the most connections (the oldest of all if no source has more than 8), so holding connections open does not keep you out and does not end a connection in use. ICE over TCP has its own limits (128 connections, 16 per address) of the same kind
 
-There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)).
+There are three configurations ([CONFIGURATION.md](CONFIGURATION.md)). Listening on your own VPN or LAN is a variant of direct TLS.
 
 | Configuration | Listen | TLS | When to use |
 |---|---|---|---|

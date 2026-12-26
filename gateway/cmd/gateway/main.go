@@ -67,9 +67,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "check-idle" {
 		os.Exit(runCheckIdle(os.Args[2:]))
 	}
-	if len(os.Args) > 1 && os.Args[1] == "check-config" {
+	if len(os.Args) > 1 && os.Args[1] == "networks" {
+		os.Exit(runNetworks(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "check-config" || os.Args[1] == "doctor") {
 		// The rest is parsed exactly like the gateway's own arguments
-		checkConfig = true
+		checkConfig, checkDoctor = true, os.Args[1] == "doctor"
+		if checkDoctor {
+			newReport(os.Stdout).private() // first, so that it is there however the command ends
+		}
 		os.Args = append(os.Args[:1:1], os.Args[2:]...)
 	}
 	os.Exit(runGateway())
@@ -79,6 +85,9 @@ func main() {
 // print the settings that would take effect (JSON) and exit, without listening, opening the admin socket or the audit
 // log, or touching the pending-settings state.
 var checkConfig bool
+
+// checkDoctor is set, with checkConfig, by "gateway doctor [flags]": print findings for people instead (doctor.go).
+var checkDoctor bool
 
 func defaultPaths() (sock, adminSock string) {
 	sock, err := ipc.DefaultSocketPath()
@@ -96,7 +105,7 @@ func defaultPaths() (sock, adminSock string) {
 
 func runGateway() int {
 	defSock, defAdmin := defaultPaths()
-	listen := flag.String("listen", "127.0.0.1:8443", "HTTP/WebSocket listen address (IP:port on loopback or in the Tailscale address range; -tls-cert/-tls-key are required for non-loopback)")
+	listen := flag.String("listen", "127.0.0.1:8443", "HTTP/WebSocket listen address (IP:port on loopback or in the Tailscale address range, or network:port for the network given by -allow-network; -tls-cert/-tls-key are required for non-loopback)")
 	icePort := flag.Int("ice-port", 8444, "ICE (UDP/TCP) port")
 	iceIP := flag.String("ice-ip", "", "IP used for ICE (loopback or the Tailscale address range; defaults to the -listen IP; only host candidates for that IP are offered)")
 	web := flag.String("web", defaultWebDir, "directory of the static client")
@@ -116,6 +125,8 @@ func runGateway() int {
 	idleWarn := flag.Duration("idle-warn", server.DefaultIdleWarn, "how long before an idle disconnect the client is warned (capped at half of -idle-timeout)")
 	var allowHosts multiFlag
 	flag.Var(&allowHosts, "allow-host", "Host name to allow in addition to the listen address and localhost (repeatable; in the serve setup use the MagicDNS name with Origin https://<name>; with direct TLS https://<name>:<port>)")
+	var allowNetwork multiFlag
+	flag.Var(&allowNetwork, "allow-network", "network to listen on with -listen network:<port> (Linux only; \"y2-remote-gateway networks\" prints the value for the networks this computer is on): a VPN as \"10.8.0.0/24 if:wg0\", Wi-Fi as \"192.168.1.0/24 nm:<uuid>\", wired as \"192.168.1.0/24 nm:<uuid> router:<mac>\"; the gateway listens only while that network is certainly there, and accepts only peers in the range")
 	// Defaults for per-device settings (used for items the device has not changed; docs/SETTINGS.md)
 	flag.Bool("client-low-latency", server.DefaultClientDefaults.LowLatency, "device default: low-latency playback")
 	flag.Bool("client-cursor-local", server.DefaultClientDefaults.CursorLocal, "device default: draw the host cursor locally")
@@ -235,7 +246,7 @@ func runGateway() int {
 		return 2
 	}
 	if checkConfig {
-		return printConfig(confFiles, allowHosts)
+		return printConfig(confFiles, allowHosts, allowNetwork)
 	}
 	if err := openAudit(); err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start (audit log):", err)
@@ -255,6 +266,7 @@ func runGateway() int {
 
 	// Build the settings manager from the value layers (defaults, configuration files, command line)
 	mopt.Trial = *trial
+	mopt.AllowNetwork = allowNetwork
 	mopt.Defaults = map[string]string{}
 	for _, k := range settings.Keys() {
 		if f := flag.Lookup(k); f != nil {
@@ -294,6 +306,9 @@ func runGateway() int {
 	if err != nil {
 		return fail(1, "refusing to start", err)
 	}
+	if _, onNetwork, _ := server.NetworkListenPort(*listen); !onNetwork && len(allowNetwork) > 0 {
+		log.Warn("allow-network is not used because listen is not network:<port>")
+	}
 	log.Info("idle disconnect", "setting", server.DescribeIdle(idleT, idleW))
 	if fi, err := os.Stat(*web); err != nil || !fi.IsDir() {
 		log.Error("web directory not found (set it with -web)", "path", *web)
@@ -303,7 +318,7 @@ func runGateway() int {
 	s, err := server.New(server.Config{
 		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
-		CredDir: *credDir, Audit: aud,
+		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork,
 		IdleTimeout: idleT, IdleWarn: idleW, HostLayout: *hostLayout,
 		DevSelftest:  *devSelftest,
 		OnListening:  mgr.Listening,
@@ -341,7 +356,7 @@ func runGateway() int {
 // printConfig prints, as JSON, the settings the gateway would run with (after the configuration files and the command
 // line, with tailscale resolved and the effective TLS files, idle timing, ICE address and allowed Origins), and checks
 // them the way startup does, including reading the TLS certificate. It returns 0 if the gateway could start with them.
-func printConfig(confFiles []string, allowHosts []string) int {
+func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	values := map[string]any{}
 	flag.VisitAll(func(f *flag.Flag) {
 		if f.Name == conffile.FlagName {
@@ -353,11 +368,14 @@ func printConfig(confFiles []string, allowHosts []string) int {
 		allowHosts = []string{}
 	}
 	values["allow-host"] = allowHosts
+	values["allow-network"] = append([]string{}, allowNetwork...)
 	out := map[string]any{"config_files": confFiles, "settings": values}
 	code := 0
+	var firstErr error
+	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf"}
 	problem := func(err error) {
 		out["error"] = err.Error()
-		code = 1
+		code, firstErr = 1, err
 	}
 	get := func(k string) string { return flag.Lookup(k).Value.String() }
 	for _, k := range validatedKeys() {
@@ -390,25 +408,43 @@ func printConfig(confFiles []string, allowHosts []string) int {
 		"idle_timeout": idleT.String(), "idle_warn": idleW.String()}
 	if code == 0 {
 		plan, err := server.MakePlan(server.Config{Listen: listen, ICEPort: icePort, ICEIP: iceIP, AllowHosts: allowHosts,
-			RPID: get("rp-id"), TLSCert: cert, TLSKey: key})
+			RPID: get("rp-id"), TLSCert: cert, TLSKey: key, AllowNetwork: allowNetwork})
 		if err != nil {
 			problem(err)
 		} else {
-			eff["ice"] = net.JoinHostPort(plan.ICEIP.String(), strconv.Itoa(icePort))
 			eff["origins"] = plan.Origins
+			doc.plan, doc.icePort = plan, icePort
+			if checkDoctor {
+				// It looks at the network itself
+			} else if plan.Network == nil {
+				eff["ice"] = net.JoinHostPort(plan.ICEIP.String(), strconv.Itoa(icePort))
+			} else {
+				// Whether it could listen now. A network that is not there is no error: the gateway waits for it
+				eff["ice"] = server.NetworkHost + ":" + strconv.Itoa(icePort)
+				n := map[string]any{"allowed": plan.Network.String(), "state": "present"}
+				if st, err := plan.Network.Check(); err != nil {
+					n["state"] = err.Error()
+				} else {
+					n["address"] = st.Addr.String()
+				}
+				eff["network"] = n
+			}
 		}
 	}
 	if code == 0 && cert != "" {
 		c, err := tlscert.Load(cert, key, time.Now())
 		if err != nil {
 			problem(err)
-		} else if c.Leaf != nil {
+		} else if doc.cert = c; c.Leaf != nil {
 			eff["tls_names"] = c.Leaf.DNSNames
 			eff["tls_not_after"] = c.Leaf.NotAfter.UTC().Format(time.RFC3339)
 		}
 	}
 	if fi, err := os.Stat(get("web")); (err != nil || !fi.IsDir()) && code == 0 {
 		problem(fmt.Errorf("web directory not found: %s", get("web")))
+	}
+	if checkDoctor {
+		return runDoctor(firstErr, doc)
 	}
 	// What a logged-in client receives from /api/session (host_layout and client_defaults), so a comparison of two
 	// setups also covers the values the browser gets. When host-layout is not configured, the running gateway uses
@@ -589,6 +625,9 @@ func tailscaleIPs() []net.IP {
 // setup) is plain text
 func tlsFiles(listen, cert, key string, explicit bool) (string, string) {
 	if explicit {
+		return cert, key
+	}
+	if _, onNetwork, _ := server.NetworkListenPort(listen); onNetwork {
 		return cert, key
 	}
 	if ip, _, err := server.ValidateListen(listen); err == nil && !ip.IsLoopback() {

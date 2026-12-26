@@ -455,6 +455,21 @@ type link struct {
 	undeliveredAt time.Time
 }
 
+// keyUnknown is evdev's KEY_UNKNOWN, which no keyboard layout gives a meaning.
+const keyUnknown = 240
+
+// addKeyboard makes Mutter add its virtual keyboard before the user types. A headless session has no other keyboard, and
+// when the first key adds one, the focused window loses the focus for a moment: the first letter was usually lost
+// (measured 2026-12-26, GNOME 50 with Chrome). Not on a desktop with a real screen, which a key would wake up.
+func (h *helper) addKeyboard(sess backend.Session) {
+	if st := sess.Stream(); !st.Virtual && !strings.HasPrefix(st.Name, "Meta-") { // Meta-N: Mutter's virtual monitors
+		return
+	}
+	if err := errors.Join(sess.Key(keyUnknown, true), sess.Key(keyUnknown, false)); err != nil {
+		h.log.Warn("cannot prepare the virtual keyboard; the first key may be lost", "err", err)
+	}
+}
+
 // startCapture starts screen sharing: the Mutter session, the encoder, the IBus engine, clipboard sharing and the
 // secure input scene. When the session is closed from outside, sess.Done is closed (handled by serve).
 func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
@@ -473,6 +488,7 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 	h.log.Info("screen sharing session started (GNOME shows an indicator in the top bar)",
 		"monitor", st.Name, "virtual", st.Virtual, "size", fmt.Sprintf("%dx%d", st.Width, st.Height),
 		"pointer", fmt.Sprintf("%.0fx%.0f", st.PointerWidth, st.PointerHeight), "node", st.Node, "cursor_metadata", st.CursorMetadata)
+	h.addKeyboard(sess)
 	cp := &capture{sess: sess, in: inject.New(sess, h.log, h.paste), encDone: make(chan struct{}), badShapes: map[uint32]bool{}}
 	h.setupText(cp)
 	if cm, ok := cp.committer.(*ibus.Committer); ok {

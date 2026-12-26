@@ -113,6 +113,9 @@ type Status struct {
 	Trial       *Trial    `json:"trial,omitempty"`
 	Last        *Last     `json:"last,omitempty"`
 	TrialPeriod int       `json:"trial_period_s"`
+	// Network is the allowed VPN network if the gateway listens on one; NetworkState is "open", or why it is closed
+	Network      string `json:"network,omitempty"`
+	NetworkState string `json:"network_state,omitempty"`
 }
 
 // Trial is the state while waiting for confirmation.

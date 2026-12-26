@@ -33,15 +33,23 @@ func isTailnetAddr(a netip.Addr) bool {
 // peerFilter decides which peers a socket on a Tailscale address accepts. Binding to the address is not enough to be
 // reachable through Tailscale only: an operating system may also accept packets for it that arrive on another
 // interface (Linux does), so a device on the same LAN could reach it with a route to this machine. Only the peer's
-// address is looked at, not the interface: TLS and the passkey do not rely on this filter.
+// address is looked at, not the interface: TLS and the passkey do not rely on this filter. (The sockets for an allowed
+// network use it too, and are bound to the interface as well; see Binding.)
 type peerFilter struct {
 	allow func(netip.Addr) bool
+	valid func() bool // nil, or whether anything is accepted now (Binding.Valid)
+	msg   string      // the warning
 
 	mu   sync.Mutex
 	last time.Time // last warning (at most one per minute)
 }
 
+const tailnetMsg = "ignoring traffic to the Tailscale address from an address outside Tailscale"
+
 func (f *peerFilter) ok(from netip.Addr) bool {
+	if f.valid != nil && !f.valid() {
+		return false
+	}
 	if f.allow(from.Unmap().WithZone("")) {
 		return true
 	}
@@ -52,7 +60,7 @@ func (f *peerFilter) ok(from netip.Addr) bool {
 	}
 	f.mu.Unlock()
 	if warn {
-		slog.Warn("ignoring traffic to the Tailscale address from an address outside Tailscale", "remote", from.String())
+		slog.Warn(f.msg, "remote", from.String())
 	}
 	return false
 }
@@ -60,7 +68,7 @@ func (f *peerFilter) ok(from netip.Addr) bool {
 // filterTCP returns l, or on a Tailscale address l with the filter.
 func filterTCP(l net.Listener) net.Listener {
 	if a, ok := l.Addr().(*net.TCPAddr); ok && IsTailnet(a.IP) {
-		return &filterListener{Listener: l, f: &peerFilter{allow: isTailnetAddr}}
+		return &filterListener{Listener: l, f: &peerFilter{allow: isTailnetAddr, msg: tailnetMsg}}
 	}
 	return l
 }
@@ -69,7 +77,7 @@ func filterTCP(l net.Listener) net.Listener {
 func filterUDP(c net.PacketConn, local net.Addr) net.PacketConn {
 	u, isUDP := c.(*net.UDPConn)
 	if a, ok := local.(*net.UDPAddr); ok && isUDP && IsTailnet(a.IP) {
-		return &filterPacketConn{PacketConn: u, u: u, f: &peerFilter{allow: isTailnetAddr}}
+		return &filterPacketConn{PacketConn: u, u: u, f: &peerFilter{allow: isTailnetAddr, msg: tailnetMsg}}
 	}
 	return c
 }

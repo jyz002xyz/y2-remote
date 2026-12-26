@@ -99,7 +99,7 @@ func Keys() []string {
 
 // unmanaged lists flags that cannot be changed through the admin socket (so the reason can be reported).
 var unmanaged = map[string]bool{"web": true, "socket": true, "admin-socket": true, "cred-dir": true, "audit-log": true, "debug": true,
-	"config": true, "settings-trial": true}
+	"config": true, "settings-trial": true, "allow-network": true}
 
 // normalize normalizes a value read from a file as far as possible (unchanged if it cannot be parsed; for comparison
 // and display).
@@ -122,10 +122,16 @@ func splitHostPort(v string) (string, int, error) {
 	return host, p, nil
 }
 
+// errNetworkFile: which networks the gateway listens on is decided in the settings file or on the command line only.
+var errNetworkFile = errors.New("network can only be set in the settings file or with a flag")
+
 func normListen(v string) (string, error) {
 	host, port, err := splitHostPort(v)
 	if err != nil {
 		return "", err
+	}
+	if host == server.NetworkHost {
+		return "", errNetworkFile
 	}
 	if host == "tailscale" {
 		return net.JoinHostPort(host, strconv.Itoa(port)), nil
@@ -140,6 +146,9 @@ func normListen(v string) (string, error) {
 func normICEIP(v string) (string, error) {
 	if v == "" || v == "tailscale" {
 		return v, nil
+	}
+	if v == server.NetworkHost {
+		return "", errNetworkFile
 	}
 	ip, err := server.ValidateICEIP(v)
 	if err != nil {

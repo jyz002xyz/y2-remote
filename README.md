@@ -20,8 +20,18 @@ It is designed to be used by the single owner of the host, inside a closed netwo
 - **The idea**: y2-remote concentrates on the remote desktop itself. Making a device able to reach the host over the network is left to
   other software made for that, of which Tailscale is the best-known example. Where devices can already reach the host directly,
   y2-remote alone should be enough
-- **This version**: the gateway listens only on the machine itself (loopback) and on the machine's Tailscale address. **From another
-  device it can be used only through Tailscale.** It does not work over a plain LAN or another VPN, even if the device can reach the host
+- **By default** the gateway listens only on the machine itself (loopback) or on its Tailscale address. Nothing else can reach it
+
+There are two ways:
+
+| | Through Tailscale (the standard way) | On your own network |
+|---|---|---|
+| For whom | Most people. Works from anywhere | People who do not want to use Tailscale: at home on the LAN, or from outside through a WireGuard VPN they run |
+| Certificate | Tailscale can provide it | [Your own](#choosing-a-certificate) |
+| Who reaches the login page | The devices of your tailnet | **Every device in the network** |
+| How to set it up | The steps below | [Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard), [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) (Linux only) |
+
+If you are not sure, use Tailscale.
 
 Languages: the browser client, the settings app and `y2-remotectl` are shown in English by default and in Japanese for a Japanese
 browser or locale (the browser client can also be switched in the Settings tab of the HUD; see [docs/SETTINGS.md](docs/SETTINGS.md)).
@@ -139,6 +149,7 @@ Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.
 6. From then on, open `https://host1.tailnet-example.ts.net/` and log in. Administrators can list and delete passkeys at `/admin`
 
 If it does not work, look at `journalctl --user -u y2-remote-gateway -u y2-remote-helper`.
+Logs and the output of the commands contain names and addresses of your network. Replace them before you show them to others.
 To keep the gateway running while you are logged out, run `loginctl enable-linger`.
 
 ## Choosing a certificate
@@ -150,10 +161,10 @@ from Tailscale's encryption, which the browser does not know about. The exceptio
 |---|---|---|---|
 | Tailscale's certificate (the standard way, used above) | Most people | None | The machine's and the tailnet's name |
 | Your own domain and a public certificate authority | People who have a domain | None | The names in the certificate. With a wildcard certificate (`*.rd.example.net`) only the domain, not the machine's name; but whoever gets its key can pose as every host under it |
-| Your own certificate authority, or a self-signed certificate | People who want no name published and can manage it themselves | **Every device must be set to trust it** | None |
+| Your own certificate authority | People who want no name published and can manage it themselves | **Every device must be set to trust it** | None |
 
 - An entry in the public log (Certificate Transparency) cannot be removed. Choose a machine name without your name, your company or its purpose
-- The certificate does not change who can reach the gateway: in this version, other devices need Tailscale with every method
+- The certificate does not change who can reach the gateway: that is decided by where it listens ([How devices reach the host](#how-devices-reach-the-host))
 - For the last two, see [Direct TLS setup](docs/CONFIGURATION.md#direct-tls-setup-tls-terminated-by-the-gateway): the names, files and permissions needed, and how a renewal is picked up
 
 ### Your own certificate authority
@@ -163,6 +174,8 @@ Where the authority is not trusted, Chrome refuses passkeys even if you click th
 
 - **Whoever has the authority's key can pose as any other site towards the devices that trust it.** Do not keep the key on the host; store it offline
   when you are not using it. If your tool can, limit the names the authority may issue for (name constraints)
+- For the same reason, do not make devices trust a self-signed certificate: its key has to be on the host, and usual ways to make one
+  (such as `openssl req -x509`) produce a certificate that is itself an authority
 - The name in the certificate must be the name in the URL you open, and the RP ID must be that name or a parent domain of it. If you change the RP ID later, passkeys must be registered again
 - You keep track of the expiry yourself: the gateway does not start with an expired certificate
 - To make the certificates, follow the documentation of a tool such as [OpenSSL](https://docs.openssl.org/), [step-ca](https://smallstep.com/docs/step-ca/) or [mkcert](https://github.com/FiloSottile/mkcert)

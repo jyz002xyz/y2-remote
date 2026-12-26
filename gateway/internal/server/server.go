@@ -15,6 +15,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -38,17 +39,21 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/ratelimit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
 // Config is the gateway configuration.
 type Config struct {
-	Listen      string // HTTP/WebSocket listen address (ip:port; loopback or the Tailscale address range)
-	ICEPort     int    // ICE UDP/TCP port
-	ICEIP       string // IP used for ICE (empty means the Listen IP); loopback or the Tailscale address range
-	WebDir      string // directory of the static client
-	Socket      string // helper IPC socket
-	AdminSocket string // admin socket (issuing enrollment tokens)
+	Listen  string // HTTP/WebSocket listen address (ip:port; loopback or the Tailscale address range)
+	ICEPort int    // ICE UDP/TCP port
+	ICEIP   string // IP used for ICE (empty means the Listen IP); loopback or the Tailscale address range
+	// AllowNetwork is the network to listen on when Listen is network:<port> (one value; internal/vpnnet and
+	// internal/lannet)
+	AllowNetwork []string
+	WebDir       string // directory of the static client
+	Socket       string // helper IPC socket
+	AdminSocket  string // admin socket (issuing enrollment tokens)
 
 	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
 	// In the serve setup, specify the MagicDNS name used by tailscale serve.
@@ -142,11 +147,21 @@ func ValidateAllowHost(h string) error {
 type Plan struct {
 	ListenIP   net.IP
 	ListenPort int
+	Network    AllowedNetwork // listen on this network while it is present; ListenIP and ICEIP are nil then
 	Loopback   bool
 	TLS        bool
 	ICEIP      net.IP
 	Origins    []string
 	Hosts      map[string]bool // values accepted as the Host header
+}
+
+// vpn returns the range of the VPN to listen on (the zero Prefix if there is none). A LAN is not one: a device there
+// can take any number of IPv6 addresses.
+func (p *Plan) vpn() netip.Prefix {
+	if n, ok := p.Network.(vpnnet.Network); ok {
+		return n.Prefix
+	}
+	return netip.Prefix{}
 }
 
 // PerSourceLimit reports whether login/enrollment failures are counted per source IP.
@@ -157,22 +172,40 @@ func (p *Plan) PerSourceLimit() bool { return p.TLS && !p.Loopback }
 
 // MakePlan validates the configuration (without touching files or sockets).
 // Startup rules (docs/ARCHITECTURE.md):
-//   - -listen only on loopback or the Tailscale address range
+//   - -listen only on loopback, the Tailscale address range, or the VPN network given by -allow-network (network:<port>)
 //   - -tls-cert / -tls-key are required when listening anywhere other than loopback
 //   - ICE uses only the host candidate of -ice-ip (or the -listen IP if not given)
 //   - the RP ID equals the host of an allowed Origin or is its parent domain
 func MakePlan(cfg Config) (*Plan, error) {
-	ip, port, err := ValidateListen(cfg.Listen)
+	nw, err := ParseAllowNetwork(cfg.AllowNetwork)
+	if err != nil {
+		return nil, err
+	}
+	var ip net.IP
+	port, onNetwork, err := NetworkListenPort(cfg.Listen)
+	if !onNetwork {
+		ip, port, err = ValidateListen(cfg.Listen)
+	}
 	if err != nil {
 		return nil, err
 	}
 	p := &Plan{ListenIP: ip, ListenPort: port, Loopback: ip.IsLoopback()}
+	switch {
+	case onNetwork && nw == nil:
+		return nil, errors.New("listen = network:<port> requires allow-network (for example: allow-network = 10.8.0.0/24 if:wg0)")
+	case onNetwork && cfg.ICEIP != "" && cfg.ICEIP != NetworkHost:
+		return nil, errors.New("with listen = network:<port>, ice-ip must be network too (or left out)")
+	case !onNetwork && cfg.ICEIP == NetworkHost:
+		return nil, errors.New("ice-ip = network requires listen = network:<port>")
+	case onNetwork:
+		p.Network = nw
+	}
 	if (cfg.TLSCert == "") != (cfg.TLSKey == "") {
 		return nil, errors.New("specify both -tls-cert and -tls-key")
 	}
 	p.TLS = cfg.TLSCert != ""
 	if !p.Loopback && !p.TLS {
-		return nil, fmt.Errorf("listening on a non-loopback address (%s) requires -tls-cert and -tls-key", ip)
+		return nil, fmt.Errorf("listening on a non-loopback address (%s) requires -tls-cert and -tls-key", cfg.Listen)
 	}
 	if cfg.ICEPort < 1 || cfg.ICEPort > 65535 {
 		return nil, fmt.Errorf("invalid ICE port number (%d)", cfg.ICEPort)
@@ -181,7 +214,7 @@ func MakePlan(cfg Config) (*Plan, error) {
 		return nil, errors.New("ICE port must differ from the listen port")
 	}
 	p.ICEIP = ip
-	if cfg.ICEIP != "" {
+	if cfg.ICEIP != "" && !onNetwork {
 		if p.ICEIP, err = ValidateICEIP(cfg.ICEIP); err != nil {
 			return nil, err
 		}
@@ -203,7 +236,10 @@ func MakePlan(cfg Config) (*Plan, error) {
 	}
 
 	ps := strconv.Itoa(port)
-	p.Hosts = map[string]bool{net.JoinHostPort(ip.String(), ps): true}
+	p.Hosts = map[string]bool{}
+	if ip != nil {
+		p.Hosts[net.JoinHostPort(ip.String(), ps)] = true
+	}
 	if p.Loopback {
 		p.Hosts["localhost:"+ps] = true
 	}
@@ -232,7 +268,8 @@ type Server struct {
 	audit  *audit.Log
 	admin  *admin.Server
 
-	engine *rtc.Engine
+	engine atomic.Pointer[rtc.Engine] // nil while the allowed network is closed (network.go)
+	gate   *networkGate               // nil unless listening on an allowed network
 	link   helperLink
 	cursor *cursorRelay // relay of the host cursor (cursor.go)
 
@@ -359,22 +396,29 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), SessionExtra: s.sessionExtra, Selftest: cfg.DevSelftest},
+	if s.auth, err = auth.NewService(auth.Config{RPID: cfg.RPID, RPName: cfg.RPName, Origins: plan.Origins, PerSourceLimit: plan.PerSourceLimit(), VPN: plan.vpn(), SessionExtra: s.sessionExtra, Selftest: cfg.DevSelftest},
 		store, s.audit, log.With("component", "auth")); err != nil {
 		return nil, err
 	}
 	s.auth.Sessions.OnRevoke = s.onSessionRevoked
 
-	if s.engine, err = rtc.NewEngine(plan.ICEIP, cfg.ICEPort); err != nil {
-		return nil, err
+	if plan.Network == nil {
+		e, err := rtc.NewEngine(plan.ICEIP, cfg.ICEPort)
+		if err != nil {
+			return nil, err
+		}
+		s.engine.Store(e)
+		closers = append(closers, e.Close)
 	}
-	closers = append(closers, s.engine.Close)
 
 	if s.admin, err = admin.Listen(cfg.AdminSocket, s.enroll, log.With("component", "admin")); err != nil {
 		return nil, err
 	}
 	s.admin.SetHandler(cfg.AdminHandler)
 
+	if plan.Network != nil {
+		s.gate = s.newNetworkGate()
+	}
 	s.plidCh = make(chan struct{})
 	s.profileWait = 3 * time.Second
 	s.cursor = newCursorRelay(s.cursorTarget)
@@ -430,7 +474,9 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 		}
 	}
-	s.engine.WriteFrame(f)
+	if e := s.engine.Load(); e != nil {
+		e.WriteFrame(f)
+	}
 }
 
 // resetProfileLocked resets the profile-level-id and the video parameters to unknown (call with s.mu held).
@@ -497,18 +543,25 @@ func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
 
 // Run runs the HTTP server, the helper connection and the admin socket until ctx is done.
 func (s *Server) Run(ctx context.Context) error {
-	defer s.engine.Close()
+	defer func() {
+		if e := s.engine.Load(); e != nil {
+			e.Close()
+		}
+	}()
 	if s.ownAudit {
 		defer s.audit.Close()
 	}
 	defer s.auth.FlushFailures()
-	lns, err := s.listen()
-	if err != nil {
-		s.admin.Close()
-		return err
+	var lns []net.Listener // none yet when listening on an allowed network
+	if s.plan.Network == nil {
+		var err error
+		if lns, err = s.listen(); err != nil {
+			s.admin.Close()
+			return err
+		}
 	}
-	ln := lns[0]
 	limit := newConnLimit(maxConns, maxConnsPerSource, s.log)
+	limit.vpn = s.plan.vpn()
 	srv := newHTTPServer(s.Handler())
 	srv.ConnState = limit.connState
 	scheme := "http"
@@ -531,6 +584,9 @@ func (s *Server) Run(ctx context.Context) error {
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
+		if s.gate != nil {
+			s.gate.stop()
+		}
 		s.shutdown(srv)
 		stopBack()
 		select {
@@ -540,16 +596,21 @@ func (s *Server) Run(ctx context.Context) error {
 	}()
 	recs := s.auth.Store.Records()
 	admins := s.auth.Store.AdminCount()
-	var also []string
-	for _, l := range lns[1:] {
-		also = append(also, l.Addr().String())
+	msg, listen, ice, also := "listening", "", "", []string(nil)
+	if s.plan.Network != nil {
+		msg, listen, ice = "starting; listening only while the allowed network is present", s.plan.Network.String(), "same"
+	} else {
+		listen, ice = scheme+"://"+lns[0].Addr().String()+"/", s.engine.Load().Addr()
+		for _, l := range lns[1:] {
+			also = append(also, l.Addr().String())
+		}
 	}
 	s.logWebVersion()
-	s.log.Info("listening",
-		"listen", scheme+"://"+ln.Addr().String()+"/",
+	s.log.Info(msg,
+		"listen", listen,
 		"also_listening", also,
 		"origins", s.plan.Origins,
-		"ice", s.engine.Addr(),
+		"ice", ice,
 		"rp_id", s.cfg.RPID,
 		"credentials", fmt.Sprintf("%s (%d, of which %d admin)", s.auth.Store.Path(), len(recs), admins),
 		"audit_log", s.audit.Path(),
@@ -562,18 +623,24 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.cfg.OnListening != nil {
 		s.cfg.OnListening()
 	}
+	serve := func(l net.Listener) error {
+		l = limit.wrap(l)
+		if s.certs != nil {
+			return srv.ServeTLS(l, "", "")
+		}
+		return srv.Serve(l)
+	}
+	if s.gate != nil {
+		s.gate.serve = serve
+		go s.gate.run(ctx)
+		<-shutdownDone // a network that goes away is not an error
+		return nil
+	}
 	errc := make(chan error, len(lns))
 	for _, l := range lns {
-		go func(l net.Listener) {
-			l = limit.wrap(l)
-			if s.certs != nil {
-				errc <- srv.ServeTLS(l, "", "")
-			} else {
-				errc <- srv.Serve(l)
-			}
-		}(l)
+		go func(l net.Listener) { errc <- serve(l) }(l)
 	}
-	err = <-errc
+	err := <-errc
 	if !errors.Is(err, http.ErrServerClosed) {
 		_ = srv.Close()
 		return err
@@ -1462,7 +1529,11 @@ func (s *Server) startPeer(ss *session, offer string) error {
 	var p *rtc.Peer
 	plid := s.profileLevelID(ss)
 	ss.log.Info("profile-level-id used for H.264 negotiation", "profile_level_id", plid, "level", rtc.LevelName(plid))
-	p, err := s.engine.NewPeerH264(plid, s.link, ss.log, rtc.Hooks{
+	engine := s.engine.Load()
+	if engine == nil {
+		return errors.New("the allowed network is not present")
+	}
+	p, err := engine.NewPeerH264(plid, s.link, ss.log, rtc.Hooks{
 		OnCandidate: func(c webrtc.ICECandidateInit) { ss.send(signalMsg{Type: "candidate", Candidate: &c}) },
 		OnState: func(st webrtc.PeerConnectionState) {
 			ss.mu.Lock()

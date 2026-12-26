@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/lang"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/settings"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
@@ -66,7 +67,7 @@ type cli struct {
 
 func main() {
 	defSock, _ := ipc.DefaultAdminSocketPath()
-	c := &cli{sock: defSock, lang: envLang(), out: os.Stdout, errOut: os.Stderr, in: os.Stdin, isTTY: isTerminal(os.Stdin),
+	c := &cli{sock: defSock, lang: lang.Env(), out: os.Stdout, errOut: os.Stderr, in: os.Stdin, isTTY: isTerminal(os.Stdin),
 		wait: 30 * time.Second, poll: 250 * time.Millisecond, stateFn: settings.StateDir}
 	os.Exit(c.run(os.Args[1:]))
 }
@@ -223,6 +224,14 @@ func (c *cli) status() int {
 	fmt.Fprintln(w, c.trf("Gateway: running (PID %d, version %s, started %s)", st.PID, st.Version, st.Started.Local().Format(timeFormat)))
 	for _, u := range st.URLs {
 		fmt.Fprintf(w, "  URL: %s\n", u)
+	}
+	switch {
+	case st.Network == "":
+	case st.NetworkState == "open":
+		fmt.Fprintln(w, c.trf("Allowed network %s: listening", st.Network))
+	default:
+		fmt.Fprintln(w, c.trf("Allowed network %s: not listening (%s)", st.Network, st.NetworkState))
+		fmt.Fprintln(w, c.tr("  What to do: y2-remote-gateway doctor"))
 	}
 	fmt.Fprintln(w, c.trf("Connected clients: %d", st.Clients))
 	if st.Helper {
