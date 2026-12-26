@@ -95,6 +95,9 @@ func ListenPipe(name string, allowClient *windows.SID) (*PipeListener, error) {
 func claimPipe(name, sddl string, allowClient *windows.SID) (*PipeListener, error) {
 	l, err := newPipeListener(name, sddl, allowClient)
 	if err != nil {
+		if l != nil {
+			windows.CloseHandle(l.closeEv) // nobody has seen l, and the caller may try again every second
+		}
 		return nil, err
 	}
 	return l, nil

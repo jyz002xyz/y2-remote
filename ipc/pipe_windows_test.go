@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/jyz002xyz/y2-remote/ipc/internal/winacl"
 	"golang.org/x/sys/windows"
@@ -20,6 +21,18 @@ func testPipeName(t *testing.T, role string) string {
 	t.Helper()
 	n, err := PipeName(uint32(60000+os.Getpid()%5000), role)
 	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// handleCount returns the number of handles this process has open.
+func handleCount(t *testing.T) uint32 {
+	t.Helper()
+	var n uint32
+	r, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount").
+		Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&n)))
+	if r == 0 {
 		t.Fatal(err)
 	}
 	return n
@@ -157,6 +170,16 @@ func TestPipeTaken(t *testing.T) {
 	}
 	if _, err := ListenPipe(name, selfUser(t)); !errors.Is(err, ErrPipeTaken) {
 		t.Fatalf("taken: %v", err)
+	}
+	// The user helper tries again every second for as long as the name is taken: nothing may be left behind
+	before := handleCount(t)
+	for i := 0; i < 200; i++ {
+		if _, err := ListenPipe(name, selfUser(t)); !errors.Is(err, ErrPipeTaken) {
+			t.Fatalf("taken: %v", err)
+		}
+	}
+	if n := handleCount(t); n > before+50 {
+		t.Errorf("handles: %d before, %d after 200 failed attempts", before, n)
 	}
 	l.Close()
 	l, err = ListenPipe(name, selfUser(t))

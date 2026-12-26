@@ -77,6 +77,11 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		return err
 	}
 	secure := role == ipc.PipeRoleSecure
+	// Both options are for tests. As SYSTEM, only the gateway service may connect and only the y2-wincap next to this
+	// program is started
+	if secure && (sidFlag != "" || wincap != "") {
+		return errors.New("-gateway-sid and -wincap cannot be used with -role secure")
+	}
 	sid, err := allowedSID(sidFlag)
 	if err != nil {
 		return err
