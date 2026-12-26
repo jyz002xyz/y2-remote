@@ -58,8 +58,18 @@ func TestMakePlanNetwork(t *testing.T) {
 	// allow-network alone opens nothing
 	c = base()
 	c.AllowNetwork = []string{"10.8.0.0/24 if:wg0"}
-	if p, err := MakePlan(c); err != nil || p.Network != nil {
-		t.Errorf("%+v %v", p, err)
+	other, err := MakePlan(c)
+	if err != nil || other.Network != nil {
+		t.Errorf("%+v %v", other, err)
+	}
+	for _, x := range []struct {
+		plan *Plan
+		os   string
+		ok   bool
+	}{{p, "linux", true}, {p, "windows", false}, {p, "darwin", false}, {other, "windows", true}} {
+		if err := x.plan.checkOS(x.os); (err == nil) != x.ok {
+			t.Errorf("network %v on %s: %v", x.plan.Network, x.os, err)
+		}
 	}
 }
 

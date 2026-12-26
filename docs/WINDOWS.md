@@ -1,0 +1,150 @@
+# Windows hosts: the trial version
+
+[日本語版](WINDOWS.ja.md)
+
+How to install, use, update and remove y2-remote on a Windows computer. The design is in
+[HELPER-WINDOWS.md](HELPER-WINDOWS.md).
+
+**This is a trial version. The installer is not signed.** Windows therefore cannot tell you who made it, and says so
+when you open it ([The warnings](#the-warnings)). Install it only after [checking the file](#2-check-the-file), and only
+on a computer that you manage yourself.
+
+## What works
+
+- Windows 11 (x64). Nothing else has been tried
+- **Tailscale only.** Devices reach the computer through your tailnet. Your own VPN and your own LAN
+  (`listen = network:…`) are implemented on Linux only, and the firewall rules of the installer let in addresses of the
+  tailnet only
+- The picture, mouse, keyboard, Japanese text, touch gestures, and the clipboard for text and images. Not the clipboard
+  for files, and no sound
+- The lock screen and administrator prompts (UAC). Ctrl+Alt+Del is not sent
+- The session at the computer itself. Remote Desktop sessions are not shared
+
+Everything you do from a device is visible on the computer's screen, and anyone there can use the mouse and the keyboard
+at the same time. y2-remote shows no sign on the screen that a device is connected.
+
+## 1. Before you start
+
+- An administrator account on the computer
+- Tailscale on the computer and on the device ([how to install it](https://tailscale.com/download)), logged in on both, with
+  [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled in your tailnet.
+  **The certificate makes the computer's name and your tailnet's name public for good.** Read
+  [Choosing a certificate](../README.md#choosing-a-certificate) first
+- GitHub's command-line tool, for the check below: `winget install --id GitHub.cli`, then `gh auth login` in a new terminal
+
+## 2. Check the file
+
+Download `y2-remote_<version>_amd64.msi` and `SHA256SUMS` from
+[Releases](https://github.com/jyz002xyz/y2-remote/releases), and from nowhere else. **Do not open the installer yet.**
+In PowerShell, in the folder with the two files:
+
+```powershell
+$msi = 'y2-remote_<version>_amd64.msi'
+
+# 1. The download is complete: this must print True
+(Get-FileHash -Algorithm SHA256 $msi).Hash -eq ((Select-String -Path SHA256SUMS -SimpleMatch $msi).Line -split '\s+')[0]
+
+# 2. The file was built by this repository's release workflow: this must end without an error
+gh attestation verify $msi --repo jyz002xyz/y2-remote `
+  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml --source-ref refs/tags/v<version>
+```
+
+The second check is the one that finds an exchanged file: whoever can exchange the installer can exchange `SHA256SUMS`
+too. It proves that GitHub built the file from the public source code of that version. It does not prove that the program has no
+faults, and it is no judgement by Microsoft or anyone else.
+
+**If either check fails, do not open the file.** Delete it, download it again, and if it fails again,
+[report it](../SECURITY.md).
+
+## The warnings
+
+Because the installer is not signed, Windows cannot check where it comes from. You may see:
+
+| What you see | What it means |
+|---|---|
+| The browser says that the file is not commonly downloaded | Few people have downloaded it so far. It says nothing about the contents |
+| "Windows protected your PC" (SmartScreen), "Unknown publisher" | Windows knows neither the file nor who made it |
+| "Do you want to allow this app from an unknown publisher to make changes to your device?" | The installer asks for administrator rights, and has no signature with a name |
+
+These warnings are right: Windows really does not know. They look the same for a file that someone has exchanged. So they are
+no reason to go on, and no reason to look for a way around them. What tells the two apart is the check in section 2,
+for this very file. If you have not done it, or are not sure about it, choose not to run the installer.
+
+- If the names in a warning are not those of the file you checked, stop
+- If your antivirus program reports the file, stop and [report it](../SECURITY.md)
+- If Windows does not offer to run the file at all (Smart App Control, or the rules of your organization), this version
+  cannot be used on that computer. **Do not turn off Smart App Control, SmartScreen or your antivirus program for y2-remote.**
+  Wait for a signed version
+- On a computer that belongs to your employer or school, ask those who manage it first
+
+## 3. Install and set up
+
+Open the installer. It registers two services, `y2-remote-gateway` and `y2-remote-launcher`, which start with
+Windows, and two firewall rules for addresses of the tailnet.
+
+Then open **Terminal as administrator** (right-click Start → Terminal (Admin)). Everything below runs there: other
+programs of the computer cannot change these settings.
+
+1. Look up the computer's name and address in the tailnet. The name is without the final dot
+
+   ```powershell
+   (tailscale status --peers=false --json | ConvertFrom-Json).Self.DNSName
+   tailscale ip -4
+   ```
+
+2. Write the configuration with `notepad "$env:ProgramData\y2-remote\gateway.conf"`, with your values:
+
+   ```ini
+   ice-ip = 100.101.102.103
+   rp-id = host1.tailnet-example.ts.net
+   allow-host = host1.tailnet-example.ts.net
+   ```
+
+   All settings are in [CONFIGURATION.md](CONFIGURATION.md)
+
+3. Restart the gateway, and let Tailscale provide HTTPS, inside your tailnet only (do not use `tailscale funnel`, which exposes
+   it to the internet)
+
+   ```powershell
+   Restart-Service y2-remote-gateway
+   tailscale serve --bg --https=443 http://127.0.0.1:8443
+   ```
+
+4. Register a passkey. Open the printed address (single use, valid for 10 minutes) on the device
+
+   ```powershell
+   & "$env:ProgramFiles\y2-remote\gateway.exe" enroll --admin --label phone
+   ```
+
+5. From then on, open `https://host1.tailnet-example.ts.net/` on the device and log in
+
+To connect after a restart before anybody has signed in, also turn on "Run unattended" in Tailscale's preferences. Without
+it, Tailscale connects only once somebody signs in.
+
+To stop y2-remote for a while, for example because somebody else uses the computer:
+`Stop-Service y2-remote-gateway, y2-remote-launcher`. They start again with Windows, or with `Start-Service`.
+
+If it does not work, look at the records of both programs. They contain names and addresses of your network: replace
+them before you show them to others.
+
+```powershell
+Get-WinEvent -MaxEvents 50 -FilterHashtable @{ LogName = 'Application'; ProviderName = 'y2-remote-gateway', 'y2-remote-helper' } |
+  Format-List TimeCreated, ProviderName, Message
+```
+
+## 4. Update
+
+Download and check the new version as in section 2, and open it. Settings and passkeys stay. Connected devices are
+disconnected. If the update fails, the old version is put back.
+
+There are no automatic updates. Look at [Releases](https://github.com/jyz002xyz/y2-remote/releases), or choose Watch → Custom →
+Releases on the repository's page.
+
+## 5. Remove
+
+1. `tailscale serve --https=443 off`, if nothing else of yours uses it. Otherwise Tailscale goes on forwarding to a port that
+   any program on the computer could then use
+2. Settings → Apps → Installed apps → y2-remote → Uninstall. This removes the programs, the services and the firewall rules
+3. Your settings, the registered passkeys and the audit log stay in `%ProgramData%\y2-remote`. To delete them for good, in a
+   terminal as administrator: `Remove-Item -Recurse "$env:ProgramData\y2-remote"`
+4. Delete the passkey on your devices too

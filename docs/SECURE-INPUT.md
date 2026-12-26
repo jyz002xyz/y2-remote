@@ -2,8 +2,7 @@
 
 [日本語版](SECURE-INPUT.ja.md)
 
-**Status: decided by the owner (2026-12-19); implemented on Linux and macOS. On Windows the lock screen and the secure
-desktop are implemented; password fields of applications are not detected yet, so use the key-input field for them.**
+**Status: decided by the owner (2026-12-19); implemented on Linux, macOS and Windows.**
 
 ## 1. Problem
 

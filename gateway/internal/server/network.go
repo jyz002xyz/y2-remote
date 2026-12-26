@@ -36,6 +36,14 @@ func NetworkListenPort(listen string) (port int, ok bool, err error) {
 	return port, true, nil
 }
 
+// checkOS refuses what cannot work on this operating system. The gateway would otherwise run and never listen.
+func (p *Plan) checkOS(goos string) error {
+	if p.Network != nil && goos != "linux" {
+		return errors.New("listen = network:<port> (a VPN or LAN of your own) is implemented on Linux only; use loopback or Tailscale")
+	}
+	return nil
+}
+
 // AllowedNetwork is a parsed allow-network value: a VPN (vpnnet) or a LAN (lannet).
 type AllowedNetwork interface {
 	String() string

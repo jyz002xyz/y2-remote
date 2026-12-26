@@ -56,7 +56,7 @@ Logs and the audit log are always in English.
 | Headless session | Requires GDM's `gnome-headless-session@.service` (verified with GDM 50). Not available on GDM versions without this unit; sharing the regular desktop still works |
 | Non-GNOME desktops (KDE Plasma, wlroots-based, etc.), X11 sessions | **Not supported** (the Mutter APIs are used directly) |
 | macOS hosts | Works on the one Mac it was tried on (macOS 27.3). No signed package is provided yet |
-| Windows hosts | In progress; no package is provided yet |
+| Windows hosts | Trial version for Windows 11 (x64), through Tailscale only. The installer is not signed: read [docs/WINDOWS.md](docs/WINDOWS.md) first |
 | Clients | Chrome, Edge, Firefox (desktop); Safari on iPhone/iPad. Passkey support is required |
 
 ## Installation (packages)
@@ -221,11 +221,11 @@ inside an Ubuntu container ([release.yml](https://github.com/jyz002xyz/y2-remote
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): configuration and usage
 - [docs/SETTINGS.md](docs/SETTINGS.md): changing settings while running (`y2-remotectl` CLI and `y2-remote-settings` GUI)
 - [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
-- macOS and Windows (in progress, not usable yet): [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and
+- [docs/WINDOWS.md](docs/WINDOWS.md): Windows hosts (trial version): checking the installer, setup, update and removal
+- macOS (in progress, not usable yet) and Windows: [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and
   differences), [docs/HELPER-MACOS.md](docs/HELPER-MACOS.md), [docs/HELPER-WINDOWS.md](docs/HELPER-WINDOWS.md)
 - [docs/CLIPBOARD.md](docs/CLIPBOARD.md): clipboard sharing (Linux, macOS; text and images on Windows)
-- [docs/SECURE-INPUT.md](docs/SECURE-INPUT.md): secure input on the lock screen and in password fields (implemented on
-  Linux, designed for macOS and Windows)
+- [docs/SECURE-INPUT.md](docs/SECURE-INPUT.md): secure input on the lock screen and in password fields
 - [SECURITY.md](SECURITY.md): threat model and how to report vulnerabilities
 - [CHANGELOG.md](CHANGELOG.md): changes in each version, and known limitations
 - [contrib/system/README.md](contrib/system/README.md): optional procedures that change system settings, such as the headless session

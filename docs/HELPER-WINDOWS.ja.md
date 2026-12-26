@@ -2,7 +2,8 @@
 
 [English](HELPER-WINDOWS.md)
 
-**状態：持ち主が確認済み（2026-12-19）。実装中（骨組み）。** macOS と Windows に共通の決定は [PLATFORMS.ja.md](PLATFORMS.ja.md) にあります。
+**状態：持ち主が確認済み（2026-12-19）。試用版として実装済み。** 使い方は [WINDOWS.ja.md](WINDOWS.ja.md)、macOS と Windows に
+共通の決定は [PLATFORMS.ja.md](PLATFORMS.ja.md) にあります。
 **（要確認）** と付けた項目は、試験用の仮想マシンで確かめる前提です。
 対象：Windows 11（x64）。ロック画面と UAC の確認画面（セキュアデスクトップ）は、最初の版から扱います。
 
@@ -320,8 +321,8 @@ helper（secure）は、ランチャーのほかに SYSTEM で動く唯一のコ
   - SAS のポリシーは設定しません（Ctrl+Alt+Del は未実装）
   - Windows の版は確かめません。対応するのは Windows 11（x64）だけです
   - CI で作り、ランナーの上でインストール・更新・削除を試します（`test-msi.ps1`）
-- **コード署名**：最初の版は、署名のない試用版です（**決定 D8、2026-12-23**）。そのため、Windows が SmartScreen の警告を
-  出します。ダウンロードしたファイルは `SHA256SUMS` と `gh attestation verify` で確かめてください。署名のスクリプトを
+- **コード署名**：最初の版は、署名のない試用版です（**決定 D8、2026-12-23**）。そのため Windows は、発行元が分からないと
+  警告します。ダウンロードしたファイルの確かめ方は [WINDOWS.ja.md](WINDOWS.ja.md#2-ファイルを確かめる) にあります。署名のスクリプトを
   渡せば（`Y2_SIGN_SCRIPT`）、`build-msi.ps1` が実行ファイルとインストーラーに署名します
 - `uiAccess` は使いません（**決定、2026-12-23**）
 
