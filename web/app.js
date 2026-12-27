@@ -52,6 +52,8 @@
   const noVideoEl = $('no-video');
   let connectedAt = 0;       // performance.now() when the WebRTC connection first came up (0: not connected)
   let helperState = '';      // the gateway's report on the helper: 'up', 'down' ('' until the first report)
+  let helperGone = 0;        // performance.now() when helperState became 'down'
+  let noPicture = '';        // why the helper has no picture (no_picture; '': not told, or there is one)
   let imeAnchor = null;      // where the input field goes (normalized video coordinates {x, y}): the last click or tap; with a mouse, the host cursor
   let imePlaceQueued = false;
   let imeSinkPos = null;     // current position of the input field {left, top} (not moved while composing)
@@ -305,6 +307,7 @@
     showInputBlocked(false);
     connectedAt = 0;
     helperState = ''; // the next connection gets its own report
+    noPicture = '';
     coverPicture(0); // the next connection counts its frames from 0
     updateNoVideo(null);
     clip.detach(); // running transfers end; nothing partial is kept
@@ -601,6 +604,7 @@
         if (selftest) console.log('SELFTEST helper disconnected');
         showScene(null);
         showInputBlocked(false);
+        if (helperState !== 'down') helperGone = performance.now();
         helperState = 'down'; // the middle of the screen says so after NO_VIDEO_MS (the bar above may be hidden)
         coverPicture(Infinity);
         updateSummary();
@@ -644,6 +648,9 @@
       if (selftest) console.log('SELFTEST input_dropped shown');
     } else if (m.type === 'input_blocked') {
       showInputBlocked(m.active === true);
+    } else if (m.type === 'no_picture') {
+      noPicture = typeof m.reason === 'string' ? m.reason : ''; // shown by updateNoVideo
+      if (selftest) console.log('SELFTEST no_picture ' + (noPicture || 'over'));
     } else if (m.type === 'capture_closed') {
       onCaptureClosed(m.reason);
     } else if (m.type === 'idle_warning') {
@@ -2513,7 +2520,7 @@
     else if (!captureClosed && !connectedAt) kind = offlineSince && now - offlineSince >= K.NO_VIDEO_MS ? 'offline' : null;
     else {
       const fresh = decoded > coverFrames ? decoded : (video.classList.contains('covered') ? 0 : decoded);
-      kind = K.noVideoNotice(helperState === 'up' ? Math.max(connectedAt, newPictureSince) : connectedAt, now, fresh, helperState, captureClosed, scene);
+      kind = K.noVideoNotice(helperState === 'up' ? Math.max(connectedAt, newPictureSince) : connectedAt, now, fresh, helperState, captureClosed, scene, noPicture, helperGone);
     }
     showNoVideo(kind);
   }
@@ -2524,6 +2531,9 @@
     switch (kind) {
       case 'stopped': text = captureClosed; break;
       case 'screen': text = msg('No picture from the computer: its screen may be off, screen recording may not be allowed, or capturing failed. Check the computer, then press "Reconnect"'); break;
+      case 'permission': text = msg('No picture from the computer: screen recording is not allowed there. Allow it in the computer\'s privacy settings, then press "Reconnect"'); break;
+      case 'display_off': text = msg('No picture from the computer: its screen is off. Moving the pointer or pressing a key here may turn it on'); break;
+      case 'failed': text = msg('No picture from the computer: capturing its screen failed. y2-remote tries again; if that does not help, look at its log on the computer'); break;
       case 'locked': text = msg('No picture from the computer: it is locked. Unlock it at the computer, then press "Reconnect"'); break;
       case 'helper': text = msg('No picture: y2-remote is not running on the computer (its helper is not connected)'); break;
       case 'offline': text = msg('Not connected to the computer. Trying again; the picture comes back when the connection does'); break;
@@ -4347,7 +4357,7 @@
       bar: $('clip-bar'), avail: $('clip-avail'), copy: $('clip-copy'), download: $('clip-download'), row: $('clip-row'),
       send: $('clip-send'), sendTerm: $('clip-send-term'), files: $('clip-files'), fileInput: $('clip-file-input'),
       status: $('clip-status'), state: $('clip-state'), device: $('clip-device'),
-      askHint: $('clip-hint'), ask: $('clip-ask'), askText: $('clip-ask-text'), askRetry: $('clip-ask-retry'), askClose: $('clip-ask-close'),
+      askHint: $('clip-hint'), ask: $('clip-ask'), askText: $('clip-ask-text'), askBox: $('clip-ask-box'), askRetry: $('clip-ask-retry'), askClose: $('clip-ask-close'),
     },
     placeAsk,
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),

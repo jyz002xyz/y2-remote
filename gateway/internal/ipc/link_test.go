@@ -115,6 +115,30 @@ func TestCaptureOnDemand(t *testing.T) {
 	}
 }
 
+// The helper sends no_picture only to a gateway that says it understands it
+func TestDeclaresNoPicture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	l, err := proto.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	_, stop := runLink(t, path)
+	defer stop()
+	nc, err := proto.AcceptChecked(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleHelper, Platform: proto.PlatformMock}, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Remote().Has(proto.CapNoPicture) {
+		t.Fatal("no_picture not declared")
+	}
+}
+
 func TestCaptureNotSentWithoutCapability(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")
 	kinds, stopHelper := fakeHelper(t, path, []string{proto.CapTextInput})

@@ -879,6 +879,11 @@ func (s *session) startCapture(ctx context.Context) {
 			// Do not continue while video cannot be sent: close the connection; the gateway reconnects and sends
 			// capture_start again
 			s.log.Warn("video output stopped; closing the connection", "err", err)
+			if s.c.Remote().Has(ipc.CapNoPicture) { // an older gateway does not know the message
+				if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: ipc.NoPictureFailed}); err != nil {
+					s.log.Debug("cannot send no_picture", "err", err)
+				}
+			}
 			s.c.Close()
 		}
 	}()

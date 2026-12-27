@@ -136,6 +136,9 @@ const (
 	// CapFitScreen means the helper shares a virtual monitor whose size the client can choose (CONTROL set_screen). A
 	// helper that shares a real monitor does not declare it (added 2026-12-28)
 	CapFitScreen = "fit_screen"
+	// CapNoPicture is declared by the gateway: it understands CONTROL no_picture. The helper sends that message only to a
+	// gateway that declares it, as an older one closes the connection on an unknown CONTROL (added 2026-12-28)
+	CapNoPicture = "no_picture"
 )
 
 // Secure input scenes (CONTROL input_scene)

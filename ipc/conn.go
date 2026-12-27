@@ -154,7 +154,7 @@ func allowed(role string, m Message) error {
 				v.Kind == CtrlCursorMode || v.Kind == CtrlIMEReverted || v.Kind == CtrlInputScene ||
 				v.Kind == CtrlSecureInputRefused || v.Kind == CtrlInputCounts || v.Kind == CtrlDesktop ||
 				v.Kind == CtrlInputBlocked || v.Kind == CtrlElevatedFront || v.Kind == CtrlCaptureClosed ||
-				v.Kind == CtrlTextUndelivered || v.Kind == CtrlSoundState
+				v.Kind == CtrlTextUndelivered || v.Kind == CtrlSoundState || v.Kind == CtrlNoPicture
 		case *ClipData:
 			ok = true
 		case *ClipControl:

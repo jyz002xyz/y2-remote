@@ -822,13 +822,17 @@
     }
     if (state === 'blocked') return msg('The browser blocks reading the clipboard on this site. Allow "Clipboard" in the site settings (the icon at the left of the address), then try again');
     if (state === 'again') {
-      if (b.touch) return msg('The clipboard could not be read again. Another way: on the Input tab, touch and hold "Send as keystrokes" and paste there (only characters on the keyboard)');
+      if (b.touch) return msg('The clipboard could not be read again. Another way: touch and hold the box below, and choose "Paste"');
       return msg('The clipboard could not be read again. Another way: click the remote screen and press {key}', { key: b.mac ? '⌘V' : 'Ctrl+V' });
     }
     if (b.family === 'chromium') return msg('The clipboard could not be read. Try again, and choose "Allow" if the browser asks');
     if (b.family === 'firefox') return msg('The clipboard could not be read. Try again, then press "Paste" in the small menu');
     return msg('The clipboard could not be read. Try again, then press "Paste"');
   }
+
+  // askBox: whether the box to paste into is shown. The browser asks nothing when someone pastes there, and it takes
+  // pictures too. Only for touch: with a keyboard, the paste key on the remote screen is shorter
+  function askBox(state, touch) { return touch && (state === 'again' || state === 'blocked'); }
 
   // createAsk follows the reads. env:
   //   read() -> promise of the content (called at once, inside the click: a later call would be refused),
@@ -896,6 +900,7 @@
       release() { if (env.freezes && hinted) { setHint(true); hintLater(false, ASK_RELEASE_MS); } }, // no click follows a long press
       cancel() { if (env.freezes) setHint(false); },
       close,
+      stay() { if (state) setPanel(state); }, // the box is being used: the time starts again
       reset() { setHint(false); close(); },
     };
   }
@@ -925,7 +930,7 @@
 
   // createBrowser wires a controller to the page. opts:
   //   I (Y2I18n), dom ({ bar, avail, copy, download, row, send, files, fileInput, status, state, device, askHint,
-  //   ask, askText, askRetry, askClose }), video, placeAsk(el, point) (puts askHint or ask away from the point pressed),
+  //   ask, askText, askBox, askRetry, askClose }), video, placeAsk(el, point) (puts askHint or ask away from the point pressed),
   //   isInputTarget(target) -> bool (where a paste goes to the host), pasteKey() (sends the paste key combination),
   //   notify(message, level), log(line), storage, noteError(where, e),
   //   scene() -> the secure input scene, typeText(text) (a text paste in a secure input scene is typed instead)
@@ -1085,10 +1090,12 @@
     let askAction = null;          // what "Try again" repeats: sends the content that was read
     const askShow = (el, text, state) => {
       el.hidden = !state;
+      const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+      if (el === dom.ask) dom.askBox.hidden = !askBox(state, touch);
       if (state) {
         I.setText(text, askMessage(state, {
           family: askFamily(nav),
-          touch: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches,
+          touch,
           mac: /^Mac/.test(nav.platform || ''),
         }));
         opts.placeAsk(el, askPoint);
@@ -1132,6 +1139,18 @@
       });
     }
     reads(dom.askRetry, null);
+    // The box takes a paste and nothing else; what is pasted never gets into the page
+    dom.askBox.addEventListener('beforeinput', (ev) => ev.preventDefault());
+    dom.askBox.addEventListener('drop', (ev) => ev.preventDefault());
+    for (const t of ['pointerdown', 'focus']) dom.askBox.addEventListener(t, () => ask.stay());
+    dom.askBox.addEventListener('paste', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const c = pasteContent(ev.clipboardData);
+      const act = askAction;
+      if (c) { dom.askBox.blur(); ask.close(); }
+      if (act) sendContent(c, act(c)).catch((e) => opts.noteError('clipboard', e));
+    });
     dom.askClose.addEventListener('click', (ev) => { ev.stopPropagation(); dom.askClose.blur(); ask.close(); });
 
     // "Send clipboard to host": the content only (the host application is not told to paste)
@@ -1326,7 +1345,7 @@
     KINDS, CHUNK, HEADER, MAX_BUFFERED, LOW_WATER, STALL_MS, DEVICE_KEY, LIMITS,
     validName, validPolicy, parseControl, encodeChunk, parseChunk, effective, checkItems, loadDevice, saveDevice,
     createAssembler, isPNG, decodeText, downloadName, notices, hostState, pasteContent, autoCopySupported, createController,
-    ASK_DELAY_MS, ASK_REFUSED_MS, BUBBLE_X, BUBBLE_Y, askFamily, askMessage, createAsk, askPlace, createBrowser,
+    ASK_DELAY_MS, ASK_REFUSED_MS, BUBBLE_X, BUBBLE_Y, askFamily, askMessage, askBox, createAsk, askPlace, createBrowser,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Clipboard = api;

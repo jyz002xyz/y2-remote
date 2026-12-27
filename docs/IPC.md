@@ -426,8 +426,8 @@ helper again when no picture has come since capturing was asked for (its start m
 
 The client covers the picture as soon as it is no longer live (sharing stopped, the helper gone, the connection ended)
 and shows it again with the first new frame. In its place it says why: stopped on the host, the helper is not connected,
-the host is locked, or not connected to the gateway. The display being off, a withdrawn permission and a failed capture
-share one text, because the helper reports none of them.
+the host is locked, or not connected to the gateway. When the helper tells the reason (`no_picture`, section 9.4), it also
+says whether the display is off, screen recording is not allowed or capturing failed; otherwise these three share one text.
 
 ### 9.4 Windows and macOS: platform `windows`, text method `keyevent`, capability `secure_desktop`
 
@@ -454,6 +454,14 @@ share one text, because the helper reports none of them.
   program. The gateway logs each change (`blocked=true|false`), keeps the state until capturing stops or the helper
   disconnects, relays `{"type":"input_blocked","active":…}` to the client and replays `true` when the control channel
   opens; the client shows a notice for as long as it lasts
+- CONTROL `no_picture` (helper → gateway, all hosts, field `reason`: required; added 2026-12-28): why there is no picture
+  although screen sharing was asked for. `permission`: the system does not allow screen recording (macOS). `display_off`:
+  the display is off (Linux, macOS). `failed`: capturing or encoding failed. The helper sends it only when it knows the reason,
+  and only to a gateway that declares the capability `no_picture` in its HELLO (an older gateway closes the connection on
+  an unknown CONTROL). Error texts stay in the helper's log. The gateway relays
+  `{"type":"no_picture","reason":…}` to the client and replays it when the control channel opens. The next video frame
+  ends it (`reason` is then empty). It survives the helper connecting again, because the helper closes the connection after
+  a failure
 
 ### 9.5 Sound of the host: AUDIO_FRAME (0x0D), capability `sound`
 

@@ -378,6 +378,26 @@ func virtualProperties(w, h int, refresh float64, cursorMode uint32) map[string]
 	}
 }
 
+// DisplayOff reports whether the displays are switched off (DisplayConfig's PowerSaveMode: 0 on, 1 to 3 standby, suspend
+// and off, -1 not supported). It only reads.
+func DisplayOff(ctx context.Context) (bool, error) {
+	c, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return false, err
+	}
+	defer c.Close()
+	var v dbus.Variant
+	if err := c.Object(dcBus, dcPath).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, dcBus, "PowerSaveMode").Store(&v); err != nil {
+		return false, err
+	}
+	return powerSaveOff(v.Value()), nil
+}
+
+func powerSaveOff(v any) bool {
+	n, ok := v.(int32)
+	return ok && n > 0
+}
+
 // PrimaryConnector returns, from a DisplayConfig.GetCurrentState reply, the connector name of the first monitor of the
 // primary logical monitor. If there is no primary, the first logical monitor is used.
 func PrimaryConnector(body []any) (string, error) {

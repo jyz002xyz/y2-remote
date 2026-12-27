@@ -377,6 +377,70 @@ func TestInputBlockedForwarded(t *testing.T) {
 	}
 }
 
+// no_picture reaches the client, is logged once per reason, and is kept for a client that connects later until a video
+// frame arrives or capturing stops; a helper that connects again does not end it
+func TestNoPictureForwarded(t *testing.T) {
+	s := newTestServer(t, base())
+	logs := &lockedBuffer{}
+	s.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var mu sync.Mutex
+	var sent []string
+	s.testToClient = func(v any) {
+		if m, ok := v.(map[string]any); ok && m["type"] == "no_picture" {
+			mu.Lock()
+			sent = append(sent, m["reason"].(string))
+			mu.Unlock()
+		}
+	}
+	withHelper(t, s, nil)
+	frame := func() { s.onHelperVideo(&ipc.VideoFrame{Data: []byte{0, 0, 0, 1, 0x41}}) }
+	frame()
+	for _, r := range []string{ipc.NoPictureFailed, ipc.NoPictureFailed, ipc.NoPictureDisplayOff} {
+		s.onHelperControl(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: r})
+	}
+	s.pushHelperStatus()
+	if r := s.noPicture.Load(); r == nil || *r != ipc.NoPictureDisplayOff {
+		t.Fatal("no_picture not kept")
+	}
+	frame()
+	frame()
+	mu.Lock()
+	got := strings.Join(sent, ",")
+	mu.Unlock()
+	if got != "failed,failed,display_off," || s.noPicture.Load() != nil {
+		t.Fatalf("to the client: %q", got)
+	}
+	if n := strings.Count(logs.String(), "has no picture"); n != 2 {
+		t.Fatalf("logged %d times (want one line per reason): %s", n, logs.String())
+	}
+	s.onHelperControl(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: ipc.NoPictureFailed})
+	s.updateCapture() // no client: capturing stops
+	if s.noPicture.Load() != nil {
+		t.Fatal("no_picture kept after capturing stopped")
+	}
+}
+
+// A device that connects after the helper told why there is no picture hears it too
+func TestNoPictureToLaterDevice(t *testing.T) {
+	r := newSoundRig(t, base())
+	r.device(t) // keeps the screen shared
+	r.onHelperControl(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: ipc.NoPictureDisplayOff})
+	d := r.device(t)
+	for end := time.After(5 * time.Second); ; {
+		select {
+		case m := <-d.told:
+			if strings.Contains(m, `"no_picture"`) {
+				if !strings.Contains(m, `"display_off"`) {
+					t.Fatal(m)
+				}
+				return
+			}
+		case <-end:
+			t.Fatal("not told")
+		}
+	}
+}
+
 // host_layout and clip_policy reach a helper with the capabilities when it connects and when settings change; never a
 // helper without them
 func TestHelperStatePushed(t *testing.T) {

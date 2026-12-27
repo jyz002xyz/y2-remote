@@ -27,6 +27,10 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - "Fit to this device" in the Settings tab gives a host without a monitor a screen in the shape of your phone, tablet or window, with
   text that can be read, also after turning the device. Off by default. Windows that had to shrink do not grow back
   ([The size of the screen](docs/ARCHITECTURE.md#the-size-of-the-screen)). Linux only
+- When there is no picture, the page says why if the computer can tell: its screen is off (Linux), screen recording is not allowed
+  (macOS), or capturing failed
+- When a touch device's clipboard could not be read twice, a box appears: hold a finger on it and choose "Paste" to send text,
+  pictures or files ([Clipboard](docs/CLIPBOARD.md))
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
   lost before, mostly noticed in Chrome and Chromium
