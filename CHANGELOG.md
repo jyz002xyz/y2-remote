@@ -33,7 +33,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - Text from an input method no longer goes through the clipboard for a whole connection now and then, because switching to the direct
   method had failed once at the start
 - When IBus is restarted on the host, text from an input method arrives again a few seconds later. You had to reconnect before
-- Headless sessions: the first letter you type after connecting now arrives. It was usually lost before
+- Headless sessions: the first letter you type and the first tap after connecting now arrive. The letter was usually lost before, the
+  tap always
 - Sharing could go on when a device connected again right after the stop button was pressed on the host. It now stays stopped until
   "Reconnect" is pressed
 - Keeping new settings after the gateway got halfway through reverting them really keeps them

@@ -470,15 +470,20 @@ type link struct {
 // keyUnknown is evdev's KEY_UNKNOWN, which no keyboard layout gives a meaning.
 const keyUnknown = 240
 
-// addKeyboard makes Mutter add its virtual keyboard before the user types. A headless session has no other keyboard, and
-// when the first key adds one, the focused window loses the focus for a moment: the first letter was usually lost
-// (measured 2026-12-26, GNOME 50 with Chrome). Not on a desktop with a real screen, which a key would wake up.
-func (h *helper) addKeyboard(sess backend.Session) {
+// addDevices makes Mutter add its virtual keyboard and pointer before the user types or taps. A headless session has no
+// others, and when the first key adds the keyboard, the focused window loses the focus for a moment: the first letter was
+// usually lost (measured 2026-12-26, GNOME 50 with Chrome). When the first tap adds the pointer, it is over before the
+// applications have taken notice of the pointer, and was always lost (measured 2026-12-28, GNOME 50 with GTK 4; a mouse
+// moves before it clicks). A scroll by nothing adds it. Not on a desktop with a real screen, which a key would wake up.
+func (h *helper) addDevices(sess backend.Session) {
 	if st := sess.Stream(); !st.Virtual && !strings.HasPrefix(st.Name, "Meta-") { // Meta-N: Mutter's virtual monitors
 		return
 	}
 	if err := errors.Join(sess.Key(keyUnknown, true), sess.Key(keyUnknown, false)); err != nil {
 		h.log.Warn("cannot prepare the virtual keyboard; the first key may be lost", "err", err)
+	}
+	if err := sess.AxisSmooth(0, 0); err != nil {
+		h.log.Warn("cannot prepare the virtual pointer; the first tap may be lost", "err", err)
 	}
 }
 
@@ -500,7 +505,7 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 	h.log.Info("screen sharing session started (GNOME shows an indicator in the top bar)",
 		"monitor", st.Name, "virtual", st.Virtual, "size", fmt.Sprintf("%dx%d", st.Width, st.Height),
 		"pointer", fmt.Sprintf("%.0fx%.0f", st.PointerWidth, st.PointerHeight), "node", st.Node, "cursor_metadata", st.CursorMetadata)
-	h.addKeyboard(sess)
+	h.addDevices(sess)
 	cp := &capture{sess: sess, in: inject.New(sess, h.log, h.paste), encDone: make(chan struct{}), badShapes: map[uint32]bool{}}
 	h.setupText(cp)
 	if cm, ok := cp.committer.(*ibus.Committer); ok {
