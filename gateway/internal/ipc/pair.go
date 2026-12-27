@@ -115,6 +115,15 @@ func (p *Pair) handlers(s side) Handlers {
 				p.mu.Lock()
 				p.scene[s] = c.Scene
 				p.mu.Unlock()
+			case proto.CtrlCaptureClosed:
+				// Stopped at the computer: both helpers stop, and it is passed on whatever the video side is now (a
+				// UAC prompt can come up at the same moment)
+				p.links[s].CaptureClosed()
+				p.SetCapture(false)
+				if p.h.OnControl != nil {
+					p.h.OnControl(c)
+				}
+				return
 			case proto.CtrlSecureInputRefused:
 				// The refusal comes from the helper that took the input: passed on from the input side too, whatever
 				// the video side is (decided 2026-12-22: while an elevated window is in front, the secure helper takes

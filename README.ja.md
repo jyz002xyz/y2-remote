@@ -56,7 +56,7 @@ y2-remote が受け持つのはリモートデスクトップだけです。端�
 | ヘッドレスセッション | GDM の `gnome-headless-session@.service` が要ります（GDM 50 で確認）。このユニットがない GDM では使えませんが、普段のデスクトップは共有できます |
 | GNOME 以外（KDE Plasma、wlroots 系など）、X11 のセッション | **対応しません**。Mutter の API を直接使っているためです |
 | macOS のホスト | 1 台の Mac（macOS 27.3）で動作を確認しました。署名したパッケージはまだありません |
-| Windows のホスト | Windows 11（x64）の試用版。Tailscale だけで使えます。インストーラーに署名がなく、パソコンの前にいる人には共有中だと分かる印が出ません。先に [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md) を読んでください |
+| Windows のホスト | Windows 11（x64）の試用版。Tailscale だけで使えます。インストーラーに署名はありません。先に [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md) を読んでください |
 | 端末 | パソコンの Chrome・Edge・Firefox と、iPhone・iPad の Safari。パスキーを使えることが条件です |
 
 ## 導入（パッケージ）
