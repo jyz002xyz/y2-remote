@@ -556,10 +556,11 @@ int Run(const y2w::Options& opt) {
     // Encode at the frame rate, repeating the last frame while the screen does not change
     const auto t = std::chrono::steady_clock::now();
     if (t < next || !have_frame) continue;
+    bool key = false;
+    if (!y2w::TakeKeyframe(g_keyframe, g_refresh, key)) continue;  // the refresh comes first
     next += interval;
     if (next < t) next = t + interval;
-    bool key = g_keyframe.exchange(false) || first ||
-               t - last_idr >= std::chrono::milliseconds(opt.idr_ms);
+    key = key || first || t - last_idr >= std::chrono::milliseconds(opt.idr_ms);
     if (key) last_idr = t;
     first = false;
     const LONGLONG t100 = std::chrono::duration_cast<std::chrono::microseconds>(t - start).count() * 10;

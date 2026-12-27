@@ -178,13 +178,17 @@ func (e *serveEnv) closeOutside() string {
 	s := e.opener.last()
 	close(s.done)
 	r := e.waitFor(ipc.CtrlCaptureClosed).Reason
-	s.mu.Lock()
-	closed := s.closed
-	s.mu.Unlock()
-	if !closed {
-		e.t.Fatal("the session closed from outside was not cleaned up")
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) { // the cleanup comes after the message
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		if closed {
+			return r
+		}
+		if time.Now().After(end) {
+			e.t.Fatal("the session closed from outside was not cleaned up")
+		}
 	}
-	return r
 }
 
 func TestHelloCapabilities(t *testing.T) {
@@ -309,10 +313,13 @@ func TestClosedOutsideUntold(t *testing.T) {
 				return nil
 			}
 			e.start()
+			now := e.h.now
 			if stopFirst {
+				// The stop is counted just before it is told: the connection ends right there
+				gw := e.gw
+				e.h.now = func() time.Time { gw.Close(); return now() }
 				close(e.opener.last().done)
 				<-ending
-				e.gw.Close()
 			} else {
 				e.gw.Close()
 				<-ending
@@ -320,6 +327,7 @@ func TestClosedOutsideUntold(t *testing.T) {
 			}
 			close(end)
 			<-e.done
+			e.h.now = now
 			e.h.runVideo = func(ctx context.Context, _ backend.Stream, _ func(video.Info), _ func(video.Frame) error) error {
 				<-ctx.Done()
 				return nil
@@ -338,6 +346,74 @@ func TestClosedOutsideUntold(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The gateway is told about the stop before the cleanup, which can take seconds: until it knows, a device that connects
+// again would start sharing again
+func TestClosedOutsideToldFirst(t *testing.T) {
+	e := newServeEnv(t)
+	end := make(chan struct{})
+	e.h.runVideo = func(ctx context.Context, _ backend.Stream, _ func(video.Info), _ func(video.Frame) error) error {
+		<-ctx.Done()
+		<-end
+		return nil
+	}
+	e.start()
+	s := e.opener.last()
+	close(s.done)
+	e.waitFor(ipc.CtrlCaptureClosed)
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	close(end)
+	if closed {
+		t.Fatal("told only after the cleanup")
+	}
+}
+
+// Input that waits when the session is closed from outside is not handled any more (repeated, because it is chance which
+// of the two serve sees first)
+func TestInputBehindTheStop(t *testing.T) {
+	for range 24 {
+		e := newServeEnv(t)
+		reached, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		e.h.scrollPref = func() (bool, error) { once.Do(func() { close(reached); <-release }); return true, nil }
+		e.send(ipc.CtrlCaptureStart)
+		<-reached // serve is busy
+		sent := make(chan error, 1)
+		go func() { sent <- e.gw.Send(&ipc.Key{Code: "KeyA", Down: true}) }()
+		time.Sleep(5 * time.Millisecond)
+		s := e.opener.last()
+		close(s.done)
+		close(release)
+		e.waitFor(ipc.CtrlCaptureClosed)
+		if err := <-sent; err != nil {
+			t.Fatal(err)
+		}
+		e.send(ipc.CtrlInputCountsRequest)
+		e.waitFor(ipc.CtrlInputCounts) // the key was taken before this
+		if k := s.takeKeys(); len(k) != 0 {
+			t.Fatalf("after the stop: %v", k)
+		}
+	}
+}
+
+// A refusal within the limit that cannot be sent is not taken for a stop: after the limit, sharing starts
+func TestRefusalIsNoStop(t *testing.T) {
+	e := newServeEnv(t)
+	for range externalCloseLimit {
+		e.h.recordExternalClose()
+	}
+	e.gw.Close()
+	<-e.done
+	e.h.refuseStart(&link{send: func(ipc.Message) error { return net.ErrClosed }})
+	if e.h.closedUntold {
+		t.Fatal("a refusal that could not be sent was kept as a stop")
+	}
+	e.advance(externalCloseWindow + time.Second)
+	e.connect()
+	e.start()
 }
 
 // A stop the gateway was not told about counts once towards the limit

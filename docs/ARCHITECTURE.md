@@ -73,7 +73,8 @@ never recorded.
 - **Input and video come first.** Sound has a queue of its own of 200 ms, which drops the oldest, and a media stream of its own, so the
   browser does not delay the video to match it. When video had to be dropped, or 10 % of the sound packets are lost twice in a row,
   sound pauses for 10 seconds and the device says so
-- **Turning it off for good**: `sound = false` in the gateway's configuration. It is also off with `helper-trust = low`
+- **Turning it off for good**: `sound = false` in the gateway's configuration. It is also off with `helper-trust = low`.
+  `sound = false` in the helper's configuration (`helper.conf`) makes the helper refuse, whatever the gateway asks for
 - Listening does not count as activity: the idle disconnect (section 6) also ends the sound
 
 ## 3. Input
@@ -171,9 +172,10 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
   every packet, so nothing is accepted after waking up before the network was checked again
 - With `also-listen = network`, the gateway listens on the Tailscale address and on the allowed network (`gateway/internal/server/tailport.go`).
   Each side has its own sockets, limit of connections and WebRTC sockets, and refuses the peers of the other. The network side follows the
-  rule above. The Tailscale side follows the opposite one, so that a mistake in recognizing the network cannot lock the owner out: no check
-  closes it, and only a new Tailscale address, once the old one is gone, makes it listen anew. While there is no
-  Tailscale address, it tries again every few seconds. Screen sharing uses the side that its WebSocket came in on, and only that side's closing ends it
+  rule above. The Tailscale side follows the opposite one, so that a mistake in recognizing the network cannot lock the owner out: no failed
+  check closes it. It closes, with all its connections, when the address is certainly on an interface that is not Tailscale's now, and
+  listens anew when Tailscale has a new address and the old one is gone. While there is no
+  Tailscale address, it tries again every few seconds. The audit log has `tailscale_open`, and `tailscale_closed` with the reason. Screen sharing uses the side that its WebSocket came in on, and only that side's closing ends it
 - `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host.
   Both change no settings. They ask the default routers whether they are there (a ping and an empty UDP packet); `doctor` also looks up the
   `allow-host` names and opens the ports for a moment

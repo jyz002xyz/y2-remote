@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -13,6 +15,30 @@ func (e *serveEnv) setSound(on bool) {
 	e.t.Helper()
 	if err := e.gw.Send(&ipc.Control{Kind: ipc.CtrlSetSound, Active: &on}); err != nil {
 		e.t.Fatal(err)
+	}
+}
+
+// With sound = false in the helper's own settings, no gateway gets any
+func TestSoundRefused(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "y2-capture")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !soundUsable(true, bin) || soundUsable(false, bin) || soundUsable(true, bin+"x") {
+		t.Error("wrong soundUsable")
+	}
+	e := newServeEnv(t)
+	e.h.runSound = func(context.Context, func(uint64, []byte) error) error {
+		t.Error("recorded")
+		return errors.New("no")
+	}
+	if e.gw.Remote().Has(ipc.CapSound) {
+		t.Error("declared")
+	}
+	e.start()
+	e.setSound(true)
+	if *e.waitFor(ipc.CtrlSoundState).Active {
+		t.Error("sound_state true")
 	}
 }
 

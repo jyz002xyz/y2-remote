@@ -466,6 +466,7 @@ Added 2026-12-27. What it does: [ARCHITECTURE.md](ARCHITECTURE.md#sound).
   `set_sound`, and is also sent when recording ends by itself. The gateway relays it to the client
 - AUDIO_FRAME (helper → gateway): time in microseconds (uint64 BE, on a clock of its own that starts with the recording), then one
   Opus packet (48 kHz, stereo, 20 ms). The gateway passes the packet on unchanged. It drops frames that no device asked for
+  and then sends `set_sound` with `active` = `false` again, at most once a second. It ignores frames from a helper that did not declare `sound`
 
 ### 9.6 Still planned (design only)
 

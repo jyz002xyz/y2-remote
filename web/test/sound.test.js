@@ -102,6 +102,24 @@ test('a new connection asks again, only if the switch is still on', () => {
   assert.deepEqual(p.sent, [true, true]);
 });
 
+test('without a connection there is no mark, and the switch stays for the next one', () => {
+  const p = page();
+  p.snd.track({});
+  p.flip(true);
+  p.snd.state(true);
+  p.snd.closed();
+  assert.equal(p.mark.hidden, true);
+  assert.equal(p.box.checked, true);
+  assert.deepEqual(p.sent, [true]);
+});
+
+test('leaving the page and a stop on the computer switch the sound off for good', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.match(app, /addEventListener\('pagehide', \(\) => \{\n\s*pageGone = true;[^}]*sound\.stop\(\);[^}]*teardown\(/);
+  assert.match(app, /function onCaptureClosed\(reason\) \{[^}]*sound\.stop\(\);/);
+  assert.match(app, /function teardown\(closeEvent\) \{[^}]*sound\.closed\(\);/);
+});
+
 test('the browser refuses: the switch goes back to off, and the note says why', async () => {
   const p = page({ refuse: true });
   p.snd.track({});

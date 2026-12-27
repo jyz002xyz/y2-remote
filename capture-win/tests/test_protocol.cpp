@@ -1,5 +1,6 @@
 // Unit tests of the portable parts of y2-wincap (run on Windows in CI, normally and under AddressSanitizer, and on
 // Linux with g++/clang through capture-win/Makefile).
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,6 +55,21 @@ void TestCommands() {
   CHECK(c.size() == 2 && c[0] == Command::Invalid && c[1] == Command::Stop);
   // no newline yet: nothing
   CHECK(Feed("stop").empty());
+}
+
+// A picture from before a refresh is not encoded, also when the keyframe request came with the refresh
+void TestTakeKeyframe() {
+  std::atomic<bool> keyframe{false}, refresh{false};
+  bool key = true;
+  CHECK(y2w::TakeKeyframe(keyframe, refresh, key) && !key);
+  keyframe = true;
+  CHECK(y2w::TakeKeyframe(keyframe, refresh, key) && key);
+  CHECK(y2w::TakeKeyframe(keyframe, refresh, key) && !key);  // taken once
+  refresh = true;
+  CHECK(!y2w::TakeKeyframe(keyframe, refresh, key));
+  keyframe = true;
+  CHECK(!y2w::TakeKeyframe(keyframe, refresh, key));
+  CHECK(refresh.load());  // the capture loop does it
 }
 
 bool Parse(std::vector<const char*> args, y2w::Options& o) {
@@ -251,6 +267,7 @@ void TestTracker() {
 
 int main() {
   TestCommands();
+  TestTakeKeyframe();
   TestOptions();
   TestOutputSize();
   TestNv12();
