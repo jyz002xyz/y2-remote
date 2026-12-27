@@ -41,13 +41,17 @@ func (p *Plan) planBoth(cfg Config, nw AllowedNetwork) error {
 }
 
 // tailPort listens on the Tailscale address while the gateway also listens on an allowed network (network.go). The two
-// share nothing that could close one because of the other: here no check ever closes anything. In doubt the port stays
-// open, because it is what lets the owner in when the check of the other network fails.
+// share nothing that could close one because of the other: here no check that fails closes anything. In doubt the port
+// stays open, because it is what lets the owner in when the check of the other network fails. It is closed when the
+// address is certainly in another network now, whose devices would reach it: while Tailscale is stopped, the network that
+// this machine is connected to can hand out the same address.
 type tailPort struct {
 	addr     func() (net.IP, error) // this machine's Tailscale address, checked
 	present  func(net.IP) bool      // whether this machine has the address
+	foreign  func(net.IP) string    // the interface that has it, if that is certainly not Tailscale's
 	interval time.Duration          // between tries to listen
-	recheck  time.Duration          // between looks at whether the address has changed
+	recheck  time.Duration          // between looks at the address
+	limit    *connLimit             // of its own, so that devices on the other network cannot use up the connections
 
 	mu     sync.Mutex
 	reason string // why it is not listening; "open" while it is
@@ -55,11 +59,25 @@ type tailPort struct {
 
 const (
 	tailPortInterval = 3 * time.Second
-	tailPortRecheck  = time.Minute
+	tailPortRecheck  = 10 * time.Second
 )
 
 func (s *Server) newTailPort() *tailPort {
-	return &tailPort{addr: s.cfg.TailnetAddr, present: HasAddr, interval: tailPortInterval, recheck: tailPortRecheck, reason: "not_checked"}
+	return &tailPort{addr: s.cfg.TailnetAddr, present: HasAddr, interval: tailPortInterval, recheck: tailPortRecheck, reason: "not_checked",
+		foreign: func(ip net.IP) string { return foreignHolder(ip, SystemInterfaces) },
+		limit:   newConnLimit(maxConns, maxConnsPerSource, s.log)}
+}
+
+// serveNetworks listens on the allowed network while that is there and, with also-listen, on Tailscale, until ctx is
+// done. serve returns a function that serves a listener with a limit of connections; limit is the one for the network.
+func (s *Server) serveNetworks(ctx context.Context, serve func(*connLimit) func(net.Listener) error, limit *connLimit) {
+	s.gate.serve = serve(limit)
+	var wg sync.WaitGroup
+	wg.Go(func() { s.gate.run(ctx) })
+	if s.tail != nil {
+		wg.Go(func() { s.runTailPort(ctx, serve(s.tail.limit)) })
+	}
+	wg.Wait()
 }
 
 // HasAddr reports whether an interface of this machine has the address (true if that cannot be found out).
@@ -129,6 +147,7 @@ func (s *Server) tailOnce(ctx context.Context, serve func(net.Listener) error) (
 	if err != nil {
 		return "cannot_listen", err
 	}
+	l = netutil.CloseWithConns(l)
 	e, err := rtc.NewEngine(ip, s.cfg.ICEPort)
 	if err != nil {
 		_ = l.Close()
@@ -137,6 +156,7 @@ func (s *Server) tailOnce(ctx context.Context, serve func(net.Listener) error) (
 	s.engine.Store(e)
 	t.set("open")
 	s.log.Info("listening on Tailscale", "listen", l.Addr().String(), "ice", e.Addr())
+	s.audit.Write("tailscale_open", map[string]any{"addr": ip.String()})
 	defer func() {
 		if ctx.Err() != nil {
 			return // shutdown closes the port and the engine after telling the client
@@ -148,6 +168,7 @@ func (s *Server) tailOnce(ctx context.Context, serve func(net.Listener) error) (
 			cur.cancel()
 			go cur.halt()
 		}
+		s.audit.Write("tailscale_closed", map[string]any{"reason": reason})
 	}()
 	served := make(chan error, 1)
 	go func() { served <- serve(l) }()
@@ -160,6 +181,9 @@ func (s *Server) tailOnce(ctx context.Context, serve func(net.Listener) error) (
 		case err := <-served:
 			return "listener_failed", err
 		case <-tick.C:
+			if in := t.foreign(ip); in != "" {
+				return "not_tailscale", fmt.Errorf("the address %s now belongs to the network interface %s, which is not Tailscale's", ip, in)
+			}
 			// Only a new address that is certain, while the old one is gone, is a reason to listen anew
 			if !t.present(ip) {
 				if now, err := t.addr(); err == nil && !now.Equal(ip) && t.present(now) {
@@ -184,12 +208,22 @@ func (s *Server) engineFor(ss *session) *rtc.Engine {
 	if !s.plan.Tailnet {
 		return s.engine.Load()
 	}
-	for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
-		if e := p.Load(); e != nil && onAddr(e, ss.local) {
+	for _, e := range s.engines() {
+		if onAddr(e, ss.local) {
 			return e
 		}
 	}
 	return nil
+}
+
+// engines returns the engines that are open now, of both networks.
+func (s *Server) engines() (es []*rtc.Engine) {
+	for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
+		if e := p.Load(); e != nil {
+			es = append(es, e)
+		}
+	}
+	return es
 }
 
 func onAddr(e *rtc.Engine, local netip.Addr) bool {

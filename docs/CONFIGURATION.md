@@ -287,6 +287,7 @@ Both use the same ports. Leave out `ice-ip`. What to think of before you allow a
 - A wildcard certificate for `*.rd.example.net` covers names one level below only, such as `host1.rd.example.net`, not `lan.host1.rd.example.net`
 - **Neither side depends on the other.** When the LAN is no longer recognized, only the LAN side closes: the Tailscale side stays open, and so do the
   connections over it. The LAN side opens without Tailscale too; the gateway tries every few seconds to listen on Tailscale until it runs
+- Leave Tailscale's own firewall rules on (`--netfilter-mode=on`, the default on Linux). They keep other networks from reaching the Tailscale address
 - If you leave home while connected, the connection breaks. If Tailscale runs on the device, the page connects again by itself, and with the same name
   you do not have to log in again
 - `y2-remotectl status` shows the state, and `y2-remote-gateway doctor` what to do about problems

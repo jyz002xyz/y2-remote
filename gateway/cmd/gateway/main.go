@@ -29,6 +29,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -425,6 +427,9 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	if code == 0 {
 		plan, err := server.MakePlan(server.Config{Listen: listen, ICEPort: icePort, ICEIP: iceIP, AllowHosts: allowHosts,
 			RPID: get("rp-id"), TLSCert: cert, TLSKey: key, AllowNetwork: allowNetwork, AlsoListen: get("also-listen")})
+		if err == nil {
+			err = plan.CheckOS(runtime.GOOS)
+		}
 		if err != nil {
 			problem(err)
 		} else {
@@ -599,6 +604,10 @@ func resolveTailscale(v string, withPort bool) (string, error) {
 // tailnetAddr returns a function that looks up the Tailscale address of listen and checks that it belongs to Tailscale
 // (used with also-listen, while the gateway runs).
 func tailnetAddr(listen string) func() (net.IP, error) {
+	return tailnetAddrIn(listen, server.SystemInterfaces)
+}
+
+func tailnetAddrIn(listen string, interfaces func() ([]server.Interface, error)) func() (net.IP, error) {
 	return func() (net.IP, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -610,10 +619,17 @@ func tailnetAddr(listen string) func() (net.IP, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !server.HasAddr(ip) {
+		ifs, err := interfaces()
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(ifs, func(i server.Interface) bool { return slices.ContainsFunc(i.Addrs, ip.Equal) }) {
 			return nil, fmt.Errorf("this computer does not have the address %s now", ip)
 		}
-		return ip, checkTailnet(v, "")
+		if err := server.CheckTailnetAddr(ip, func() ([]server.Interface, error) { return ifs, nil }, tailscaleIPs); err != nil {
+			return nil, err
+		}
+		return ip, nil
 	}
 }
 
