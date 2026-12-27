@@ -129,6 +129,9 @@ func (e *Engine) newAPI(profileLevelID string) (*webrtc.API, error) {
 	if err := m.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: c, PayloadType: 102}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, err
 	}
+	if err := m.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: opusCap(), PayloadType: 111}, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, err
+	}
 	// playout-delay: negotiated only when the client puts it in the offer (rtc/playout.go)
 	if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: PlayoutDelayURI}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, err

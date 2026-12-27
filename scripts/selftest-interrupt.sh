@@ -4,10 +4,11 @@
 # directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
 # also runs alone, in about a minute.
 #
-# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust]
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
 # low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default).
+# sound: no interruptions; the mock helper has a tone, which the browser must hear (ports 18523/18524 by default).
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,6 +26,10 @@ case ${2:-} in
   low-trust)
     port=${Y2_SELFTEST_LOW_TRUST_PORT:-18513}
     gw_args=(-helper-trust low) cdp_args=(-clipboard-by-tap) interrupt=0 want_timeouts=0
+    ;;
+  sound)
+    port=${Y2_SELFTEST_SOUND_PORT:-18523}
+    mock_args=(-sound) cdp_args=(-sound) interrupt=0 want_timeouts=0
     ;;
   *) echo "unknown variant $2" >&2; exit 2 ;;
 esac

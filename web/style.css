@@ -355,6 +355,8 @@ body.input-active #video {
 #hud .st-line .sum:not(:empty)::before { content: "\00a0\00b7\00a0"; }
 #hud[data-layout=side] .st-line .sum::before { content: none; }
 #hud #st-blocked { margin-left: 6px; font-size: 12px; }
+/* The mark while the computer's sound arrives; pressing it stops the sound */
+#hud #st-sound { margin: 0 0 0 6px; padding: 0 6px; font-size: 12px; min-width: 0; min-height: 0; vertical-align: middle; }
 /* Bar buttons do not wrap (showing the zoom reset button or changing texts would change the bar height and move the
    video). If they do not fit, the bar scrolls sideways */
 #hud .tools { white-space: nowrap; overflow-x: auto; }

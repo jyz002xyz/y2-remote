@@ -72,6 +72,19 @@
   // Static texts (data-i18n) in the current language
   I.apply();
 
+  // The computer's sound (web/sound.js)
+  const sound = window.Y2Sound.create({
+    box: $('snd-on'), row: $('snd-row'), mark: $('st-sound'), note: $('st-snd'), msg, setText: I.setText,
+    log: (s) => { if (selftest) console.log('SELFTEST sound ' + s); },
+    send: (on) => {
+      const c = ch.control;
+      if (!c || c.readyState !== 'open') return false;
+      c.send(JSON.stringify({ type: 'set_sound', active: on }));
+      return true;
+    },
+  });
+  $('st-sound').addEventListener('click', () => sound.stop());
+
   // m is a message (Y2I18n.msg, shown again in the new language after a language change) or a plain string.
   // Every text of the elements below changes through here or I.setText (see Y2I18n.setText)
   function setStatus(el, m, cls) {
@@ -343,6 +356,8 @@
       }
     }
 
+    sound.offer(pc);
+
     // motion: pointer movement only (ordered, no retransmission)
     // input: buttons, wheel, keys, committed text, release_all (reliable, ordered, with sequence numbers)
     ch.motion = pc.createDataChannel('motion', { ordered: true, maxRetransmits: 0 });
@@ -359,6 +374,7 @@
       sendClientEvent('connect_' + connectReason);
       flushErrorReports();
       requestKeyframe('connected'); // get a complete picture (IDR) right away even when joining mid-stream
+      sound.opened();
       if (selftestAuto) runSelftest();
     };
     for (const [name, c] of Object.entries(ch)) {
@@ -368,6 +384,7 @@
     resetSent();
 
     pc.ontrack = (ev) => {
+      if (ev.track.kind === 'audio') { sound.track(ev.track); return; }
       applyJitterTarget(ev.receiver);
       video.srcObject = ev.streams[0] || new MediaStream([ev.track]);
       video.play().catch(() => {});
@@ -408,7 +425,8 @@
       if (s === 'failed' && ws) ws.close(4000, 'close_failed');
     };
 
-    await pc.setLocalDescription(await pc.createOffer());
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription({ type: 'offer', sdp: window.Y2Sound.stereo(offer.sdp) });
     const sdp = pc.localDescription.sdp;
     send({ type: 'offer', sdp: lowLatency ? sdp : stripPlayoutDelay(sdp), input_hold: true });
   }
@@ -493,6 +511,7 @@
   function onControl(m) {
     if (m.type === 'helper') {
       clip.setByTap(m.copy_by_tap === true);
+      sound.available(m.connected && m.sound === true);
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         showGestures(); // the settings of this OS
@@ -526,6 +545,11 @@
       // encoder is the encoder the helper uses (vah264lpenc or x264enc for helper-linux). Empty for the mock
       I.setText(ui.size, `${m.width}×${m.height}@${m.fps}` + (m.encoder ? ` ${m.encoder}` : ''));
       if (selftest) console.log('SELFTEST video_info ' + ui.size.textContent);
+    } else if (m.type === 'sound_state') {
+      sound.state(m.active === true);
+      if (selftest) console.log('SELFTEST sound_state ' + (m.active === true));
+    } else if (m.type === 'sound_slow') {
+      sound.slow(m.slow === true);
     } else if (m.type === 'text_method') {
       showTextMethod(m);
     } else if (m.type === 'scroll_pref') {
@@ -4322,6 +4346,31 @@
     }, 1500);
   }
 
+  // What arrives of the computer's sound (selftest-cdp -sound). Hz: the strongest pitch that is played
+  selftestSetup.push(() => {
+    let an = null;
+    window.__y2SelftestSound = async () => {
+      const r = { Packets: 0, Lost: 0, Energy: 0, Frames: 0, Hz: 0, Mark: !$('st-sound').hidden, Playing: !sound.element.paused };
+      for (const s of (await pc.getStats()).values()) {
+        if (s.type !== 'inbound-rtp') continue;
+        if (s.kind === 'audio') { r.Packets = s.packetsReceived; r.Lost = s.packetsLost; r.Energy = s.totalAudioEnergy || 0; }
+        else r.Frames = s.framesDecoded || 0;
+      }
+      if (r.Playing && sound.element.srcObject) {
+        const ac = new AudioContext();
+        an = ac.createAnalyser();
+        an.fftSize = 8192;
+        ac.createMediaStreamSource(sound.element.srcObject).connect(an);
+        await new Promise((ok) => setTimeout(ok, 600));
+        const f = new Float32Array(an.frequencyBinCount);
+        an.getFloatFrequencyData(f);
+        r.Hz = f.indexOf(Math.max(...f)) * ac.sampleRate / an.fftSize;
+        await ac.close();
+      }
+      return JSON.stringify(r);
+    };
+  });
+
   // Turn the setting "Draw the host cursor locally" off and on again, and check that the helper's drawing mode goes
   // embedded -> client and back while the same connection continues (no input is sent; also used with the real helper:
   // selftest-cdp -cursor-toggle)
@@ -4752,6 +4801,7 @@
       else if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
       applyClientDefaults(s.client_defaults);
       showSettingsTrial(s.settings_trial);
+      sound.allow(s.sound === true);
       noteWebVersion(s.web_version, false);
       sugSetDicts(s.dicts);
       if (jaHook) jaHook.setAvailable(s.conv === true);

@@ -153,7 +153,7 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 	if err := os.MkdirAll(filepath.Join(web, "i18n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "sdp.js", "login.js", "webauthn.js", "style.css", "i18n.js", "i18n/ja.js", "session.js"} {
+	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "sdp.js", "sound.js", "login.js", "webauthn.js", "style.css", "i18n.js", "i18n/ja.js", "session.js"} {
 		if err := os.WriteFile(filepath.Join(web, f), []byte("FILE:"+f), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -309,6 +309,7 @@ func TestPagesRequireSession(t *testing.T) {
 	check("/app.js", nil, 401, "")
 	check("/admin.js", nil, 401, "")
 	check("/cursor.js", nil, 401, "")
+	check("/sound.js", nil, 401, "")
 	check("/admin", nil, http.StatusSeeOther, "")
 	check("/index.html", nil, 404, "")
 	check("/login.html", nil, 404, "")

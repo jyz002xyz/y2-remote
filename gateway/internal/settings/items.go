@@ -99,7 +99,7 @@ func Keys() []string {
 
 // unmanaged lists flags that cannot be changed through the admin socket (so the reason can be reported).
 var unmanaged = map[string]bool{"web": true, "socket": true, "admin-socket": true, "cred-dir": true, "audit-log": true, "debug": true,
-	"config": true, "settings-trial": true, "allow-network": true, "helper-trust": true}
+	"config": true, "settings-trial": true, "allow-network": true, "helper-trust": true, "sound": true}
 
 // normalize normalizes a value read from a file as far as possible (unchanged if it cannot be parsed; for comparison
 // and display).

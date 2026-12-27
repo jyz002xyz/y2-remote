@@ -46,8 +46,8 @@ TEST_RUN := ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_sta
 all: out/y2-capture out/y2-cursor-probe out/test-cursor-meta out/test-capture-parts
 san: out/san/y2-capture out/san/y2-cursor-probe out/san/test-cursor-meta out/san/test-capture-parts out/san/fuzz-gcc
 
-out/y2-capture: capture.c $(LIB) $(HDR) | out
-	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c $(LIB) $(HARDEN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
+out/y2-capture: capture.c sound.c sound.h $(LIB) $(HDR) | out
+	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c sound.c $(LIB) $(HARDEN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
 out/y2-cursor-probe: probe.c $(LIB) $(HDR) | out
 	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) -o $@ probe.c $(LIB) $(HARDEN_LDFLAGS) $(PW_LIBS)
 out/test-cursor-meta: test_cursor_meta.c $(LIB) $(HDR) | out
@@ -55,8 +55,8 @@ out/test-cursor-meta: test_cursor_meta.c $(LIB) $(HDR) | out
 out/test-capture-parts: test_capture_parts.c $(LIB) $(HDR) | out
 	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) -Wno-missing-prototypes -o $@ $< $(LIB) $(HARDEN_LDFLAGS)
 
-out/san/y2-capture: capture.c $(LIB) $(HDR) | out/san
-	$(CC) $(SAN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c $(LIB) $(SAN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
+out/san/y2-capture: capture.c sound.c sound.h $(LIB) $(HDR) | out/san
+	$(CC) $(SAN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c sound.c $(LIB) $(SAN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
 out/san/y2-cursor-probe: probe.c $(LIB) $(HDR) | out/san
 	$(CC) $(SAN_CFLAGS) $(PW_CFLAGS) -o $@ probe.c $(LIB) $(SAN_LDFLAGS) $(PW_LIBS)
 out/san/test-cursor-meta: test_cursor_meta.c $(LIB) $(HDR) | out/san

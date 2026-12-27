@@ -127,6 +127,7 @@ type Info struct {
 	ICE     string   // ICE address
 	Clients int      // connected screen-sharing clients
 	Helper  bool     // whether the helper is connected
+	Sound   bool     // whether a device receives the sound of the host now
 
 	Network      string // the allowed network ("" unless listening on one)
 	NetworkState string // "open", or why it is closed (vpnnet.Reason and network.go)
@@ -187,9 +188,8 @@ func (s *Server) liveNow() Live {
 // Info returns the current state.
 func (s *Server) Info() Info {
 	s.mu.Lock()
-	clients := s.clients
+	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: s.clients, Sound: s.soundOn}
 	s.mu.Unlock()
-	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: clients}
 	if e := s.engine.Load(); e != nil {
 		i.ICE = e.Addr()
 	}
@@ -207,6 +207,9 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 	l := s.liveNow()
 	hl := s.hostLayout()
 	res := map[string]any{"host_layout": hl.Layout, "host_layout_info": hl, "client_defaults": l.Client, "web_version": s.webVersion(), "dicts": s.dictionaries(), "conv": s.convAvailable()}
+	if s.soundAllowed() {
+		res["sound"] = true // the page offers an audio line, so that sound can start without a new negotiation
+	}
 	if admin && s.cfg.Settings != nil {
 		if d, ok := s.cfg.Settings.TrialDeadline(); ok {
 			res["settings_trial"] = map[string]any{

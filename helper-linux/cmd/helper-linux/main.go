@@ -177,6 +177,7 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
+		canSound:    video.CanSound(capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
 		downloadDir: filepath.Join(home, "Downloads", "y2-remote"),
@@ -313,7 +314,10 @@ type helper struct {
 	runVideo   func(ctx context.Context, st backend.Stream, info func(video.Info), out func(video.Frame) error) error // encoder
 	scrollPref func() (natural bool, err error)                                                                       // host scroll setting
 	readLayout keylayout.Reader                                                                                       // host input sources
+	runSound   func(ctx context.Context, out func(pts uint64, packet []byte) error) error                             // sound.go
 	now        func() time.Time
+
+	canSound bool // y2-capture can record the host's sound
 
 	cmu    sync.Mutex
 	closes []time.Time // recent external closes (within externalCloseWindow)
@@ -394,6 +398,7 @@ type capture struct {
 	methods   []string
 	committer inject.TextCommitter // destination used by the IBus method
 
+	sound        *soundRun          // recording of the host's sound (nil: never asked for)
 	clip         *clipshare.Manager // clipboard sharing
 	scene        *scene.Tracker     // secure input scene
 	securePeriod uint64             // last scene period counted in secure_input_sends
@@ -748,6 +753,7 @@ func releaseAll(cp *capture, private bool) string {
 // by and reason only say who ended it and why (no content). private: the last input came from the key-input field.
 func (h *helper) stopCapture(cp *capture, by, reason string, private bool) {
 	h.log.Info("released all pressed inputs", "reason", reason, "released", releaseAll(cp, private))
+	cp.sound.stop()
 	cp.cancel()
 	if cp.clip != nil {
 		cp.sess.WatchClipboard(nil)
@@ -801,6 +807,9 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	if h.enc.Capture != "" && !h.captureBroken.Load() {
 		// y2-capture is usable (if it becomes unusable the connection is closed, and the next one does not declare it)
 		caps = append(caps, ipc.CapCursorMetadata)
+	}
+	if h.canSound {
+		caps = append(caps, ipc.CapSound)
 	}
 	// The host's keyboard layout (GNOME input sources), checked on every gateway connection
 	readLayout := h.readLayout
@@ -919,6 +928,10 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			continue
 		}
 		if h.handleLink(l, cp, m) {
+			continue
+		}
+		if ctl, ok := m.(*ipc.Control); ok && ctl.Kind == ipc.CtrlSetSound {
+			h.setSound(ctx, l, cp, *ctl.Active && h.canSound)
 			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && ctl.Kind == ipc.CtrlSetTextMethod {

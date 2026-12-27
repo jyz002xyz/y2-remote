@@ -69,6 +69,7 @@ umask 002 の環境で `~/.config/y2-remote` を手で作ったときなどに�
 | `helper-trust` | `normal` | `low` は、ヘルパーを別のマシンで動かし、そこで動くものに乗っ取られるおそれがあるときに使う（信頼できないファイルを開くための仮想マシンなど）。ゲートウェイがヘルパーから受け取るものを減らす。ホストでコピーした文字や画像は、Chrome でも、タップするまで端末のクリップボードに入らない。タップの後すぐ（10 秒、大きい画像はもう少し長く）に届かなければ、中止する。ファイル名など、ヘルパーが表示させようとする文字列は、通知に表示しない。ヘルパーが知らせるキー配列は使わないので、`host-layout` の設定が必要になる。画面の内容と打った文字は、この設定でもそのマシンを通る。知られて困るパスワードは、そこで打たない。監査ログのキーと文字列の件数は、この設定でもヘルパーが知らせた数になる |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間と、切る何分前に予告するか。`idle-timeout` は `0` なら切らず、最小は `4s`。`idle-warn` は `idle-timeout` の半分まで |
 | `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | 端末ごとの設定の既定値。順に、低遅延の再生、ホストのカーソルを端末の側で描く、HUD の詳細を開いておく、確定した文字列の入れ方、表示の言語（`auto`・`en`・`ja`）。端末で変えた項目は、その端末では変えた値を使う（[SETTINGS.ja.md](SETTINGS.ja.md)） |
+| `sound` | `true` | ホストで鳴っている音を、端末で聞けるようにするか（Linux）。端末で音を入れるまで、何も取り込まない（[音](ARCHITECTURE.ja.md#音)）。`helper-trust = low` のときは、いつも使えない |
 | `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | クリップボードで共有する種類。前者は端末からホストへ、後者はホストから端末へ。`text`・`image`・`file` をコンマで区切って書く。その向きを使わないときは `none` と書く（空の値は受け付けない）。端末の側では、ここで許した範囲をさらに絞ることだけができる（[CLIPBOARD.ja.md](CLIPBOARD.ja.md)） |
 | `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | 文字（`1KiB`〜`16MiB`）、画像（`64KiB`〜`256MiB`）、ファイル 1 つ（`1MiB`〜`4GiB`）の大きさの上限。整数に `B`・`KiB`・`MiB`・`GiB` を付けて書く。単位がなければバイト |
 | `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | 1 回で送れるファイルの数（1〜100）と、その合計の大きさ（`1MiB`〜`16GiB`） |

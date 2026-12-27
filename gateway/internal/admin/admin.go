@@ -109,6 +109,7 @@ type Status struct {
 	URLs        []string  `json:"urls"`
 	Clients     int       `json:"clients"`
 	Helper      bool      `json:"helper"`
+	Sound       bool      `json:"sound,omitempty"` // a device receives the sound of the host now
 	ConfigFile  string    `json:"config_file,omitempty"`
 	Writable    bool      `json:"writable"`
 	Trial       *Trial    `json:"trial,omitempty"`
