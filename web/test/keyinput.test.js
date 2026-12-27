@@ -415,7 +415,8 @@ test('app.js covers an old picture, and only "Reconnect" resumes sharing', () =>
   assert.match(part('function teardown(', '// Tell the gateway about a client event'), /coverPicture\(0\)/);
   assert.match(part('function onCaptureClosed(', '// ---------------- Key row'), /coverPicture\(Infinity\)/);
   assert.match(part("SELFTEST helper disconnected", "m.type === 'video_info'"), /coverPicture\(Infinity\)/);
-  assert.match(src, /\/ws\$\{reason === 'reconnect' \? '\?resume=1' : ''\}/);
+  assert.match(src, /const query = \[reason === 'reconnect' \? 'resume=1' : '', fit\.query\(\)\]/);
+  assert.equal(src.match(/resume=1/g).length, 1);
   assert.equal(src.match(/connect\('reconnect'\)/g).length, 1);
   // changing low latency playback connects again only while sharing is not stopped
   assert.match(part("lowlatBox.addEventListener('change'", 'async function startPeer'), /if \(!captureClosed\) reconnectBtn\.click\(\)/);

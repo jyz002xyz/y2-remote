@@ -185,6 +185,14 @@
       <!-- The computer's sound (shown only when it can send it). Off each time the page is opened -->
       <div id="snd-row" class="set snd" hidden><span class="label" data-i18n>Sound</span>
         <label><input id="snd-on" type="checkbox"> <span data-i18n>Listen to the computer</span></label> <span id="st-snd"></span></div>
+      <!-- The computer's screen in the shape of this device's (web/fit.js; shown only for a virtual screen) -->
+      <div id="fit-row" class="set fit" hidden><span class="label" data-i18n>Screen</span>
+        <label><span data-i18n>Fit to this device</span> <select id="fit-select">
+          <option value="off" data-i18n>Off</option>
+          <option value="large" data-i18n>On, larger text</option>
+          <option value="normal" data-i18n>On</option>
+          <option value="small" data-i18n>On, more room</option>
+        </select></label></div>
       <!-- How the host cursor is drawn (shown only when the helper supports cursor_metadata; does not disconnect).
            On: the host's shape is drawn locally (at the local pointer position, so there is no lag). Off: the host
            draws it into the video -->
@@ -254,6 +262,7 @@
 <script src="/cursor.js"></script>
 <script src="/sdp.js"></script>
 <script src="/sound.js"></script>
+<script src="/fit.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -150,6 +150,8 @@ type Hooks struct {
 	ClipPolicy func() ipc.ClipPolicy
 	// OnSound: the page asked for the host's sound, or no longer wants it (also when the connection ends)
 	OnSound func(on bool)
+	// OnScreen: the page asks for another size of the host's screen (0 x 0: the usual one)
+	OnScreen func(w, h int)
 }
 
 // SrcKeyField and SrcKeyFieldStart are the src of keys from the field that sends its content as key input
@@ -757,6 +759,11 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		case ipc.CtrlSetSound:
 			p.setSound(*c.Active)
 			return nil
+		case ipc.CtrlSetScreen:
+			if p.hooks.OnScreen != nil {
+				p.hooks.OnScreen(c.Width, c.Height)
+			}
+			return nil
 		}
 		return p.sendIfOpen(m)
 	}
@@ -1097,6 +1104,11 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 				return nil, Meta{}, errors.New("set_sound has unrelated fields")
 			}
 			m = &ipc.Control{Kind: v.Type, Active: v.Active}
+		case ipc.CtrlSetScreen:
+			if v != (controlMsg{Type: v.Type, Width: v.Width, Height: v.Height}) {
+				return nil, Meta{}, errors.New("set_screen has unrelated fields")
+			}
+			m = &ipc.Control{Kind: v.Type, Width: v.Width, Height: v.Height}
 		case "client_event":
 			if v.Width != 0 || v.Height != 0 || v.FPS != 0 || v.Method != "" || v.Where != "" || v.Name != "" || v.Mode != "" {
 				return nil, Meta{}, errors.New("client_event has unrelated fields")

@@ -133,6 +133,9 @@ const (
 	// set_sound asks for it, answers with sound_state, and stops when screen sharing ends or the connection closes
 	// (added 2026-12-27)
 	CapSound = "sound"
+	// CapFitScreen means the helper shares a virtual monitor whose size the client can choose (CONTROL set_screen). A
+	// helper that shares a real monitor does not declare it (added 2026-12-28)
+	CapFitScreen = "fit_screen"
 )
 
 // Secure input scenes (CONTROL input_scene)

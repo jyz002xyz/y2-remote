@@ -27,10 +27,16 @@ type Stream struct {
 	Remote                      *os.File // PipeWire connection (fd from the portal's OpenPipeWireRemote); nil means the default connection
 	Name                        string   // for display (monitor connector name, etc.)
 	Virtual                     bool     // a virtual monitor (RecordVirtual) is being captured
+	// Resizable means that the virtual monitor takes the size that the reader of the stream asks for (Resizer)
+	Resizable bool
 	// CursorMetadata means the stream does not draw the cursor into the video but delivers it as PipeWire buffer
 	// metadata (Mutter's cursor-mode=metadata). It is then read with y2-capture (pipewiresrc drops the cursor shape)
 	CursorMetadata bool
 }
+
+// Resizer is a Session with a Stream that can be Resizable. SetSize only notes the size, for Stream and for MotionAbs:
+// the monitor changes when the reader of the stream asks for it (video.Encoder.Resize).
+type Resizer interface{ SetSize(w, h int) }
 
 // Axis is a wheel axis.
 type Axis uint32

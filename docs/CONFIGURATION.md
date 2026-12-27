@@ -64,7 +64,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | Key | Default | Description |
 |---|---|---|
 | `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual` |
-| `virtual-size` | `1280x720` | Size of the virtual monitor |
+| `virtual-size` | `1280x720` | Size of the virtual monitor, unless the device asks for its own ([The size of the screen](ARCHITECTURE.md#the-size-of-the-screen)) |
 | `monitor` | primary monitor | Connector name of the physical monitor (e.g. `eDP-1`) |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | Video fps, x264enc target bitrate (kbps), width to scale down to |
 | `encoder` | `auto` | `auto` (VA-API if available, otherwise x264enc), `va`, `x264` |

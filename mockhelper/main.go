@@ -71,6 +71,7 @@ var (
 	inputCounts    bool
 	noFrames       bool
 	soundOn        bool // -sound (declare sound and send a tone when asked; sound.go)
+	fitScreen      bool // -fit-screen (declare fit_screen: the video gets the size that the client asks for)
 )
 
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
@@ -108,6 +109,7 @@ func main() {
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.StringVar(&passwordKey, "password-key", "", "with -input-scene normal, each press of this KeyboardEvent.code switches between the scenes normal and password (empty: never)")
 	flag.BoolVar(&soundOn, "sound", false, "declare sound and send a tone when the gateway asks for it")
+	flag.BoolVar(&fitScreen, "fit-screen", false, "declare fit_screen (and capture_on_demand, which it goes with): the video gets the size that the client asks for")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
 	flag.Parse()
@@ -201,6 +203,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 	if soundOn {
 		caps = append(caps, ipc.CapSound)
+	}
+	if fitScreen {
+		caps = append(caps, ipc.CapFitScreen, ipc.CapCaptureOnDemand)
 	}
 	stopSound := func() {}
 	defer func() { stopSound() }()
@@ -436,8 +441,17 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 				s := "RELEASE_ALL " + released
 				fmt.Println(s)
 				echo.now(s)
-			case ipc.CtrlSetVideo:
+			case ipc.CtrlSetVideo, ipc.CtrlSetScreen:
 				p := VideoParams{Width: v.Width, Height: v.Height, FPS: v.FPS}
+				if v.Kind == ipc.CtrlSetScreen {
+					if !fitScreen {
+						continue
+					}
+					p.FPS = params.FPS
+					if v.Width == 0 {
+						p = params
+					}
+				}
 				log.Info("video parameter change requested", "size", fmt.Sprintf("%dx%d", p.Width, p.Height), "fps", p.FPS)
 				fpsMu.Lock()
 				// Rescale so that pts stays monotonically increasing even when fps changes

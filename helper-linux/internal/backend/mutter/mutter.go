@@ -86,12 +86,34 @@ type Opener struct {
 	// VirtualWidth, VirtualHeight and VirtualRefresh are the mode of the virtual monitor (scale 1).
 	VirtualWidth, VirtualHeight int
 	VirtualRefresh              float64
+	// fit is the size set with Fit (zero: none)
+	fit [2]int
 	// CursorMode is the cursor handling (CursorEmbedded / CursorHidden / CursorMetadata; empty means embedded)
 	CursorMode string
 	Log        *slog.Logger
 }
 
 func (o *Opener) Name() string { return "mutter" }
+
+// CanFit reports whether a session opened now would share a virtual monitor, whose size can be chosen (Fit).
+func (o *Opener) CanFit(ctx context.Context) bool {
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	cs := conn.Object(dcBus, dcPath).CallWithContext(ctx, dcBus+".GetCurrentState", dbus.FlagNoAutoStart)
+	if cs.Err != nil {
+		return false
+	}
+	capture, err := ChooseCapture(o.Capture, cs.Body)
+	return err == nil && capture == CaptureVirtual
+}
+
+// Fit sets the size of the virtual monitor of the sessions opened from now on (0 x 0: VirtualWidth x VirtualHeight).
+// With a size, the monitor has no fixed modes: its size and refresh rate are what the reader of the PipeWire stream asks
+// for, then and later (Stream.Resizable).
+func (o *Opener) Fit(w, h int) { o.fit = [2]int{w, h} }
 
 // Open creates a RemoteDesktop session and a ScreenCast session bound to it, and starts capturing the monitor.
 // It returns backend.ErrClosedOutside if the session was closed (the stop button) before it was ready.
@@ -125,6 +147,10 @@ func (o *Opener) Open(ctx context.Context) (_ backend.Session, err error) {
 	if err != nil {
 		return nil, err
 	}
+	vw, vh, resizable := o.VirtualWidth, o.VirtualHeight, false
+	if o.fit != ([2]int{}) && capture == CaptureVirtual {
+		vw, vh, resizable = o.fit[0], o.fit[1], true
+	}
 	var connector string
 	var pw, ph float64
 	if capture == CaptureMonitor {
@@ -139,13 +165,13 @@ func (o *Opener) Open(ctx context.Context) (_ backend.Session, err error) {
 			return nil, err
 		}
 	} else {
-		if o.VirtualWidth <= 0 || o.VirtualHeight <= 0 {
+		if vw <= 0 || vh <= 0 {
 			return nil, errors.New("virtual monitor size not specified")
 		}
 		// Absolute coordinates on a virtual monitor are used by just adding the logical monitor's position to the stream
 		// coordinates (mutter's meta_screen_cast_virtual_stream_transform_position). The scale is 1, so the range is the
 		// mode size
-		pw, ph = float64(o.VirtualWidth), float64(o.VirtualHeight)
+		pw, ph = float64(vw), float64(vh)
 	}
 
 	if err := conn.Object(rdBus, rdPath).Call(rdIface+".CreateSession", 0).Store(&s.rdPath); err != nil {
@@ -171,9 +197,12 @@ func (o *Opener) Open(ctx context.Context) (_ backend.Session, err error) {
 			return nil, fmt.Errorf("RecordMonitor(%q): %w", connector, err)
 		}
 	} else {
-		if err := conn.Object(scBus, scp).Call(scSession+".RecordVirtual", 0,
-			virtualProperties(o.VirtualWidth, o.VirtualHeight, o.VirtualRefresh, cursorMode)).Store(&s.stPath); err != nil {
-			return nil, fmt.Errorf("RecordVirtual(%dx%d): %w", o.VirtualWidth, o.VirtualHeight, err)
+		props := virtualProperties(vw, vh, o.VirtualRefresh, cursorMode)
+		if resizable {
+			delete(props, "modes")
+		}
+		if err := conn.Object(scBus, scp).Call(scSession+".RecordVirtual", 0, props).Store(&s.stPath); err != nil {
+			return nil, fmt.Errorf("RecordVirtual(%dx%d): %w", vw, vh, err)
 		}
 	}
 
@@ -228,14 +257,15 @@ wait:
 		}
 	} else {
 		// Virtual monitor streams have no Parameters. The mode is fixed, so the size is the mode size
-		w, h = o.VirtualWidth, o.VirtualHeight
+		w, h = vw, vh
 		name = fmt.Sprintf("virtual monitor %dx%d", w, h)
 	}
 	if w <= 0 || h <= 0 {
 		return nil, errors.New("cannot get the stream size")
 	}
 	s.stream = backend.Stream{Node: node, Width: w, Height: h, Name: name, Virtual: capture == CaptureVirtual,
-		PointerWidth: pw, PointerHeight: ph, CursorMetadata: cursorMode == 2}
+		PointerWidth: pw, PointerHeight: ph, CursorMetadata: cursorMode == 2,
+		Resizable: resizable}
 
 	// Used for committed text (clipboard method) and clipboard sharing. Video and input still work if this fails, so it
 	// is only a warning
@@ -489,8 +519,22 @@ type session struct {
 	done      chan struct{}
 }
 
-func (s *session) Stream() backend.Stream { return s.stream }
-func (s *session) Done() <-chan struct{}  { return s.done }
+func (s *session) Stream() backend.Stream {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stream
+}
+func (s *session) Done() <-chan struct{} { return s.done }
+
+// SetSize notes the size that the virtual monitor has from now on (backend.Resizer). The scale stays 1.
+func (s *session) SetSize(w, h int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stream.Resizable {
+		s.stream.Width, s.stream.Height = w, h
+		s.stream.PointerWidth, s.stream.PointerHeight = float64(w), float64(h)
+	}
+}
 
 func (s *session) call(method string, args ...any) error {
 	return s.rd.Call(rdSession+"."+method, 0, args...).Err

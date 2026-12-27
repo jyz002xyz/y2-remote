@@ -85,6 +85,25 @@
   });
   $('st-sound').addEventListener('click', () => sound.stop());
 
+  // The size of the computer's screen (web/fit.js)
+  const fit = window.Y2Fit.create({
+    select: $('fit-select'), row: $('fit-row'),
+    // in the notebook layout, the most that the video may take (fitStage makes the stage lower for a wide screen)
+    area: () => ({ w: window.innerWidth, h: nbActive ? nbActive.top.height : window.innerHeight }),
+    typing: () => { // only a touch device has a keyboard that takes room
+      const e = document.activeElement;
+      return window.matchMedia('(pointer: coarse)').matches && !!e && (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT');
+    },
+    log: (s) => { if (selftest) console.log('SELFTEST fit ' + s); },
+    send: (width, height) => {
+      const c = ch.control;
+      if (!c || c.readyState !== 'open') return false;
+      c.send(JSON.stringify({ type: 'set_screen', width, height }));
+      return true;
+    },
+  });
+  window.addEventListener('resize', () => fit.changed());
+
   // m is a message (Y2I18n.msg, shown again in the new language after a language change) or a plain string.
   // Every text of the elements below changes through here or I.setText (see Y2I18n.setText)
   function setStatus(el, m, cls) {
@@ -170,7 +189,8 @@
     noteConnStep('signaling');
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Only the "Reconnect" button asks for sharing that was stopped on the host to start again (docs/IPC.md section 9.3)
-    ws = new WebSocket(`${proto}//${location.host}/ws${reason === 'reconnect' ? '?resume=1' : ''}`, window.Y2Session.wsProtocols());
+    const query = [reason === 'reconnect' ? 'resume=1' : '', fit.query()].filter(Boolean).join('&');
+    ws = new WebSocket(`${proto}//${location.host}/ws${query ? '?' + query : ''}`, window.Y2Session.wsProtocols());
     const sock = ws;
     if (twoNetworks) setTimeout(() => { if (sock.readyState === WebSocket.CONNECTING) giveUp(sock); }, MOVE_OPEN_MS);
     ws.onopen = () => {
@@ -557,6 +577,7 @@
     if (m.type === 'helper') {
       clip.setByTap(m.copy_by_tap === true);
       sound.available(m.connected && m.sound === true);
+      fit.available(m.connected && m.fit_screen === true);
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         showGestures(); // the settings of this OS
@@ -2964,6 +2985,7 @@
   function showNotebook(split) {
     const was = nbActive;
     nbActive = split;
+    if ((was && was.top.height) !== (split && split.top.height)) fit.changed();
     nbEl.hidden = !split;
     const st = split ? (split.source === 'segments' ? msg('On (two screens)') : msg('On')) : msg('Off');
     I.setText(nbStatus, st);

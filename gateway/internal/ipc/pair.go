@@ -415,6 +415,9 @@ func (p *Pair) SetCapture(want bool) {
 // AskAgain makes the next SetCapture(true) ask the video side again (Link.AskAgain).
 func (p *Pair) AskAgain() { p.activeLink().AskAgain() }
 
+// SetScreen does nothing: Windows helpers share real monitors.
+func (p *Pair) SetScreen(int, int) {}
+
 // BeginShutdown tells both links that the gateway is shutting down.
 func (p *Pair) BeginShutdown() {
 	for _, l := range p.links {

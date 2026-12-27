@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -260,9 +261,12 @@ func recordingHelper(t *testing.T, path string, caps []string) (<-chan string, f
 			case *proto.Key:
 				got <- "key"
 			case *proto.Control:
-				if v.Kind == proto.CtrlKeySource {
+				switch v.Kind {
+				case proto.CtrlKeySource:
 					got <- "key_source:" + v.Source
-				} else {
+				case proto.CtrlSetScreen:
+					got <- fmt.Sprintf("screen:%dx%d", v.Width, v.Height)
+				default:
 					got <- v.Kind
 				}
 			}
