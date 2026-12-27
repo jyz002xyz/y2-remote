@@ -1,7 +1,7 @@
 # Tests (push and pull request). Runs the Go, web, capture and script tests in an Ubuntu 26.04 container.
 # The end-to-end headless Chrome test (make selftest) installs Chrome and mock video (ffmpeg).
 # Also scans for secrets (gitleaks default rules, full history). Mark false positives with "gitleaks:allow" and a
-# reason on that line.
+# reason on that line; those in unchanged copies of other projects' files are in .gitleaksignore.
 # Go is built with the toolchain pinned in go.work and go.mod (downloaded by the go command; see
 # scripts/check-go-toolchain.sh), and govulncheck fails the run if the code reaches a known vulnerability.
 name: ci
