@@ -223,6 +223,11 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       window is too low for this keyboard (a phone held sideways), the button opens the device's. On two screens, this
       keyboard also returns by itself when the device's closes; closed with the button, it stays away until it is opened
       or the device is unfolded and folded again
+    - "Open by itself" next to it (off by default, stored per device; shown when the host can say it: Linux with IBus, not with
+      `helper-trust = low`): this keyboard opens when your tap on the video puts a text field of the host in focus, and closes
+      a moment after no text field has it. What you opened with the button stays open; closed with the button, it stays closed
+      until you go to another field. A key of a physical keyboard closes it and keeps it closed until you open it yourself. The
+      device's own keyboard cannot open this way: browsers on a phone allow that only during the tap itself
     - The rows from the digits to Z are staggered as on a real keyboard (each 15 keys wide; A a quarter of a key right of Q,
       Z half a key right of A), and F and J carry a mark, so that the fingers find the home position. The key left of A is a
       second Ctrl: the same modifier as the one at the bottom left. On jp, Enter is one key over two rows

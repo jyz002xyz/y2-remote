@@ -330,6 +330,7 @@ func TestPagesRequireSession(t *testing.T) {
 	check("/admin.js", nil, 401, "")
 	check("/cursor.js", nil, 401, "")
 	check("/sound.js", nil, 401, "")
+	check("/autokbd.js", nil, 401, "")
 	check("/admin", nil, http.StatusSeeOther, "")
 	check("/index.html", nil, 404, "")
 	check("/login.html", nil, 404, "")

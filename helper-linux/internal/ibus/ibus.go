@@ -437,6 +437,9 @@ type Bus struct {
 	pwWatch  func(bool)
 	reported bool // what pwWatch was told last
 	looking  bool // between BeginLook and EndLook
+
+	fieldWatch func(bool) // WatchField; also guarded by pmu, and called with it held
+	fieldTold  bool       // what fieldWatch was told last
 }
 
 // passwordHold is how long a password field is still reported after the engine lost it. With every character typed
@@ -505,8 +508,33 @@ func (b *Bus) EndLook() {
 	b.updatePassword()
 }
 
-// updatePassword recomputes Password after a focus or content type change and reports a change.
-func (b *Bus) updatePassword() { b.recomputePassword(false) }
+// WatchField sets fn to be called whenever a text field gets the focus or none has it any more, and at once if one has it
+// (nil stops). It is told nothing about the field.
+func (b *Bus) WatchField(fn func(bool)) {
+	b.pmu.Lock()
+	b.fieldWatch, b.fieldTold = fn, false
+	b.pmu.Unlock()
+	b.updateField()
+}
+
+func (b *Bus) updateField() {
+	b.pmu.Lock() // lock order: pmu, mu
+	defer b.pmu.Unlock()
+	b.mu.Lock()
+	on := b.focusedLocked() != nil
+	b.mu.Unlock()
+	if b.fieldWatch != nil && !b.looking && b.fieldTold != on {
+		b.fieldTold = on
+		b.fieldWatch(on)
+	}
+}
+
+// updatePassword recomputes Password after a focus or content type change and reports a change. The same changes are
+// those of the focus (WatchField).
+func (b *Bus) updatePassword() {
+	b.recomputePassword(false)
+	b.updateField()
+}
 
 // recomputePassword is updatePassword; held: passwordHold has passed.
 func (b *Bus) recomputePassword(held bool) {

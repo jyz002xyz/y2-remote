@@ -133,6 +133,9 @@ const (
 	// set_sound asks for it, answers with sound_state, and stops when screen sharing ends or the connection closes
 	// (added 2026-12-27)
 	CapSound = "sound"
+	// CapTextField means the helper can say whether a text field of the host has the focus. It says nothing until CONTROL
+	// watch_field asks for it, and then sends text_field at every change (added 2026-12-28)
+	CapTextField = "text_field"
 )
 
 // Secure input scenes (CONTROL input_scene)

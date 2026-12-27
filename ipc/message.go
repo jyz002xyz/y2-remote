@@ -530,6 +530,11 @@ const (
 	// itself. Off is assumed when screen sharing starts and ends
 	CtrlSetSound   = "set_sound"
 	CtrlSoundState = "sound_state"
+	// Focus of the host's text fields (text_field capability, added 2026-12-28): active. watch_field (gateway -> helper)
+	// asks for it or stops it; text_field (helper -> gateway) says whether a text field has the focus: at once if one
+	// has, and at every change. Nothing about the field or its application. Not watched is assumed when screen sharing starts
+	CtrlWatchField = "watch_field"
+	CtrlTextField  = "text_field"
 )
 
 // Sources of CONTROL key_source
@@ -573,7 +578,8 @@ type Control struct {
 	Layout string `json:"layout,omitempty"`
 	// Counts is used only by input_counts (required)
 	Counts *InputCounts `json:"counts,omitempty"`
-	// Active is used only by desktop, input_blocked, elevated_front, set_sound and sound_state (required)
+	// Active is used only by desktop, input_blocked, elevated_front, set_sound, sound_state, watch_field and text_field
+	// (required)
 	Active *bool `json:"active,omitempty"`
 	// Reason is used only by capture_closed (required; CaptureClosed*)
 	Reason string `json:"reason,omitempty"`
@@ -586,13 +592,15 @@ func (*Control) Type() MsgType { return TypeControl }
 func (c *Control) Validate() error {
 	if (c.Kind == CtrlInputScene) != (c.Scene != "") || (c.Kind == CtrlHostLayout) != (c.Layout != "") ||
 		(c.Kind == CtrlInputCounts) != (c.Counts != nil) ||
-		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked || c.Kind == CtrlElevatedFront || c.Kind == CtrlSetSound || c.Kind == CtrlSoundState) != (c.Active != nil) ||
+		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked || c.Kind == CtrlElevatedFront || c.Kind == CtrlSetSound || c.Kind == CtrlSoundState ||
+			c.Kind == CtrlWatchField || c.Kind == CtrlTextField) != (c.Active != nil) ||
 		(c.Kind == CtrlCaptureClosed) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
 		return invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (%s)", c.Kind)
 	}
 	switch c.Kind {
 	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest, CtrlDesktop,
-		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered, CtrlSetSound, CtrlSoundState:
+		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered, CtrlSetSound, CtrlSoundState,
+		CtrlWatchField, CtrlTextField:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
 			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
 			return invalid("%s has extra fields", c.Kind)

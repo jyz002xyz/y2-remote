@@ -120,6 +120,7 @@
     'Henkan': '変換',
     'Notebook': 'ノートの形',
     'Keyboard + trackpad': 'キーボード＋パッド',
+    'Open by itself': '自動で出す',
     'Full keyboard': '本物の並び',
     'Big keys': '大きいキー',
     'Own keyboard': '自前のキーボード',

@@ -207,6 +207,51 @@ func (r *fakeFieldReg) WatchPassword(func(bool)) {}
 func (r *fakeFieldReg) BeginLook()               { r.looks++ }
 func (r *fakeFieldReg) EndLook()                 {}
 
+// watchedReg is an IBus connection that reports the focus of text fields.
+type watchedReg struct {
+	*fakeReg
+	fn func(bool)
+}
+
+func (r *watchedReg) WatchField(fn func(bool)) { r.fn = fn }
+
+// The gateway is told about the focus of text fields only between watch_field true and false, during screen sharing with
+// IBus, and nothing about it is logged
+func TestWatchField(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	reg := &watchedReg{fakeReg: &fakeReg{}}
+	e.h.keeper = newTestHelper(t, "ibus", reg.fakeReg, nil).keeper
+	e.h.keeper.Connect = func(func(string)) (ibus.Registered, error) { return reg, nil }
+	if err := e.h.keeper.Open(); err != nil {
+		t.Fatal(err)
+	}
+	watch := func(cp *capture, on bool) bool {
+		return e.h.handleLink(e.l, cp, &ipc.Control{Kind: ipc.CtrlWatchField, Active: &on})
+	}
+	if !watch(e.cp, true) || reg.fn != nil {
+		t.Error("watched without IBus")
+	}
+	e.cp.ibusOn = true
+	if watch(nil, true); reg.fn != nil {
+		t.Error("watched without screen sharing")
+	}
+	e.sent.controls()
+	if watch(e.cp, true); reg.fn == nil {
+		t.Fatal("not watched")
+	}
+	reg.fn(true)
+	reg.fn(false)
+	if got := e.sent.controls(); !slices.Equal(got, []string{ipc.CtrlTextField, ipc.CtrlTextField}) {
+		t.Errorf("sent %v", got)
+	}
+	if watch(e.cp, false); reg.fn != nil {
+		t.Error("not stopped")
+	}
+	if e.logs.Len() != 0 {
+		t.Errorf("logged:\n%s", e.logs)
+	}
+}
+
 // Text for a password field for which GNOME Shell selected a keyboard layout is typed as keys, with both methods, and
 // leaves nothing but one secure input send
 func TestTextForPasswordFieldInGnomeShell(t *testing.T) {

@@ -150,6 +150,9 @@ type Hooks struct {
 	ClipPolicy func() ipc.ClipPolicy
 	// OnSound: the page asked for the host's sound, or no longer wants it (also when the connection ends)
 	OnSound func(on bool)
+	// OnWatchField: the page wants to know when a text field of the host has the focus, or no longer
+	// (WatchesField; also when the connection ends)
+	OnWatchField func()
 }
 
 // SrcKeyField and SrcKeyFieldStart are the src of keys from the field that sends its content as key input
@@ -189,6 +192,8 @@ type Stats struct {
 
 // Peer is the PeerConnection for one client.
 type Peer struct {
+	watchField atomic.Bool // the last watch_field
+
 	engine *Engine
 	pc     *webrtc.PeerConnection
 	sink   Sink
@@ -507,6 +512,7 @@ func (p *Peer) Close() {
 	p.mu.Unlock()
 
 	p.endSound()
+	p.setWatchField(false)
 	p.releaseAll("peer closed")
 	if p.clip != nil {
 		p.flushClip(p.clip.Close()) // running transfers are aborted towards the helper (disconnected)
@@ -533,6 +539,7 @@ func (p *Peer) Halt() {
 	p.halted = true
 	p.mu.Unlock()
 	p.endSound()
+	p.setWatchField(false)
 	p.releaseAll("disconnecting")
 	if p.clip != nil {
 		p.flushClip(p.clip.Close())
@@ -757,10 +764,23 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		case ipc.CtrlSetSound:
 			p.setSound(*c.Active)
 			return nil
+		case ipc.CtrlWatchField:
+			p.setWatchField(*c.Active)
+			return nil
 		}
 		return p.sendIfOpen(m)
 	}
 	return p.handleInput(meta.Seq, meta.Src, m, helperCounts)
+}
+
+// WatchesField reports whether the page wants to know when a text field of the host has the focus.
+func (p *Peer) WatchesField() bool { return p.watchField.Load() }
+
+// setWatchField handles watch_field from the page; false also when the connection ends.
+func (p *Peer) setWatchField(on bool) {
+	if p.watchField.Swap(on) != on && p.hooks.OnWatchField != nil {
+		p.hooks.OnWatchField()
+	}
 }
 
 func isKeyOrText(m ipc.Message) bool {
@@ -1088,13 +1108,13 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 		if err := strictUnmarshal(data, &v); err != nil {
 			return nil, Meta{}, err
 		}
-		if (v.Type == ipc.CtrlSetSound) != (v.Active != nil) {
-			return nil, Meta{}, errors.New("active belongs to set_sound, which needs it")
+		if (v.Type == ipc.CtrlSetSound || v.Type == ipc.CtrlWatchField) != (v.Active != nil) {
+			return nil, Meta{}, errors.New("active belongs to set_sound and watch_field, which need it")
 		}
 		switch v.Type {
-		case ipc.CtrlSetSound:
+		case ipc.CtrlSetSound, ipc.CtrlWatchField:
 			if v != (controlMsg{Type: v.Type, Active: v.Active}) {
-				return nil, Meta{}, errors.New("set_sound has unrelated fields")
+				return nil, Meta{}, fmt.Errorf("%s has unrelated fields", v.Type)
 			}
 			m = &ipc.Control{Kind: v.Type, Active: v.Active}
 		case "client_event":

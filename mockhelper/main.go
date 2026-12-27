@@ -70,6 +70,7 @@ var (
 	passwordKey    string
 	inputCounts    bool
 	noFrames       bool
+	textFields     bool // -text-fields
 	soundOn        bool // -sound (declare sound and send a tone when asked; sound.go)
 )
 
@@ -107,6 +108,7 @@ func main() {
 	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.StringVar(&passwordKey, "password-key", "", "with -input-scene normal, each press of this KeyboardEvent.code switches between the scenes normal and password (empty: never)")
+	flag.BoolVar(&textFields, "text-fields", false, "declare text_field: a click in the left half of the screen goes to a text field, one in the right half leaves it (reported while the gateway asks for it)")
 	flag.BoolVar(&soundOn, "sound", false, "declare sound and send a tone when the gateway asks for it")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
@@ -202,6 +204,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if soundOn {
 		caps = append(caps, ipc.CapSound)
 	}
+	if textFields {
+		caps = append(caps, ipc.CapTextField)
+	}
 	stopSound := func() {}
 	defer func() { stopSound() }()
 	hello := ipc.Hello{Role: ipc.RoleHelper, Platform: helloPlatform, Capabilities: caps}
@@ -244,8 +249,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 	secure := inputScene == ipc.SceneLocked || inputScene == ipc.ScenePassword
 	var counts ipc.InputCounts
-	keyField := false     // key_source: keys from the key-input field are not counted as keys
-	inputBlocked := false // -input-blocked-key
+	keyField := false                 // key_source: keys from the key-input field are not counted as keys
+	inputBlocked := false             // -input-blocked-key
+	watching, inField := false, false // -text-fields
 	clip := newMockClip(c.Send)
 	var cur *mockCursor
 	if cursorModes != nil {
@@ -311,6 +317,10 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 		case *ipc.Button:
 			moved(v.X, v.Y)
 			held.button(v.Buttons)
+			if in := v.X < 0.5; v.Buttons != 0 && watching && in != inField {
+				inField = in
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlTextField, Active: &in})
+			}
 			s := fmt.Sprintf("BUTTON #%d x=%.3f y=%.3f buttons=%s", v.N, v.X, v.Y, describeButtons(v.Buttons))
 			fmt.Println(s)
 			echo.now(s)
@@ -399,6 +409,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 					counts = ipc.InputCounts{}
 					_ = c.Send(&ipc.Control{Kind: ipc.CtrlInputCounts, Counts: &cnt})
 				}
+			case ipc.CtrlWatchField:
+				watching = *v.Active
+				log.Info("text field focus requested", "active", watching)
 			case ipc.CtrlSetSound:
 				stopSound()
 				if *v.Active && soundOn {

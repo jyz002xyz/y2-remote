@@ -773,6 +773,7 @@ func (h *helper) stopCapture(cp *capture, by, reason string, private bool) {
 	if cp.scene != nil {
 		if h.keeper != nil {
 			h.keeper.WatchPassword(nil)
+			h.keeper.WatchField(nil)
 		}
 		cp.scene.Close()
 	}
@@ -815,6 +816,9 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	}
 	if h.canSound {
 		caps = append(caps, ipc.CapSound)
+	}
+	if h.keeper != nil {
+		caps = append(caps, ipc.CapTextField)
 	}
 	// The host's keyboard layout (GNOME input sources), checked on every gateway connection
 	readLayout := h.readLayout
@@ -1042,14 +1046,34 @@ func (h *helper) refuseStart(l *link) {
 	h.closedUntold = false // a stop that was still to be told is told with it
 }
 
+// watchField starts or stops telling the gateway whether a text field has the focus (text_field), until screen sharing
+// ends. Not logged, and only possible while IBus gives this helper the fields.
+func (h *helper) watchField(l *link, cp *capture, on bool) {
+	if h.keeper == nil {
+		return
+	}
+	if !on || cp == nil || !cp.ibusOn {
+		h.keeper.WatchField(nil)
+		return
+	}
+	h.keeper.WatchField(func(focused bool) {
+		if err := l.send(&ipc.Control{Kind: ipc.CtrlTextField, Active: &focused}); err != nil {
+			h.log.Debug("cannot send text_field", "err", err)
+		}
+	})
+}
+
 // handleLink handles messages that concern the gateway connection or clipboard sharing rather than input: host_layout,
-// input_counts_request, CLIP_CONTROL and CLIP_DATA. It reports whether m was one of them.
+// watch_field, input_counts_request, CLIP_CONTROL and CLIP_DATA. It reports whether m was one of them.
 func (h *helper) handleLink(l *link, cp *capture, m ipc.Message) bool {
 	switch v := m.(type) {
 	case *ipc.Control:
 		switch v.Kind {
 		case ipc.CtrlHostLayout:
 			l.layout = v.Layout
+			return true
+		case ipc.CtrlWatchField:
+			h.watchField(l, cp, *v.Active)
 			return true
 		case ipc.CtrlKeySource:
 			// Sent on the same ordered stream as KEY: applies to the KEY messages that follow

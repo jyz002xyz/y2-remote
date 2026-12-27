@@ -57,6 +57,7 @@ func main() {
 	flag.StringVar(&webDir, "web-dir", "web", "directory of the web client (the Japanese texts expected on the page are read from <dir>/i18n/ja.js)")
 	flag.BoolVar(&checkClipboard, "clipboard", false, "also check clipboard sharing with the mock helper (text, image, files both ways, downloads, the device restriction, notices in English and Japanese) and the secure input and capture_closed notices (not with -video-only)")
 	flag.BoolVar(&clipByTap, "clipboard-by-tap", false, "also check that copies from the host need a tap (start the gateway with -helper-trust low)")
+	flag.BoolVar(&checkAutoKbd, "auto-keyboard", false, "also check the own keyboard that comes and goes by itself (start the mock helper with -text-fields)")
 	flag.BoolVar(&checkSound, "sound", false, "also check the sound of the host (start the mock helper with -sound)")
 	flag.StringVar(&clipServer, "clipboard-server", "", "also check a restricted server clipboard policy: the kinds the gateway allows, e.g. \"to_host=text to_client=\" (start the gateway with the matching -clipboard-to-host/-clipboard-to-client)")
 	flag.BoolVar(&bigKeysOnly, "big-keys", false, "with -touch-url, check only the own keyboard's big keys there (instead of the key row, the notebook layout and the rest)")
@@ -562,6 +563,11 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	}
 	if clipByTap {
 		if err := runClipboardByTap(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if checkAutoKbd {
+		if err := runAutoKbd(ctx, cdp, lines); err != nil {
 			return err
 		}
 	}
