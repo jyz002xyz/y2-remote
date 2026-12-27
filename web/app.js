@@ -37,6 +37,7 @@
   const zoomBtn = $('zoom-reset');
   let touchRec = null; // touch recognizer (created below; web/touch.js)
   let gestures = {};   // the gesture settings by host OS, only what differs from the defaults ("Gesture settings" below)
+  let showShortcuts = () => {}; // draws the person's own buttons (set below)
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
   const lowlatBox = $('lowlat');
@@ -597,6 +598,7 @@
         ui.alert.hidden = !captureClosed; // the capture_closed notice stays until "Reconnect"
         applyHostLayout(m.host_layout_info);
         if (keyrowReady) buildKeyrow(); // labels for the host's OS (also when no layout came)
+        showShortcuts();
       } else {
         // The gateway runs permanently (decided 2026-12-15), so a missing helper usually means that no headless session
         // is running on the host (for example, someone is logged in locally)
@@ -1372,6 +1374,7 @@
 
   function showTab(t, save) {
     $('tab-gestures').hidden = true; // it stands in for the Settings tab ("Gesture settings" below)
+    $('tab-buttons').hidden = true; // so does this one ("Shortcut buttons" below)
     if (save) wantTab = t;
     if (!tabUsable(t)) t = 'status';
     hudTab = t;
@@ -4271,6 +4274,118 @@
   });
   $('gest-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
   showGestures();
+
+  // ---------------- Shortcut buttons ("Buttons…" in the Settings tab, 2026-12-28; web/shortcuts.js) ----------------
+  // Made by the person, for the OS of the host, and kept on this device. A button of the bar sends its keys as the key
+  // row sends a combination; modifiers that are on apply to it too. Without any, the bar is as before
+  const SC = window.Y2Shortcuts;
+  const SC_KEY = 'y2-remote.buttons';
+  const scBar = $('sc-bar'), scList = $('sc-list'), scExample = $('sc-example'), scKey = $('sc-key'), scMods = $('sc-mods'), scName = $('sc-name');
+  let shortcuts = SC.clean(null);
+  try { shortcuts = SC.clean(JSON.parse(localStorage.getItem(SC_KEY) || 'null')); } catch (_) { /* none */ }
+  let scFor = ''; // the OS and the language the lists were filled for
+
+  function scLabel(b) { return SC.label(b.codes, keyset.mods); }
+  function scSave() {
+    try { localStorage.setItem(SC_KEY, JSON.stringify(shortcuts)); } catch (_) { /* private mode: until the page is closed */ }
+    showShortcuts();
+    if (selftest) console.log('SELFTEST buttons ' + JSON.stringify(shortcuts[gestOS()]));
+  }
+
+  // The bar, and the panel with its list. Known only with the host: which OS it is comes with the connection
+  showShortcuts = () => {
+    const os = gestOS();
+    const mine = hostPlatform && keyset ? shortcuts[os] : [];
+    scBar.textContent = '';
+    for (const b of mine) {
+      const el = rowButton(b.name || scLabel(b));
+      el.title = scLabel(b);
+      el.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        sendSoft(softMods.combo(b.codes), 'softkey');
+        showModStates();
+      });
+      scBar.append(el);
+    }
+    const was = scBar.hidden;
+    scBar.hidden = !mine.length;
+    if (was !== scBar.hidden || mine.length) queueLayout();
+
+    scList.textContent = '';
+    mine.forEach((b, i) => {
+      const row = document.createElement('div');
+      const text = document.createElement('span');
+      text.textContent = b.name ? `${b.name} (${scLabel(b)})` : scLabel(b);
+      const first = rowButton('\u2191');
+      first.setAttribute('aria-label', I.t('Move forward'));
+      first.disabled = i === 0;
+      first.addEventListener('click', (ev) => { ev.stopPropagation(); mine.splice(i - 1, 0, ...mine.splice(i, 1)); scSave(); });
+      const del = rowButton('\u2715');
+      del.setAttribute('aria-label', I.t('Remove'));
+      del.addEventListener('click', (ev) => { ev.stopPropagation(); mine.splice(i, 1); scSave(); });
+      row.append(text, first, del);
+      scList.append(row);
+    });
+    const known = !!(hostPlatform && keyset);
+    $('sc-form').hidden = !known || mine.length >= SC.MAX;
+    I.setText($('sc-state'), !known ? msg('Available once the host is connected')
+      : msg('{os} hosts: {n} of {max}', { os: OS_NAMES[os], n: mine.length, max: SC.MAX }));
+    if (known) fillShortcutForm(os);
+  };
+
+  function fillShortcutForm(os) {
+    const sig = `${os}/${I.lang()}`;
+    if (sig === scFor) return;
+    scFor = sig;
+    const option = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; };
+    scExample.replaceChildren(option('', I.t('Your own')), ...SC.EXAMPLES[os].map(([name], i) => option(String(i), I.text(name))));
+    scKey.replaceChildren(option('', I.t('(modifiers alone)')), ...SC.KEYS.map((c) => option(c, SC.keyLabel(c))));
+    scMods.replaceChildren(...keyset.mods.map((m) => {
+      const l = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = m.code;
+      l.append(box, ' ' + m.label);
+      return l;
+    }));
+    setShortcutForm([], '');
+  }
+  function setShortcutForm(codes, name) {
+    for (const box of scMods.querySelectorAll('input')) box.checked = codes.includes(box.value);
+    scKey.value = codes.find((c) => SC.KEYS.includes(c)) || '';
+    scName.value = name;
+  }
+  scExample.addEventListener('change', () => {
+    const e = SC.EXAMPLES[gestOS()][Number(scExample.value)];
+    if (scExample.value !== '' && e) setShortcutForm(e[1], SC.cleanName(I.text(e[0])));
+    else setShortcutForm([], '');
+  });
+  $('sc-add').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const mine = shortcuts[gestOS()];
+    const codes = SC.make([...scMods.querySelectorAll('input:checked')].map((b) => b.value), scKey.value);
+    if (!hostPlatform || mine.length >= SC.MAX) return;
+    if (!codes) { showToast(msg('Choose a key first'), TOAST_MS, 'buttons'); return; }
+    mine.push({ codes, name: SC.cleanName(scName.value) });
+    scExample.value = '';
+    setShortcutForm([], '');
+    scName.blur();
+    scSave();
+  });
+  for (const id of ['sc-open', 'sc-back', 'sc-add']) {
+    for (const t of ['pointerdown', 'mousedown']) $(id).addEventListener(t, (ev) => ev.preventDefault());
+  }
+  $('sc-open').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    showShortcuts();
+    tabPanels.settings.hidden = true;
+    $('tab-buttons').hidden = false;
+    queueLayout();
+  });
+  $('sc-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
+  I.onChange(() => showShortcuts());
+  showShortcuts();
 
   // ---- fingers on the bottom part ----
   const padPoints = new Map(); // pointer id -> { x, y } (the latest position, for a G2 hand-over)

@@ -35,6 +35,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   [Locking after use](docs/CONFIGURATION.md#locking-after-use) first: the desktop in front of the machine can then only be unlocked there. Linux only
 - The keys of the own keyboard can be the trackpad too, while Space is held or by sliding on them, which leaves more room for the keys or the
   video: "Trackpad" in the Settings tab ([Client](docs/SETTINGS.md#8-client)). The trackpad stays below the keys unless you choose otherwise
+- "Buttons…" in the Settings tab puts your own buttons for shortcuts under the bar's buttons, for each operating system of the host
+  ([Client](docs/SETTINGS.md#8-client))
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
   lost before, mostly noticed in Chrome and Chromium

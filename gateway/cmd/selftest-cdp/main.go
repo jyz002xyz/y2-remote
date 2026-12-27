@@ -853,6 +853,9 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 	if err := runGestureUse(ctx, cdp, lines); err != nil {
 		return err
 	}
+	if err := runButtons(ctx, cdp, lines); err != nil {
+		return err
+	}
 	return runHud(ctx, cdp, lines, url)
 }
 
