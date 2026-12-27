@@ -54,8 +54,6 @@ type Pair struct {
 	userBlocked bool            // the last input_blocked from the user helper
 	sentBlocked bool            // the input_blocked state last passed to the server
 	held        map[string]bool // keys pressed through the user helper and not released (W3C codes)
-	closing     bool            // capture_closed from the helper on side closer is being passed to the server
-	closer      side
 
 	counts pairCounts
 }
@@ -119,18 +117,12 @@ func (p *Pair) handlers(s side) Handlers {
 				p.mu.Unlock()
 			case proto.CtrlCaptureClosed:
 				// Stopped at the computer: it is passed on whatever the video side is now (a UAC prompt can come up at
-				// the same moment). The server first notes that sharing is stopped, then calls CaptureClosed and
-				// SetCapture(false), which stop both helpers. Not before that: a client that connects or leaves in
-				// between would start the capture again
-				p.mu.Lock()
-				p.closing, p.closer = true, s
-				p.mu.Unlock()
+				// the same moment). The server first notes that sharing is stopped and then calls SetCapture(false),
+				// which stops both helpers. Not before that: a client that connects or leaves in between would start
+				// the capture again
 				if p.h.OnControl != nil {
 					p.h.OnControl(c)
 				}
-				p.mu.Lock()
-				p.closing = false
-				p.mu.Unlock()
 				return
 			case proto.CtrlSecureInputRefused:
 				// The refusal comes from the helper that took the input: passed on from the input side too, whatever
@@ -420,20 +412,8 @@ func (p *Pair) SetCapture(want bool) {
 	p.links[other].setCapture(want2[other], true)
 }
 
-// CaptureClosed records that a helper's capture was closed from outside (Link.CaptureClosed): while the server handles
-// capture_closed, that of the helper that sent it, otherwise the video side's. In the first case no capture is wanted any
-// more, so that a switch between the desktops does not start it before the server's SetCapture(false).
-func (p *Pair) CaptureClosed() {
-	p.switchMu.Lock()
-	defer p.switchMu.Unlock()
-	p.mu.Lock()
-	s := p.active
-	if p.closing {
-		s, p.want = p.closer, false
-	}
-	p.mu.Unlock()
-	p.links[s].CaptureClosed()
-}
+// AskAgain makes the next SetCapture(true) ask the video side again (Link.AskAgain).
+func (p *Pair) AskAgain() { p.activeLink().AskAgain() }
 
 // BeginShutdown tells both links that the gateway is shutting down.
 func (p *Pair) BeginShutdown() {

@@ -387,8 +387,9 @@ sharing" (`internal/indicator`). It is the counterpart of the indicator in GNOME
   password box. Sharing goes on there, as it is needed for signing in from a device. The time does not count towards the 3
   seconds, and the sign is back with the user's desktop. When another user signs in, the helper of that session shows its own
 - **The secure helper sends pictures and the cursor only while the secure desktop is the input desktop.** It checks that itself for
-  every frame, whatever the gateway asks for, and starts with a new keyframe about 0.2 seconds after a switch to it. The user's
-  desktop is shared by the user helper alone, and so never without the sign
+  every frame, whatever the gateway asks for. If it was capturing already when the desktop switched, it starts with a new
+  keyframe about 0.2 seconds later. The user's desktop is captured for the gateway by the user helper alone, and so only with the
+  sign. What Windows itself puts on the secure desktop is sent: behind a UAC prompt, that is a dimmed picture of the user's desktop
 - The window does not take the focus (`WS_EX_NOACTIVATE`), is not in the taskbar, ignores `WM_CLOSE`, and can be dragged within the
   primary monitor: every move is limited to it before it happens (`WM_WINDOWPOSCHANGING`). It is part of the captured picture, so it
   can also be moved and pressed from the device

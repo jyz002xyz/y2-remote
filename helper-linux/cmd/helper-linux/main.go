@@ -879,19 +879,29 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 		if cp != nil {
 			closedOutside = cp.sess.Done()
 		}
+		stopped := func() {
+			h.endClosedOutside(l, cp)
+			cp = nil
+			endLockWatch()
+			endLockWatch = h.reportLock(ctx, l)
+		}
 		var m ipc.Message
 		select {
 		case m = <-msgs:
+			// A message that arrived at the same moment comes after the stop, also a capture_stop: the gateway has to know
+			// that the host stopped the sharing
+			select {
+			case <-closedOutside:
+				stopped()
+			default:
+			}
 		case err := <-recvErr:
 			if ctx.Err() == nil && !ipc.IsClosed(err) && !errors.Is(err, io.EOF) {
 				h.log.Error("received an invalid message; disconnecting", "err", err)
 			}
 			return
 		case <-closedOutside:
-			h.endClosedOutside(l, cp)
-			cp = nil
-			endLockWatch()
-			endLockWatch = h.reportLock(ctx, l)
+			stopped()
 			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && (ctl.Kind == ipc.CtrlCaptureStart || ctl.Kind == ipc.CtrlCaptureStop) {

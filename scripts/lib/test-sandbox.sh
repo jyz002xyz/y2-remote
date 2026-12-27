@@ -25,6 +25,16 @@ y2_sandbox_init() {
   fi
   # The defaults (in case the variables were already changed by the caller)
   y2_sandbox_resident+=("$HOME/.config/y2-remote" "$HOME/.local/state/y2-remote" "/run/user/$(id -u)/y2-remote")
+  y2_sandbox_sweep /tmp
+}
+
+# y2_sandbox_sweep dir: remove the test directories in dir that an earlier run could not remove (killed, power cut):
+# only this user's own real directories with the names the test scripts use, untouched for more than a day (a run
+# takes minutes). /tmp may be in memory, so they would take that until the next restart.
+y2_sandbox_sweep() {
+  local names='(selftest(-int|-hl|-big)?|test-settings(-chrome)?|cleanuptest|keeptest|colortest|virtualtest|inputtest|ibus-sandbox)'
+  find "$1" -mindepth 1 -maxdepth 1 -type d -user "$(id -u)" -mmin +1440 -regextype posix-extended \
+    -regex ".*/y2-$names\.[A-Za-z0-9]{6}" -exec rm -rf -- {} + 2>/dev/null || true
 }
 
 _y2_real() { realpath -m -- "$1"; }

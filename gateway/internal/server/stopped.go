@@ -118,10 +118,15 @@ const (
 	stopWindow = 5 * time.Minute
 )
 
-// countStop counts a stop on the host and reports whether the limit was reached.
-func (s *Server) countStop(now time.Time) bool {
+// countStop counts a stop on the host and reports whether the limit was reached. With "repeated" the helper reached its
+// own limit, or refuses to start because of it: nobody has to have stopped anything then, so it is not counted.
+func (s *Server) countStop(now time.Time, reason string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if reason == ipc.CaptureClosedRepeated {
+		s.stops, s.resumeAfter = nil, now.Add(stopWindow)
+		return true
+	}
 	s.stops = slices.DeleteFunc(s.stops, func(t time.Time) bool { return now.Sub(t) >= stopWindow })
 	s.stops = append(s.stops, now)
 	if len(s.stops) < stopLimit {
@@ -164,7 +169,7 @@ func (s *Server) resume(ss *session) {
 	picture := s.plid != ""
 	s.mu.Unlock()
 	if !picture && s.link != nil {
-		s.link.CaptureClosed()
+		s.link.AskAgain()
 	}
 }
 

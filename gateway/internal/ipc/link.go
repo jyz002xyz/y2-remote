@@ -101,11 +101,11 @@ func (l *Link) setCapture(want, quiet bool) {
 	l.syncCapture()
 }
 
-// CaptureClosed records that the helper's capture was closed from outside (CONTROL capture_closed): capturing is no
-// longer running, so the next SetCapture(true) (a new client connection) sends capture_start again even though
-// clients were connected all along. Nothing is sent now: a client that stays connected does not restart capturing by
-// itself (the user decides by reconnecting).
-func (l *Link) CaptureClosed() {
+// AskAgain makes the next SetCapture(true) send capture_start again although the last one was not taken back: the helper
+// may have failed to start capturing. Nothing is sent now. Not for CONTROL capture_closed: after that the helper gets a
+// capture_stop (SetCapture(false)) like any other time, because it may have started again on a capture_start that was on
+// its way when the host stopped the sharing.
+func (l *Link) AskAgain() {
 	if l == nil {
 		return
 	}

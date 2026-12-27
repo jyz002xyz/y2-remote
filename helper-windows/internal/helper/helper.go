@@ -384,6 +384,7 @@ func (s *session) closeReason() string {
 func (s *session) sendClosed(reason string) {
 	if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason}); err != nil {
 		s.log.Debug("cannot send capture_closed", "err", err)
+		s.h.owed = reason // the connection is gone: told at the next capture_start
 	}
 }
 
@@ -1018,6 +1019,9 @@ func (s *session) onMeta(cp *capture, ev cursor.Event) {
 	defer cp.cmu.Unlock()
 	switch v := ev.(type) {
 	case cursor.Monitor:
+		if cp.gate != nil {
+			cp.gate.cursor() // y2-wincap opened the desktop in front again: noticed also if no picture follows before the next switch
+		}
 		cp.in.SetMonitor(input.Rect{Left: v.Left, Top: v.Top, Width: v.Width, Height: v.Height})
 	case cursor.Format:
 		cp.fw, cp.fh = v.Width, v.Height
