@@ -52,7 +52,7 @@
       // a tap or a click was sent to the host
       tap() {
         tapped = now();
-        if (!on || !field || mine) return;
+        if (!field) return;
         stop();
         timer = setTimer(() => { timer = null; open(); }, STAY_MS);
       },
@@ -79,8 +79,7 @@
       // a key of a physical keyboard
       key() {
         physical = true;
-        stop();
-        if (mine) { mine = false; o.hide(); }
+        if (mine) { stop(); mine = false; o.hide(); }
       },
     };
   }

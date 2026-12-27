@@ -37,7 +37,6 @@ func (f *fieldState) stop() {
 // (nil stops). It is told nothing about the field.
 func (b *Bus) WatchField(fn func(bool)) {
 	b.pmu.Lock()
-	b.field.stop()
 	b.field.watch, b.field.told, b.field.on = fn, false, false
 	b.pmu.Unlock()
 	b.updateField()

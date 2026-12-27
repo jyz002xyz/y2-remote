@@ -129,6 +129,8 @@ func TestLookField(t *testing.T) {
 		shell("xkb:us::eng")
 		r.want("into a password field", true)
 
+		time.Sleep(passwordHold)
+		r.b.WatchPassword(func(on bool) { t.Errorf("password field %v reported for looking", on) })
 		a.purposes = []purposeAt{{20 * time.Millisecond, PurposePassword}}
 		cm.LookField()
 		r.want("still there")
