@@ -390,14 +390,15 @@ func (e *Encoder) Run(ctx context.Context, st backend.Stream, onInfo func(Info),
 	var crashes []time.Time
 	for {
 		rctx, cancel := context.WithCancel(ctx)
+		e.mu.Lock()
+		e.again, e.resized = nil, false // (the sharing before this one may have ended right after a Resize)
 		if st.Resizable {
-			e.mu.Lock()
 			if e.want != ([2]int{}) {
 				st.Width, st.Height = e.want[0], e.want[1]
 			}
-			e.again, e.resized = cancel, false
-			e.mu.Unlock()
+			e.again = cancel
 		}
+		e.mu.Unlock()
 		w, h := OutputSize(st.Width, st.Height, e.Params)
 		elem, conv, err := e.Pick(w, h)
 		if err != nil {
@@ -417,7 +418,7 @@ func (e *Encoder) Run(ctx context.Context, st backend.Stream, onInfo func(Info),
 		e.mu.Lock()
 		resized := e.resized
 		e.mu.Unlock()
-		if resized {
+		if resized && st.Resizable {
 			continue
 		}
 		// On the y2-capture path, VA-API is suspected only on GStreamer element errors ("GStreamer error" in the

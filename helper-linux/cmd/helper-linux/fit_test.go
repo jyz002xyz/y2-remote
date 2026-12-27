@@ -140,12 +140,14 @@ func TestFitSizes(t *testing.T) {
 	}
 }
 
-// While the screen is shared, only y2-capture is started again, and the session learns the size
+// While the screen is shared, only y2-capture is started again, and the session learns the size with the first picture
+// of it: until then, clicks go to the monitor as it was
 func TestFitWhileShared(t *testing.T) {
 	e, o := fitEnv(t, true)
-	infos := make(chan func(video.Info), 1)
-	e.h.runVideo = func(ctx context.Context, _ backend.Stream, info func(video.Info), _ func(video.Frame) error) error {
+	infos, outs := make(chan func(video.Info), 1), make(chan func(video.Frame) error, 1)
+	e.h.runVideo = func(ctx context.Context, _ backend.Stream, info func(video.Info), out func(video.Frame) error) error {
 		infos <- info
+		outs <- out
 		<-ctx.Done()
 		return nil
 	}
@@ -156,6 +158,12 @@ func TestFitWhileShared(t *testing.T) {
 	info(video.Info{ScreenWidth: 960, ScreenHeight: 446, Width: 960, Height: 446, FPS: 30, Encoder: "x264enc"})
 	if v := e.waitFor(ipc.CtrlVideoInfo); v.Width != 960 {
 		t.Fatalf("%+v", v)
+	}
+	if st := o.last.Stream(); st.Width != 640 || st.Height != 984 {
+		t.Fatalf("the size changed before a picture came: %+v", st)
+	}
+	if err := (<-outs)(video.Frame{Keyframe: true, Data: []byte{0, 0, 0, 1, 0x65}}); err != nil {
+		t.Fatal(err)
 	}
 	if st := o.last.Stream(); st.Width != 960 || st.Height != 446 || len(o.opened) != 1 {
 		t.Fatalf("%+v, opened %q", st, o.opened)

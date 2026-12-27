@@ -548,11 +548,17 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 	}
 	go func() {
 		defer close(cp.encDone)
+		// Until the first picture of a new size, the monitor has the old one, and so have the clicks
+		var sized *video.Info
 		err := run(cctx, st, func(i video.Info) {
-			noteSize(sess, i)
+			sized = &i
 			h.log.Info("video parameters", "encoder", i.Encoder, "size", fmt.Sprintf("%dx%d", i.Width, i.Height), "fps", i.FPS)
 			_ = c.Send(&ipc.Control{Kind: ipc.CtrlVideoInfo, Width: i.Width, Height: i.Height, FPS: i.FPS, Encoder: i.Encoder})
 		}, func(f video.Frame) error {
+			if sized != nil {
+				noteSize(sess, *sized)
+				sized = nil
+			}
 			return c.Send(&ipc.VideoFrame{PTSMicros: f.PTSMicro, Keyframe: f.Keyframe, Data: f.Data})
 		})
 		if err != nil && cctx.Err() == nil {

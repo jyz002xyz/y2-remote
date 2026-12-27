@@ -45,7 +45,7 @@ func (h *helper) setScreen(cp *capture, w, height int) {
 	}
 }
 
-// noteSize tells the session the size that y2-capture asks for from now on.
+// noteSize tells the session the size that the monitor has now: a picture of that size has come.
 func noteSize(sess backend.Session, i video.Info) {
 	if r, ok := sess.(backend.Resizer); ok && sess.Stream().Resizable {
 		r.SetSize(i.ScreenWidth, i.ScreenHeight)
