@@ -421,6 +421,10 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := js(`document.activeElement && document.activeElement.blur && document.activeElement.blur(), 'ok'`); err != nil {
 		return err
 	}
+	if err := setFace(ctx, cdp, "words"); err != nil {
+		return err
+	}
+	defer func() { _ = setFace(ctx, cdp, "pointer") }()
 	if err := swipePad(ctx, cdp, nil, letterKeys("the")...); err != nil {
 		return err
 	}

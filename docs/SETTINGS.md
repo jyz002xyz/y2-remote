@@ -241,6 +241,16 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the
     trackpad instead of typing
+  - The keys are a trackpad, too. "Slide on the keys" in the Settings tab says what a slide there does (kept on the device):
+    - "Moves the pointer" (the default): a finger that slides 16 px or more from a key moves the pointer, and the key is not sent. While you
+      type it takes 28 px, so that a finger that slips is not taken for a slide. For 0.7 s after the finger lifted the keys are pale: a tap on
+      them then clicks, and another one at the same place makes it a double click. When the keys have their color back, they type. Two
+      fingers scroll. Hold a key for half a second and then slide to drag. On the 12 keys a slide is a flick; hold Space there, and the
+      keys are the trackpad while you hold it. Page keys (123 and so on), a key that is repeating, and a mouse do not move the pointer
+    - "Types English words": swipe typing, below. While Space is held, the keys are the trackpad: the finger on Space moves the pointer,
+      and other fingers tap, slide and scroll as above. Space does not repeat then
+  - "Trackpad" in the Settings tab says how high the trackpad under the keys is. "Low bar" leaves a bar on which a tap always clicks, and makes
+    the keys taller (the default) or the video larger. "Full height" is as in older versions
   - Word suggestions: the strip between the HUD bar and the keyboard shows up to three English words for the word typed
     on the own keyboard (corrections of typing mistakes and completions). Tapping one sends Backspace for each character
     of the typed word, then the word and a space; nothing is corrected by itself. EN at the left of the strip turns
@@ -248,7 +258,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     host reports a password field, the lock screen or an unknown scene, while the key-input field or the iOS keyboard
     has the focus, and while a modifier is on; any other input (the trackpad, the video, the key row, a physical
     keyboard, the arrows) ends the word, as the caret may have moved
-  - Swipe typing: with EN on, draw one finger over the letters of a word on the QWERTY keys (a line shows its path) and
+  - Swipe typing: with "Slide on the keys" set to "Types English words" and EN on, draw one finger over the letters of a word on the QWERTY keys (a line shows its path) and
     lift it: the likeliest word of the same dictionary is typed, and the strip shows up to three others; tapping one
     replaces it. The space before the next word comes with the next swipe. A finger that moves less than 0.8 keys (or
     24 px), or lifts within 0.1 s, types its key as before; a second finger on the keyboard ends the swipe. It works
