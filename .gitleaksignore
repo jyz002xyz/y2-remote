@@ -1,0 +1,3 @@
+# False positives in files that cannot carry a "gitleaks:allow" comment, as they are unchanged copies.
+# xterm.js: names in minified code ("t.FourKeyMap=t.TwoKeyMap=..."). web/test/vendor.test.js holds the checksum of the file
+web/vendor/xterm/xterm.js:generic-api-key:1
