@@ -367,7 +367,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := plan.checkOS(runtime.GOOS); err != nil {
+	if err := plan.CheckOS(runtime.GOOS); err != nil {
 		return nil, err
 	}
 	if cfg.HostLayout == "" {
@@ -529,10 +529,8 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 		}
 	}
-	for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
-		if e := p.Load(); e != nil {
-			e.WriteFrame(f)
-		}
+	for _, e := range s.engines() {
+		e.WriteFrame(f)
 	}
 }
 
@@ -602,10 +600,8 @@ func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
 // Run runs the HTTP server, the helper connection and the admin socket until ctx is done.
 func (s *Server) Run(ctx context.Context) error {
 	defer func() {
-		for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
-			if e := p.Load(); e != nil {
-				e.Close()
-			}
+		for _, e := range s.engines() {
+			e.Close()
 		}
 	}()
 	if s.ownAudit {
@@ -697,12 +693,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	serve := serveWith(limit)
 	if s.gate != nil {
-		s.gate.serve = serve
-		go s.gate.run(ctx)
-		if s.tail != nil {
-			// Limits of its own, so that devices on the other network cannot use up the connections
-			go s.runTailPort(ctx, serveWith(newConnLimit(maxConns, maxConnsPerSource, s.log)))
-		}
+		go s.serveNetworks(ctx, serveWith, limit)
 		<-shutdownDone // a network that goes away is not an error
 		return nil
 	}

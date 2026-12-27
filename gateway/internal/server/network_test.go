@@ -67,7 +67,7 @@ func TestMakePlanNetwork(t *testing.T) {
 		os   string
 		ok   bool
 	}{{p, "linux", true}, {p, "windows", false}, {p, "darwin", false}, {other, "windows", true}} {
-		if err := x.plan.checkOS(x.os); (err == nil) != x.ok {
+		if err := x.plan.CheckOS(x.os); (err == nil) != x.ok {
 			t.Errorf("network %v on %s: %v", x.plan.Network, x.os, err)
 		}
 	}

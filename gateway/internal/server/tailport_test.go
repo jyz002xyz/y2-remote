@@ -9,11 +9,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
 )
@@ -40,7 +45,7 @@ func TestMakePlanBoth(t *testing.T) {
 		if len(p.Origins) != 1 || p.Origins[0] != "https://"+ts+":8443" {
 			t.Errorf("%s: origins %v", name, p.Origins)
 		}
-		if p.checkOS("windows") == nil || p.checkOS("linux") != nil {
+		if p.CheckOS("windows") == nil || p.CheckOS("linux") != nil {
 			t.Errorf("%s: wrong systems", name)
 		}
 	}
@@ -82,7 +87,9 @@ type bothTest struct {
 	port    string
 	netErr  atomic.Pointer[error]         // why the network is not there
 	hang    atomic.Pointer[chan struct{}] // the check of the network waits for it
+	foreign atomic.Pointer[string]        // the interface of another network that has the Tailscale address
 	stopped chan struct{}
+	log     string // the audit log
 }
 
 const tailTest, lanTest = "127.0.0.2", "127.0.0.3"
@@ -91,7 +98,13 @@ func newBothTest(t *testing.T) *bothTest {
 	t.Helper()
 	s := newTestServer(t, bothConfig())
 	s.log = slog.New(slog.DiscardHandler)
-	b := &bothTest{Server: s, stopped: make(chan struct{})}
+	b := &bothTest{Server: s, stopped: make(chan struct{}), log: filepath.Join(t.TempDir(), "audit.log")}
+	a, err := audit.Open(b.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	s.audit = a
 	free, err := net.Listen("tcp4", tailTest+":0")
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +121,12 @@ func newBothTest(t *testing.T) *bothTest {
 	}
 	s.tail = s.newTailPort()
 	s.tail.interval, s.tail.recheck = 5*time.Millisecond, 5*time.Millisecond
+	s.tail.foreign = func(net.IP) string {
+		if x := b.foreign.Load(); x != nil {
+			return *x
+		}
+		return ""
+	}
 	g := s.newNetworkGate()
 	s.gate = g
 	g.interval, g.maxAge, g.watchChanges = 5*time.Millisecond, 500*time.Millisecond, nil
@@ -120,36 +139,73 @@ func newBothTest(t *testing.T) *bothTest {
 		}
 		return vpnnet.State{Index: 1, Addr: netip.MustParseAddr(lanTest)}, nil
 	}
-	g.open = func(st vpnnet.State) (func(string), error) {
+	g.listen = func(vpnnet.State) (net.Listener, *rtc.Engine, error) {
 		l, err := net.Listen("tcp4", net.JoinHostPort(lanTest, b.port))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		e, err := rtc.NewEngine(net.ParseIP(lanTest), 0)
 		if err != nil {
 			_ = l.Close()
-			return nil, err
+			return nil, nil, err
 		}
-		s.networkEngine().Store(e)
-		go func() { _ = g.serve(l) }()
-		return func(reason string) { s.closeNetwork(l, e, reason) }, nil
+		return netutil.CloseWithConns(l), e, nil
 	}
 	return b
 }
 
 func (b *bothTest) start(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	b.startWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, localAddr(r).String())
-	})}
-	b.gate.serve = srv.Serve
-	go b.gate.run(ctx)
-	go func() { defer close(b.stopped); b.runTailPort(ctx, srv.Serve) }()
+	}))
+}
+
+func (b *bothTest) startWith(t *testing.T, h http.Handler) {
+	ctx, cancel := context.WithCancel(t.Context())
+	limit := newConnLimit(maxConns, maxConnsPerSource, b.Server.log)
+	srv := &http.Server{Handler: h, ConnState: limit.connState, ReadHeaderTimeout: time.Minute}
+	go func() {
+		defer close(b.stopped)
+		b.serveNetworks(ctx, func(c *connLimit) func(net.Listener) error {
+			return func(l net.Listener) error { return srv.Serve(c.wrap(l)) }
+		}, limit)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		_ = srv.Close()
 		<-b.stopped
+		for _, e := range b.engines() {
+			e.Close()
+		}
 	})
+}
+
+// audited returns how often the audit log has the event.
+func (b *bothTest) audited(t *testing.T, event string) int {
+	t.Helper()
+	x, err := os.ReadFile(b.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(x), `"`+event+`"`)
+}
+
+// connect opens a connection and sends nothing.
+func (b *bothTest) connect(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp4", net.JoinHostPort(addr, b.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// closed reports whether the other end closes c within a while.
+func closed(c net.Conn, within time.Duration) bool {
+	_ = c.SetReadDeadline(time.Now().Add(within))
+	_, err := c.Read(make([]byte, 1))
+	return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
 }
 
 func (b *bothTest) get(addr string) string {
@@ -248,6 +304,109 @@ func TestTailPortAddressChange(t *testing.T) {
 	}
 	if x := b.get(tailTest); x != "closed" {
 		t.Errorf("still listening on the old address: %q", x)
+	}
+}
+
+// A new address that this machine does not have yet is no reason to give up the old one
+func TestTailPortNewAddressMissing(t *testing.T) {
+	b := newBothTest(t)
+	b.ip.Store(ptr(net.ParseIP(tailTest).To4()))
+	b.tail.present = func(net.IP) bool { return false }
+	b.start(t)
+	b.wait(t, "open", "open")
+	b.ip.Store(ptr(net.ParseIP("127.0.0.4").To4()))
+	time.Sleep(50 * time.Millisecond)
+	if x := b.get(tailTest); x != tailTest || b.audited(t, "tailscale_closed") != 0 {
+		t.Errorf("moved to an address that is not there: %q", x)
+	}
+}
+
+// While Tailscale is stopped, its address appears in another network: the port closes with everything that came in, and
+// opens again when Tailscale has the address
+func TestTailPortForeignAddress(t *testing.T) {
+	b := newBothTest(t)
+	b.ip.Store(ptr(net.ParseIP(tailTest).To4()))
+	b.start(t)
+	b.wait(t, "open", "open")
+	c, other := b.connect(t, tailTest), b.connect(t, lanTest)
+	time.Sleep(50 * time.Millisecond) // until they are accepted
+	ss := newTestSession()
+	ss.ctx, ss.cancel = context.WithCancel(t.Context())
+	ss.local = netip.MustParseAddr(tailTest)
+	b.mu.Lock()
+	b.cur = ss
+	b.mu.Unlock()
+
+	b.ip.Store(nil) // the address does not belong to Tailscale, so it is not found either
+	b.foreign.Store(ptr("eth0"))
+	b.wait(t, "no_tailscale_address", "open")
+	if x, y := b.get(tailTest), b.get(lanTest); x != "closed" || y != lanTest {
+		t.Errorf("%q %q", x, y)
+	}
+	if !closed(c, 2*time.Second) || closed(other, 50*time.Millisecond) {
+		t.Error("wrong connections closed")
+	}
+	if !ss.ended() || ss.ctx.Err() == nil {
+		t.Error("the sharing over it goes on")
+	}
+	if b.audited(t, "tailscale_open") != 1 || b.audited(t, "tailscale_closed") != 1 || b.audited(t, "not_tailscale") != 1 {
+		t.Error("not in the audit log")
+	}
+	b.foreign.Store(nil)
+	b.ip.Store(ptr(net.ParseIP(tailTest).To4()))
+	b.wait(t, "open", "open")
+}
+
+// Many connections over one network do not push out those of the other one
+func TestBothNetworksLimits(t *testing.T) {
+	b := newBothTest(t)
+	b.ip.Store(ptr(net.ParseIP(tailTest).To4()))
+	b.start(t)
+	b.wait(t, "open", "open")
+	c := b.connect(t, tailTest)
+	time.Sleep(50 * time.Millisecond) // it is the oldest one
+	first := b.connect(t, lanTest)
+	for range maxConns {
+		b.connect(t, lanTest)
+	}
+	if !closed(first, 2*time.Second) {
+		t.Error("no limit on the network")
+	}
+	if closed(c, 50*time.Millisecond) {
+		t.Error("the connection over Tailscale was closed")
+	}
+}
+
+// A session is on the network that its WebSocket came in on, and video goes to the engines of both networks
+func TestBothNetworksWebSocket(t *testing.T) {
+	b := newBothTest(t)
+	b.ip.Store(ptr(net.ParseIP(tailTest).To4()))
+	b.startWith(t, b.Handler())
+	b.wait(t, "open", "open")
+	if es := b.engines(); len(es) != 2 || es[0] != b.engine.Load() || es[1] != b.lanEngine.Load() || es[0] == es[1] {
+		t.Fatalf("engines %v", es)
+	}
+	ck := login(t, b.Server)
+	for _, addr := range []string{tailTest, lanTest} {
+		h := http.Header{"Origin": {"https://" + ts + ":8443"}, "Cookie": {ck.String()}}
+		ws, _, err := websocket.Dial(t.Context(), "ws://"+net.JoinHostPort(addr, b.port)+"/ws",
+			&websocket.DialOptions{HTTPHeader: h, Host: ts + ":8443", Subprotocols: wsProtocols(ck)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ws.CloseNow()
+		var local netip.Addr
+		for i := 0; i < 400 && local.String() != addr; i++ {
+			time.Sleep(5 * time.Millisecond)
+			b.mu.Lock()
+			if b.cur != nil {
+				local = b.cur.local
+			}
+			b.mu.Unlock()
+		}
+		if local.String() != addr {
+			t.Errorf("a session over %s is on %v", addr, local)
+		}
 	}
 }
 

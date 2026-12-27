@@ -77,7 +77,12 @@ func ListenBound(network, addr string, b Binding) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &closingListener{Listener: &filterListener{Listener: l, f: b.filter()}, conns: map[*closingConn]struct{}{}}, nil
+	return CloseWithConns(&filterListener{Listener: l, f: b.filter()}), nil
+}
+
+// CloseWithConns returns l so that closing it also closes every connection it accepted.
+func CloseWithConns(l net.Listener) net.Listener {
+	return &closingListener{Listener: l, conns: map[*closingConn]struct{}{}}
 }
 
 // ListenPacketBound opens a UDP socket restricted by b.

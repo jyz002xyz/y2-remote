@@ -36,8 +36,8 @@ func NetworkListenPort(listen string) (port int, ok bool, err error) {
 	return port, true, nil
 }
 
-// checkOS refuses what cannot work on this operating system. The gateway would otherwise run and never listen.
-func (p *Plan) checkOS(goos string) error {
+// CheckOS refuses what cannot work on this operating system. The gateway would otherwise run and never listen.
+func (p *Plan) CheckOS(goos string) error {
 	if p.Network != nil && goos != "linux" {
 		return errors.New("listen = network:<port> (a VPN or LAN of your own) is implemented on Linux only; use loopback or Tailscale")
 	}
@@ -93,7 +93,8 @@ const (
 type networkGate struct {
 	check            func() (vpnnet.State, error)
 	open             func(vpnnet.State) (closeFn func(reason string), err error)
-	serve            func(net.Listener) error // runs until the listener is closed
+	listen           func(vpnnet.State) (net.Listener, *rtc.Engine, error) // used by open (openNetwork)
+	serve            func(net.Listener) error                              // runs until the listener is closed
 	log              *slog.Logger
 	interval, maxAge time.Duration
 	now              func() time.Time
@@ -303,9 +304,10 @@ func (g *networkGate) status() string {
 func (s *Server) newNetworkGate() *networkGate {
 	g := &networkGate{check: s.plan.Network.Check, watchChanges: s.plan.Network.Watch, log: s.log, interval: networkInterval,
 		maxAge: networkMaxAge, now: time.Now, slept: netutil.Slept}
+	g.listen = func(st vpnnet.State) (net.Listener, *rtc.Engine, error) { return s.openNetwork(st, g.awake) }
 	conflict := false // recorded since it was last open
 	g.open = func(st vpnnet.State) (func(string), error) {
-		l, e, err := s.openNetwork(st, g.awake)
+		l, e, err := g.listen(st)
 		if err != nil {
 			// The ports are free while the network is away, so another program (or user) can take them
 			if netutil.IsAddrInUse(err) && !conflict {
