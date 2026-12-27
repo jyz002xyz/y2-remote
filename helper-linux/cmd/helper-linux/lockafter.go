@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"log/slog"
+	"net"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +30,7 @@ type desk interface {
 	Locked(ctx context.Context) (bool, error)
 	Idle(ctx context.Context) (time.Duration, error)
 	Seated(ctx context.Context) (bool, error)
+	Restarting(ctx context.Context) (bool, error)
 }
 
 // afterUse locks the desktop lockDelay after the last device left. A device that comes back in that time (the page was
@@ -62,31 +67,75 @@ func (h *helper) lockOwed() {
 	if a.note == "" {
 		return
 	}
-	if _, err := os.Lstat(a.note); err != nil {
+	_, left, ok := readNote(a.note)
+	if !ok {
 		return
 	}
 	if !a.on() {
-		h.keepNote(false)
+		h.dropNote()
 		return
 	}
 	h.log.Info("the desktop was not locked after the last use; it will be, unless a device connects")
-	h.deviceLeft()
+	h.leftAt(left)
 }
 
-// keepNote writes or removes the note.
-func (h *helper) keepNote(keep bool) {
-	a := &h.after
-	if a.note == "" {
+// lockInstead is for a helper that cannot start: no device will come back, so a lock that is due is not put off. The
+// mode is that of the helper that left the note, as the configuration may be what is wrong.
+func lockInstead(log *slog.Logger, d desk, sock string) {
+	mode, left, ok := readNote(lockNote(sock))
+	if !ok {
 		return
 	}
-	var err error
-	if keep {
-		err = os.WriteFile(a.note, nil, 0o600)
-	} else if err = os.Remove(a.note); os.IsNotExist(err) {
-		err = nil
+	if c, err := net.DialTimeout("unix", sock, 500*time.Millisecond); err == nil {
+		c.Close()
+		return // the note is that of another helper, which is running
 	}
+	h := &helper{log: log, after: afterUse{mode: mode, desk: d, note: lockNote(sock)}}
+	if !h.lockNow(left) {
+		h.dropNote()
+	}
+}
+
+func lockNote(sock string) string { return filepath.Join(filepath.Dir(sock), "lock-due") }
+
+// readNote reads what keepNote wrote. The time is now if a device was connected until the end.
+func readNote(path string) (mode string, left time.Time, ok bool) {
+	b, err := os.ReadFile(path)
 	if err != nil {
+		return "", time.Time{}, false
+	}
+	mode, at, _ := strings.Cut(string(b), " ")
+	now := time.Now()
+	left, err = time.Parse(time.RFC3339Nano, at)
+	if err != nil || left.After(now) {
+		left = now
+	}
+	return mode, left, true
+}
+
+// keepNote writes the note: the mode, and when the last device left (zero: one is connected).
+func (h *helper) keepNote(left time.Time) bool {
+	a := &h.after
+	if a.note == "" {
+		return false
+	}
+	s := a.mode + " "
+	if !left.IsZero() {
+		s += left.Format(time.RFC3339Nano)
+	}
+	if err := os.WriteFile(a.note, []byte(s), 0o600); err != nil {
 		h.log.Warn("cannot keep the note that the desktop has to be locked", "err", err)
+		return false
+	}
+	return true
+}
+
+func (h *helper) dropNote() {
+	if h.after.note == "" {
+		return
+	}
+	if err := os.Remove(h.after.note); err != nil && !os.IsNotExist(err) {
+		h.log.Warn("cannot remove the note that the desktop has to be locked", "err", err)
 	}
 }
 
@@ -107,7 +156,9 @@ func (h *helper) deviceCame() (due bool) {
 // deviceLeft is called when screen sharing ended: no device is left, the gateway is gone, or it was stopped on the host.
 // (The last one does not mean that someone is there: a monitor that goes away stops it too, and a headless session has
 // nobody. Someone who does use the computer is spared by lockNow.)
-func (h *helper) deviceLeft() {
+func (h *helper) deviceLeft() { h.leftAt(time.Now()) }
+
+func (h *helper) leftAt(left time.Time) {
 	a := &h.after
 	if !a.on() {
 		return
@@ -117,8 +168,9 @@ func (h *helper) deviceLeft() {
 	if a.timer != nil {
 		a.timer.Stop()
 	}
-	a.left = time.Now()
-	a.due(h, lockDelay, 1)
+	a.left = left
+	h.keepNote(left) // a helper that takes over goes on with this minute instead of starting a new one
+	a.due(h, max(0, lockDelay-time.Since(left)), 1)
 }
 
 // due starts the timer. Called with a.mu held.
@@ -134,25 +186,25 @@ func (a *afterUse) due(h *helper, d time.Duration, try int) {
 		a.busy.Add(1)
 		a.mu.Unlock()
 		defer a.busy.Done()
-		again := h.lockNow(left) && try < lockTries
+		again := h.lockNow(left)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.timer != t {
 			return
 		}
 		a.timer = nil
-		if again {
+		if !again {
+			h.dropNote()
+		} else if try < lockTries {
 			a.due(h, lockRetry, try+1)
-			return
-		}
-		h.keepNote(false)
+		} // else the note stays: the next helper tries again
 	})
 	a.timer = t
 }
 
 // lockAtExit locks at once if a lock is due. Only the desktop in front of the machine is left alone if a device was
-// connected until now: often the helper is just being restarted, from that very device, which would be locked out. The
-// note stays, and the next helper locks unless the device comes back.
+// connected until now and the helper is being restarted, maybe from that very device, which would be locked out: the note
+// stays, and the next helper locks unless the device comes back. Without a next helper or a note nobody would.
 func (h *helper) lockAtExit() {
 	a := &h.after
 	a.mu.Lock()
@@ -166,17 +218,18 @@ func (h *helper) lockAtExit() {
 	if !due {
 		return
 	}
-	if cut && a.note != "" {
+	if cut && a.mode == lockAny {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		seated, err := a.desk.Seated(ctx)
+		restarting, rerr := a.desk.Restarting(ctx)
 		cancel()
-		if seated || err != nil {
+		if (seated || err != nil) && rerr == nil && restarting && h.keepNote(left) {
 			h.log.Info("not locking yet, as a device was connected: the helper does it when it runs again, unless a device connects")
 			return
 		}
 	}
 	if !h.lockNow(left) {
-		h.keepNote(false)
+		h.dropNote()
 	}
 }
 
@@ -188,8 +241,11 @@ func (h *helper) lockNow(left time.Time) (again bool) {
 	seated, err := a.desk.Seated(ctx)
 	if err != nil {
 		h.log.Warn("cannot tell whether this is a headless session", "err", err)
+		if a.mode != lockAny {
+			return true
+		}
 	}
-	if a.mode == lockHeadless && (seated || err != nil) {
+	if a.mode != lockAny && seated {
 		h.log.Warn("not locking: only a headless session can be unlocked from a device", "lock_after_use", a.mode)
 		return false
 	}

@@ -40,6 +40,17 @@ func TestObjectOf(t *testing.T) {
 	}
 }
 
+func TestJobOf(t *testing.T) {
+	if p, ok := jobOf([]any{uint32(7), dbus.ObjectPath("/org/freedesktop/systemd1/job/7")}); !ok || p != "/org/freedesktop/systemd1/job/7" {
+		t.Error(p, ok)
+	}
+	for _, v := range []any{nil, []any{uint32(0), dbus.ObjectPath("/")}, []any{"7", dbus.ObjectPath("/")}, []any{uint32(7), "/"}} {
+		if p, ok := jobOf(v); ok {
+			t.Errorf("%v: %q", v, p)
+		}
+	}
+}
+
 // TestDeskReal asks the real session bus and logind (opt-in like TestDBusLockReal; it does not lock anything).
 func TestDeskReal(t *testing.T) {
 	if os.Getenv("Y2_SCENE_INTEGRATION") != "1" {
