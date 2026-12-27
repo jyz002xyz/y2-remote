@@ -30,6 +30,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -247,7 +249,7 @@ func runGateway() int {
 		level.Set(slog.LevelDebug)
 	}
 	if *devSelftest {
-		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags)["dev-selftest"]; !ok {
+		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags())["dev-selftest"]; !ok {
 			_ = openAudit()
 			return fail(2, "refusing to start", fmt.Errorf("dev-selftest can only be given on the command line"))
 		}
@@ -306,7 +308,7 @@ func runGateway() int {
 		return fail(2, "refusing to start", err)
 	}
 	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
-		Values: conffile.CommandLineValues(os.Args[1:], boolFlags)})
+		Values: conffile.CommandLineValues(os.Args[1:], boolFlags())})
 	mgr = settings.New(mopt)
 	if mgr.Begin() == settings.StartRestart {
 		return reexec(log)
@@ -460,6 +462,9 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	if code == 0 {
 		plan, err := server.MakePlan(server.Config{Listen: listen, ICEPort: icePort, ICEIP: iceIP, AllowHosts: allowHosts,
 			RPID: get("rp-id"), TLSCert: cert, TLSKey: key, AllowNetwork: allowNetwork, AlsoListen: get("also-listen")})
+		if err == nil {
+			err = plan.CheckOS(runtime.GOOS)
+		}
 		if err != nil {
 			problem(err)
 		} else {
@@ -597,8 +602,16 @@ func readLayers(specs []layerSpec) ([]settings.Layer, error) {
 	return out, nil
 }
 
-// boolFlags are the boolean flags (they take no separate value on the command line).
-var boolFlags = map[string]bool{"debug": true, "dev-selftest": true, "sound": true, "shell": true, "shell-when-locked": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true}
+// boolFlags returns the boolean flags (they take no separate value on the command line).
+func boolFlags() map[string]bool {
+	m := map[string]bool{}
+	flag.VisitAll(func(f *flag.Flag) {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			m[f.Name] = true
+		}
+	})
+	return m
+}
 
 // ExitRestartFailed is the exit code when the gateway cannot re-execute itself (Restart=always in the user unit
 // starts it again).
@@ -634,6 +647,10 @@ func resolveTailscale(v string, withPort bool) (string, error) {
 // tailnetAddr returns a function that looks up the Tailscale address of listen and checks that it belongs to Tailscale
 // (used with also-listen, while the gateway runs).
 func tailnetAddr(listen string) func() (net.IP, error) {
+	return tailnetAddrIn(listen, server.SystemInterfaces)
+}
+
+func tailnetAddrIn(listen string, interfaces func() ([]server.Interface, error)) func() (net.IP, error) {
 	return func() (net.IP, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -645,10 +662,17 @@ func tailnetAddr(listen string) func() (net.IP, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !server.HasAddr(ip) {
+		ifs, err := interfaces()
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(ifs, func(i server.Interface) bool { return slices.ContainsFunc(i.Addrs, ip.Equal) }) {
 			return nil, fmt.Errorf("this computer does not have the address %s now", ip)
 		}
-		return ip, checkTailnet(v, "")
+		if err := server.CheckTailnetAddr(ip, func() ([]server.Interface, error) { return ifs, nil }, tailscaleIPs); err != nil {
+			return nil, err
+		}
+		return ip, nil
 	}
 }
 

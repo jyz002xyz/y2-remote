@@ -153,17 +153,8 @@ func TestSoundPausesOnSlowConnection(t *testing.T) {
 	r.out.none(t)
 }
 
-func active(msgs []ipc.Message) (l []bool) {
-	for _, m := range msgs {
-		if c, ok := m.(*ipc.Control); ok && c.Kind == ipc.CtrlSetSound {
-			l = append(l, *c.Active)
-		}
-	}
-	return l
-}
-
-// The helper is asked to record only while a page wants the sound, also when the connection ends without a word
-func TestSetSoundReachesHelper(t *testing.T) {
+// The gateway hears whether a page wants the sound, also when the connection ends without a word
+func TestSetSoundIsReported(t *testing.T) {
 	sink := &recSink{}
 	p := testPeer(sink, InputRate)
 	if err := send(t, p, LabelControl, `{"type":"set_sound","active":true}`); err != nil || len(sink.sent()) != 0 {
@@ -183,11 +174,13 @@ func TestSetSoundReachesHelper(t *testing.T) {
 	p.endSound()
 	p.endSound()
 	want := []bool{true, false, true, false}
-	if got := active(sink.sent()); !equal(got, want) || !equal(hooks, want) {
-		t.Errorf("sent %v, hooks %v, want %v", got, hooks, want)
+	if !equal(hooks, want) || len(sink.sent()) != 0 {
+		t.Errorf("hooks %v, want %v; sent %v", hooks, want, sink.sent())
 	}
-	if err := send(t, p, LabelControl, `{"type":"set_sound"}`); err == nil {
-		t.Error("set_sound without active was accepted")
+	for _, m := range []string{`{"type":"set_sound"}`, `{"type":"set_sound","active":true,"width":1}`, `{"type":"set_sound","active":true,"mode":"x"}`} {
+		if err := send(t, p, LabelControl, m); err == nil {
+			t.Errorf("accepted: %s", m)
+		}
 	}
 }
 

@@ -318,6 +318,10 @@ type Server struct {
 	inputBlocked bool
 	// soundOn is the helper's last sound_state (sound.go)
 	soundOn bool
+	// soundAsked is the last set_sound sent to the helper. soundMu is taken before mu
+	soundMu      sync.Mutex
+	soundAsked   bool
+	soundStopped time.Time // when a helper that sent unwanted sound was last told to stop
 	// stopped is why screen sharing was stopped on the host (reason of capture_closed; "" while it was not). Kept until
 	// a client asks for sharing again (stopped.go); stoppedMu keeps the file in step with it (taken before mu)
 	stopped      string
@@ -370,7 +374,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := plan.checkOS(runtime.GOOS); err != nil {
+	if err := plan.CheckOS(runtime.GOOS); err != nil {
 		return nil, err
 	}
 	if cfg.HostLayout == "" {
@@ -532,10 +536,8 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 		}
 	}
-	for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
-		if e := p.Load(); e != nil {
-			e.WriteFrame(f)
-		}
+	for _, e := range s.engines() {
+		e.WriteFrame(f)
 	}
 }
 
@@ -605,10 +607,8 @@ func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
 // Run runs the HTTP server, the helper connection and the admin socket until ctx is done.
 func (s *Server) Run(ctx context.Context) error {
 	defer func() {
-		for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
-			if e := p.Load(); e != nil {
-				e.Close()
-			}
+		for _, e := range s.engines() {
+			e.Close()
 		}
 	}()
 	if s.ownAudit {
@@ -700,12 +700,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	serve := serveWith(limit)
 	if s.gate != nil {
-		s.gate.serve = serve
-		go s.gate.run(ctx)
-		if s.tail != nil {
-			// Limits of its own, so that devices on the other network cannot use up the connections
-			go s.runTailPort(ctx, serveWith(newConnLimit(maxConns, maxConnsPerSource, s.log)))
-		}
+		go s.serveNetworks(ctx, serveWith, limit)
 		<-shutdownDone // a network that goes away is not an error
 		return nil
 	}

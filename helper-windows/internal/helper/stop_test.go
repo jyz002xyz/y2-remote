@@ -100,6 +100,70 @@ func TestStopAsTheConnectionEnds(t *testing.T) {
 	}
 }
 
+// The third stop could not be told, and the limit is over when the gateway asks again: it is told as one stop, not as
+// "repeated", which would make the gateway start a limit of its own.
+func TestUntoldStopAfterTheLimit(t *testing.T) {
+	sg := &signs{}
+	enc := &slowEncoder{end: make(chan struct{})}
+	r := signRig(t, sg, func(c *Config) { c.NewEncoder = enc.create })
+	for range externalCloseLimit - 1 {
+		r.h.recordExternalClose()
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.counts()
+	r.gw.Close()
+	time.Sleep(50 * time.Millisecond)
+	sg.last().press()
+	close(enc.end)
+	<-r.done
+	if !r.h.recreateBlocked() {
+		t.Fatal("the stop was not counted")
+	}
+	r.h.now = func() time.Time { return time.Now().Add(time.Hour) }
+	r.reconnect()
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if c := r.expect(ipc.CtrlCaptureClosed); c.Reason != ipc.CaptureClosedExternal {
+		t.Fatalf("reason %q", c.Reason)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.counts()
+	if sg.count() != 2 {
+		t.Fatal("not shared again")
+	}
+}
+
+// A refusal within the limit is neither counted nor kept when it cannot be sent: after the limit, sharing starts.
+func TestRefusalIsNoStop(t *testing.T) {
+	sg := &signs{}
+	r := signRig(t, sg, nil)
+	for range externalCloseLimit {
+		r.h.recordExternalClose()
+	}
+	until, closes := r.h.until, len(r.h.closes)
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if c := r.expect(ipc.CtrlCaptureClosed); c.Reason != ipc.CaptureClosedRepeated {
+		t.Fatalf("reason %q", c.Reason)
+	}
+	r.cancel()
+	<-r.done
+	if r.h.until != until || len(r.h.closes) != closes {
+		t.Fatal("the refusal was counted")
+	}
+	s := &session{h: r.h, c: r.gw, log: r.h.cfg.Log} // a connection that is gone
+	r.gw.Close()
+	s.refuseStart()
+	if r.h.owed {
+		t.Fatal("a refusal that could not be sent was kept as a stop")
+	}
+	r.h.now = func() time.Time { return time.Now().Add(time.Hour) }
+	r.reconnect()
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.counts()
+	if sg.count() != 1 {
+		t.Fatal("not shared after the limit")
+	}
+}
+
 // What a device copies does not reach the host's clipboard after the stop.
 // Repeated like TestStopWhileMessagesWait.
 func TestStopEndsClipboardFromDevice(t *testing.T) {

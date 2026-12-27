@@ -230,6 +230,47 @@ func TestValidatePortInUse(t *testing.T) {
 	}
 }
 
+// With also-listen, the settings can be changed over the other network while Tailscale is stopped
+func TestValidateWithoutTailscale(t *testing.T) {
+	conf := "listen = tailscale:8443\nrp-id = example.net\nallow-host = host1.example.net\n"
+	stopped := func(v string, _ bool) (string, error) {
+		if strings.HasPrefix(v, "tailscale") {
+			return "", errors.New("Tailscale is stopped")
+		}
+		return v, nil
+	}
+	e := newEnv(t, conf, func(o *Options) {
+		o.ResolveTailscale, o.AlsoListen, o.AllowNetwork = stopped, "network", []string{"10.8.0.0/24 if:wg0"}
+	})
+	for _, c := range []string{"clipboard-to-client=none", "idle-warn=30s", "ice-port=18444", "listen=tailscale:18443"} {
+		if r := e.m.Validate(ch(c)); !r.OK {
+			t.Errorf("%s: %s", c, errorText(r))
+		}
+	}
+	for c, want := range map[string]string{"listen=127.0.0.1:8443": "requires listen on Tailscale", "listen=tailscale:443": "below 1024",
+		"ice-port=8443": "must differ", "also-listen=network": "cannot be changed through the admin socket"} {
+		if r := e.m.Validate(ch(c)); r.OK || !strings.Contains(errorText(r), want) {
+			t.Errorf("%s: %q", c, errorText(r))
+		}
+	}
+	// Once there is an address, the ports are tried on it
+	e = newEnv(t, conf, func(o *Options) {
+		o.ResolveTailscale = func(v string, _ bool) (string, error) { return strings.Replace(v, "tailscale", "127.0.0.1", 1), nil }
+		o.AlsoListen, o.AllowNetwork = "network", []string{"10.8.0.0/24 if:wg0"}
+		o.Prober = fakeProber{busy: map[string]bool{"tcp 127.0.0.1:18443": true, "udp 127.0.0.1:18444": true}}
+	})
+	for _, c := range []string{"listen=tailscale:18443", "ice-port=18444"} {
+		if r := e.m.Validate(ch(c)); r.OK || !strings.Contains(errorText(r), "in use by another program") {
+			t.Errorf("%s: %q", c, errorText(r))
+		}
+	}
+	// Without also-listen the gateway could not start
+	e = newEnv(t, conf, func(o *Options) { o.ResolveTailscale = stopped })
+	if r := e.m.Validate(ch("idle-warn=30s")); r.OK {
+		t.Error("accepted without also-listen")
+	}
+}
+
 func TestValidateRPIDWarning(t *testing.T) {
 	e := newEnv(t, "", nil)
 	r := e.m.Validate(ch("rp-id=localhost.localdomain"))
