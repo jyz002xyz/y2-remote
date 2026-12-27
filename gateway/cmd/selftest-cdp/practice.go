@@ -191,7 +191,17 @@ func runPractice(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 	}
 	click := func(x, y float64) func() error {
-		return func() error { return steps(mouse("mousePressed", x, y, 1), mouse("mouseReleased", x, y, 0)) }
+		return func() error {
+			// The place is found once: "End" leaves the page when it is pressed, and the next one has no video yet
+			p, err := at(x, y)
+			if err != nil {
+				return err
+			}
+			if err := mouseAt(ctx, cdp, "mousePressed", p[0], p[1], 1); err != nil {
+				return err
+			}
+			return mouseAt(ctx, cdp, "mouseReleased", p[0], p[1], 0)
+		}
 	}
 	return steps(
 		func() error { return open("with a mouse: connected to the computer of the page") },
