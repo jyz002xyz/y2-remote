@@ -180,6 +180,7 @@ systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.ser
 直接 TLS 構成なら、別のユーザーは証明書の鍵を読めないので、ブラウザがその人のプログラムを拒否します。
 
 `tailscale serve` も同じループバックのポートにつなぐので、serve 構成にも同じ限界があります。
+別のプログラムが待ち受けている間に端末でそのアドレスを開いてしまったら、端末のブラウザで、このサイトのデータを消してください。消さないと、そのプログラムが残したページがまた表示されることがあります。
 
 ### serve 構成（tailscale serve で TLS を終端する）
 

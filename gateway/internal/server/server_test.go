@@ -283,6 +283,26 @@ func TestServiceWorkersAreRemoved(t *testing.T) {
 	}
 }
 
+// A browser that asks whether what it has cached is still good gets the whole file
+func TestNeverNotModified(t *testing.T) {
+	h := newTestServer(t, base()).Handler()
+	for _, path := range []string{"/", "/enroll", "/login.js", "/style.css"} {
+		for k, v := range map[string]string{
+			"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT", "If-None-Match": "*", "Range": "bytes=0-3",
+			"If-Unmodified-Since": "Thu, 01 Jan 1970 00:00:00 GMT", "If-Match": `"x"`,
+		} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Host = "localhost:8443"
+			req.Header.Set(k, v)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "FILE:") || rec.Body.Len() < 10 {
+				t.Errorf("%s with %s: %d %q", path, k, rec.Code, rec.Body)
+			}
+		}
+	}
+}
+
 // Without authentication, only the login page (and the files needed to show it) is served
 func TestPagesRequireSession(t *testing.T) {
 	s := newTestServer(t, base())

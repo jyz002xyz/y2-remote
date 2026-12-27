@@ -1161,6 +1161,9 @@ func (h *helper) enterText(l *link, cp *capture, v *ipc.Text, moved time.Time) (
 		cp.passwordRun = cp.passwordRun || password && cp.securePeriod == period
 		return true, err
 	}
+	if cm, ok := cp.committer.(*ibus.Committer); ok && cp.method == ipc.TextMethodClipboard && cm.PasswordNow() {
+		return true, ibus.ErrPasswordField // CommitText looks by itself; pasting does not go through it
+	}
 	if err = cp.in.Text(v.Text); errors.Is(err, ibus.ErrPasswordField) {
 		return true, err
 	}
