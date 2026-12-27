@@ -530,7 +530,6 @@ func TestPairCaptureClosed(t *testing.T) {
 	closed := func(pt *pairTest) {
 		t.Helper()
 		pt.rec.onClosed = func() { // as the server does, once it noted that sharing is stopped
-			pt.p.CaptureClosed()
 			pt.p.SetCapture(false)
 		}
 		pt.user.send(t, &proto.Control{Kind: proto.CtrlCaptureClosed, Reason: proto.CaptureClosedExternal})
@@ -545,7 +544,7 @@ func TestPairCaptureClosed(t *testing.T) {
 		expectSeq(t, pt.secure.got, proto.CtrlCaptureStart)
 		closed(pt)
 		expectSeq(t, pt.secure.got, proto.CtrlCaptureStop)
-		none(t, pt.user.got)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStop) // it may have started again meanwhile
 		pt.p.SetCapture(true)
 		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
 		expectSeq(t, pt.secure.got, proto.CtrlCaptureStart)
@@ -556,12 +555,11 @@ func TestPairCaptureClosed(t *testing.T) {
 		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
 		pt.rec.onClosed = func() {
 			pt.p.SetCapture(true) // the server did not note yet that sharing is stopped
-			pt.p.CaptureClosed()
 			pt.p.SetCapture(false)
 		}
 		pt.user.send(t, &proto.Control{Kind: proto.CtrlCaptureClosed, Reason: proto.CaptureClosedExternal})
 		pt.rec.waitFor(t, "capture_closed", func() bool { return pt.rec.lastCtl() == proto.CtrlCaptureClosed })
-		none(t, pt.user.got)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStop)
 		pt.p.SetCapture(true)
 		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
 		pt.p.SetCapture(false)
@@ -572,7 +570,6 @@ func TestPairCaptureClosed(t *testing.T) {
 		pt.p.SetCapture(true)
 		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
 		pt.rec.onClosed = func() {
-			pt.p.CaptureClosed()
 			pt.p.mu.Lock()
 			pt.p.secureDesk = true
 			pt.p.mu.Unlock()
@@ -580,7 +577,7 @@ func TestPairCaptureClosed(t *testing.T) {
 			pt.p.SetCapture(false)
 		}
 		pt.user.send(t, &proto.Control{Kind: proto.CtrlCaptureClosed, Reason: proto.CaptureClosedExternal})
-		expectSeq(t, pt.secure.got, proto.CtrlKeyframeRequest) // of the switch; no capture_start
+		expectSeq(t, pt.secure.got, proto.CtrlCaptureStart, proto.CtrlKeyframeRequest, proto.CtrlCaptureStop)
 		none(t, pt.secure.got)
 	})
 	t.Run("a UAC prompt at the same moment", func(t *testing.T) {

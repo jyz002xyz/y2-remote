@@ -145,7 +145,8 @@ covers something; it stays on the main monitor. It is part of the picture on the
   network
 - y2-remote does not share your desktop without the sign. If the sign cannot be shown for about 3 seconds, or something hides it
   again and again for that long, sharing stops, and the device says that it was stopped on the host. Press "Reconnect" there
-- The lock screen, the sign-in screen and the prompts of User Account Control are shared without a sign
+- The lock screen, the sign-in screen and the prompts of User Account Control are shared without a sign. Behind such a prompt
+  Windows shows a dimmed picture of the desktop
 - The sign tells the person at the computer. It does not hold back whoever has a registered passkey and wants to hide it, for
   example behind another window, nor programs: one that runs as the same user can cover it, press the button, or show a sign of its
   own

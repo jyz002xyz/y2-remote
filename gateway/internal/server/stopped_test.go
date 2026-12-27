@@ -144,14 +144,48 @@ func TestCountStop(t *testing.T) {
 	s := newTestServer(t, base())
 	now := time.Unix(1000, 0)
 	for range 5 {
-		if s.countStop(now) {
+		if s.countStop(now, ipc.CaptureClosedExternal) {
 			t.Fatal("limited although the stops are far apart")
 		}
 		now = now.Add(stopWindow/2 + time.Second)
 	}
 	now = now.Add(stopWindow)
-	if s.countStop(now) || s.countStop(now) || !s.countStop(now) || !s.resumeAfter.Equal(now.Add(stopWindow)) {
+	stop := func() bool { return s.countStop(now, ipc.CaptureClosedExternal) }
+	if stop() || stop() || !stop() || !s.resumeAfter.Equal(now.Add(stopWindow)) {
 		t.Fatalf("not limited at the third stop (until %v)", s.resumeAfter)
+	}
+	// the helper's own limit: applies here too, and is not one more stop
+	now = now.Add(2 * stopWindow)
+	if stop() || !s.countStop(now, ipc.CaptureClosedRepeated) || !s.resumeAfter.Equal(now.Add(stopWindow)) || stop() || stop() {
+		t.Fatalf("a refusal of the helper was counted, or its limit was not taken over (until %v)", s.resumeAfter)
+	}
+}
+
+// The client connects again while the message that sharing was stopped is on its way: the helper takes the capture_start
+// after it stopped, so it has to be told to stop again
+func TestStoppedWhileReconnecting(t *testing.T) {
+	s := newTestServer(t, base())
+	h := withHelper(t, s, stopCaps)
+	c := login(t, s)
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	ws := dialWS(t, srv.URL, c)
+	next := func(kind string) {
+		t.Helper()
+		if h.nextControl(t, kind, 3*time.Second) == nil {
+			t.Fatalf("no %s", kind)
+		}
+	}
+	next(ipc.CtrlCaptureStart)
+	ws.CloseNow()
+	next(ipc.CtrlCaptureStop)
+	ws = dialWS(t, srv.URL, c)
+	t.Cleanup(func() { ws.CloseNow() })
+	next(ipc.CtrlCaptureStart)
+	h.send(t, &ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedExternal})
+	next(ipc.CtrlCaptureStop)
+	if h.nextControl(t, ipc.CtrlCaptureStart, 300*time.Millisecond) != nil {
+		t.Fatal("started again")
 	}
 }
 

@@ -482,7 +482,7 @@ type helperLink interface {
 	SendKey(k *ipc.Key, source string) error
 	RequestKeyframe()
 	SetCapture(want bool)
-	CaptureClosed()
+	AskAgain()
 	BeginShutdown()
 }
 
@@ -998,7 +998,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.logHelper(slog.LevelInfo, "the host closed screen sharing", "reason", c.Reason)
 		reason := c.Reason
 		if s.setStopped(reason) == "" {
-			if s.countStop(time.Now()) && reason != ipc.CaptureClosedRepeated {
+			if s.countStop(time.Now(), reason) && reason != ipc.CaptureClosedRepeated {
 				reason = ipc.CaptureClosedRepeated // the helper did not count them all, for example after a restart
 				s.setStopped(reason)
 			}
@@ -1009,10 +1009,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.inputScene = ""
 		s.inputBlocked = false
 		s.mu.Unlock()
-		if s.link != nil {
-			s.link.CaptureClosed()
-		}
-		s.updateCapture()
+		s.updateCapture() // capture_stop, also if the helper started again on a capture_start that was on its way
 		s.mu.Lock()
 		cur := s.cur
 		s.mu.Unlock()
