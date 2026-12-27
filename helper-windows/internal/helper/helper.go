@@ -21,6 +21,7 @@ import (
 
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/cursor"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/desktop"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/indicator"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/video"
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -111,6 +112,13 @@ type Config struct {
 	// RefreshWaits are the waits before each Encoder.Refresh after a wake or a return to the user's desktop (user
 	// helper; nil: defaultRefreshWaits)
 	RefreshWaits []time.Duration
+	// Indicator shows the person at the computer that the screen is being shared; stop is called when that person stops
+	// it, and must not block (user helper only; indicator.Open). The screen is shared only while the sign can be seen:
+	// not without it, and not on after it is gone. nil: no sign (tests)
+	Indicator func(stop func()) (indicator.Sign, error)
+	// SignEvery and SignGrace are how often the sign is checked, and for how long it may be missing (default
+	// indicator.Every and indicator.Grace)
+	SignEvery, SignGrace time.Duration
 	// PasteSettle is how long to wait after pasting before the next input (the target reads the clipboard
 	// asynchronously)
 	PasteSettle time.Duration
@@ -123,8 +131,42 @@ type Config struct {
 	MaxWidth    int
 }
 
+// Limits for sharing again after it was stopped at the computer: as in helper-linux.
+const (
+	externalCloseLimit  = 3
+	externalCloseWindow = 5 * time.Minute
+)
+
 // Helper serves gateway connections one at a time.
-type Helper struct{ cfg Config }
+type Helper struct {
+	cfg Config
+	now func() time.Time // tests replace it
+
+	cmu    sync.Mutex
+	closes []time.Time // recent stops at the computer (within externalCloseWindow)
+	until  time.Time   // capture_start is refused until then (after too many)
+}
+
+// recordExternalClose records that sharing was stopped at the computer and reports whether that reached the limit.
+func (h *Helper) recordExternalClose() (limited bool) {
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	now := h.now()
+	h.closes = slices.DeleteFunc(h.closes, func(t time.Time) bool { return now.Sub(t) >= externalCloseWindow })
+	h.closes = append(h.closes, now)
+	if len(h.closes) < externalCloseLimit {
+		return false
+	}
+	h.until, h.closes = now.Add(externalCloseWindow), nil
+	return true
+}
+
+// recreateBlocked reports whether capture_start is refused because sharing was stopped repeatedly.
+func (h *Helper) recreateBlocked() bool {
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	return h.now().Before(h.until)
+}
 
 // New creates a Helper.
 func New(cfg Config) *Helper {
@@ -148,8 +190,15 @@ func New(cfg Config) *Helper {
 	}
 	if cfg.Secure {
 		cfg.ClipShare = nil // the SYSTEM helper never touches the clipboard
+		cfg.Indicator = nil // nor does it open windows on the secure desktop
 	}
-	return &Helper{cfg: cfg}
+	if cfg.SignEvery <= 0 {
+		cfg.SignEvery = indicator.Every
+	}
+	if cfg.SignGrace <= 0 {
+		cfg.SignGrace = indicator.Grace
+	}
+	return &Helper{cfg: cfg, now: time.Now}
 }
 
 // capabilities are declared in HELLO.
@@ -161,6 +210,9 @@ func (h *Helper) capabilities() []string {
 	}
 	if h.cfg.ClipShare != nil {
 		caps = append(caps, ipc.CapClipboard) // text and images only: no clipboard_files
+	}
+	if h.cfg.Indicator != nil {
+		caps = append(caps, ipc.CapCaptureRecreate)
 	}
 	return caps
 }
@@ -202,6 +254,9 @@ type capture struct {
 	encDone chan struct{}
 	clip    *clipshare.Manager // clipboard sharing (nil without ClipShare)
 	watched chan struct{}      // closed when watchDesktop has ended (nil if it was not started)
+	sign    indicator.Sign     // nil without Indicator
+	stopped atomic.Bool        // stopped at the computer: nothing more is sent or injected
+	closed  chan struct{}      // closed at that moment (Serve then ends the period)
 
 	moves     cursor.HostMoves
 	cmu       sync.Mutex
@@ -249,15 +304,73 @@ func (h *Helper) Serve(ctx context.Context, nc net.Conn) error {
 			s.stopCapture("ipc_disconnect")
 		}
 	}()
-	for {
-		m, err := c.Recv()
-		if err != nil {
-			if ctx.Err() == nil && !ipc.IsClosed(err) && !errors.Is(err, io.EOF) {
-				log.Error("received an invalid message; disconnecting", "err", err)
+	type received struct {
+		m   ipc.Message
+		err error
+	}
+	msgs := make(chan received)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			m, err := c.Recv()
+			select {
+			case msgs <- received{m, err}:
+			case <-dctx.Done():
+				return
 			}
-			return nil
+			if err != nil {
+				return
+			}
 		}
-		s.handle(ctx, m)
+	}()
+	defer c.Close() // ends Recv, before waiting for the goroutines
+	for {
+		var closed chan struct{}
+		if s.cp != nil {
+			closed = s.cp.closed
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-closed:
+			s.endStopped()
+		case r := <-msgs:
+			if r.err != nil {
+				if ctx.Err() == nil && !ipc.IsClosed(r.err) && !errors.Is(r.err, io.EOF) {
+					log.Error("received an invalid message; disconnecting", "err", r.err)
+				}
+				return nil
+			}
+			s.handle(ctx, r.m)
+		}
+	}
+}
+
+// stopHere stops sharing at once because the person at the computer wants that, or because the sign is gone: no more
+// video, clipboard or input. Serve does the rest. It does not block, and may be called more than once.
+func (cp *capture) stopHere() {
+	if cp.stopped.CompareAndSwap(false, true) {
+		cp.cancel()
+		close(cp.closed)
+	}
+}
+
+// endStopped ends the sharing period after stopHere and tells the gateway, which shares again only when someone asks
+// for it on a device ("Reconnect").
+func (s *session) endStopped() {
+	s.stopCapture("stopped at the computer")
+	s.sendClosed()
+}
+
+func (s *session) sendClosed() {
+	reason := ipc.CaptureClosedExternal
+	if s.h.recordExternalClose() {
+		reason = ipc.CaptureClosedRepeated
+		s.log.Warn("screen sharing was stopped at the computer repeatedly; not sharing for a while", "window", externalCloseWindow.String())
+	}
+	if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason}); err != nil {
+		s.log.Debug("cannot send capture_closed", "err", err)
 	}
 }
 
@@ -337,7 +450,7 @@ func (s *session) handle(ctx context.Context, m ipc.Message) {
 		}
 		return
 	}
-	if s.cp == nil {
+	if s.cp == nil || s.cp.stopped.Load() {
 		s.log.Debug("dropped input because the screen is not shared", "type", fmt.Sprintf("%T", m))
 		return
 	}
@@ -505,7 +618,7 @@ func (s *session) text(t *ipc.Text) error {
 	if unsure {
 		// It may be a password: never through the clipboard, and nothing is logged or counted. Not as keystrokes either,
 		// which would refuse text for all the ordinary fields that cannot be told
-		return s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, s.lockedForUser)
+		return s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, func() bool { return s.lockedForUser() || s.cp.stopped.Load() })
 	}
 	s.log.Debug("TEXT", "seq", t.N, "method", s.method)
 	switch s.method {
@@ -523,7 +636,9 @@ func (s *session) text(t *ipc.Text) error {
 	default:
 		// typing stops if the input desktop changes on the way (see lockedForUser; the secure helper never types
 		// Unicode on the secure desktop, and its sender refuses it there too)
-		stop := func() bool { return s.lockedForUser() || (s.h.cfg.Secure && s.secureDesktopActive()) }
+		stop := func() bool {
+			return s.lockedForUser() || s.cp.stopped.Load() || (s.h.cfg.Secure && s.secureDesktopActive())
+		}
 		err := s.cp.in.Unicode(t.Text, s.h.cfg.UnicodePace, stop)
 		s.logElevatedText("unicode key events", t, ipc.SceneNormal, err)
 		if err != nil {
@@ -552,6 +667,13 @@ func (s *session) control(ctx context.Context, v *ipc.Control) {
 	case ipc.CtrlCaptureStart:
 		if s.cp == nil {
 			s.log.Debug("screen sharing start requested")
+			if s.h.recreateBlocked() {
+				s.log.Warn("screen sharing start refused (it was stopped at the computer repeatedly)")
+				if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedRepeated}); err != nil {
+					s.log.Debug("cannot send capture_closed", "err", err)
+				}
+				return
+			}
 			s.startCapture(ctx)
 		}
 	case ipc.CtrlCaptureStop:
@@ -654,13 +776,37 @@ func refreshLater(ctx context.Context, enc Encoder, waits []time.Duration) {
 }
 
 func (s *session) startCapture(ctx context.Context) {
-	cp := &capture{in: input.New(s.h.cfg.Sender, s.log), encDone: make(chan struct{}), badShapes: map[uint32]bool{}}
+	cp := &capture{in: input.New(s.h.cfg.Sender, s.log), encDone: make(chan struct{}), badShapes: map[uint32]bool{},
+		closed: make(chan struct{})}
 	if s.h.cfg.Secure {
 		cp.in.SetReleaseUnheld(true) // see Injector.SetReleaseUnheld (D25)
 	}
 	cp.enc = s.h.cfg.NewEncoder(func(ev cursor.Event) { s.onMeta(cp, ev) })
 	cctx, cancel := context.WithCancel(ctx)
 	cp.cancel = cancel
+	if s.h.cfg.Indicator != nil {
+		sign, err := s.h.cfg.Indicator(func() {
+			s.log.Info("screen sharing was stopped with the button at the computer")
+			cp.stopHere()
+		})
+		// On the lock screen it cannot be seen yet: Watch shows it when the user's desktop is back
+		if err == nil {
+			if err = sign.Check(); err != nil && s.desktopLocked() {
+				err = nil
+			}
+			if err != nil {
+				sign.Close()
+			}
+		}
+		if err != nil {
+			// The person at the computer could not know about it: the screen is not shared
+			cancel()
+			s.log.Error("cannot show that the screen is being shared; not sharing it", "err", err)
+			s.sendClosed()
+			return
+		}
+		cp.sign = sign
+	}
 	s.cp = cp
 	s.keyField = false // key_source starts as direct in every screen sharing period
 	if !s.h.cfg.Secure {
@@ -693,6 +839,14 @@ func (s *session) startCapture(ctx context.Context) {
 	s.sendCursorMode()
 	locked := s.desktopLocked()
 	s.deskLocked.Store(locked)
+	if cp.sign != nil {
+		go func() {
+			if err := indicator.Watch(cctx, cp.sign, s.desktopLocked, s.h.cfg.SignEvery, s.h.cfg.SignGrace); err != nil {
+				s.log.Error("the sign that the screen is being shared cannot be seen any more; stopping", "err", err)
+				cp.stopHere()
+			}
+		}()
+	}
 	if cs := s.h.cfg.ClipShare; cs != nil {
 		cp.clip = &clipshare.Manager{Host: cs, Send: s.c.Send, Log: s.log}
 	}
@@ -807,6 +961,9 @@ func (s *session) stopCapture(reason string) {
 		s.sceneMu.Unlock()
 		s.h.cfg.ClipShare.Watch(nil)
 		cp.clip.Close()
+	}
+	if cp.sign != nil {
+		cp.sign.Close() // last: the sign stays until nothing is shared any more
 	}
 	s.clearClipboard("stopping screen sharing", true)
 	s.log.Debug("screen sharing stopped")

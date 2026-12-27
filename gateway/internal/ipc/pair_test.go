@@ -518,4 +518,46 @@ func TestPairInputDuringUAC(t *testing.T) {
 	}
 }
 
+// Sharing stopped at the computer ends the capture of both helpers and reaches the server, also when the secure helper
+// took over in the same moment; asking again starts it again
+func TestPairCaptureClosed(t *testing.T) {
+	setSwitchDrop(t, 0)
+	closed := func(pt *pairTest) {
+		t.Helper()
+		pt.user.send(t, &proto.Control{Kind: proto.CtrlCaptureClosed, Reason: proto.CaptureClosedExternal})
+		pt.rec.waitFor(t, "capture_closed", func() bool { return pt.rec.lastCtl() == proto.CtrlCaptureClosed })
+	}
+	t.Run("an elevated window in front", func(t *testing.T) {
+		pt := startPair(t)
+		pt.p.SetCapture(true)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+		pt.secure.send(t, &proto.Control{Kind: proto.CtrlElevatedFront, Active: ptr(true)})
+		expectSeq(t, pt.user.got, proto.CtrlReleaseAll)
+		expectSeq(t, pt.secure.got, proto.CtrlCaptureStart)
+		closed(pt)
+		expectSeq(t, pt.secure.got, proto.CtrlCaptureStop)
+		none(t, pt.user.got)
+		pt.p.CaptureClosed() // as the server does
+		pt.p.SetCapture(false)
+		none(t, pt.secure.got)
+		pt.p.SetCapture(true)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+		expectSeq(t, pt.secure.got, proto.CtrlCaptureStart)
+	})
+	t.Run("a UAC prompt at the same moment", func(t *testing.T) {
+		pt := startPair(t)
+		pt.p.SetCapture(true)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+		pt.secure.send(t, &proto.Control{Kind: proto.CtrlDesktop, Active: ptr(true)})
+		expectSeq(t, pt.user.got, proto.CtrlReleaseAll, proto.CtrlCaptureStop)
+		expectSeq(t, pt.secure.got, proto.CtrlCaptureStart, proto.CtrlKeyframeRequest)
+		closed(pt)
+		expectSeq(t, pt.secure.got, proto.CtrlCaptureStop)
+		pt.secure.send(t, &proto.Control{Kind: proto.CtrlDesktop, Active: ptr(false)})
+		expectSeq(t, pt.secure.got, proto.CtrlReleaseAll)
+		expectSeq(t, pt.user.got, proto.CtrlKeyframeRequest) // of the switch; no capture_start after the prompt
+		none(t, pt.user.got)
+	})
+}
+
 func ptr[T any](v T) *T { return &v }

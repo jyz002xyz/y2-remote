@@ -390,7 +390,7 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
 
 | type | 向き | フィールド | 内容 |
 |---|---|---|---|
-| `capture_closed` | helper → gateway | `reason`（必須）：`external`・`repeated` | 画面共有のセッションが外から閉じられた（例：GNOME のトップバーの停止のボタン）。ヘルパーは動き続ける。`external`：次の `capture_start` で新しいセッションを作る。`repeated`：繰り返し閉じられたので、しばらく `capture_start` を断る |
+| `capture_closed` | helper → gateway | `reason`（必須）：`external`・`repeated` | 画面共有のセッションが外から閉じられた（例：GNOME のトップバーの停止のボタン、Windows の印のボタン。Windows で印を出せないときも送る）。ヘルパーは動き続ける。`external`：次の `capture_start` で新しいセッションを作る。`repeated`：繰り返し閉じられたので、しばらく `capture_start` を断る |
 
 ゲートウェイは、クライアントに `{"type":"capture_closed","reason":...}` を渡し、ログには理由だけを書く。**その後は、誰かが
 クライアントで「再接続」を押す（`/ws?resume=1` につなぐ）まで、共有は止まったままにする**。迷うものは、見えないほうに倒す：

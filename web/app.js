@@ -171,6 +171,8 @@
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Only the "Reconnect" button asks for sharing that was stopped on the host to start again (docs/IPC.md section 9.3)
     ws = new WebSocket(`${proto}//${location.host}/ws${reason === 'reconnect' ? '?resume=1' : ''}`, window.Y2Session.wsProtocols());
+    const sock = ws;
+    if (twoNetworks) setTimeout(() => { if (sock.readyState === WebSocket.CONNECTING) giveUp(sock); }, MOVE_OPEN_MS);
     ws.onopen = () => {
       noteConnStep('signaling_open');
       return startPeer();
@@ -208,6 +210,45 @@
     };
   }
 
+  // ---- Moving between networks ----
+  // When the gateway listens on two networks (two_networks in /api/session; also-listen), this device may leave one and
+  // reach the gateway through the other, under the same name. The old connection then never comes back, but the browser
+  // takes long to give it up: about 30 s for WebRTC, and longer for the closing of a WebSocket that nobody answers. So
+  // while the connection is interrupted, the page asks the gateway over HTTP; if that works and WebRTC stays
+  // interrupted, it connects again
+  const MOVE_ASK_MS = 3000;   // between questions, and how long the interruption must go on after an answer
+  const MOVE_OPEN_MS = 8000;  // for opening a WebSocket (the name may still lead to the address in the other network)
+  let twoNetworks = false;
+  let moveTimer = null;
+  function giveUp(sock) { // as if the WebSocket had closed now
+    const closed = sock && sock === ws && sock.onclose;
+    if (!closed) return;
+    sock.onclose = null;
+    try { sock.close(4000, 'close_failed'); } catch (_) { /* not open yet: teardown closes it */ }
+    closed();
+  }
+  function watchMove() {
+    clearTimeout(moveTimer);
+    if (!twoNetworks || !interrupted) return;
+    const sock = ws;
+    const same = () => interrupted && sock === ws;
+    moveTimer = setTimeout(async () => {
+      if (!same()) return;
+      try {
+        await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store', headers: window.Y2Session.headers(), signal: AbortSignal.timeout(MOVE_ASK_MS) });
+      } catch (_) {
+        if (same()) watchMove();
+        return;
+      }
+      if (!same()) return;
+      moveTimer = setTimeout(() => {
+        if (!same()) return;
+        if (selftest) console.log('SELFTEST moved to another network');
+        giveUp(sock);
+      }, MOVE_ASK_MS);
+    }, MOVE_ASK_MS);
+  }
+
   // Go back to the login page. The page is chosen by the cookie alone, so the cookie is cleared first (otherwise a
   // cookie without its binding, e.g. after the device storage was cleared, would bring back this page)
   async function backToLogin() {
@@ -221,7 +262,7 @@
   // Go back to the login page if the login session has expired
   async function stillLoggedIn() {
     try {
-      const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers() });
+      const r = await fetch('/api/session', { credentials: 'same-origin', headers: window.Y2Session.headers(), signal: twoNetworks ? AbortSignal.timeout(MOVE_ASK_MS) : null });
       const s = await r.json();
       if (!s.authenticated) {
         await backToLogin();
@@ -404,6 +445,7 @@
         interrupted = true;
         clip.interrupted(true);
         updateNoVideo(null);
+        watchMove();
       } else if (s === 'connected' && interrupted) {
         interrupted = false;
         clip.interrupted(false);
@@ -422,7 +464,9 @@
         }
       }
       // WebRTC failed: close the WebSocket (onclose reconnects after 2 seconds). The reason goes in the close frame
-      if (s === 'failed' && ws) ws.close(4000, 'close_failed');
+      if (s === 'failed' && ws) {
+        if (twoNetworks) giveUp(ws); else ws.close(4000, 'close_failed');
+      }
     };
 
     const offer = await pc.createOffer();
@@ -4803,6 +4847,7 @@
       showSettingsTrial(s.settings_trial);
       sound.allow(s.sound === true);
       noteWebVersion(s.web_version, false);
+      twoNetworks = s.two_networks === true;
       sugSetDicts(s.dicts);
       if (jaHook) jaHook.setAvailable(s.conv === true);
     } catch (_) {

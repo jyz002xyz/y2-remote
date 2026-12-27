@@ -118,6 +118,8 @@ type Status struct {
 	// Network is the allowed VPN network if the gateway listens on one; NetworkState is "open", or why it is closed
 	Network      string `json:"network,omitempty"`
 	NetworkState string `json:"network_state,omitempty"`
+	// TailnetState is likewise that of Tailscale, if the gateway listens on Tailscale and on an allowed network
+	TailnetState string `json:"tailnet_state,omitempty"`
 }
 
 // Trial is the state while waiting for confirmation.

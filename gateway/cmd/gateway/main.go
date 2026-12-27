@@ -129,6 +129,7 @@ func runGateway() int {
 	flag.Var(&allowHosts, "allow-host", "Host name to allow in addition to the listen address and localhost (repeatable; in the serve setup use the MagicDNS name with Origin https://<name>; with direct TLS https://<name>:<port>)")
 	var allowNetwork multiFlag
 	flag.Var(&allowNetwork, "allow-network", "network to listen on with -listen network:<port> (Linux only; \"y2-remote-gateway networks\" prints the value for the networks this computer is on): a VPN as \"10.8.0.0/24 if:wg0\", Wi-Fi as \"192.168.1.0/24 nm:<uuid>\", wired as \"192.168.1.0/24 nm:<uuid> router:<mac>\"; the gateway listens only while that network is certainly there, and accepts only peers in the range")
+	alsoListen := flag.String("also-listen", "", "network: listen on the network given by -allow-network as well, on the same ports, when -listen is on Tailscale (Linux only)")
 	// Defaults for per-device settings (used for items the device has not changed; docs/SETTINGS.md)
 	flag.Bool("client-low-latency", server.DefaultClientDefaults.LowLatency, "device default: low-latency playback")
 	flag.Bool("client-cursor-local", server.DefaultClientDefaults.CursorLocal, "device default: draw the host cursor locally")
@@ -268,7 +269,7 @@ func runGateway() int {
 
 	// Build the settings manager from the value layers (defaults, configuration files, command line)
 	mopt.Trial = *trial
-	mopt.AllowNetwork = allowNetwork
+	mopt.AllowNetwork, mopt.AlsoListen = allowNetwork, *alsoListen
 	mopt.HelperTrust = *helperTrust
 	mopt.Defaults = map[string]string{}
 	for _, k := range settings.Keys() {
@@ -292,14 +293,17 @@ func runGateway() int {
 		}
 	}
 
-	if *listen, err = resolveTailscale(*listen, true); err != nil {
-		return fail(1, "cannot start (-listen)", err)
-	}
-	if *iceIP, err = resolveTailscale(*iceIP, false); err != nil {
-		return fail(1, "cannot start (-ice-ip)", err)
-	}
-	if err := checkTailnet(*listen, *iceIP); err != nil {
-		return fail(1, "refusing to start", err)
+	// With -also-listen the gateway starts without Tailscale, and looks for its address while running
+	if *alsoListen == "" {
+		if *listen, err = resolveTailscale(*listen, true); err != nil {
+			return fail(1, "cannot start (-listen)", err)
+		}
+		if *iceIP, err = resolveTailscale(*iceIP, false); err != nil {
+			return fail(1, "cannot start (-ice-ip)", err)
+		}
+		if err := checkTailnet(*listen, *iceIP); err != nil {
+			return fail(1, "refusing to start", err)
+		}
 	}
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -312,8 +316,8 @@ func runGateway() int {
 	if err := server.CheckHelperTrust(*helperTrust, explicit["host-layout"]); err != nil {
 		return fail(2, "refusing to start", err)
 	}
-	if _, onNetwork, _ := server.NetworkListenPort(*listen); !onNetwork && len(allowNetwork) > 0 {
-		log.Warn("allow-network is not used because listen is not network:<port>")
+	if _, onNetwork, _ := server.NetworkListenPort(*listen); !onNetwork && *alsoListen == "" && len(allowNetwork) > 0 {
+		log.Warn("allow-network is not used because listen is not network:<port> and also-listen is not network")
 	}
 	log.Info("idle disconnect", "setting", server.DescribeIdle(idleT, idleW))
 	if fi, err := os.Stat(*web); err != nil || !fi.IsDir() {
@@ -325,6 +329,7 @@ func runGateway() int {
 		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
 		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust, NoSound: !*sound,
+		AlsoListen: *alsoListen, TailnetAddr: tailnetAddr(*listen),
 		IdleTimeout: idleT, IdleWarn: idleW, HostLayout: *hostLayout,
 		DevSelftest:  *devSelftest,
 		OnListening:  mgr.Listening,
@@ -378,7 +383,8 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	out := map[string]any{"config_files": confFiles, "settings": values}
 	code := 0
 	var firstErr error
-	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf"}
+	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf",
+		tailnet: tailnetAddr(flag.Lookup("listen").Value.String())}
 	problem := func(err error) {
 		out["error"] = err.Error()
 		code, firstErr = 1, err
@@ -389,16 +395,18 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 			problem(fmt.Errorf("-%s: %w", k, err))
 		}
 	}
-	listen, err := resolveTailscale(get("listen"), true)
-	if err != nil && code == 0 {
-		problem(err)
-	}
-	iceIP, err := resolveTailscale(get("ice-ip"), false)
-	if err != nil && code == 0 {
-		problem(err)
-	}
-	if err := checkTailnet(listen, iceIP); err != nil && code == 0 {
-		problem(err)
+	listen, iceIP, both := get("listen"), get("ice-ip"), get("also-listen") != ""
+	if !both { // as at startup
+		var err error
+		if listen, err = resolveTailscale(listen, true); err != nil && code == 0 {
+			problem(err)
+		}
+		if iceIP, err = resolveTailscale(iceIP, false); err != nil && code == 0 {
+			problem(err)
+		}
+		if err := checkTailnet(listen, iceIP); err != nil && code == 0 {
+			problem(err)
+		}
 	}
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -417,7 +425,7 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 		"idle_timeout": idleT.String(), "idle_warn": idleW.String()}
 	if code == 0 {
 		plan, err := server.MakePlan(server.Config{Listen: listen, ICEPort: icePort, ICEIP: iceIP, AllowHosts: allowHosts,
-			RPID: get("rp-id"), TLSCert: cert, TLSKey: key, AllowNetwork: allowNetwork})
+			RPID: get("rp-id"), TLSCert: cert, TLSKey: key, AllowNetwork: allowNetwork, AlsoListen: get("also-listen")})
 		if err != nil {
 			problem(err)
 		} else {
@@ -437,6 +445,15 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 					n["address"] = st.Addr.String()
 				}
 				eff["network"] = n
+				if plan.Tailnet {
+					tn := map[string]any{"state": "present"}
+					if ip, err := tailnetAddr(listen)(); err != nil {
+						tn["state"] = err.Error()
+					} else {
+						tn["address"] = ip.String()
+					}
+					eff["tailscale"] = tn
+				}
 			}
 		}
 	}
@@ -577,6 +594,31 @@ var tailscaleCmd = []string{"tailscale", "ip", "-4"}
 // with the first address from `tailscale ip -4`. Other values are returned unchanged.
 // It fails if Tailscale is not running yet, and the user unit retries (after 1 to 10 seconds).
 func resolveTailscale(v string, withPort bool) (string, error) {
+	return resolveTailscaleContext(context.Background(), v, withPort)
+}
+
+// tailnetAddr returns a function that looks up the Tailscale address of listen and checks that it belongs to Tailscale
+// (used with also-listen, while the gateway runs).
+func tailnetAddr(listen string) func() (net.IP, error) {
+	return func() (net.IP, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		v, err := resolveTailscaleContext(ctx, listen, true)
+		if err != nil {
+			return nil, err
+		}
+		ip, _, err := server.ValidateListen(v)
+		if err != nil {
+			return nil, err
+		}
+		if !server.HasAddr(ip) {
+			return nil, fmt.Errorf("this computer does not have the address %s now", ip)
+		}
+		return ip, checkTailnet(v, "")
+	}
+}
+
+func resolveTailscaleContext(ctx context.Context, v string, withPort bool) (string, error) {
 	host, port := v, ""
 	if withPort {
 		i := strings.LastIndex(v, ":")
@@ -588,7 +630,7 @@ func resolveTailscale(v string, withPort bool) (string, error) {
 	if host != "tailscale" {
 		return v, nil
 	}
-	out, err := exec.Command(tailscaleCmd[0], tailscaleCmd[1:]...).Output()
+	out, err := exec.CommandContext(ctx, tailscaleCmd[0], tailscaleCmd[1:]...).Output()
 	if err != nil {
 		return "", fmt.Errorf("cannot get the Tailscale IPv4 address (waiting for tailscaled to start): %w", err)
 	}
@@ -636,7 +678,7 @@ func tlsFiles(listen, cert, key string, explicit bool) (string, string) {
 	if explicit {
 		return cert, key
 	}
-	if _, onNetwork, _ := server.NetworkListenPort(listen); onNetwork {
+	if _, onNetwork, _ := server.NetworkListenPort(listen); onNetwork || strings.HasPrefix(listen, server.TailscaleHost+":") {
 		return cert, key
 	}
 	if ip, _, err := server.ValidateListen(listen); err == nil && !ip.IsLoopback() {

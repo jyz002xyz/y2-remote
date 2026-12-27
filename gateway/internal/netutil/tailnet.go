@@ -25,6 +25,9 @@ func IsTailnetV6(ip net.IP) bool {
 	return ok && tailnetV6.Contains(a)
 }
 
+// OverlapsTailnet reports whether p has addresses in the Tailscale address range.
+func OverlapsTailnet(p netip.Prefix) bool { return tailnetV4.Overlaps(p) || tailnetV6.Overlaps(p) }
+
 func isTailnetAddr(a netip.Addr) bool {
 	a = a.Unmap().WithZone("")
 	return tailnetV4.Contains(a) || tailnetV6.Contains(a)

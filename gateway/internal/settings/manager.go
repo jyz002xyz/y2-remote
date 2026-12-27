@@ -73,6 +73,7 @@ type Options struct {
 	Audit            func(event string, fields map[string]any)
 	Prober           Prober
 	AllowNetwork     []string // allow-network, for the checks across settings (it cannot be changed here)
+	AlsoListen       string   // also-listen, likewise
 	HelperTrust      string   // helper-trust, likewise
 	ResolveTailscale func(v string, withPort bool) (string, error)
 	LoadCert         func(cert, key string) error
@@ -436,7 +437,7 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 		cert, key = get("tls-cert"), get("tls-key")
 	}
 	cfg := server.Config{Listen: listen, ICEIP: iceIP, ICEPort: icePort, AllowHosts: allowHosts, RPID: get("rp-id"), TLSCert: cert, TLSKey: key,
-		AllowNetwork: m.opt.AllowNetwork}
+		AllowNetwork: m.opt.AllowNetwork, AlsoListen: m.opt.AlsoListen}
 	if _, err := server.MakePlan(cfg); err != nil {
 		errs = append(errs, fieldErr("", "%v", err))
 		return errs
@@ -864,7 +865,7 @@ func (m *Manager) Status() admin.Status {
 	if m.info != nil {
 		i := m.info.Info()
 		st.URLs, st.Clients, st.Helper, st.Sound = i.URLs, i.Clients, i.Helper, i.Sound
-		st.Network, st.NetworkState = i.Network, i.NetworkState
+		st.Network, st.NetworkState, st.TailnetState = i.Network, i.NetworkState, i.TailnetState
 	}
 	return st
 }

@@ -73,6 +73,20 @@ func TestDoctor(t *testing.T) {
 		"certificate name": {func(d *doctor) { d.cert.Leaf.DNSNames = []string{"other.example.org"} }, nil, 1, "is not for host1.example.net"},
 		"expires soon":     {func(d *doctor) { d.cert.Leaf.NotAfter = now.Add(24 * time.Hour) }, nil, 0, "only until"},
 		"firewall":         {func(d *doctor) { d.ufwConf = ufw }, nil, 0, "sudo ufw allow from 192.168.1.0/24 to 192.168.1.7 port 18544 proto udp"},
+		"both, by Tailscale": {func(d *doctor) {
+			d.plan.Tailnet, d.tailnet = true, func() (net.IP, error) { return net.ParseIP("100.64.0.7"), nil }
+			d.lookup = func(context.Context, string) ([]string, error) { return []string{"100.64.0.7"}, nil }
+		}, nil, 0, "leads to this computer"},
+		"both, by the network": {func(d *doctor) {
+			d.plan.Tailnet, d.tailnet = true, func() (net.IP, error) { return net.ParseIP("100.64.0.7"), nil }
+		}, nil, 0, "leads to this computer"},
+		"both, elsewhere": {func(d *doctor) {
+			d.plan.Tailnet, d.tailnet = true, func() (net.IP, error) { return net.ParseIP("100.64.0.7"), nil }
+			d.lookup = func(context.Context, string) ([]string, error) { return []string{"192.168.1.99"}, nil }
+		}, nil, 1, "but the gateway listens on 192.168.1.7, 100.64.0.7"},
+		"both, no Tailscale": {func(d *doctor) {
+			d.plan.Tailnet, d.tailnet = true, func() (net.IP, error) { return nil, errors.New("stopped") }
+		}, nil, 1, "cannot listen on Tailscale now: stopped"},
 	} {
 		code, got := run(c.mod, c.err)
 		if code != c.code || !strings.Contains(got, c.want) {

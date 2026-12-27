@@ -317,7 +317,7 @@ func (s *Server) newNetworkGate() *networkGate {
 		conflict = false
 		closeSockets := func() { _ = l.Close(); e.Close() }
 		g.sockets.Store(&closeSockets)
-		s.engine.Store(e)
+		s.networkEngine().Store(e)
 		go func() {
 			if err := g.serve(l); err != nil && !errors.Is(err, net.ErrClosed) {
 				g.failed(st)
@@ -358,15 +358,10 @@ func (s *Server) openNetwork(st vpnnet.State, valid func() bool) (net.Listener, 
 	return l, e, nil
 }
 
-// closeNetwork closes the listeners, all connections accepted by them, and the screen sharing that used them.
+// closeNetwork closes the listeners, all connections accepted by them, and the screen sharing that used them. Sharing
+// over Tailscale goes on if the gateway listens there too.
 func (s *Server) closeNetwork(l net.Listener, e *rtc.Engine, reason string) {
-	s.engine.CompareAndSwap(e, nil)
-	s.mu.Lock()
-	cur := s.cur
-	s.mu.Unlock()
-	if cur != nil {
-		cur.end("network_closed") // before the sockets go, or the session would record their failure
-	}
+	cur := s.endSessionOn(s.networkEngine(), e, "network_closed")
 	_ = l.Close()
 	e.Close()
 	if cur != nil {

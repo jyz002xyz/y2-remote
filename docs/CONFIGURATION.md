@@ -34,7 +34,8 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 |---|---|---|
 | `listen` | `127.0.0.1:8443` | Listen address. `IP:port` on loopback or in the Tailscale address range. Writing `tailscale:8443` uses the address from `tailscale ip -4` at startup. TLS is required for anything other than loopback. `network:8443` listens on the VPN or LAN given by `allow-network` |
 | `ice-ip` | IP of `listen` | IP used for WebRTC (ICE). `tailscale` can be written. With `listen = network:…` leave it out, or write `network` |
-| `allow-network` | none | The network to listen on with `listen = network:…`: a VPN as its address range and interface, such as `10.8.0.0/24 if:wg0` ([Your own VPN](#your-own-vpn-wireguard)), or a LAN as the line printed by `y2-remote-gateway networks` ([Your own LAN](#your-own-lan-wi-fi-or-wired)). Only one; Linux only. Without it, the gateway listens only on loopback or Tailscale. Can be changed only in the settings file or with a flag |
+| `also-listen` | none | `network`: with `listen` on Tailscale, listen on the network of `allow-network` too ([Over the LAN at home](#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only. Can be changed only in the settings file or with a flag |
+| `allow-network` | none | The network to listen on with `listen = network:…` or `also-listen = network`: a VPN as its address range and interface, such as `10.8.0.0/24 if:wg0` ([Your own VPN](#your-own-vpn-wireguard)), or a LAN as the line printed by `y2-remote-gateway networks` ([Your own LAN](#your-own-lan-wi-fi-or-wired)). Only one; Linux only. Without it, the gateway listens only on loopback or Tailscale. Can be changed only in the settings file or with a flag |
 | `ice-port` | `8444` | ICE port (UDP and TCP) |
 | `rp-id` | `localhost` | WebAuthn RP ID |
 | `rp-name` | `y2-remote` | WebAuthn RP display name |
@@ -252,7 +253,44 @@ How a network is recognized:
   seconds until the gateway notices, or up to about a minute if your router does not answer pings. Until then, the login page can be
   reached from the other network. After the router was away, or the gateway was started, it can take as long until the gateway listens
 - Not possible: a wired network without a router, bridges and other virtual interfaces, Wi-Fi without NetworkManager
-- Only one network can be allowed. To use y2-remote at home and elsewhere, a VPN fits better
+- Only one network can be allowed. To use y2-remote at home and elsewhere, use a VPN, or combine the LAN with Tailscale (next section)
+
+### Over the LAN at home, over Tailscale elsewhere
+
+The gateway can listen on Tailscale and on an allowed network at the same time (Linux only). A device at home then connects even while its
+Tailscale is off. Add two lines to the direct TLS setup above:
+
+```ini
+listen = tailscale:8443
+also-listen = network
+allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666     # a line from y2-remote-gateway networks
+rp-id = rd.example.net
+allow-host = host1.rd.example.net
+```
+
+Both use the same ports. Leave out `ice-ip`. What to think of before you allow a LAN, and the firewall, are as for the LAN alone.
+
+**Keep one name.** The certificate and the passkeys then stay as they are, and bookmarks and logins are shared between home and elsewhere:
+
+- In public DNS, the host's name points to the host's Tailscale address, as before
+- Only the DNS at home (in the router, for example) answers the same name with the host's LAN address. Give it a short TTL, such as 60 seconds
+
+| Device | How it connects |
+|---|---|
+| At home, Tailscale off | LAN |
+| At home, Tailscale on | LAN if it asks the DNS at home, Tailscale if it asks DNS servers set in Tailscale. It connects either way |
+| Elsewhere, Tailscale on | Tailscale |
+| Does not use the DNS at home (private DNS, DNS over HTTPS, the provider's DNS) | Tailscale; not at all while that is off |
+
+- If you cannot add a name to the DNS at home, point another name that the certificate covers to the LAN address, and add a line for it
+  to `allow-host`. It must be `rp-id` or a name below it: with `rp-id = rd.example.net`, the same passkeys work for `host1-lan.rd.example.net`.
+  Bookmarks, logins and the settings of the page are then separate for each name. In public DNS, anyone can look up the LAN address
+- A wildcard certificate for `*.rd.example.net` covers names one level below only, such as `host1.rd.example.net`, not `lan.host1.rd.example.net`
+- **Neither side depends on the other.** When the LAN is no longer recognized, only the LAN side closes: the Tailscale side stays open, and so do the
+  connections over it. The LAN side opens without Tailscale too; the gateway tries every few seconds to listen on Tailscale until it runs
+- If you leave home while connected, the connection breaks. If Tailscale runs on the device, the page connects again by itself, and with the same name
+  you do not have to log in again
+- `y2-remotectl status` shows the state, and `y2-remote-gateway doctor` what to do about problems
 
 ## 4. Registering a passkey
 

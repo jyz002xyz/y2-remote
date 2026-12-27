@@ -131,6 +131,7 @@ type Info struct {
 
 	Network      string // the allowed network ("" unless listening on one)
 	NetworkState string // "open", or why it is closed (vpnnet.Reason and network.go)
+	TailnetState string // likewise for Tailscale (tailport.go); "" unless listening there and on the allowed network
 }
 
 // ErrNoTrial means there is no settings change awaiting confirmation (Confirm and RevertAndRestart of SettingsHooks).
@@ -196,6 +197,9 @@ func (s *Server) Info() Info {
 	if s.gate != nil {
 		i.Network, i.NetworkState = s.plan.Network.String(), s.gate.status()
 	}
+	if s.tail != nil {
+		i.TailnetState = s.tail.status()
+	}
 	if s.link != nil {
 		i.Helper = s.link.Status().Connected
 	}
@@ -209,6 +213,9 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 	res := map[string]any{"host_layout": hl.Layout, "host_layout_info": hl, "client_defaults": l.Client, "web_version": s.webVersion(), "dicts": s.dictionaries(), "conv": s.convAvailable()}
 	if s.soundAllowed() {
 		res["sound"] = true // the page offers an audio line, so that sound can start without a new negotiation
+	}
+	if s.plan.Tailnet {
+		res["two_networks"] = true // a device may move from one to the other while connected
 	}
 	if admin && s.cfg.Settings != nil {
 		if d, ok := s.cfg.Settings.TrialDeadline(); ok {

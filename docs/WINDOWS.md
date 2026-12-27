@@ -9,9 +9,10 @@ How to install, use, update and remove y2-remote on a Windows computer. The desi
 when you open it ([The warnings](#the-warnings)). Install it only after [checking the file](#2-check-the-file), and only
 on a computer that you manage yourself.
 
-**Nobody at the computer is told that it is being shared.** There is no sign on its screen while a device is connected, and no
-button to stop it. Everything on the screen can be seen from the device. If other people use the computer, tell them, and
-[stop y2-remote](#stop-sharing) while they do.
+**While the screen is shared, a small sign says so at the top of the computer's screen**, with a button that
+[stops sharing](#the-sign-on-the-screen). It is not shown on the lock screen, the sign-in screen and administrator prompts, and an
+application that fills the screen can cover it. Everything on the screen can be seen from the device. If other people use the
+computer, tell them, and [stop y2-remote](#stop-y2-remote) while they do.
 
 **It is not meant for a computer on which people you do not trust have an account.** The device shows whatever is on the
 screen of the computer, whoever is signed in there. The other accounts can read in the event log when devices connected, and
@@ -130,7 +131,21 @@ programs of the computer cannot change these settings.
 To connect after a restart before anybody has signed in, also turn on "Run unattended" in Tailscale's preferences. Without
 it, Tailscale connects only once somebody signs in.
 
-### Stop sharing
+### The sign on the screen
+
+"This screen is being shared" and the button "Stop sharing" are shown while a device sees the screen. Drag the sign away if it
+covers something. It is part of the picture on the device too, and can be pressed from there.
+
+- Anyone at the computer can press the button. Sharing ends at once, and stays stopped until somebody presses "Reconnect" on a
+  registered device. Restarting the gateway or signing in as another user does not start it again
+- After the third time within 5 minutes, sharing cannot be started again for 5 minutes
+- The button does not stop y2-remote: a registered device can start sharing again. To prevent that, [stop y2-remote](#stop-y2-remote)
+- y2-remote does not share the screen without the sign. If the sign cannot be shown for about 3 seconds, sharing stops, and the
+  device says that it was stopped on the host. Press "Reconnect" there
+- The sign is not a protection against programs: one that runs as the same user can cover it, press the button, or show a sign of
+  its own
+
+### Stop y2-remote
 
 Stop y2-remote when somebody else is going to use the computer. In a terminal as administrator:
 
@@ -170,7 +185,7 @@ Download and check the new version as in section 2, and open it. Settings and pa
 disconnected. If the update fails, the old version is put back.
 
 y2-remote is stopped while it is updated. If other people have an account on the computer, turn the forwarding off before, and on
-again afterwards, as in [Stop sharing](#stop-sharing).
+again afterwards, as in [Stop y2-remote](#stop-y2-remote).
 
 There are no automatic updates. Look at [Releases](https://github.com/jyz002xyz/y2-remote/releases), or choose Watch → Custom →
 Releases on the repository's page.

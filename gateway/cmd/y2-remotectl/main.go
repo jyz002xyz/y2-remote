@@ -229,6 +229,14 @@ func (c *cli) status() int {
 	for _, u := range st.URLs {
 		fmt.Fprintf(w, "  URL: %s\n", u)
 	}
+	switch st.TailnetState {
+	case "":
+	case "open":
+		fmt.Fprintln(w, c.tr("Tailscale: listening"))
+	default:
+		fmt.Fprintln(w, c.trf("Tailscale: not listening (%s)", st.TailnetState))
+		fmt.Fprintln(w, c.tr("  What to do: y2-remote-gateway doctor"))
+	}
 	switch {
 	case st.Network == "":
 	case st.NetworkState == "open":

@@ -47,6 +47,8 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	// status
 	"Gateway: running (PID %d, version %s, started %s)":                   "ゲートウェイ: 動作中（PID %d、版 %s、起動 %s）",
 	"Allowed network %s: listening":                                       "許可したネットワーク %s: 待ち受け中",
+	"Tailscale: listening":                                                "Tailscale: 待ち受けています",
+	"Tailscale: not listening (%s)":                                       "Tailscale: 待ち受けていません（%s）",
 	"Allowed network %s: not listening (%s)":                              "許可したネットワーク %s: 待ち受けていません（%s）",
 	"  What to do: y2-remote-gateway doctor":                              "  直し方を調べるには: y2-remote-gateway doctor",
 	"Connected clients: %d":                                               "接続中の端末: %d",
