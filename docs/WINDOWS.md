@@ -15,7 +15,8 @@ button to stop it. Everything on the screen can be seen from the device. If othe
 
 **It is not meant for a computer on which people you do not trust have an account.** The device shows whatever is on the
 screen of the computer, whoever is signed in there. The other accounts can read in the event log when devices connected, and
-can keep y2-remote from working by taking the port or the names it uses while it is not running.
+can take the port or the names that y2-remote uses while it is not running. It then does not work, or your devices open a page
+of theirs under the address they trust.
 
 ## What works
 
@@ -141,6 +142,8 @@ Stop-Service y2-remote-gateway, y2-remote-launcher
 - Connected devices are disconnected at once, and nobody can connect
 - The first line matters as much as the second. Without it, Tailscale goes on forwarding to a port that any program on the computer
   can use while y2-remote is stopped, and your devices would open that program's page under the address they trust.
+  If a device opened the address meanwhile, delete the data of this site in its browser: y2-remote removes what the other page
+  may have left there, but cannot do so in every case.
   To use y2-remote again, start the services first, and then run `tailscale serve --bg --https=443 http://127.0.0.1:8443`
 - They stay stopped until you start them with `Start-Service y2-remote-gateway, y2-remote-launcher`, or **until Windows
   restarts: then they start again by themselves**
@@ -165,6 +168,9 @@ Get-WinEvent -MaxEvents 50 -FilterHashtable @{ LogName = 'Application'; Provider
 
 Download and check the new version as in section 2, and open it. Settings and passkeys stay. Connected devices are
 disconnected. If the update fails, the old version is put back.
+
+y2-remote is stopped while it is updated. If other people have an account on the computer, turn the forwarding off before, and on
+again afterwards, as in [Stop sharing](#stop-sharing).
 
 There are no automatic updates. Look at [Releases](https://github.com/jyz002xyz/y2-remote/releases), or choose Watch → Custom →
 Releases on the repository's page.

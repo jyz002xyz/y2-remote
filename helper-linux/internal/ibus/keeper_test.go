@@ -3,14 +3,18 @@ package ibus
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // fakeDaemon is a fake ibus-daemon. It reproduces the behavior measured on the desktop (closing the registering
@@ -270,7 +274,8 @@ type appBus struct {
 	e        *Engine
 	serial   uint32
 	purposes []purposeAt // after our engine is selected
-	hang     bool
+	err      error       // of GlobalEngine
+	asked    int
 }
 
 type purposeAt struct {
@@ -279,10 +284,8 @@ type purposeAt struct {
 }
 
 func (a *appBus) GlobalEngine() (string, error) {
-	if a.hang {
-		return "", context.DeadlineExceeded
-	}
-	return a.engine, nil
+	a.asked++
+	return a.engine, a.err
 }
 
 func (a *appBus) SetGlobalEngine(name string) error {
@@ -349,12 +352,66 @@ func TestToPasswordAppIsLate(t *testing.T) {
 	}
 }
 
-// Without an answer of ibus-daemon the text is handled as for a password field
+// Without an answer of ibus-daemon the text is handled as for a password field. If it was waited for, it is not asked
+// again with the next text
 func TestToPasswordNoAnswer(t *testing.T) {
-	b, e, _ := twoEngines()
-	cm := &Committer{Bus: b, Switcher: &Switcher{API: &appBus{b: b, e: e, hang: true}, Log: slog.New(slog.DiscardHandler), on: true}}
-	if !cm.ToPassword(time.Time{}) {
-		t.Error("handled as for an ordinary field")
+	for _, c := range []struct {
+		err  error
+		asks int
+	}{{context.DeadlineExceeded, 1}, {dbus.ErrClosed, 3}} {
+		b, e, _ := twoEngines()
+		a := &appBus{b: b, e: e, err: c.err}
+		cm := &Committer{Bus: b, Switcher: &Switcher{API: a, Log: slog.New(slog.DiscardHandler), on: true}}
+		for range 3 {
+			if !cm.ToPassword(time.Time{}) {
+				t.Errorf("%v: handled as for an ordinary field", c.err)
+			}
+		}
+		if a.asked != c.asks {
+			t.Errorf("%v: asked %d times", c.err, a.asked)
+		}
+	}
+}
+
+// silentBus is an ibus-daemon that accepts connections and never answers.
+func silentBus(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return "unix:path=" + path
+}
+
+// Calls of an ibus-daemon that does not answer end
+func TestTimeLimits(t *testing.T) {
+	connectWait, callWait = 50*time.Millisecond, 50*time.Millisecond
+	defer func() { connectWait, callWait = 10*time.Second, 2*time.Second }()
+	start := time.Now()
+	addr := silentBus(t)
+	if _, err := Connect(addr, nil); err == nil {
+		t.Error("connected")
+	}
+	if _, err := Dial(addr); err == nil {
+		t.Error("connected")
+	}
+	here, there := net.Pipe()
+	go io.Copy(io.Discard, there)
+	conn, err := dbus.NewConn(here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	b := &Bus{conn: conn}
+	if _, err := b.GlobalEngine(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("GlobalEngine: %v", err)
+	}
+	if err := b.SetGlobalEngine(EngineName); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("SetGlobalEngine: %v", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %v", d)
 	}
 }
 
@@ -375,6 +432,9 @@ func TestToPasswordLogsNothing(t *testing.T) {
 	selectLayout := func() { d.global = "xkb:us::eng"; k.onChanged(d.global) } // GNOME Shell, and the signal
 	lines()
 	selectLayout()
+	if !strings.Contains(logs.String(), "level=DEBUG") { // it tells when a password field got the focus
+		t.Errorf("logged as usual: %s", logs.String())
+	}
 	if n := lines(); n != 1 {
 		t.Fatalf("%d lines for the first change", n)
 	}

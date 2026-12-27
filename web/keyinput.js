@@ -172,6 +172,13 @@
       default: return null;
     }
   }
+  // Whether what is typed in the key-input field must not carry over from one scene to another (decision D23). On Windows
+  // "unknown" is only a field that cannot be told, on the same desktop, and its notice asks to use the key-input field
+  function sceneEndsTyping(from, to, platform) {
+    if (from === to) return false;
+    const pair = [from, to];
+    return !(platform === 'windows' && pair.includes('unknown') && !pair.includes('locked'));
+  }
   function refusedNotice() {
     return msg('This field cannot take these characters (the Japanese keyboard or IME of this device may be on)');
   }
@@ -216,7 +223,7 @@
 
   const api = {
     SYMBOLS, setHostLayout, hostLayout, setHostPlatform, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText,
-    SCENES, sceneNotice, refusedNotice, captureClosedNotice, NO_VIDEO_MS, noVideo, noVideoNotice,
+    SCENES, sceneNotice, sceneEndsTyping, refusedNotice, captureClosedNotice, NO_VIDEO_MS, noVideo, noVideoNotice,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2KeyInput = api;

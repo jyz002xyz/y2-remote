@@ -743,7 +743,7 @@ func releaseAll(cp *capture, private bool) string {
 }
 
 // stopCapture stops screen sharing: releases pressed inputs, ends clipboard sharing, clears the clipboard if
-// y2-remote's content is still there (D12), stops the encoder, restores the IBus engine and closes the Mutter session.
+// y2-remote's content is still there (D12), stops the encoder, closes the Mutter session and restores the IBus engine.
 // (The clipboard comes before what can take long, so that it is also cleared when the helper is being stopped.)
 // by and reason only say who ended it and why (no content). private: the last input came from the key-input field.
 func (h *helper) stopCapture(cp *capture, by, reason string, private bool) {
@@ -765,14 +765,15 @@ func (h *helper) stopCapture(cp *capture, by, reason string, private bool) {
 		}
 		cp.scene.Close()
 	}
+	if err := cp.sess.Close(); err != nil {
+		h.log.Warn("error while stopping the session", "err", err)
+	}
 	if cp.ibusOn {
-		// Restore the global engine. Do not close the registering connection (closing it would unset the engine)
+		// Restore the global engine. Do not close the registering connection (closing it would unset the engine).
+		// This can take long, so it comes after the end of the capture
 		if err := h.keeper.Stop(); err != nil {
 			h.log.Warn("cannot restore the IBus engine", "err", err)
 		}
-	}
-	if err := cp.sess.Close(); err != nil {
-		h.log.Warn("error while stopping the session", "err", err)
 	}
 	h.log.Info("screen sharing session ended", "by", by, "reason", reason)
 }

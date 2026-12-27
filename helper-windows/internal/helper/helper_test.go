@@ -451,6 +451,26 @@ func TestPasswordFieldUnknown(t *testing.T) {
 	}
 }
 
+// After the lock screen there is no answer yet about the field: the scene does not become unknown in between
+func TestPasswordFieldAfterLock(t *testing.T) {
+	var locked atomic.Bool
+	locked.Store(true)
+	r := newRig(t, func(c *Config) {
+		c.ForegroundPoll = 5 * time.Millisecond
+		c.InputDesktopSecure = func() (bool, bool) { return locked.Load(), true }
+		looked := false
+		c.PasswordFocused = func(fresh bool) (bool, bool) { looked = looked || fresh; return false, looked }
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneLocked {
+		t.Fatalf("scene %+v", sc)
+	}
+	locked.Store(false)
+	if sc := r.expect(ipc.CtrlInputScene); sc.Scene != ipc.SceneNormal {
+		t.Fatalf("scene %+v", sc)
+	}
+}
+
 // Other users of the machine can read the event log: going to the lock screen, a UAC prompt or an elevated window and
 // back writes nothing there. The messages are what the gateway sends for these switches
 func TestSwitchesAreNotLogged(t *testing.T) {

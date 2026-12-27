@@ -229,8 +229,8 @@ font substitution (FontLink) entry, such as Consolas: change that application's 
   asks again before each committed text, and with each key and every half second during screen sharing (these use the
   answer of the time before, so the scene can follow the focus up to about a second late). Checked on a Windows 11 VM with
   Windows Forms, WPF and Edge. Not detected: programs that do not tell UI Automation about their password fields (for
-  example, a prompt in a terminal), and elevated windows. The scene is then `normal`, and the key-input field is the
-  fallback
+  example, a prompt in a terminal; the scene is then `normal`), and elevated windows (`normal`, or `unknown` if UI
+  Automation gives no answer about them). The key-input field is the fallback
 - **When there is no answer about the field**: the program that has the focus answers, so a query runs on a thread of its
   own, and committed text waits at most 150 ms for it. If a password field was seen in the last 2 seconds, the text is
   treated as text for one. Otherwise it is not known: the text is typed with Unicode input, never through the clipboard, and

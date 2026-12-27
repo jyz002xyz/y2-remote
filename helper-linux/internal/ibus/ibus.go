@@ -543,8 +543,9 @@ func ConnectAs(addr, compName, engName string, onGlobalEngineChanged func(string
 		return nil, fmt.Errorf("cannot connect to IBus: %w", err)
 	}
 	ok := false
+	limit := time.AfterFunc(connectWait, func() { conn.Close() }) // ends the calls below
 	defer func() {
-		if !ok {
+		if !limit.Stop() || !ok {
 			conn.Close()
 		}
 	}()
@@ -587,6 +588,8 @@ func Dial(addr string) (*Bus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to IBus: %w", err)
 	}
+	limit := time.AfterFunc(connectWait, func() { conn.Close() })
+	defer limit.Stop()
 	if err := conn.Auth(nil); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("IBus authentication failed: %w", err)
@@ -606,7 +609,8 @@ func (b *Bus) Alive() bool { return b.conn.Connected() }
 
 // How long to wait for ibus-daemon. The input waits meanwhile, also the release of what is held down. Other engines than
 // ours may have to be started first.
-const (
+var (
+	connectWait     = 10 * time.Second
 	callWait        = 2 * time.Second
 	otherEngineWait = 20 * time.Second
 )

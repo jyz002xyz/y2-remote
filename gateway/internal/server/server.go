@@ -858,6 +858,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		if r.Header.Get("Service-Worker") == "script" { // browsers send it with every check for a new version
 			h.Set("Content-Type", "text/javascript; charset=utf-8")
+			h.Set("Service-Worker-Allowed", "/") // else the browser refuses it for one whose scope was widened
+			h.Set("Clear-Site-Data", clearCache)
 			_, _ = io.WriteString(w, removeServiceWorker)
 			return
 		}
@@ -876,7 +878,14 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
 })()));
 `
 
+// clearCache is the Clear-Site-Data of the pages: nothing of y2-remote is ever cached (Cache-Control: no-store), so what
+// a browser has cached for this address is something else's too, and must not be used for the scripts of a page.
+const clearCache = `"cache"`
+
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string) {
+	if strings.HasSuffix(name, ".html") {
+		w.Header().Set("Clear-Site-Data", clearCache)
+	}
 	f, err := os.Open(filepath.Join(s.cfg.WebDir, name))
 	if err != nil {
 		http.NotFound(w, r)

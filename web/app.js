@@ -2555,12 +2555,13 @@
     scene = K.SCENES.includes(s) ? s : 'normal';
     // When the scene changes (for example the lock screen gives way to the desktop), what was typed into the key-input
     // field for one desktop must not be sent to the other one (decision D23)
-    if (scene !== prev && kf.input.value !== '') {
+    const ends = K.sceneEndsTyping(prev, scene, hostPlatform);
+    if (ends && kf.input.value !== '') {
       kf.input.value = '';
       if (selftest) console.log('SELFTEST keyfield cleared on scene change');
     }
     // Nor do the key row's modifiers carry over (locked ones are released on the host)
-    if (scene !== prev && softMods && softMods.active()) {
+    if (ends && softMods && softMods.active()) {
       if (softMods.heldBits()) releaseAll('scene change');
       else { softMods.clear(); showModStates(); }
     }

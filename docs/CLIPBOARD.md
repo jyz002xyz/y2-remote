@@ -144,6 +144,7 @@ on phones held either way, folding phones and small windows (checked by `scripts
 
 Every exchange is shown on the screen, in both directions: what kind and, for files, the names, e.g.
 "Sent to host: image (PNG)", "Copied from host: text", "Downloaded from host: report.pdf, data.csv".
+With `helper-trust = low` the names are left out: the notice says only how many files there were.
 Names and sizes are shown only on the screen; they are never logged.
 
 ## 5. Host (helpers)

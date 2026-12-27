@@ -254,6 +254,8 @@ type Committer struct {
 	// be nil). helper-linux sends ime_reverted to the gateway to tell the client to use its local IME (added
 	// 2026-12-19)
 	OnReassert func()
+
+	pauseUntil time.Time // see noAnswerPause
 }
 
 // ToPassword reports whether committed text would go to a password or PIN field, where it is to be typed as keys. Call it
@@ -268,22 +270,30 @@ type Committer struct {
 // arrives a little later, and Chromium takes it back for a few milliseconds with every character (passwordHold): so soon
 // after moved or after switching back, "no password field" counts only if it stays so for fieldWait.
 //
-// If ibus-daemon does not answer, the field is taken for a password field: nothing goes through the clipboard then.
+// If ibus-daemon does not answer or is gone, the field is taken for a password field: nothing goes through the clipboard
+// then. It is not asked again for noAnswerPause, so that what comes after the text (also the release of what is held
+// down) does not wait for every text.
 func (c *Committer) ToPassword(moved time.Time) bool {
 	pb, ok := c.Bus.(PasswordBus)
 	if !ok {
 		return false
 	}
+	if time.Now().Before(c.pauseUntil) {
+		return true
+	}
 	pb.BeginLook()
 	defer pb.EndLook()
-	switched, seen := false, false
+	switched := false
 	if d := fieldWait - time.Since(moved); d > 0 {
 		pb.AwaitPassword(min(d, fieldWait))
 	}
 	for range 3 { // the engine can be changed again while waiting
 		re, err := c.Switcher.Reassert()
 		if err != nil {
-			return seen || errors.Is(err, context.DeadlineExceeded) || pb.Password()
+			if errors.Is(err, context.DeadlineExceeded) {
+				c.pauseUntil = time.Now().Add(noAnswerPause)
+			}
+			return true
 		}
 		if re {
 			switched = true
@@ -299,7 +309,6 @@ func (c *Committer) ToPassword(moved time.Time) bool {
 			}
 			return false
 		}
-		seen = true
 		pb.SettlePassword()
 		if !pb.Password() {
 			continue
@@ -317,6 +326,9 @@ func (c *Committer) ToPassword(moved time.Time) bool {
 
 // fieldWait is how long an application may take to say that a field is for passwords (ToPassword).
 const fieldWait = 150 * time.Millisecond
+
+// noAnswerPause is how long ToPassword does not ask ibus-daemon again after it did not answer.
+const noAnswerPause = 10 * time.Second
 
 // yieldWait is waited after Yield before keys are typed.
 const yieldWait = 100 * time.Millisecond

@@ -274,6 +274,7 @@ func TestTextRightAfterFocusMoved(t *testing.T) {
 		"click":  {&ipc.Button{X: 0.5, Y: 0.5, Buttons: 1}, 1},
 		"Tab":    {&ipc.Key{Code: "Tab", Down: true}, 1},
 		"Enter":  {&ipc.Key{Code: "Enter", Down: true}, 1},
+		"keypad": {&ipc.Key{Code: "NumpadEnter", Down: true}, 1},
 		"letter": {&ipc.Key{Code: "KeyA", Down: true}, 0},
 		"motion": {&ipc.Motion{X: 0.5, Y: 0.5}, 0},
 	} {

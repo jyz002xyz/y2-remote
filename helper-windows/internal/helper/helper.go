@@ -431,6 +431,7 @@ func (s *session) currentSceneLocked(fresh bool) (scene string, unsure bool) {
 		// says that input cannot be sent there (no secure_desktop capability)
 		scene = ipc.SceneLocked
 	case s.h.cfg.PasswordFocused != nil:
+		fresh = fresh || s.scene == ipc.SceneLocked // nobody looked meanwhile
 		password, known := s.h.cfg.PasswordFocused(fresh)
 		unsure = !known
 		if password {

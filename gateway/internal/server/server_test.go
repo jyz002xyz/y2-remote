@@ -270,6 +270,13 @@ func TestServiceWorkersAreRemoved(t *testing.T) {
 			!strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%s: %d %v", path, rec.Code, rec.Header())
 		}
+		// Without these the browser keeps one with a wider scope than its path, or finds an old script in its cache
+		if rec.Header().Get("Service-Worker-Allowed") != "/" || rec.Header().Get("Clear-Site-Data") != `"cache"` {
+			t.Errorf("%s: %v", path, rec.Header())
+		}
+	}
+	if rec := get(h, "localhost:8443", "/", nil); rec.Code != http.StatusOK || rec.Header().Get("Clear-Site-Data") != `"cache"` {
+		t.Errorf("the page: %d %v", rec.Code, rec.Header())
 	}
 	if rec := get(h, "localhost:8443", "/sw.js", nil); rec.Code == http.StatusOK {
 		t.Error("served to a page")

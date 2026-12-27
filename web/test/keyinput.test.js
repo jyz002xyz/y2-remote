@@ -363,6 +363,12 @@ test('secure input scenes: a quiet notice for locked, password and unknown, noth
   assert.equal(I.text(K.sceneNotice('locked', 'windows', true), true), 'Lock screen: sent as keystrokes');
   assert.equal(I.text(K.sceneNotice('unknown'), true), 'Lock state unknown: use the key-input field for passwords');
   assert.equal(I.text(K.sceneNotice('unknown', 'windows', true), true), 'Cannot tell password fields at the moment: use the key-input field for passwords');
+  // What was typed is dropped with every change, except to and from "unknown" on Windows
+  for (const [from, to, platform, ends] of [
+    ['normal', 'normal', 'linux', false], ['normal', 'unknown', 'linux', true], ['locked', 'normal', 'windows', true],
+    ['password', 'normal', 'windows', true], ['normal', 'unknown', 'windows', false], ['unknown', 'normal', 'windows', false],
+    ['unknown', 'locked', 'windows', true], ['locked', 'unknown', 'windows', true],
+  ]) assert.equal(K.sceneEndsTyping(from, to, platform), ends, `${from} ${to} ${platform}`);
   assert.match(I.text(K.refusedNotice(), true), /^This field cannot take these characters .*Japanese keyboard/);
   assert.deepEqual(K.SCENES, ['normal', 'locked', 'password', 'unknown']);
 });
