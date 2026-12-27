@@ -456,6 +456,14 @@ func TestAskAgain(t *testing.T) {
 	}
 	l.SetCapture(true)
 	none(t, kinds)
+	l.AskAgain()
+	l.SetCapture(false) // the helper may be capturing: it is told to stop all the same
+	if k := next(t, kinds); k != proto.CtrlCaptureStop {
+		t.Fatalf("got %s", k)
+	}
+	l.AskAgain()
+	l.SetCapture(false) // it was told already
+	none(t, kinds)
 	var nl *Link
 	nl.AskAgain() // must not panic
 }
