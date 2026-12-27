@@ -36,7 +36,8 @@ go version -m "$tmp/gateway" "$tmp/helper-linux" | awk '$1 == "dep" && index($2,
   echo "The Go modules built into the y2-remote executables (y2-remote-gateway, helper-linux), and their licenses."
   echo "This list is generated with \`make licenses\` (scripts/gen-third-party-licenses.sh)."
   echo "y2-capture (C) links its libraries (GLib, GStreamer, PipeWire; all LGPL-2.1 or later) dynamically and embeds none of them statically."
-  echo "The browser client (web/) uses no external libraries. Its word suggestion dictionary (web/dict/en.*.txt) is built from"
+  echo "The terminal of the browser client uses xterm.js, copied unchanged into web/vendor/xterm/. The rest of the client (web/) uses"
+  echo "no external libraries. Its word suggestion dictionary (web/dict/en.*.txt) is built from"
   echo "SCOWL (Kevin Atkinson and others; permissive, web/dict/LICENSE-SCOWL.txt) and Google Books Ngram counts (CC BY 3.0); see NOTICE."
   echo "The gateway's Japanese conversion dictionary (web/dict/ja.*.bin, not served to the browser) is converted from the Mozc"
   echo "dictionary files (BSD-3-Clause, NAIST and ICOT notices, Okinawa public domain data; web/dict/LICENSE-mozc-dictionary.txt); see NOTICE."
@@ -73,6 +74,26 @@ while read -r mod ver; do
     { echo; echo "NOTICE ($mod):"; echo; echo '```'; cat "$n"; echo '```'; } >>"$tmp/body"
   done
 done <"$tmp/deps"
+# The files in web/vendor/ (web/test/vendor.test.js holds their checksums)
+while read -r mod ver lic; do
+  kind=$(classify "$lic")
+  if [[ $kind != MIT ]]; then
+    echo "unexpected license type: $mod@$ver ($lic)" >&2
+    exit 1
+  fi
+  echo "| $mod | $ver | $kind |" >>"$tmp/head"
+  {
+    echo
+    echo "## $mod $ver ($kind)"
+    echo
+    echo '```'
+    cat "$lic"
+    echo '```'
+  } >>"$tmp/body"
+done <<'END'
+@xterm/xterm 6.0.0 web/vendor/xterm/LICENSE
+@xterm/addon-unicode11 0.9.0 web/vendor/xterm/LICENSE.addon-unicode11
+END
 cat "$tmp/head"
 echo
 echo "## Go standard library (BSD-3-Clause)"

@@ -137,7 +137,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git golang-go make ffmpeg python3 procps gnupg
+            ca-certificates curl git golang-go make ffmpeg python3 procps gnupg tmux
           # Ubuntu's chromium package is a transitional package for the snap and does not work in a container, so install Google Chrome.
           # It comes from Google's apt repository, so apt checks the package against the signed repository metadata. The
           # signing key is accepted only if its primary key has the pinned fingerprint (Google Linux Packages Signing Authority)

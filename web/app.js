@@ -1,4 +1,5 @@
-// y2-remote client (phase 1a). No build step, no external dependencies.
+// y2-remote client (phase 1a). No build step, no external dependencies (the terminal
+// loads xterm.js from vendor/ when it is opened).
 // Served only when logged in (without authentication, / is the login page).
 'use strict';
 
