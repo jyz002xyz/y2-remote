@@ -1,7 +1,7 @@
 """The setup guide without its window (no GTK dependency; tested headless).
 
 Looks at this computer (Tailscale, the networks, "y2-remote-gateway doctor"), makes the settings files, and starts the
-user's services. Nothing is changed before Plan.write(). Commands that need root are only returned as text, for the owner
+user's services. Before Guide.write() it only keeps the answers given so far (guide.json). Commands that need root are only returned as text, for the owner
 to look at and run. The guide is for the first setup: while a gateway is running it changes no settings (that is what
 the settings window is for, which can take a change back) and only adds devices.
 """
@@ -27,6 +27,7 @@ KEYS = ("listen", "also-listen", "allow-network", "ice-ip", "rp-id", "allow-host
 SEAT0 = "[Service]\nExecCondition=\n"  # share the usual desktop (docs/CONFIGURATION.md)
 HOST_NAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 HEADLESS_SETUP = "/usr/share/y2-remote/contrib/system/setup-headless-session.sh"
+HEADLESS_UNDO = "/usr/share/y2-remote/contrib/system/teardown-headless-session.sh"
 
 
 class GuideError(Exception):
@@ -66,6 +67,26 @@ class Write:
 
 def valid_name(name):
     return bool(HOST_NAME.match(name))
+
+
+def effect(command):
+    """What a command that the guide shows changes, and how to undo it: (changes, undo), or None if it changes nothing."""
+    if command == "sudo tailscale up":
+        return _("Connects this computer to your Tailscale network."), "sudo tailscale down"
+    if command.startswith("sudo tailscale serve "):
+        return (_("Tailscale answers on port 443, for your own devices only, and passes them on to the gateway."),
+                "sudo tailscale serve --https=443 off")
+    if command.startswith("sudo tailscale funnel "):
+        return (_("What Tailscale publishes on port 443 is no longer reachable, neither from the internet nor from your own network."),
+                _("publish it again the way you did before"))
+    if command.startswith("sudo ufw allow "):
+        return _("The firewall lets this one network reach this port."), command.replace("sudo ufw allow ", "sudo ufw delete allow ", 1)
+    if command.startswith(f"sudo bash {HEADLESS_SETUP} "):
+        return (_("From now on, a session for you without a screen starts with this computer, and again after you log out at its screen."),
+                f"sudo bash {HEADLESS_UNDO} {command.rsplit(' ', 1)[1]}")
+    if command == "loginctl enable-linger":
+        return _("Your services start with this computer, not only when you log in."), "loginctl disable-linger"
+    return None
 
 
 def merge_conf(old, values):
@@ -131,9 +152,51 @@ class Guide:
         self.conf = os.path.join(base, "y2-remote", "gateway.conf")
         self.credentials = os.path.join(base, "y2-remote", "credentials")
         self.dropin = os.path.join(base, "systemd", "user", SERVICES[1] + ".d", "seat0.conf")
+        state = self.environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
+        self.answers = os.path.join(state, "y2-remote", "guide.json")
         self.network = None
+        self.away = None  # also used when nobody is in front of this computer (None: not answered)
         self.headless = False
         self.name = ""  # the name that devices open
+
+    # ---- The answers so far, to go on later ----
+
+    def save(self):
+        """Keep the answers. The guide works without this too, so an error is not shown."""
+        n = self.network
+        try:
+            write_file(self.answers, json.dumps({"network": [n.kind, n.line], "name": self.name, "away": self.away, "headless": self.headless}))
+        except OSError:
+            pass
+
+    def saved(self):
+        """The answers of an earlier time, or None. Anything unexpected counts as none."""
+        try:
+            a = json.loads(read_file(self.answers) or "null")
+            kind, line = a["network"]
+            good = isinstance(kind, str) and isinstance(line, str) and isinstance(a["name"], str) and isinstance(a["headless"], bool)
+            return a if good and a["away"] in (True, False, None) and (a["name"] == "" or valid_name(a["name"])) else None
+        except (GuideError, ValueError, KeyError, TypeError):
+            return None
+
+    def resume(self, networks):
+        """Take over the saved answers. Returns False if the network that was chosen cannot be used now."""
+        a = self.saved()
+        if a is None:
+            return False
+        self.away, self.headless = a["away"], a["headless"]
+        found = [n for n in networks if [n.kind, n.line] == a["network"] and not n.problem]
+        if not found:
+            return False
+        self.network, self.name = found[0], a["name"]
+        return True
+
+    def forget(self):
+        self.away, self.headless, self.name = None, False, ""
+        try:
+            os.unlink(self.answers)
+        except OSError:
+            pass
 
     # ---- Looking ----
 
@@ -245,6 +308,14 @@ class Guide:
             out.append(c)
         return out
 
+    def trouble(self):
+        """What the gateway finds with the settings that are in use, for the time after the setup."""
+        _code, text, err = self.run([self.gateway, "doctor", "--json"], self.environ)
+        try:
+            return [Check(f["state"], f["text"], f.get("hints") or [], f.get("run") or []) for f in json.loads(text)["findings"]]
+        except (ValueError, KeyError):
+            return [Check("fail", _("The gateway does not accept these settings"), [err.strip()])]
+
     def check_screen(self):
         if not self.headless:
             if self.environ.get("XDG_SESSION_TYPE") == "wayland" and "GNOME" in self.environ.get("XDG_CURRENT_DESKTOP", "").split(":"):
@@ -326,6 +397,7 @@ class Guide:
                 raise GuideError(_("The gateway does not answer. Its messages: {command}").format(
                     command="journalctl --user -u y2-remote-gateway"))
             time.sleep(0.2)
+        self.forget()  # from here on, the guide only adds devices
 
     # ---- Devices ----
 

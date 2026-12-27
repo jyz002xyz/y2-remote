@@ -34,8 +34,8 @@ class GuideTest(unittest.TestCase):
                         "gateway doctor": (0, json.dumps({"findings": [{"state": "ok", "text": "fine"}]}), "")}
         self.tried = None  # the settings that doctor was given
         self.g = Guide(os.path.join(self.dir, "none.sock"), self.run_fake, {
-            "HOME": self.dir, "XDG_CONFIG_HOME": os.path.join(self.dir, "c"), "PATH": "/nonexistent",
-            "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"})
+            "HOME": self.dir, "XDG_CONFIG_HOME": os.path.join(self.dir, "c"), "XDG_STATE_HOME": os.path.join(self.dir, "s"),
+            "PATH": "/nonexistent", "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"})
         self.g.network = Network("tailscale")
 
     def run_fake(self, argv, env=None, timeout=20):
@@ -127,6 +127,64 @@ class GuideTest(unittest.TestCase):
         self.assertIn("setup-headless-session.sh --auto-resume", self.failed()[0].run[0])
         self.answers["systemctl is-enabled"] = (0, "enabled", "")
         self.assertEqual(self.failed(), [])
+
+    def test_effects(self):
+        """Every command for an administrator says what it changes and how to undo it."""
+        self.g.headless = True
+        shown = [self.failed()[0].run[0], "sudo ufw allow from 192.168.1.0/24 to 192.168.1.7 port 8443 proto tcp", "loginctl enable-linger"]
+        for ts, serve in ((GOOD_TS | {"BackendState": "NeedsLogin"}, {}), (GOOD_TS, {}), (GOOD_TS, GOOD_SERVE | {"AllowFunnel": {NAME + ":443": True}})):
+            self.answers["tailscale status"], self.answers["tailscale serve"] = (0, json.dumps(ts), ""), (0, json.dumps(serve), "")
+            shown.append(self.failed()[0].run[0])
+        self.assertEqual(len(set(shown)), 6)
+        for command in shown:
+            with self.subTest(command):
+                changes, undo = guide.effect(command)
+                self.assertTrue(changes)
+                self.assertNotEqual(undo, command)
+        user = shown[0].rsplit(" ", 1)[1]
+        self.assertEqual(guide.effect(shown[0])[1], f"sudo bash {guide.HEADLESS_UNDO} {user}")
+        self.assertEqual(guide.effect(shown[1])[1], "sudo ufw delete allow from 192.168.1.0/24 to 192.168.1.7 port 8443 proto tcp")
+        self.assertIsNone(guide.effect("tailscale serve status"))
+        source = os.path.join(GUI_DIR, "..", "contrib", "system")
+        for path in (guide.HEADLESS_SETUP, guide.HEADLESS_UNDO):
+            self.assertTrue(os.path.exists(os.path.join(source, os.path.basename(path))), path)
+
+    def test_go_on_later(self):
+        self.assertIsNone(self.g.saved())
+        nets = self.g.networks()
+        self.g.network, self.g.name, self.g.away, self.g.headless = nets[1], "host1.example.net", True, True
+        self.g.save()
+        self.assertEqual(self.files(), ["s/y2-remote/guide.json"])
+        self.assertEqual(stat.S_IMODE(os.stat(self.g.answers).st_mode), 0o600)
+        later = Guide(self.g.socket_path, self.run_fake, self.g.environ)
+        self.assertTrue(later.resume(nets))
+        self.assertEqual((later.network, later.name, later.away, later.headless), (nets[1], "host1.example.net", True, True))
+        # In another network, only the other answers are taken over
+        later = Guide(self.g.socket_path, self.run_fake, self.g.environ)
+        self.assertFalse(later.resume(nets[:1]))
+        self.assertEqual((later.network, later.name, later.away), (None, "", True))
+        self.assertFalse(later.resume([Network("wifi", line=LINE, problem="no router")]))
+        with open(self.g.answers, encoding="utf-8") as f:
+            good = json.load(f)
+        for bad in ("", "{", "null", "[]", "3", json.dumps({**good, "name": "a.b\nweb = /tmp"}), json.dumps({**good, "away": "yes"}),
+                    json.dumps({**good, "network": "tailscale"}), json.dumps({**good, "network": [1, 2]}), json.dumps({**good, "headless": 1})):
+            with self.subTest(bad):
+                self.put(self.g.answers, bad)
+                self.assertIsNone(self.g.saved())
+                self.assertFalse(self.g.resume(nets))
+        self.g.save()
+        with mock.patch.object(protocol, "call", return_value={"status": {}}):
+            self.g.start()
+        self.assertEqual(self.files(), [])  # the setup is done
+        self.g.forget()  # nothing to remove: no error
+
+    def test_trouble(self):
+        self.put(self.g.conf, "web = /x\n")
+        self.answers["gateway doctor"] = (1, json.dumps({"findings": [{"state": "fail", "id": "port_in_use", "text": "used", "hints": ["x"]}]}), "")
+        self.assertEqual([(c.state, c.text, c.hints) for c in self.g.trouble()], [("fail", "used", ["x"])])
+        self.assertEqual(self.tried, "web = /x\n")  # the settings in use, not planned ones
+        self.answers["gateway doctor"] = (2, "", "unknown key")
+        self.assertEqual([c.hints for c in self.g.trouble()], [["unknown key"]])
 
     def test_own_domain(self):
         self.g.network, self.g.name = Network("wifi", line=LINE), "host1.example.net"

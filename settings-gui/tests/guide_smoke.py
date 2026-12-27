@@ -94,27 +94,52 @@ def drive():
     win.agree.set_active(True)
     check(win.next.get_sensitive(), "then it goes on")
     win.next.emit("clicked")
+    recommended = _("{choice} (recommended)").format
     wait_for(_("Which screen do you want to use?"))
+    check(not win.next.get_sensitive() and len(win.radios) == 2, "first the question where it is used from")
+    win.radios[0].set_active(True)
+    wait_for(recommended(choice=_("A separate session")))
+    check(win.guide.headless and win.radios[3].get_active() and win.next.get_sensitive(), "from other places: a separate session")
+    win.radios[1].set_active(True)
+    wait_for(recommended(choice=_("Your usual desktop")))
+    check(not win.guide.headless and win.radios[2].get_active(), "near it: the usual desktop")
     win.next.emit("clicked")
     wait_for(i18n.ngettext("{n} thing left to prepare", "{n} things left to prepare", 1).format(n=1))
-    check("sudo tailscale serve --bg --https=443 http://127.0.0.1:8443" in texts(win.box), "the command is shown")
+    serve = "sudo tailscale serve --bg --https=443 http://127.0.0.1:8443"
+    check(serve in texts(win.box), "the command is shown")
+    check(_("To undo it: {how}").format(how=guide.effect(serve)[1]) in texts(win.box), "how to undo it is shown")
+    # Closed and opened again: it goes on here
+    answers = ["s/y2-remote/guide.json"]
+    check(fake.files() == answers, "only the answers are kept")
+    win.guide = guide.Guide("unused", run, win.guide.environ)
+    win.show_start()
+    wait_for(_("Go on where you stopped"))
     fake.answers["tailscale serve"] = (0, test_guide.json.dumps(test_guide.GOOD_SERVE), "")
     win.next.emit("clicked")
     wait_for(_("Everything is ready"))
-    check(fake.files() == [], "nothing was written yet")
+    check(win.guide.away is False and not win.guide.headless, "with the answers from before")
+    check(fake.files() == answers, "nothing else was written yet")
     check(not any(c[:2] == ["systemctl", "--user"] for c in fake.calls), "nothing was started yet")
     win.next.emit("clicked")
     wait_for(_("Ready to start with this"))
     check(all(w.text.rstrip("\n") in texts(win.box) for w in win.plan) and len(win.plan) == 2, "the files are shown in full")
-    check(fake.files() == [], "still nothing was written")
+    check(fake.files() == answers, "still nothing was written")
     win.next.emit("clicked")
     wait_for(_("Scan this with your device"))
-    check(fake.files() == ["c/systemd/user/y2-remote-helper.service.d/seat0.conf", "c/y2-remote/gateway.conf"], "the files are written")
+    check(fake.files() == ["c/systemd/user/y2-remote-helper.service.d/seat0.conf", "c/y2-remote/gateway.conf"],
+          "the files are written, and the answers are not needed any more")
     fake.put(os.path.join(win.guide.credentials, test_guide.NAME + ".json"), '{"credentials": [{}]}')
     wait_for(_("The passkey is registered. Now log in on the device."))
     fake_status["clients"] = 1
     wait_for(_("Connected"))
     check(f"https://{test_guide.NAME}/" in texts(win.box), "the address is shown")
+    win.trouble(win.show_done)
+    wait_for(_("What the gateway finds"))
+    check("y2-remote-gateway doctor" in texts(win.box), "what doctor finds")
+    win.go_back()
+    wait_for(_("Connected"))
+    win.failed("no answer", win.show_start, win.show_done)
+    wait_for("no answer")
     # Opened again while the gateway runs: only a device can be added
     win.show_start()
     win.next.emit("clicked")
@@ -133,7 +158,8 @@ def drive():
 
 def activate(app):
     global win
-    g = guide.Guide("unused", run, {**os.environ, "HOME": tmp.name, "XDG_CONFIG_HOME": os.path.join(tmp.name, "c"), "PATH": "/nonexistent",
+    g = guide.Guide("unused", run, {**os.environ, "HOME": tmp.name, "XDG_CONFIG_HOME": os.path.join(tmp.name, "c"),
+                                    "XDG_STATE_HOME": os.path.join(tmp.name, "s"), "PATH": "/nonexistent",
                                     "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "GNOME"})
     win = guide_app.GuideWindow(app, g)
     win.present()

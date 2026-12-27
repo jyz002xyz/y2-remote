@@ -194,9 +194,12 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - Changes that need a restart show a confirmation dialog; after the restart, the remaining time and "Keep These Settings" / "Revert" are shown
 - When the gateway is not running, it says so and shows how to start it (`systemctl --user start y2-remote-gateway.service`)
 - "Set Up y2-remote" there, or `y2-remote-settings --guide`, opens a guide for the first setup. It uses `tailscale status`, `y2-remote-gateway networks --json`
-  and `y2-remote-gateway doctor --json` to see what is missing. Up to "Write and Start" it changes nothing. Then it writes `gateway.conf` and the helper's `seat0.conf`
+  and `y2-remote-gateway doctor --json` to see what is missing. It recommends a separate (headless) session if you also want to use the computer when you are not in
+  front of it, and your usual desktop if not. Up to "Write and Start" it changes nothing; it only keeps your answers in `$XDG_STATE_HOME/y2-remote/guide.json`
+  (`~/.local/state` by default) so that you can close it and go on later, and removes them once the services run. Then it writes `gateway.conf` and the helper's `seat0.conf`
   drop-in (lines with other keys stay, and the files that were there are kept with `.<date>.old` at the end of their names), enables the two user services, and shows
-  the enrollment URL as a QR code. Commands that need root are only shown. While a gateway is running, it changes no settings and only adds devices
+  the enrollment URL as a QR code. Commands that need root are only shown, with what they change and how to undo it. "Look for the Cause"
+  shows what `y2-remote-gateway doctor` finds. While a gateway is running, it changes no settings and only adds devices
 - `io.github.jyz002xyz.Y2RemoteSettings.desktop` is installed so that it can be started from the application list
 - The language follows the environment (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, as in gettext): Japanese for a Japanese locale, otherwise English.
   Translations use gettext (`settings-gui/po/ja.po`, installed as `/usr/share/locale/ja/LC_MESSAGES/y2-remote-settings.mo`); untranslated text is shown in English

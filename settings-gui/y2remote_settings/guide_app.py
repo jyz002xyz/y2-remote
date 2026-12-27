@@ -1,7 +1,7 @@
 """The window of the setup guide (GTK4 and libadwaita): y2-remote-settings --guide.
 
 Six pages: what it does, network, screen, checks, what is written, and the QR code for a device. Nothing changes before
-"Write and Start". Slow work (the network, Tailscale, systemd) runs in a thread; the window waits with a spinner.
+"Write and Start"; only the answers are kept, so that the guide can go on another time. Slow work (the network, Tailscale, systemd) runs in a thread; the window waits with a spinner.
 """
 
 import threading
@@ -13,12 +13,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import APP_ID, protocol  # noqa: E402
-from .guide import SERVICES, Guide, GuideError, valid_name  # noqa: E402
+from .guide import SERVICES, Guide, GuideError, effect, valid_name  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 
 DOC = "https://github.com/jyz002xyz/y2-remote#readme"
 ICONS = {"ok": "object-select-symbolic", "note": "dialog-information-symbolic", "fail": "dialog-warning-symbolic"}
 WORDS = {"ok": lambda: _("OK"), "note": lambda: _("Please note"), "fail": lambda: _("To do")}
+STEPS = [lambda: _("About this guide"), lambda: _("Network"), lambda: _("Screen"), lambda: _("Preparation"), lambda: _("Settings files"), lambda: _("Device")]
 
 
 def label(text, *classes, **props):
@@ -72,12 +73,15 @@ class GuideWindow(Adw.ApplicationWindow):
 
     # ---- Parts of a page ----
 
-    def page(self, title, text="", back=None, next_label=None, on_next=None, ready=True, hint=""):
-        """Start a page and return its box."""
+    def page(self, title, text="", back=None, next_label=None, on_next=None, ready=True, hint="", step=0):
+        """Start a page and return its box. step: which of STEPS it is, from 1 (0: none of them)."""
         self.stop_poll()
         self.busy += 1
+        self.radios = []  # the choices on the page, in their order
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=18, margin_bottom=24,
                            margin_start=16, margin_end=16)
+        if step:
+            self.box.append(label(_("Step {n} of {all}: {name}").format(n=step, all=len(STEPS), name=STEPS[step - 1]()), "dim-label", "caption"))
         self.box.append(label(title, "title-2", accessible_role=Gtk.AccessibleRole.HEADING))
         if text:
             self.box.append(label(text))
@@ -113,6 +117,49 @@ class GuideWindow(Adw.ApplicationWindow):
             row.append(b)
         self.box.append(row)
 
+    def commands(self, run):
+        """Commands to copy. What each changes, and how to undo it, is written next to it."""
+        known = [effect(c) for c in run]
+        if not any(known):
+            self.code("\n".join(run), copy=True)
+            return
+        for command, e in zip(run, known, strict=True):
+            self.code(command, copy=True)
+            if e:
+                self.box.append(label(_("What it changes: {text}").format(text=e[0]), "dim-label"))
+                self.box.append(label(_("To undo it: {how}").format(how=e[1]), "dim-label", selectable=True))
+
+    def rows(self, checks, all_hints=False):
+        """What was looked at. Of the things to do, only the first is explained, unless all_hints is set."""
+        first = True
+        for c in checks:
+            row = Gtk.Box(spacing=10)
+            row.append(Gtk.Image(icon_name=ICONS[c.state], valign=Gtk.Align.START, margin_top=2))
+            row.append(label(f"{WORDS[c.state]()}: {c.text}", *(["heading"] if c.state == "fail" else []), hexpand=True))
+            self.box.append(row)
+            if c.state == "ok" or (c.state == "fail" and not first and not all_hints):
+                continue
+            first = first and c.state != "fail"
+            for h in c.hints:
+                self.box.append(label(h, "dim-label"))
+            if c.run:
+                self.commands(c.run)
+            if c.link:
+                self.box.append(button(_("Open the Website"), lambda u=c.link: self.open(u), halign=Gtk.Align.START))
+
+    def trouble_button(self, back):
+        return button(_("Look for the Cause"), lambda: self.trouble(back), halign=Gtk.Align.START)
+
+    def trouble(self, back):
+        """What "y2-remote-gateway doctor" finds. back shows the page again that this was opened from."""
+        def done(checks):
+            self.page(_("What the gateway finds"), back=back, next_label=_("Check Again"), on_next=lambda: self.trouble(back))
+            self.rows(checks, all_hints=True)
+            self.box.append(label(_("You can also run this in a terminal at any time:"), "dim-label"))
+            self.code("y2-remote-gateway doctor", copy=True)
+        self.go_back = back
+        self.work(_("Checking…"), self.guide.trouble, done)
+
     def copy(self, text):
         Gdk.Display.get_default().get_clipboard().set(text)
         self.toasts.add_toast(Adw.Toast(title=_("Copied"), timeout=2))
@@ -127,6 +174,7 @@ class GuideWindow(Adw.ApplicationWindow):
             if radio is not first:
                 radio.set_group(first)
             radio.connect("toggled", lambda r, n=i: r.get_active() and on_change(n))
+            self.radios.append(radio)
             row = Adw.ActionRow(title=title, subtitle=text, use_markup=False, sensitive=usable, activatable_widget=radio)
             row.add_prefix(radio)
             group.add(row)
@@ -145,7 +193,7 @@ class GuideWindow(Adw.ApplicationWindow):
             if error is None:
                 done(result)
             else:
-                self.page(_("This did not work"), str(error), back, _("Try Again"), lambda: self.work(text, job, done))
+                self.failed(str(error), back, lambda: self.work(text, job, done))
             return GLib.SOURCE_REMOVE
 
         def body():
@@ -159,16 +207,29 @@ class GuideWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=body, daemon=True).start()
 
-    # ---- 1. Start ----
+    def failed(self, error, back, again):
+        self.page(_("This did not work"), error, back, _("Try Again"), again)
+        self.box.append(self.trouble_button(lambda: self.failed(error, back, again)))
+
+    # ---- 1. About this guide ----
 
     def show_start(self):
+        saved = self.guide.saved() is not None
         self.page(_("Use this computer from your phone or another computer"),
                   _("Answer a few questions and the settings are made for you. It takes about ten minutes."),
-                  next_label=_("Next"), on_next=self.look, hint=_('Nothing changes until you press "Write and Start".'))
+                  next_label=_("Go On") if saved else _("Next"), on_next=lambda: self.look(saved),
+                  hint=_('Nothing changes until you press "Write and Start".'), step=1)
+        if saved:
+            self.note(_("Go on where you stopped"), _("Your answers from last time are kept on this computer. This computer is looked at again."))
+
+            def forget():
+                self.guide.forget()
+                self.show_start()
+            self.box.append(button(_("Start Over"), forget, halign=Gtk.Align.START))
         self.note(_("What this guide does"), _("It writes your own settings files and starts your own services. You see everything before it is written."))
         self.note(_("What it does not do"), _("It never uses administrator rights. Where they are needed it shows you the command, for you to check and run yourself."))
 
-    def look(self):
+    def look(self, resume=False):
         def job():
             return self.guide.status() is not None, self.guide.networks()
 
@@ -176,6 +237,11 @@ class GuideWindow(Adw.ApplicationWindow):
             running, self.nets = result
             if running:
                 self.show_running()
+            elif resume and self.guide.resume(self.nets):
+                if self.guide.away is None:
+                    self.show_screen()
+                else:
+                    self.check()
             else:
                 usable = [n for n in self.nets if not n.problem]
                 self.guide.network = usable[0] if usable else None
@@ -194,7 +260,7 @@ class GuideWindow(Adw.ApplicationWindow):
     def show_network(self):
         g = self.guide
         self.accepted = False
-        self.page(_("How should your devices connect?"), back=self.show_start, next_label=_("Next"), on_next=self.after_network, ready=False)
+        self.page(_("How should your devices connect?"), back=self.show_start, next_label=_("Next"), on_next=self.after_network, ready=False, step=2)
         options = []
         for n in self.nets:
             if n.kind == "tailscale":
@@ -242,47 +308,54 @@ class GuideWindow(Adw.ApplicationWindow):
         self.agree = agree
 
     def after_network(self):
+        self.guide.save()
         self.show_screen()
 
     # ---- 3. Screen ----
 
     def show_screen(self):
-        self.page(_("Which screen do you want to use?"), back=self.show_network, next_label=_("Next"), on_next=self.check)
+        g = self.guide
+        self.page(_("Which screen do you want to use?"), back=self.show_network, next_label=_("Next"), on_next=self.check,
+                  ready=g.away is not None, step=3)
+        self.box.append(label(_("Will you also use this computer when you are not in front of it?"), "heading"))
+
+        def answer(i):
+            if g.away is not (i == 0):
+                g.away = g.headless = i == 0
+                self.show_screen()
+        self.choices([
+            (_("Yes, from other places too"), _("Also when nobody has unlocked its screen, or when it has just been started."), True),
+            (_("No, only while I am near it"), _("For example from the sofa, with its screen unlocked."), True),
+        ], -1 if g.away is None else int(not g.away), answer)
+        if g.away is None:
+            return
+
+        def title(text, recommended):
+            return _("{choice} (recommended)").format(choice=text) if recommended else text
 
         def change(i):
-            self.guide.headless = i == 1
+            g.headless = i == 1
+        self.box.append(label(_("The screen that your devices show"), "heading"))
         self.choices([
-            (_("Your usual desktop"), _("What you see on this computer now. Others in front of it see what you do. It stops working while the screen is locked, and GNOME locks it after a few minutes without activity."), True),
-            (_("A separate session"), _("Not visible on the screen of this computer, and it can be unlocked from the device. An administrator has to set it up once."), True),
-        ], int(self.guide.headless), change)
+            (title(_("Your usual desktop"), not g.away), _("What you see on this computer now. Others in front of it see what you do. It stops working while the screen is locked, and GNOME locks it after a few minutes without activity."), True),
+            (title(_("A separate session"), g.away), _("Not visible on the screen of this computer, and it can be unlocked from the device. An administrator has to set it up once."), True),
+        ], int(g.headless), change)
 
-    # ---- 4. Checks ----
+    # ---- 4. Preparation ----
 
     def check(self):
+        self.guide.save()
         self.go_back = self.show_screen
         self.work(_("Checking…"), self.guide.check, self.show_checks)
 
     def show_checks(self, checks):
         left = sum(c.state == "fail" for c in checks)
         title = ngettext("{n} thing left to prepare", "{n} things left to prepare", left).format(n=left) if left else _("Everything is ready")
-        self.page(title, back=self.show_screen, next_label=_("Check Again") if left else _("Next"), on_next=self.check if left else self.show_plan)
-        first = True
-        for c in checks:
-            row = Gtk.Box(spacing=10)
-            row.append(Gtk.Image(icon_name=ICONS[c.state], valign=Gtk.Align.START, margin_top=2))
-            row.append(label(f"{WORDS[c.state]()}: {c.text}", *(["heading"] if c.state == "fail" else []), hexpand=True))
-            self.box.append(row)
-            if c.state == "ok" or (c.state == "fail" and not first):
-                continue  # one thing to do at a time
-            first = first and c.state != "fail"
-            for h in c.hints:
-                self.box.append(label(h, "dim-label"))
-            if c.run:
-                self.code("\n".join(c.run), copy=True)
-            if c.link:
-                self.box.append(button(_("Open the Website"), lambda u=c.link: self.open(u), halign=Gtk.Align.START))
+        self.page(title, back=self.show_screen, next_label=_("Check Again") if left else _("Next"), on_next=self.check if left else self.show_plan,
+                  hint=_("You can close the window and go on later.") if left else "", step=4)
+        self.rows(checks)
 
-    # ---- 5. Write and start ----
+    # ---- 5. Settings files ----
 
     def show_plan(self):
         try:
@@ -291,7 +364,7 @@ class GuideWindow(Adw.ApplicationWindow):
             self.page(_("This did not work"), str(e), self.show_screen)
             return
         self.page(_("Ready to start with this"), back=self.show_screen, next_label=_("Write and Start"), on_next=self.write,
-                  hint=_("To stop here, go back or close the window."))
+                  hint=_("To stop here, go back or close the window."), step=5)
         for name in stale:
             self.note(_("Some passkeys will not work any more"),
                       _("There are passkeys for {name}. They work only with that name, so register your devices again.").format(name=name))
@@ -308,7 +381,7 @@ class GuideWindow(Adw.ApplicationWindow):
         self.box.append(label(_("Services that start"), "heading"))
         self.code("\n".join(SERVICES))
         self.box.append(label(_("They also start each time you log in. To keep them running while you are logged out, run this command:"), "dim-label"))
-        self.code("loginctl enable-linger", copy=True)
+        self.commands(["loginctl enable-linger"])
 
     def write(self):
         def job():
@@ -330,7 +403,7 @@ class GuideWindow(Adw.ApplicationWindow):
         url = enrolled["urls"][0]
         self.page(_("Scan this with your device"),
                   _("Use the camera of the device that you want to connect from. It must be in the same network as you chose (for Tailscale: Tailscale is on). It then asks you to make a passkey."),
-                  back=self.look, next_label=_("New Code"), on_next=self.enroll)
+                  back=self.look, next_label=_("New Code"), on_next=self.enroll, step=6)
         self.box.append(self.qr(enrolled["qr"]))
         self.state = label(_("Waiting for the device"), "heading", accessible_role=Gtk.AccessibleRole.STATUS)
         self.box.append(self.state)
@@ -340,6 +413,7 @@ class GuideWindow(Adw.ApplicationWindow):
         inner.append(label(_("The first time, the page may take a minute to open.")))
         inner.append(label(_("You can also copy the address to the device. It is as secret as the code.")))
         inner.append(button(_("Copy the Address"), lambda: self.copy(url), halign=Gtk.Align.START))
+        inner.append(self.trouble_button(lambda: self.show_code(enrolled)))
         more.set_child(inner)
         self.box.append(more)
         self.poll = GLib.timeout_add(1500, self.watch)
@@ -365,6 +439,8 @@ class GuideWindow(Adw.ApplicationWindow):
         self.code(url, copy=True)
         self.note(_("Adding and removing devices"),
                   _('To add another device, open this guide again. To remove one, open the address above with "admin" at its end, on the first device. If you lose a device, do that at once.'))
+        self.note(_("If it stops working"), _("The gateway can look for the cause and say what to do. It only looks and changes nothing."))
+        self.box.append(self.trouble_button(self.show_done))
 
     def qr(self, rows):
         """The code, dark on white in any color scheme, with the margin that readers need."""

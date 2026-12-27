@@ -184,6 +184,105 @@ msgstr "遠隔専用の画面"
 msgid "Not visible on the screen of this computer, and it can be unlocked from the device. An administrator has to set it up once."
 msgstr "このパソコンの画面には出ません。ロックは端末から外せます。はじめに 1 回、管理者の作業が要ります。"
 
+msgid "Will you also use this computer when you are not in front of it?"
+msgstr "このパソコンの前にいないときにも使いますか"
+
+msgid "Yes, from other places too"
+msgstr "はい。離れた所からも使う"
+
+msgid "Also when nobody has unlocked its screen, or when it has just been started."
+msgstr "だれも画面のロックを外していないときや、起動した直後にも使えます。"
+
+msgid "No, only while I am near it"
+msgstr "いいえ。近くにいるときだけ"
+
+msgid "For example from the sofa, with its screen unlocked."
+msgstr "画面のロックを外したまま、ソファから使うときなど。"
+
+msgid "The screen that your devices show"
+msgstr "端末に出す画面"
+
+msgid "{choice} (recommended)"
+msgstr "{choice}（おすすめ）"
+
+msgid "Step {n} of {all}: {name}"
+msgstr "{all} 段の {n}：{name}"
+
+msgid "About this guide"
+msgstr "この案内について"
+
+msgid "Network"
+msgstr "つなぎ方"
+
+msgid "Screen"
+msgstr "画面"
+
+msgid "Preparation"
+msgstr "準備"
+
+msgid "Settings files"
+msgstr "設定のファイル"
+
+msgid "Device"
+msgstr "端末"
+
+msgid "Go On"
+msgstr "続きから"
+
+msgid "Go on where you stopped"
+msgstr "前の続きから始められます"
+
+msgid "Your answers from last time are kept on this computer. This computer is looked at again."
+msgstr "前に選んだ答えは、このパソコンに残っています。パソコンの状態は、もう一度調べます。"
+
+msgid "Start Over"
+msgstr "はじめからやり直す"
+
+msgid "You can close the window and go on later."
+msgstr "ウィンドウを閉じて、後で続けることもできます。"
+
+msgid "What it changes: {text}"
+msgstr "変わること：{text}"
+
+msgid "To undo it: {how}"
+msgstr "元に戻すには：{how}"
+
+msgid "Connects this computer to your Tailscale network."
+msgstr "このパソコンを、自分の Tailscale のネットワークにつなぎます。"
+
+msgid "Tailscale answers on port 443, for your own devices only, and passes them on to the gateway."
+msgstr "Tailscale が 443 番のポートで自分の端末からの接続だけを受け、ゲートウェイに渡します。"
+
+msgid "What Tailscale publishes on port 443 is no longer reachable, neither from the internet nor from your own network."
+msgstr "Tailscale が 443 番のポートで公開しているものに、インターネットからも自分のネットワークからもつながらなくなります。"
+
+msgid "publish it again the way you did before"
+msgstr "前と同じ方法で、もう一度公開します"
+
+msgid "The firewall lets this one network reach this port."
+msgstr "ファイアウォールが、このネットワークからこのポートへの接続だけを通します。"
+
+msgid "From now on, a session for you without a screen starts with this computer, and again after you log out at its screen."
+msgstr "これからは、モニターを使わない自分用のセッションが、パソコンの起動のときと、パソコンの前でログアウトした後に始まります。"
+
+msgid "Your services start with this computer, not only when you log in."
+msgstr "ログインしたときだけでなく、パソコンの起動のときにもサービスが始まります。"
+
+msgid "Look for the Cause"
+msgstr "原因を調べる"
+
+msgid "What the gateway finds"
+msgstr "ゲートウェイが調べた結果"
+
+msgid "You can also run this in a terminal at any time:"
+msgstr "同じことは、いつでもターミナルで調べられます："
+
+msgid "If it stops working"
+msgstr "うまく動かなくなったら"
+
+msgid "The gateway can look for the cause and say what to do. It only looks and changes nothing."
+msgstr "ゲートウェイが原因を調べて、することを示します。調べるだけで、何も変えません。"
+
 msgid "Checking…"
 msgstr "調べています…"
 
