@@ -60,7 +60,7 @@ class GuideTest(unittest.TestCase):
     def test_valid_name(self):
         for good in (NAME, "a.b", "rd-1.example.net"):
             self.assertTrue(valid_name(good), good)
-        for bad in ("", "host", "a..b", "-a.b", "a.b\n", "a.b c", "a.b;id", "A.b", "a." + "b" * 64, "http://a.b", "a.b:8443", ".a.b"):
+        for bad in ("", "host", "a..b", "-a.b", "a.b\n", "a.b c", "a.b;id", "A.b", "a." + "b" * 64, "b." * 127 + "b", "http://a.b", "a.b:8443", ".a.b"):
             self.assertFalse(valid_name(bad), bad)
 
     def test_merge_conf(self):
@@ -91,7 +91,7 @@ class GuideTest(unittest.TestCase):
                 ("not there", (127, "", ""), "https://tailscale.com/download"),
                 ("logged out", ts(BackendState="NeedsLogin"), "sudo tailscale up"),
                 ("no MagicDNS", ts(CurrentTailnet={"MagicDNSEnabled": False}), "https://login.tailscale.com/admin/dns"),
-                ("strange name", ts(Self={"DNSName": "x;id."}), "https://login.tailscale.com/admin/dns"),
+                ("strange name", ts(Self={"DNSName": "x;id.example.net."}, CertDomains=["x;id.example.net"]), "https://login.tailscale.com/admin/dns"),
                 ("no HTTPS", ts(CertDomains=None), "https://login.tailscale.com/admin/dns")):
             with self.subTest(name):
                 self.answers["tailscale status"] = answer

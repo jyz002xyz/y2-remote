@@ -70,7 +70,7 @@ def valid_name(name):
 
 def merge_conf(old, values):
     """The settings file with values ([(key, value)]) in place of the lines for KEYS; all other lines are kept."""
-    keep = [ln for ln in (old or "").splitlines() if ln.lstrip().startswith("#") or ln.split("=", 1)[0].strip() not in KEYS]
+    keep = [ln for ln in (old or "").splitlines() if ln.split("=", 1)[0].strip() not in KEYS]
     while keep and not keep[-1].strip():
         keep.pop()
     return "\n".join(keep + [""] * bool(keep) + [f"{k} = {v}" for k, v in values]) + "\n"
