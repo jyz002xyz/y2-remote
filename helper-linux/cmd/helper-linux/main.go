@@ -1102,39 +1102,9 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 			l.counts.Keys++
 		}
 	case *ipc.Text:
-		password := false
-		if cm, ok := cp.committer.(*ibus.Committer); ok {
-			// The scene can be out of date: GNOME Shell selects another engine in password fields
-			if sc, _ := cp.scene.Scene(); sc != ipc.SceneLocked {
-				password = cm.ToPassword(cp.focusMoved)
-			}
-		}
-		sc, period := cp.scene.SceneForText()
-		// With the lock state unknown the clipboard is never used, so the clipboard method types keystrokes too
-		if secure = password || scene.Secure(sc) || (sc == ipc.SceneUnknown && cp.method == ipc.TextMethodClipboard); secure {
-			// Texts for password fields one after the other count once, whatever the scene says
-			if password && cp.passwordRun {
-				period = cp.securePeriod
-			} else if password && !scene.Secure(sc) {
-				cp.securePeriod = 0
-			}
-			err = h.typeSecure(l, cp, v.Text, period)
-			cp.passwordRun = cp.passwordRun || password && cp.securePeriod == period
-			break
-		}
-		cp.passwordRun = false
-		// The content is never logged (only the length)
-		h.log.Debug("TEXT", "seq", v.N, "bytes", len(v.Text))
-		err = in.Text(v.Text)
-		if err == nil {
-			n := uint64(utf8.RuneCountInString(v.Text))
-			if cp.method == ipc.TextMethodClipboard {
-				l.counts.TextClipboard++
-				l.counts.TextClipboardChars += n
-			} else {
-				l.counts.TextIBus++
-				l.counts.TextIBusChars += n
-			}
+		secure, err = h.enterText(l, cp, v, cp.focusMoved)
+		if errors.Is(err, ibus.ErrPasswordField) {
+			secure, err = h.enterText(l, cp, v, time.Now())
 		}
 	case *ipc.Control:
 		switch v.Kind {
@@ -1159,12 +1129,55 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 	}
 	// Committed text dropped because no text input has the focus on the host (letters and digits still arrive as
 	// keys, so the user would not notice): tell the client, at most once per second, without anything about the text
-	if _, ok := m.(*ipc.Text); ok && errors.Is(err, ibus.ErrNoFocus) && time.Since(l.undeliveredAt) >= time.Second {
+	dropped := errors.Is(err, ibus.ErrNoFocus) || errors.Is(err, ibus.ErrPasswordField)
+	if _, ok := m.(*ipc.Text); ok && dropped && time.Since(l.undeliveredAt) >= time.Second {
 		l.undeliveredAt = time.Now()
 		if serr := l.send(&ipc.Control{Kind: ipc.CtrlTextUndelivered}); serr != nil {
 			h.log.Debug("cannot send text_undelivered", "err", serr)
 		}
 	}
+}
+
+// enterText enters committed text. secure: it was handled as text for a secure input scene. moved is when the focus may
+// have moved last. The error ibus.ErrPasswordField means that a password field got the focus meanwhile.
+func (h *helper) enterText(l *link, cp *capture, v *ipc.Text, moved time.Time) (secure bool, err error) {
+	password := false
+	if cm, ok := cp.committer.(*ibus.Committer); ok {
+		// The scene can be out of date: GNOME Shell selects another engine in password fields
+		if sc, _ := cp.scene.Scene(); sc != ipc.SceneLocked {
+			password = cm.ToPassword(moved)
+		}
+	}
+	sc, period := cp.scene.SceneForText()
+	// With the lock state unknown the clipboard is never used, so the clipboard method types keystrokes too
+	if password || scene.Secure(sc) || (sc == ipc.SceneUnknown && cp.method == ipc.TextMethodClipboard) {
+		// Texts for password fields one after the other count once, whatever the scene says
+		if password && cp.passwordRun {
+			period = cp.securePeriod
+		} else if password && !scene.Secure(sc) {
+			cp.securePeriod = 0
+		}
+		err = h.typeSecure(l, cp, v.Text, period)
+		cp.passwordRun = cp.passwordRun || password && cp.securePeriod == period
+		return true, err
+	}
+	if err = cp.in.Text(v.Text); errors.Is(err, ibus.ErrPasswordField) {
+		return true, err
+	}
+	cp.passwordRun = false
+	// The content is never logged (only the length)
+	h.log.Debug("TEXT", "seq", v.N, "bytes", len(v.Text))
+	if err == nil {
+		n := uint64(utf8.RuneCountInString(v.Text))
+		if cp.method == ipc.TextMethodClipboard {
+			l.counts.TextClipboard++
+			l.counts.TextClipboardChars += n
+		} else {
+			l.counts.TextIBus++
+			l.counts.TextIBusChars += n
+		}
+	}
+	return false, err
 }
 
 // typeSecure types committed text as keystrokes on the host layout (the gateway's host_layout, or the detected
