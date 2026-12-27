@@ -868,9 +868,15 @@ func (s *Server) Handler() http.Handler {
 			_, _ = io.WriteString(w, removeServiceWorker)
 			return
 		}
+		// Always the whole file: "not modified" would confirm what another program left in the browser's cache
+		for _, k := range conditionalHeaders {
+			r.Header.Del(k)
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
+
+var conditionalHeaders = []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range", "Range"}
 
 // removeServiceWorker is served in place of every service worker. y2-remote has none: one that a browser has for this
 // address was left by something else that was reached here (another program on the port behind `tailscale serve`, for
@@ -883,8 +889,9 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
 })()));
 `
 
-// clearCache is the Clear-Site-Data of the pages: nothing of y2-remote is ever cached (Cache-Control: no-store), so what
-// a browser has cached for this address is something else's too, and must not be used for the scripts of a page.
+// clearCache is the Clear-Site-Data of the pages: nothing of y2-remote but the dictionaries (dict.go) is ever cached
+// (Cache-Control: no-store), so what a browser has cached for this address can be something else's, and must not be used
+// for the scripts of a page. The price is that opening a page loads the dictionary again.
 const clearCache = `"cache"`
 
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string) {
