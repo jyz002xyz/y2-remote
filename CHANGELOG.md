@@ -31,6 +31,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   method had failed once at the start
 - When IBus is restarted on the host, text from an input method arrives again a few seconds later. You had to reconnect before
 - Headless sessions: the first letter you type after connecting now arrives. It was usually lost before
+- Sharing could go on when a device connected again right after the stop button was pressed on the host. It now stays stopped until
+  "Reconnect" is pressed
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
 - What you typed or clicked while the connection was interrupted for more than about 5 seconds no longer reaches the host late, when the

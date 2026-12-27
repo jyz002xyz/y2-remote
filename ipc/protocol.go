@@ -118,8 +118,8 @@ const (
 	// docs/HELPER-WINDOWS.md)
 	CapSecureDesktop = "secure_desktop"
 	// CapCaptureRecreate means that when the screen sharing session is closed from outside, the helper sends CONTROL
-	// capture_closed and keeps running; the gateway then sends capture_start again for the next client connection
-	// even if other clients are counted (added 2026-12-19)
+	// capture_closed and keeps running; the gateway answers with capture_stop and sends capture_start again only when a
+	// client asks for it with "Reconnect" (added 2026-12-19)
 	CapCaptureRecreate = "capture_recreate"
 	// CapClipboardFiles means a helper with CapClipboard also exchanges files. Without it the gateway leaves the file
 	// kind out of the clipboard policy (the client offers no file transfers), and text and images are shared only

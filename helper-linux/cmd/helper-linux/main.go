@@ -315,6 +315,10 @@ type helper struct {
 	readLayout keylayout.Reader                                                                                       // host input sources
 	now        func() time.Time
 
+	// closedUntold: sharing was stopped on the host, but the connection ended before the gateway was told. The next
+	// capture_start is answered with capture_closed. Used only by serve, which runs once at a time
+	closedUntold bool
+
 	cmu    sync.Mutex
 	closes []time.Time // recent external closes (within externalCloseWindow)
 	until  time.Time   // capture_start is refused until then (after too many external closes)
@@ -841,6 +845,11 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 				reason = "shutdown"
 			}
 			h.stopCapture(cp, endedByHelper, reason, l.keyField)
+			select {
+			case <-cp.sess.Done(): // also stopped on the host: the next connection has to know
+				h.reportClosedOutside(l)
+			default:
+			}
 		}
 	}()
 
@@ -870,29 +879,19 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 		if cp != nil {
 			closedOutside = cp.sess.Done()
 		}
-		stopped := func() {
-			h.endClosedOutside(l, cp)
-			cp = nil
-			endLockWatch()
-			endLockWatch = h.reportLock(ctx, l)
-		}
 		var m ipc.Message
 		select {
 		case m = <-msgs:
-			// A message that arrived at the same moment comes after the stop, also a capture_stop: the gateway has to know
-			// that the host stopped the sharing
-			select {
-			case <-closedOutside:
-				stopped()
-			default:
-			}
 		case err := <-recvErr:
 			if ctx.Err() == nil && !ipc.IsClosed(err) && !errors.Is(err, io.EOF) {
 				h.log.Error("received an invalid message; disconnecting", "err", err)
 			}
 			return
 		case <-closedOutside:
-			stopped()
+			h.endClosedOutside(l, cp)
+			cp = nil
+			endLockWatch()
+			endLockWatch = h.reportLock(ctx, l)
 			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && (ctl.Kind == ipc.CtrlCaptureStart || ctl.Kind == ipc.CtrlCaptureStop) {
@@ -902,13 +901,23 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			switch {
 			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil && h.recreateBlocked():
 				h.log.Warn("screen sharing start refused (the session was closed from outside repeatedly)")
-				_ = c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedRepeated})
+				h.sendClosed(l, ipc.CaptureClosedRepeated)
+			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil && h.closedUntold:
+				h.log.Info("screen sharing start refused (it was stopped on the host, which the gateway was not told yet)")
+				h.sendClosed(l, ipc.CaptureClosedExternal)
+				endLockWatch = h.reportLock(ctx, l)
 			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil:
 				h.log.Info("screen sharing start requested (a client connected)")
 				var err error
 				l.keyField = false // key_source starts as direct in every screen sharing period
 				cp, err = h.startCapture(ctx, l)
-				if err != nil {
+				if errors.Is(err, backend.ErrClosedOutside) {
+					// Stopped on the host while it was starting
+					h.log.Info("screen sharing was stopped on the host while it was starting")
+					cp = nil
+					h.reportClosedOutside(l)
+					endLockWatch = h.reportLock(ctx, l)
+				} else if err != nil {
 					h.log.Error("cannot start the screen sharing session", "err", err)
 					cp = nil
 					// GNOME does not share the machine's own screen while it is locked: tell the client that this is why
@@ -924,6 +933,15 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			case ctl.Kind == ipc.CtrlCaptureStop && cp != nil:
 				h.log.Info("screen sharing stop requested (no client left)")
 				h.stopCapture(cp, endedByHelper, "capture_stop", l.keyField)
+				select {
+				case <-cp.sess.Done():
+					// Also stopped on the host, at the same moment or while it was ending: the gateway has to know, so that
+					// a client that connects again does not start it
+					h.reportClosedOutside(l)
+					endLockWatch()
+					endLockWatch = h.reportLock(ctx, l)
+				default:
+				}
 				cp = nil
 			}
 			continue
@@ -963,6 +981,11 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 // unless the limit of external closes was reached.
 func (h *helper) endClosedOutside(l *link, cp *capture) {
 	h.stopCapture(cp, endedByExternal, "session_closed", l.keyField)
+	h.reportClosedOutside(l)
+}
+
+// reportClosedOutside counts a close from outside and sends capture_closed.
+func (h *helper) reportClosedOutside(l *link) {
 	limited, closes := h.recordExternalClose()
 	reason := ipc.CaptureClosedExternal
 	if limited {
@@ -970,7 +993,14 @@ func (h *helper) endClosedOutside(l *link, cp *capture) {
 		h.log.Warn("screen sharing closed from outside repeatedly; not recreating for a while",
 			"closes", closes, "window", externalCloseWindow.String())
 	}
-	if err := l.send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason}); err != nil {
+	h.sendClosed(l, reason)
+}
+
+// sendClosed sends capture_closed. If that fails, the gateway is told at its next capture_start instead.
+func (h *helper) sendClosed(l *link, reason string) {
+	err := l.send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason})
+	h.closedUntold = err != nil
+	if err != nil {
 		h.log.Debug("cannot send capture_closed", "err", err)
 	}
 }

@@ -7,6 +7,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -88,6 +89,9 @@ var TextMIMEs = []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING"
 // ErrTooLarge means clipboard content was larger than the limit (the same error as clipshare.ErrTooLarge, so that
 // clipboard sharing recognizes it).
 var ErrTooLarge = clipshare.ErrTooLarge
+
+// ErrClosedOutside means that the session was closed from outside (Done) while it was being opened.
+var ErrClosedOutside = errors.New("session was closed right after starting")
 
 // ClipContent is content y2-remote puts on the clipboard.
 type ClipContent struct {

@@ -2,6 +2,7 @@ package mutter
 
 import (
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -25,6 +26,40 @@ func lmT(transform uint32, connectors ...string) []any {
 	l[2] = 1.6666666269302368
 	l[3] = transform
 	return l
+}
+
+// owner is the only sender that counts.
+type owner string
+
+func (o owner) Sent(sender string) bool { return sender == string(o) }
+
+func TestClosedSoon(t *testing.T) {
+	s := &session{rdPath: "/rd", stPath: "/st", rdOwner: owner(":1.5"), scOwner: owner(":1.5")}
+	closed := func(sender string, path dbus.ObjectPath) *dbus.Signal {
+		return &dbus.Signal{Sender: sender, Path: path, Name: rdSession + ".Closed"}
+	}
+	for name, c := range map[string]struct {
+		sigs []*dbus.Signal
+		want bool
+	}{
+		"closed":                {[]*dbus.Signal{{Sender: ":1.5", Path: "/rd", Name: rdSession + ".Other"}, closed(":1.5", "/rd")}, true},
+		"sent by someone else":  {[]*dbus.Signal{closed(":1.9", "/rd")}, false},
+		"of something else":     {[]*dbus.Signal{closed(":1.5", "/st")}, false},
+		"nothing until timeout": {nil, false},
+	} {
+		sig := make(chan *dbus.Signal, 2)
+		for _, v := range c.sigs {
+			sig <- v
+		}
+		if got := s.closedSoon(sig, 50*time.Millisecond); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	sig := make(chan *dbus.Signal)
+	close(sig)
+	if s.closedSoon(sig, time.Minute) {
+		t.Error("the end of the bus connection was taken as closed on the host")
+	}
 }
 
 func TestPointerExtent(t *testing.T) {
