@@ -24,8 +24,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - "Listen to the computer" in the Settings tab: a device can hear what the host plays. It is off until you switch it on, each time you
   open the page. The microphone is never recorded. `sound = false` turns it off for all devices ([Sound](docs/ARCHITECTURE.md#sound)).
   Linux only
-- The keys of the own keyboard can be the trackpad too, while Space is held or by sliding on them, which leaves more room for the keys or the
-  video: "Trackpad" in the Settings tab ([Client](docs/SETTINGS.md#8-client)). The trackpad stays below the keys unless you choose otherwise
+- **The own keyboard behaves differently.** A slide on the keys now moves the pointer, and a tap right after it clicks. The trackpad below the
+  keys is a low bar, and the keys are taller ([Client](docs/SETTINGS.md#8-client)). To have it as it was, set "Slide on the keys" to "Types
+  English words" and "Trackpad" to "Full height" in the Settings tab. Swipe typing now works only with that choice
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
   lost before, mostly noticed in Chrome and Chromium

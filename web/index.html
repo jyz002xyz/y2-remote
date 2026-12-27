@@ -210,13 +210,14 @@
         <select id="nb-keys" aria-label="Keys" data-i18n-attr="aria-label">
           <option value="full" data-i18n>Full keyboard</option><option value="big" data-i18n>Big keys</option>
         </select> <span id="st-nbkeys">–</span></div>
-      <!-- Where the trackpad of the own keyboard is, and what the height gained goes to when it is on the keys -->
-      <div class="set nbface"><span class="label" data-i18n>Trackpad</span>
-        <select id="nb-face" aria-label="Trackpad" data-i18n-attr="aria-label">
-          <option value="apart" data-i18n>Below the keys</option><option value="space" data-i18n>On the keys: hold Space</option><option value="slide" data-i18n>On the keys: slide</option>
-        </select>
-        <select id="nb-gain" aria-label="Use of the space" data-i18n-attr="aria-label" hidden>
-          <option value="keys" data-i18n>Taller keys</option><option value="video" data-i18n>Larger video</option>
+      <!-- What a slide on the keys of the own keyboard does, and how high the trackpad under them is -->
+      <div class="set nbface"><span class="label" data-i18n>Slide on the keys</span>
+        <select id="nb-face" aria-label="Slide on the keys" data-i18n-attr="aria-label">
+          <option value="pointer" data-i18n>Moves the pointer</option><option value="words" data-i18n>Types English words</option>
+        </select></div>
+      <div class="set nbgain"><span class="label" data-i18n>Trackpad</span>
+        <select id="nb-gain" aria-label="Trackpad" data-i18n-attr="aria-label">
+          <option value="keys" data-i18n>Low bar, taller keys</option><option value="video" data-i18n>Low bar, larger video</option><option value="pad" data-i18n>Full height</option>
         </select></div>
       <!-- Words used on the own keyboard, counted on this device only (off unless turned on) -->
       <div class="set sug"><span class="label" data-i18n>Suggestions</span>

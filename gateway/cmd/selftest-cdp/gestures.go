@@ -118,7 +118,8 @@ func runGestureUse(ctx context.Context, cdp *client, lines <-chan string) error 
 	}
 
 	// On the trackpad: a swipe set to a click, one set to nothing, and the pointer three times as fast
-	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {
+	if _, err := evaluate(ctx, cdp, `(() => { const s = document.getElementById('nb-gain'); s.value = 'pad'; s.dispatchEvent(new Event('change'));
+		document.getElementById('nb-on').click(); return 'ok'; })()`); err != nil {
 		return err
 	}
 	if err := expect(ctx, lines, []check{{"[gestures] the notebook layout is on", regexp.MustCompile(`^SELFTEST notebook on source=manual$`)}}); err != nil {
@@ -206,7 +207,7 @@ func runGestureUse(ctx context.Context, cdp *client, lines <-chan string) error 
 	if err := wantKept(ctx, cdp, `{"macos":{"tap3":"none"}}`); err != nil {
 		return err
 	}
-	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), localStorage.removeItem('y2-remote.keyboard.last'), 'ok'`); err != nil {
+	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), localStorage.removeItem('y2-remote.keyboard.last'), localStorage.removeItem('y2-remote.notebook.gain'), 'ok'`); err != nil {
 		return err
 	}
 	if err := expect(ctx, lines, []check{{"[gestures] back to the usual layout", regexp.MustCompile(`^SELFTEST notebook off$`)}}); err != nil {
