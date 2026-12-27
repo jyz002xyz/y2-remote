@@ -38,6 +38,8 @@
   let touchRec = null; // touch recognizer (created below; web/touch.js)
   let gestures = {};   // the gesture settings by host OS, only what differs from the defaults ("Gesture settings" below)
   let showShortcuts = () => {}; // draws the person's own buttons (set below)
+  let autoKbd = { tap() {}, key() {}, field() {}, byHand() {}, typing() {} }; // web/autokbd.js (set below)
+  let autoAsk = () => {};
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
   const lowlatBox = $('lowlat');
@@ -441,6 +443,7 @@
       flushErrorReports();
       requestKeyframe('connected'); // get a complete picture (IDR) right away even when joining mid-stream
       sound.opened();
+      autoAsk(true);
       if (selftestAuto) runSelftest();
     };
     for (const [name, c] of Object.entries(ch)) {
@@ -582,6 +585,8 @@
       clip.setByTap(m.copy_by_tap === true);
       sound.available(m.connected && m.sound === true);
       fit.available(m.connected && m.fit_screen === true);
+      $('nb-auto-row').hidden = !(m.connected && m.text_field === true);
+      autoAsk(false);
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         showGestures(); // the settings of this OS
@@ -623,6 +628,9 @@
     } else if (m.type === 'sound_state') {
       sound.state(m.active === true);
       if (selftest) console.log('SELFTEST sound_state ' + (m.active === true));
+    } else if (m.type === 'text_field') {
+      if (selftest) console.log('SELFTEST text_field ' + (m.active === true));
+      autoKbd.field(m.active === true);
     } else if (m.type === 'sound_slow') {
       sound.slow(m.slow === true);
     } else if (m.type === 'text_method') {
@@ -1095,6 +1103,7 @@
   // Button changes are sent at once on the input channel together with the coordinates
   function sendButtons(b) {
     if (b === ptr.b) return;
+    if (b) autoKbd.tap();
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
   }
@@ -2136,6 +2145,7 @@
     const t = ev.target;
     if (t === sink) return; // keys in the input field are handled above
     if (t && t !== document.body && t !== document.documentElement && t !== video) return;
+    if (down) autoKbd.key(); // a physical keyboard: the device's own one types into the input field
     onKey(ev, down);
   }
   document.addEventListener('keydown', (ev) => onDocKey(ev, true));
@@ -2919,15 +2929,49 @@
     kbLast = k;
     try { localStorage.setItem(KB_LAST_KEY, k); } catch (_) { /* private mode */ }
   }
-  function setOwnKeyboard(on) {
+  // auto: by web/autokbd.js, not by hand (then nothing is kept on the device)
+  function setOwnKeyboard(on, auto) {
     nbOn = on;
     nbClosed = !on;
     nbBox.checked = on;
-    try { localStorage.setItem(NB_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
-    if (on) noteKeyboard('own');
+    if (!auto) {
+      autoKbd.byHand(on);
+      try { localStorage.setItem(NB_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
+      if (on) noteKeyboard('own');
+    }
     queueLayout();
-    if (selftest) console.log('SELFTEST notebook switch=' + on);
+    if (selftest) console.log('SELFTEST notebook switch=' + on + (auto ? ' auto' : ''));
   }
+
+  // The own keyboard that comes and goes by itself: the switch is kept on the device. The host is asked to say when a
+  // text field has the focus only while it is on, and only where the keyboard has room. On two screens (segments) the
+  // own keyboard is there all the time
+  const nbAutoBox = $('nb-auto');
+  const NB_AUTO_KEY = 'y2-remote.notebook.auto';
+  try { nbAutoBox.checked = localStorage.getItem(NB_AUTO_KEY) === '1'; } catch (_) { /* private mode */ }
+  autoKbd = window.Y2AutoKbd.create({
+    show: () => {
+      if (!window.Y2Layout.splitOf(null, true, nbRatio, window.innerWidth, window.innerHeight)) return false;
+      setOwnKeyboard(true, true);
+      return true;
+    },
+    hide: () => { if (nbOn) setOwnKeyboard(false, true); },
+    isOpen: () => !!nbActive || document.activeElement === sink,
+  });
+  let autoAsked = false; // the last watch_field on this connection
+  autoAsk = (fresh) => { // fresh: a new connection, which was not asked yet
+    if (fresh) autoAsked = false;
+    const c = ch.control;
+    const want = nbAutoBox.checked && !$('nb-auto-row').hidden;
+    autoKbd.enable(want);
+    if (want === autoAsked || !c || c.readyState !== 'open') return;
+    c.send(JSON.stringify({ type: 'watch_field', active: want }));
+    autoAsked = want;
+  };
+  nbAutoBox.addEventListener('change', () => {
+    try { localStorage.setItem(NB_AUTO_KEY, nbAutoBox.checked ? '1' : '0'); } catch (_) { /* private mode */ }
+    autoAsk(false);
+  });
   // openOwnKeyboard shows it, in place of the device's keyboard if that is open. False: this window is too low for it
   function openOwnKeyboard() {
     if (!window.Y2Layout.splitOf(viewportSegments(), true, nbRatio, window.innerWidth, window.innerHeight)) return false;
@@ -3306,6 +3350,7 @@
   }
 
   function onKeyPad(a) {
+    autoKbd.typing();
     switch (a.t) {
       case 'press': {
         const b = padButtons.get(a.key.id);

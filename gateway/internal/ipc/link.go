@@ -410,6 +410,7 @@ var (
 	ErrNoSecureInput = errors.New("the helper does not support secure_input")
 	ErrNoInputCounts = errors.New("the helper does not support input_counts")
 	ErrNoSound       = errors.New("the helper does not support sound")
+	ErrNoTextField   = errors.New("the helper does not support text_field")
 )
 
 // capabilityFor checks the capability needed to send m to a helper that sent hello.
@@ -428,6 +429,9 @@ func capabilityFor(m proto.Message, hello proto.Hello) error {
 		}
 		if v.Kind == proto.CtrlSetSound && !hello.Has(proto.CapSound) {
 			return ErrNoSound
+		}
+		if v.Kind == proto.CtrlWatchField && !hello.Has(proto.CapTextField) {
+			return ErrNoTextField
 		}
 	}
 	return nil

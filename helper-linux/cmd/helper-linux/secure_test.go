@@ -207,6 +207,51 @@ func (r *fakeFieldReg) WatchPassword(func(bool)) {}
 func (r *fakeFieldReg) BeginLook()               { r.looks++ }
 func (r *fakeFieldReg) EndLook()                 {}
 
+// watchedReg is an IBus connection that reports the focus of text fields.
+type watchedReg struct {
+	*fakeReg
+	fn func(bool)
+}
+
+func (r *watchedReg) WatchField(fn func(bool)) { r.fn = fn }
+
+// The gateway is told about the focus of text fields only between watch_field true and false, during screen sharing with
+// IBus, and nothing about it is logged
+func TestWatchField(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	reg := &watchedReg{fakeReg: &fakeReg{}}
+	e.h.keeper = newTestHelper(t, "ibus", reg.fakeReg, nil).keeper
+	e.h.keeper.Connect = func(func(string)) (ibus.Registered, error) { return reg, nil }
+	if err := e.h.keeper.Open(); err != nil {
+		t.Fatal(err)
+	}
+	watch := func(cp *capture, on bool) bool {
+		return e.h.handleLink(e.l, cp, &ipc.Control{Kind: ipc.CtrlWatchField, Active: &on})
+	}
+	if !watch(e.cp, true) || reg.fn != nil {
+		t.Error("watched without IBus")
+	}
+	e.cp.ibusOn = true
+	if watch(nil, true); reg.fn != nil {
+		t.Error("watched without screen sharing")
+	}
+	e.sent.controls()
+	if watch(e.cp, true); reg.fn == nil {
+		t.Fatal("not watched")
+	}
+	reg.fn(true)
+	reg.fn(false)
+	if got := e.sent.controls(); !slices.Equal(got, []string{ipc.CtrlTextField, ipc.CtrlTextField}) {
+		t.Errorf("sent %v", got)
+	}
+	if watch(e.cp, false); reg.fn != nil {
+		t.Error("not stopped")
+	}
+	if e.logs.Len() != 0 {
+		t.Errorf("logged:\n%s", e.logs)
+	}
+}
+
 // Text for a password field for which GNOME Shell selected a keyboard layout is typed as keys, with both methods, and
 // leaves nothing but one secure input send
 func TestTextForPasswordFieldInGnomeShell(t *testing.T) {
@@ -284,6 +329,49 @@ func TestTextRightAfterFocusMoved(t *testing.T) {
 		if r.awaited != c.waits {
 			t.Errorf("%s: %d waits", name, r.awaited)
 		}
+	}
+}
+
+// While the gateway wants to know the focus, the helper looks for it again a moment after a click, Tab or Enter; not
+// otherwise, and not while locked
+func TestLookFieldAfterFocusMoved(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	r := &fakeFieldReg{fakeReg: &fakeReg{global: ibus.EngineName}}
+	h := newTestHelper(t, "auto", nil, nil)
+	h.log, h.keeper.Log = e.h.log, e.h.log
+	h.keeper.Connect = func(func(string)) (ibus.Registered, error) { return r, nil }
+	h.setupText(e.cp)
+	click, on, off := &ipc.Button{X: 0.5, Y: 0.5, Buttons: 1}, true, false
+	h.handle(e.l, e.cp, click)
+	if e.cp.fieldLook != nil {
+		t.Error("the gateway did not ask for the focus")
+	}
+	h.watchField(e.l, e.cp, on)
+	h.handle(e.l, e.cp, &ipc.Key{Code: "KeyA", Down: true})
+	if e.cp.fieldLook != nil {
+		t.Error("a letter does not move the focus")
+	}
+	for _, m := range []ipc.Message{click, &ipc.Key{Code: "Tab", Down: true}, &ipc.Key{Code: "Enter", Down: true}} {
+		h.handle(e.l, e.cp, m)
+		if e.cp.fieldLook == nil {
+			t.Fatalf("%T: not to be looked for", m)
+		}
+		looks := r.looks
+		if h.lookField(e.cp); r.looks != looks+1 || e.cp.fieldLook != nil {
+			t.Errorf("%T: %d looks", m, r.looks-looks)
+		}
+	}
+	h.handle(e.l, e.cp, click)
+	looks := r.looks
+	e.lock.signal(scene.Locked)
+	if h.lookField(e.cp); r.looks != looks {
+		t.Error("looked for a field while locked")
+	}
+	e.lock.signal(scene.Unlocked)
+	h.handle(e.l, e.cp, click)
+	h.watchField(e.l, e.cp, off)
+	if h.lookField(e.cp); r.looks != looks || e.cp.fieldLook != nil {
+		t.Error("looked after the gateway stopped asking")
 	}
 }
 

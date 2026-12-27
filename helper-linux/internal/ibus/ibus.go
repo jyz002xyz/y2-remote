@@ -318,10 +318,13 @@ func (e *Engine) FocusOut(m dbus.Message) *dbus.Error {
 	return nil
 }
 
-// FocusInId and FocusOutId are for engines whose FocusId property is true (this engine returns false, so they are
-// not expected to be called).
+// FocusInId and FocusOutId come instead of FocusIn and FocusOut because the FocusId property is true (IBus 1.5.27 and
+// later). client is the name of the input context.
 func (e *Engine) FocusInId(m dbus.Message, objectPath, client string) *dbus.Error {
-	return e.FocusIn(m)
+	if fromDaemon(m) {
+		e.b.engineFocusOf(e, m.Serial(), true, client)
+	}
+	return nil
 }
 
 func (e *Engine) FocusOutId(m dbus.Message, objectPath string) *dbus.Error { return e.FocusOut(m) }
@@ -372,20 +375,22 @@ func (s engineService) Destroy(m dbus.Message) *dbus.Error {
 	return nil
 }
 
-// engineProps is org.freedesktop.DBus.Properties. FocusId and ActiveSurroundingText are false. ibus-daemon sets
+// engineProps is org.freedesktop.DBus.Properties. FocusId is true, ActiveSurroundingText is false. ibus-daemon sets
 // ContentType to the purpose and the hints of the input field, only when they differ from what it set last.
 type engineProps struct{ e *Engine }
 
 func (engineProps) Get(iface, name string) (dbus.Variant, *dbus.Error) {
 	switch name {
-	case "FocusId", "ActiveSurroundingText":
+	case "FocusId":
+		return dbus.MakeVariant(true), nil
+	case "ActiveSurroundingText":
 		return dbus.MakeVariant(false), nil
 	}
 	return dbus.Variant{}, dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", []any{name})
 }
 
 func (engineProps) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
-	return map[string]dbus.Variant{"FocusId": dbus.MakeVariant(false), "ActiveSurroundingText": dbus.MakeVariant(false)}, nil
+	return map[string]dbus.Variant{"FocusId": dbus.MakeVariant(true), "ActiveSurroundingText": dbus.MakeVariant(false)}, nil
 }
 
 func (p engineProps) Set(m dbus.Message, iface, name string, v dbus.Variant) *dbus.Error {
@@ -427,6 +432,7 @@ type Bus struct {
 	engines map[dbus.ObjectPath]*Engine
 	lastIn  *Engine // engine that last got FocusIn; it has the focus unless a FocusOut came after that (focusedLocked)
 	inAt    uint32  // serial of that FocusIn
+	inFake  bool    // that FocusIn was for no text field (field.go)
 	latest  *Engine // engine created last
 	focusCh chan struct{}
 	changed func(string) // GlobalEngineChanged
@@ -437,6 +443,8 @@ type Bus struct {
 	pwWatch  func(bool)
 	reported bool // what pwWatch was told last
 	looking  bool // between BeginLook and EndLook
+
+	field fieldState // WatchField (field.go)
 }
 
 // passwordHold is how long a password field is still reported after the engine lost it. With every character typed
@@ -505,8 +513,12 @@ func (b *Bus) EndLook() {
 	b.updatePassword()
 }
 
-// updatePassword recomputes Password after a focus or content type change and reports a change.
-func (b *Bus) updatePassword() { b.recomputePassword(false) }
+// updatePassword recomputes Password after a focus or content type change and reports a change. The same changes are
+// those of the focus (WatchField).
+func (b *Bus) updatePassword() {
+	b.recomputePassword(false)
+	b.updateField()
+}
 
 // recomputePassword is updatePassword; held: passwordHold has passed.
 func (b *Bus) recomputePassword(held bool) {
@@ -567,8 +579,11 @@ func ConnectAs(addr, compName, engName string, onGlobalEngineChanged func(string
 	go func() {
 		for s := range sig {
 			if s.Name == ibusIface+".GlobalEngineChanged" && len(s.Body) == 1 {
-				if name, ok := s.Body[0].(string); ok && b.changed != nil {
-					b.changed(name)
+				if name, ok := s.Body[0].(string); ok {
+					b.engineSelected(name)
+					if b.changed != nil {
+						b.changed(name)
+					}
 				}
 			}
 		}
@@ -761,11 +776,14 @@ func (b *Bus) destroyEngine(e *Engine) {
 }
 
 // engineFocus handles FocusIn (f) and FocusOut of e, whose call had this serial.
-func (b *Bus) engineFocus(e *Engine, serial uint32, f bool) {
+func (b *Bus) engineFocus(e *Engine, serial uint32, f bool) { b.engineFocusOf(e, serial, f, "") }
+
+// engineFocusOf is engineFocus with the name of the input context, as far as known.
+func (b *Bus) engineFocusOf(e *Engine, serial uint32, f bool, client string) {
 	b.mu.Lock()
 	if f {
 		if b.engines[e.path] == e && newer(serial, b.inAt) { // not destroyed meanwhile
-			b.lastIn, b.inAt = e, serial
+			b.lastIn, b.inAt, b.inFake = e, serial, client == fakeClient
 		}
 	} else if newer(serial, e.outAt) {
 		e.outAt = serial

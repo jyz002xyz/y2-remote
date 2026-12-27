@@ -154,7 +154,7 @@ func allowed(role string, m Message) error {
 				v.Kind == CtrlCursorMode || v.Kind == CtrlIMEReverted || v.Kind == CtrlInputScene ||
 				v.Kind == CtrlSecureInputRefused || v.Kind == CtrlInputCounts || v.Kind == CtrlDesktop ||
 				v.Kind == CtrlInputBlocked || v.Kind == CtrlElevatedFront || v.Kind == CtrlCaptureClosed ||
-				v.Kind == CtrlTextUndelivered || v.Kind == CtrlSoundState || v.Kind == CtrlNoPicture
+				v.Kind == CtrlTextUndelivered || v.Kind == CtrlSoundState || v.Kind == CtrlNoPicture || v.Kind == CtrlTextField
 		case *ClipData:
 			ok = true
 		case *ClipControl:
@@ -168,7 +168,7 @@ func allowed(role string, m Message) error {
 			ok = v.Kind == CtrlKeyframeRequest || v.Kind == CtrlSetVideo || v.Kind == CtrlReleaseAll ||
 				v.Kind == CtrlCaptureStart || v.Kind == CtrlCaptureStop || v.Kind == CtrlSetTextMethod ||
 				v.Kind == CtrlSetCursorMode || v.Kind == CtrlHostLayout || v.Kind == CtrlInputCountsRequest ||
-				v.Kind == CtrlKeySource || v.Kind == CtrlSetSound || v.Kind == CtrlSetScreen
+				v.Kind == CtrlKeySource || v.Kind == CtrlSetSound || v.Kind == CtrlSetScreen || v.Kind == CtrlWatchField
 		case *ClipControl:
 			ok = v.Kind != ClipAvailable
 		}

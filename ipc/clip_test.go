@@ -141,6 +141,10 @@ func TestClipDirections(t *testing.T) {
 		{RoleHelper, &Control{Kind: CtrlSetScreen, Width: 640, Height: 984}, false},
 		{RoleHelper, &Control{Kind: CtrlSoundState, Active: new(bool)}, true},
 		{RoleGateway, &Control{Kind: CtrlSoundState, Active: new(bool)}, false},
+		{RoleGateway, &Control{Kind: CtrlWatchField, Active: new(bool)}, true},
+		{RoleHelper, &Control{Kind: CtrlWatchField, Active: new(bool)}, false},
+		{RoleHelper, &Control{Kind: CtrlTextField, Active: new(bool)}, true},
+		{RoleGateway, &Control{Kind: CtrlTextField, Active: new(bool)}, false},
 	}
 	for _, c := range cases {
 		if err := allowed(c.role, c.m); (err == nil) != c.ok {

@@ -143,6 +143,9 @@ const (
 	// a device then (-lock-after-use any, on the desktop in front of the machine). The page warns; nothing else follows
 	// (added 2026-12-28)
 	CapLocksOut = "locks_out"
+	// CapTextField means the helper can say whether a text field of the host has the focus. It says nothing until CONTROL
+	// watch_field asks for it, and then sends text_field at every change (added 2026-12-28)
+	CapTextField = "text_field"
 )
 
 // Secure input scenes (CONTROL input_scene)

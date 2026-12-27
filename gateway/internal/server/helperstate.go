@@ -178,6 +178,7 @@ func (s *Server) pushHelperState() {
 	s.sendHelperClipPolicy()
 	s.sendHostLayout()
 	s.askSound(true)
+	s.askField(true)
 }
 
 // sendHostLayout sends the host keyboard layout in use to a helper with secure_input.

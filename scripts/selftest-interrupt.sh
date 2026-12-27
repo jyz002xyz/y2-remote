@@ -4,13 +4,15 @@
 # directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
 # also runs alone, in about a minute.
 #
-# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound]
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound|autokbd]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
 # low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default), and the warning
 # about a computer that locks itself after use.
 # sound: no interruptions; the mock helper has a tone, which the browser must hear, and a screen that takes the shape of
 # the browser's window (ports 18523/18524 by default).
+# autokbd: no interruptions; the mock helper has text fields, and the own keyboard comes and goes by itself (ports
+# 18553/18554 by default).
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,6 +34,10 @@ case ${2:-} in
   sound)
     port=${Y2_SELFTEST_SOUND_PORT:-18523}
     mock_args=(-sound -fit-screen) cdp_args=(-sound -fit-screen) interrupt=0 want_timeouts=0
+    ;;
+  autokbd)
+    port=${Y2_SELFTEST_AUTOKBD_PORT:-18553}
+    mock_args=(-text-fields) cdp_args=(-auto-keyboard) interrupt=0 want_timeouts=0
     ;;
   *) echo "unknown variant $2" >&2; exit 2 ;;
 esac
