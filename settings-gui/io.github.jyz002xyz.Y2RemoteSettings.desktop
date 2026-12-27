@@ -10,3 +10,9 @@ Terminal=false
 Categories=GTK;Settings;
 Keywords=remote;desktop;webrtc;y2-remote;
 StartupNotify=true
+Actions=guide;
+
+[Desktop Action guide]
+Name=Set Up y2-remote
+Name[ja]=y2-remote を使い始める
+Exec=y2-remote-settings --guide

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -14,9 +15,10 @@ import (
 func runNetworks(args []string) int {
 	fs := flag.NewFlagSet("networks", flag.ExitOnError)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway networks")
+		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway networks [--json]")
 		fmt.Fprintln(fs.Output(), "Lists the networks this computer is connected to now, with the allow-network line for each. Changes no settings; it asks the routers whether they are there.")
 	}
+	asJSON := fs.Bool("json", false, "print the list for programs")
 	_ = fs.Parse(args)
 	if fs.NArg() > 0 {
 		fs.Usage()
@@ -28,8 +30,45 @@ func runNetworks(args []string) int {
 		fmt.Fprintln(os.Stderr, r.Tf("The networks cannot be listed: %v", err))
 		return 1
 	}
+	if *asJSON {
+		_ = json.NewEncoder(r.w).Encode(map[string]any{"networks": r.list(cs)})
+		return 0
+	}
 	r.networks(cs, managed)
 	return 0
+}
+
+// listed is one network of networks --json. Problem is in the user's language.
+type listed struct {
+	Kind      string `json:"kind"` // wifi, wired, vpn
+	Name      string `json:"name,omitempty"`
+	Interface string `json:"interface"`
+	Address   string `json:"address"`
+	Line      string `json:"line,omitempty"` // the value for allow-network
+	Problem   string `json:"problem,omitempty"`
+}
+
+func (r *report) list(cs []lannet.Candidate) []listed {
+	out := []listed{}
+	for _, c := range cs {
+		l := listed{Kind: "wired", Interface: c.Interface, Address: c.Address.String()}
+		switch c.Kind {
+		case lannet.KindWifi:
+			l.Kind = "wifi"
+		case lannet.KindVPN:
+			l.Kind = "vpn"
+		}
+		if c.Name != "" {
+			l.Name = printable(c.Name)
+		}
+		if c.Problem != "" {
+			l.Problem = r.why(c.Problem)
+		} else {
+			l.Line = c.Line
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 func (r *report) networks(cs []lannet.Candidate, managed bool) {

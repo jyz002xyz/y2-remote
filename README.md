@@ -91,6 +91,10 @@ What y2-remote keeps where, and how to remove it: [docs/CONFIGURATION.md, sectio
 
 ## First steps
 
+**With a guide:** after installing the package, open "y2-remote Settings" and press "Set Up y2-remote", or run `y2-remote-settings --guide`. It
+checks what is missing, shows every file before it writes it, and ends with a QR code for your device. It never runs a command as root: it
+shows the command to you instead. The steps below do the same by hand.
+
 The shortest way to operate the desktop you normally use from a phone or another computer. You need Tailscale on this machine and on the device
 ([how to install it](https://tailscale.com/download); log in on both before you start), with [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled in your tailnet.
 

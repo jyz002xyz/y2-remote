@@ -1,0 +1,166 @@
+"""Drive the real window of the setup guide from the first page to the last (run by scripts/test-settings.sh).
+
+The commands (tailscale, systemctl, y2-remote-gateway) and the gateway's answers are replaced; the files are written to
+a temporary directory. With Y2_GUIDE_SHOTS=<directory>, a picture of every page is saved there.
+
+Usage: python3 guide_smoke.py [en|ja]
+"""
+
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, ".."), HERE]
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, Graphene, Gtk  # noqa: E402
+
+import test_guide  # noqa: E402
+from y2remote_settings import guide, guide_app, i18n, protocol  # noqa: E402
+from y2remote_settings.i18n import _  # noqa: E402
+
+want_lang = sys.argv[1] if len(sys.argv) > 1 else None
+shots = os.environ.get("Y2_GUIDE_SHOTS")
+fake = test_guide.GuideTest()
+tmp = tempfile.TemporaryDirectory()
+fake_status = {"on": False, "clients": 0}
+
+
+def call(request, path=None, timeout=5.0):
+    if not fake_status["on"]:
+        raise protocol.Unavailable("not running")
+    return {"items": [{"key": "rp-id", "value": test_guide.NAME}], "status": {"clients": fake_status["clients"]}}
+
+
+def run(argv, env=None, timeout=20):
+    if argv[:2] == ["systemctl", "--user"]:
+        fake_status["on"] = "enable" in argv
+    return fake.run_fake(argv, env, timeout)
+
+
+def texts(widget):
+    """All text that the page shows."""
+    out = []
+    if isinstance(widget, Gtk.Label):
+        out.append(widget.get_label())
+    child = widget.get_first_child()
+    while child:
+        out += texts(child)
+        child = child.get_next_sibling()
+    return out
+
+
+def check(cond, msg):
+    if not cond:
+        raise AssertionError(msg)
+    print("GUI-SELFTEST ok", msg, flush=True)
+
+
+def wait_for(text):
+    ctx = GLib.MainContext.default()
+    end = GLib.get_monotonic_time() + 10_000_000
+    while text not in texts(win.box):
+        ctx.iteration(False)
+        if GLib.get_monotonic_time() > end:
+            raise AssertionError(f"no {text!r} in {texts(win.box)}")
+        GLib.usleep(2000)
+    for _i in range(30):
+        ctx.iteration(False)
+        GLib.usleep(5000)
+    check(True, text)
+    if shots:
+        wait_for.n += 1
+        p = Gtk.WidgetPaintable(widget=win)
+        s = Gtk.Snapshot()
+        w, h = win.get_width(), win.get_height()
+        p.snapshot(s, w, h)
+        tex = win.get_native().get_renderer().render_texture(s.to_node(), Graphene.Rect().init(0, 0, w, h))
+        tex.save_to_png(os.path.join(shots, f"{want_lang or 'en'}-{wait_for.n}.png"))
+
+
+wait_for.n = 0
+
+
+def drive():
+    wait_for(_("Use this computer from your phone or another computer"))
+    fake.answers["tailscale serve"] = (0, "{}", "")
+    win.next.emit("clicked")
+    wait_for(_("How should your devices connect?"))
+    check(not win.next.get_sensitive(), "the note has to be read first")
+    win.agree.set_active(True)
+    check(win.next.get_sensitive(), "then it goes on")
+    win.next.emit("clicked")
+    wait_for(_("Which screen do you want to use?"))
+    win.next.emit("clicked")
+    wait_for(i18n.ngettext("{n} thing left to prepare", "{n} things left to prepare", 1).format(n=1))
+    check("sudo tailscale serve --bg --https=443 http://127.0.0.1:8443" in texts(win.box), "the command is shown")
+    fake.answers["tailscale serve"] = (0, test_guide.json.dumps(test_guide.GOOD_SERVE), "")
+    win.next.emit("clicked")
+    wait_for(_("Everything is ready"))
+    check(fake.files() == [], "nothing was written yet")
+    check(not any(c[:2] == ["systemctl", "--user"] for c in fake.calls), "nothing was started yet")
+    win.next.emit("clicked")
+    wait_for(_("Ready to start with this"))
+    check(all(w.text.rstrip("\n") in texts(win.box) for w in win.plan) and len(win.plan) == 2, "the files are shown in full")
+    check(fake.files() == [], "still nothing was written")
+    win.next.emit("clicked")
+    wait_for(_("Scan this with your device"))
+    check(fake.files() == ["c/systemd/user/y2-remote-helper.service.d/seat0.conf", "c/y2-remote/gateway.conf"], "the files are written")
+    fake.put(os.path.join(win.guide.credentials, test_guide.NAME + ".json"), '{"credentials": [{}]}')
+    wait_for(_("The passkey is registered. Now log in on the device."))
+    fake_status["clients"] = 1
+    wait_for(_("Connected"))
+    check(f"https://{test_guide.NAME}/" in texts(win.box), "the address is shown")
+    # Opened again while the gateway runs: only a device can be added
+    win.show_start()
+    win.next.emit("clicked")
+    wait_for(_("y2-remote is already running"))
+    # The own network, with a name to enter
+    fake_status["on"] = False
+    win.show_start()
+    win.next.emit("clicked")
+    wait_for(_("How should your devices connect?"))
+    win.guide.network, win.guide.name = win.nets[1], "host1.example.net"
+    win.show_network()
+    wait_for(_("Every device on this network can reach the login page"))
+    win.agree.set_active(True)
+    check(win.next.get_sensitive(), "a network of your own")
+
+
+def activate(app):
+    global win
+    g = guide.Guide("unused", run, {**os.environ, "HOME": tmp.name, "XDG_CONFIG_HOME": os.path.join(tmp.name, "c"), "PATH": "/nonexistent",
+                                    "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "GNOME"})
+    win = guide_app.GuideWindow(app, g)
+    win.present()
+
+    def go():
+        try:
+            check(want_lang in (None, i18n.current_language()), f"language {i18n.current_language()}")
+            drive()
+            app.code = 0
+        except Exception as e:  # noqa: BLE001
+            print("GUI-SELFTEST NG", repr(e), file=sys.stderr, flush=True)
+        app.quit()
+    GLib.idle_add(go)
+
+
+fake.setUp()
+fake.dir = tmp.name
+qr = ["1" * 25, "10" * 12 + "1"] * 12 + ["1" * 25]
+if os.environ.get("Y2_GUIDE_QR"):  # rows of a real code, for a picture that can be scanned
+    qr = os.environ["Y2_GUIDE_QR"].split(",")
+fake.answers["gateway enroll"] = (0, test_guide.json.dumps({"urls": [f"https://{test_guide.NAME}/enroll#token=x"], "expires": 0, "qr": qr}), "")
+protocol.call = call
+Adw.init()
+a = Adw.Application(application_id="io.github.jyz002xyz.Y2RemoteGuideTest", flags=Gio.ApplicationFlags.NON_UNIQUE)
+a.code = 1
+a.connect("activate", activate)
+a.run([])
+fake.doCleanups()
+tmp.cleanup()
+sys.exit(a.code)

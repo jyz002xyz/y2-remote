@@ -228,6 +228,13 @@ y2-remotectl recover [--config FILE] # ゲートウェイが動いていない�
 3. 再起動が要る変更なら、確認の画面が出ます。再起動した後は、残り時間と「この設定を残す」「元に戻す」が出るので、どちらかを選びます
 
 ゲートウェイが動いていないときは、そのことと起動の方法（`systemctl --user start y2-remote-gateway.service`）を表示します。
+そこで「y2-remote を使い始める」を押すか、`y2-remote-settings --guide` を実行すると、はじめて使うときの案内が開きます。
+
+- 足りないものを、`tailscale status`、`y2-remote-gateway networks --json`、`y2-remote-gateway doctor --json` で調べます
+- 「書いて、始める」を押すまで、何も変えません。押すと、`gateway.conf` とヘルパーの `seat0.conf` を書き、2 つのサービスを有効にして、登録用の URL を QR コードで出します
+- `gateway.conf` の、ほかの項目の行は残します。前のファイルは、名前の後ろに `.日時.old` を付けて残します
+- 管理者の権限が要るコマンドは、見せるだけです
+- ゲートウェイが動いている間は、設定を変えません。できるのは端末を足すことだけです
 
 表示の言語は、環境に従います（gettext と同じく `LANGUAGE`、`LC_ALL`、`LC_MESSAGES`、`LANG`）。日本語のロケールなら日本語、それ以外なら英語です。
 
