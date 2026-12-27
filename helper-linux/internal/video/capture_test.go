@@ -174,6 +174,30 @@ func TestRunCaptureResize(t *testing.T) {
 	}
 }
 
+// A Resize right before sharing ends says nothing about the next sharing: a y2-capture that does not work there is given
+// up as always, instead of being started again and again
+func TestRunCaptureResizeAtTheEnd(t *testing.T) {
+	for _, resizable := range []bool{false, true} {
+		logf := filepath.Join(t.TempDir(), "log")
+		e := testEncoder(fakeCapture(t, "echo start >> "+logf+"\nexit 1\n"))
+		e.Resize(640, 480)
+		st := backend.Stream{Node: 1, Width: 1280, Height: 720, CursorMetadata: true, Resizable: resizable}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		err := e.Run(ctx, st, func(Info) {
+			if !resizable {
+				e.Resize(320, 480) // (this one must not start it again)
+			}
+		}, func(Frame) error { return nil })
+		cancel()
+		if !errors.Is(err, ErrCaptureBroken) {
+			t.Errorf("resizable=%v: %v", resizable, err)
+		}
+		if b, _ := os.ReadFile(logf); strings.Count(string(b), "start") != 1 {
+			t.Errorf("resizable=%v: started %d times", resizable, strings.Count(string(b), "start"))
+		}
+	}
+}
+
 // If it ends before producing the first frame, it is not usable (ErrCaptureBroken)
 func TestRunCaptureBrokenAtStart(t *testing.T) {
 	e := testEncoder(fakeCapture(t, "echo cannot start >&2; exit 1\n"))
