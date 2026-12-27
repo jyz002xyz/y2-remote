@@ -90,6 +90,10 @@ func main() {
 		os.Exit(1)
 	}
 	sock := flag.String("socket", defSock, "IPC socket to listen on")
+	fail := func(code int) {
+		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, *sock)
+		os.Exit(code)
+	}
 	capture := flag.String("capture", mutter.CaptureAuto, "screen capture method: auto (virtual monitor if there is no physical monitor, i.e. in a headless session; otherwise the physical monitor) / monitor / virtual")
 	monitor := flag.String("monitor", "", "connector name used for physical monitor capture (e.g. eDP-1, HDMI-1); empty means the primary monitor")
 	virtualSize := flag.String("virtual-size", defaultVirtualSize, "size of the virtual monitor (WIDTHxHEIGHT, scale 1); the refresh rate is -fps")
@@ -109,7 +113,7 @@ func main() {
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
-		os.Exit(2)
+		fail(2)
 	}
 	flag.Parse()
 
@@ -126,34 +130,34 @@ func main() {
 	paste, err := inject.PasteKeys(*pasteSpec)
 	if err != nil {
 		log.Error("invalid paste keys", "err", err)
-		os.Exit(2)
+		fail(2)
 	}
 	if *fps < 1 || *fps > 60 {
 		log.Error("fps must be between 1 and 60", "fps", *fps)
-		os.Exit(2)
+		fail(2)
 	}
 	vw, vh, err := parseSize(*virtualSize)
 	if err != nil {
 		log.Error("invalid -virtual-size", "err", err)
-		os.Exit(2)
+		fail(2)
 	}
 	switch *capture {
 	case mutter.CaptureAuto, mutter.CaptureMonitor, mutter.CaptureVirtual:
 	default:
 		log.Error("-capture must be auto, monitor or virtual", "capture", *capture)
-		os.Exit(2)
+		fail(2)
 	}
 	switch *encoder {
 	case video.Auto, video.VA, video.X264:
 	default:
 		log.Error("-encoder must be auto, va or x264", "encoder", *encoder)
-		os.Exit(2)
+		fail(2)
 	}
 	switch *textMethod {
 	case "auto", "ibus", "clipboard":
 	default:
 		log.Error("-text-method must be auto, ibus or clipboard", "text_method", *textMethod)
-		os.Exit(2)
+		fail(2)
 	}
 	switch *lockAfter {
 	case lockOff, lockHeadless:
@@ -161,15 +165,15 @@ func main() {
 		log.Warn("the desktop will be locked after use; the one in front of the machine then has to be unlocked there before a device can use it again")
 	default:
 		log.Error("-lock-after-use must be off, headless or any", "lock_after_use", *lockAfter)
-		os.Exit(2)
+		fail(2)
 	}
 	if _, err := exec.LookPath(*gst); err != nil {
 		log.Error("gst-launch-1.0 not found (see scripts/setup-helper-linux.sh)", "err", err)
-		os.Exit(1)
+		fail(1)
 	}
 	if *cursorMode != cursorAuto && *cursorMode != cursorEmbedded {
 		log.Error("-cursor must be auto or embedded", "cursor", *cursorMode)
-		os.Exit(2)
+		fail(2)
 	}
 	capPath := ""
 	if *cursorMode == cursorAuto {
@@ -179,7 +183,7 @@ func main() {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		log.Error("cannot determine the home directory (needed for files received from the client)", "err", err)
-		os.Exit(1)
+		fail(1)
 	}
 	h := &helper{
 		log: log,
@@ -187,7 +191,7 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
-		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}, note: filepath.Join(filepath.Dir(*sock), "lock-due")},
+		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}, note: lockNote(*sock)},
 		canSound:    soundUsable(*sound, capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
@@ -197,7 +201,7 @@ func main() {
 		state, err := ibus.StatePath()
 		if err != nil {
 			log.Error("cannot determine where to record the IBus engine", "err", err)
-			os.Exit(1)
+			fail(1)
 		}
 		h.keeper = newKeeper(state, log)
 		// If a previous abnormal exit failed to restore the IBus engine, restore it with a non-registering connection
@@ -213,7 +217,7 @@ func main() {
 	l, err := ipc.Listen(*sock)
 	if err != nil {
 		log.Error("cannot open the socket", "err", err)
-		os.Exit(1)
+		fail(1)
 	}
 	log.Info("listening", "socket", *sock, "backend", h.opener.Name(), "encoder", *encoder,
 		"capture", *capture, "cursor", orDefault(capPath, "embedded"), "monitor", orDefault(*monitor, "primary"), "virtual_size", fmt.Sprintf("%dx%d", vw, vh), "text_method", *textMethod, "dbus", os.Getenv("DBUS_SESSION_BUS_ADDRESS"))
@@ -1019,7 +1023,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 					h.sendStartFailed(ctx, c)
 				} else {
 					if h.after.on() {
-						h.keepNote(true)
+						h.keepNote(time.Time{})
 					}
 					sendTextMethod(c, cp)
 					h.sendScrollPref(c)

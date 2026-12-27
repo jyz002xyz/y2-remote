@@ -79,7 +79,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 ### Locking after use
 
 With `lock-after-use`, the helper locks the GNOME desktop one minute after the last device has left, or at once when the helper
-itself ends in that minute. If the helper ended without locking (it crashed, for example), the next one does it a minute after it started. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
+itself ends. If the helper ended without locking (it crashed, for example), the next one does it, at the latest a minute after it started. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
 
 | Value | Headless session | Desktop in front of the machine |
 |---|---|---|
@@ -89,8 +89,9 @@ itself ends in that minute. If the helper ended without locking (it crashed, for
 
 - **`any` can shut you out**: GNOME does not share the desktop in front of the machine while it is locked, so after every use you have to go
   there once. The page says so when you connect. Do not choose it if you use that desktop while you are away
-- When the helper is restarted while a device is connected (for an update, for example), the desktop in front of the machine is not locked at
-  once: a device that connects again within a minute can go on. A headless session is locked at once
+- When systemd restarts the helper while a device is connected (`systemctl --user restart`, after an update for example), the desktop in front
+  of the machine is not locked at once: a device that connects again within a minute can go on. If the helper cannot start again (a mistake
+  in its settings, for example), it locks before it gives up. A headless session is locked at once, and so is either when the helper is stopped
 - `any` does not lock if someone uses the machine's own keyboard or mouse in that minute
 - After sharing was stopped on the machine (the stop button in the top bar), the desktop is locked a minute later, too: sharing also stops
   when nobody is there, for example because a monitor went away
