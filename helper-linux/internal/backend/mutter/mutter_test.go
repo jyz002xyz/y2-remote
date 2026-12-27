@@ -62,6 +62,24 @@ func TestClosedSoon(t *testing.T) {
 	}
 }
 
+func TestGoneAlready(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{dbus.ErrClosed, false}, // the bus connection ended: says nothing about the session
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.NoReply"}, false},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"}, false},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.UnknownMethod"}, true},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.UnknownObject"}, true},
+	} {
+		if got := goneAlready(c.err); got != c.want {
+			t.Errorf("%v: %v", c.err, got)
+		}
+	}
+}
+
 func TestPointerExtent(t *testing.T) {
 	body := []any{uint32(1), [][]any{monitor("eDP-1", 2560, 1600), monitor("HDMI-1", 1920, 1080)},
 		[][]any{lmT(0, "eDP-1"), lmT(1, "HDMI-1")}, map[string]dbus.Variant{}}
