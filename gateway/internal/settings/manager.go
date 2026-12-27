@@ -73,6 +73,7 @@ type Options struct {
 	Audit            func(event string, fields map[string]any)
 	Prober           Prober
 	AllowNetwork     []string // allow-network, for the checks across settings (it cannot be changed here)
+	HelperTrust      string   // helper-trust, likewise
 	ResolveTailscale func(v string, withPort bool) (string, error)
 	LoadCert         func(cert, key string) error
 	Restart          func() // requests a restart (gateway main)
@@ -439,6 +440,9 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	if _, err := server.MakePlan(cfg); err != nil {
 		errs = append(errs, fieldErr("", "%v", err))
 		return errs
+	}
+	if err := server.CheckHelperTrust(m.opt.HelperTrust, present("host-layout", layers)); err != nil {
+		errs = append(errs, fieldErr("host-layout", "%v", err))
 	}
 	t, _ := time.ParseDuration(get("idle-timeout"))
 	w, _ := time.ParseDuration(get("idle-warn"))

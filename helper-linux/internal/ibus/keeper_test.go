@@ -2,6 +2,7 @@ package ibus
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -210,8 +211,9 @@ type fakeFields struct {
 func (r *fakeFields) BeginLook() { r.looks = append(r.looks, "begin") }
 func (r *fakeFields) EndLook()   { r.looks = append(r.looks, "end") }
 
-func (r *fakeFields) Password() bool           { return r.password && r.d.global == EngineName }
-func (r *fakeFields) WatchPassword(func(bool)) {}
+func (r *fakeFields) Password() bool                   { return r.password && r.d.global == EngineName }
+func (r *fakeFields) WatchPassword(func(bool))         {}
+func (r *fakeFields) AwaitPassword(time.Duration) bool { return r.Password() }
 func (r *fakeFields) SettlePassword() {
 	r.settled++
 	if r.settled <= r.lost {
@@ -251,13 +253,108 @@ func TestToPassword(t *testing.T) {
 		if c.global != "" {
 			d.global = c.global
 		}
-		if got := cm.ToPassword(); got != c.want || d.global != c.after || n != c.reverted {
+		if got := cm.ToPassword(time.Time{}); got != c.want || d.global != c.after || n != c.reverted {
 			t.Errorf("%s: %v, engine %q, reported %d times", c.name, got, d.global, n)
 		}
 		if !slices.Equal(r.looks, []string{"begin", "end"}) {
 			t.Errorf("%s: looks %v", c.name, r.looks)
 		}
 		k.Stop()
+	}
+}
+
+// appBus is a Bus whose field belongs to an application that says late, or not steadily, what the field is for.
+type appBus struct {
+	engine   string
+	b        *Bus
+	e        *Engine
+	serial   uint32
+	purposes []purposeAt // after our engine is selected
+	hang     bool
+}
+
+type purposeAt struct {
+	after   time.Duration // the one before
+	purpose uint32
+}
+
+func (a *appBus) GlobalEngine() (string, error) {
+	if a.hang {
+		return "", context.DeadlineExceeded
+	}
+	return a.engine, nil
+}
+
+func (a *appBus) SetGlobalEngine(name string) error {
+	a.engine = name
+	a.serial++
+	a.b.engineFocus(a.e, a.serial, name == EngineName)
+	if name == EngineName {
+		go a.say(a.serial)
+	}
+	return nil
+}
+
+func (a *appBus) say(serial uint32) {
+	for _, p := range a.purposes {
+		time.Sleep(p.after)
+		serial++
+		a.e.setPurpose(serial, p.purpose)
+	}
+}
+
+// What the field is for can arrive after the text, and change for a moment with every character: "no password field"
+// counts only if it lasts
+func TestToPasswordAppIsLate(t *testing.T) {
+	passwordHold = 150 * time.Millisecond
+	defer func() { passwordHold = 0 }()
+	const ms = time.Millisecond
+	steady := []purposeAt{{0, PurposePassword}}
+	for _, c := range []struct {
+		name     string
+		layout   bool // GNOME Shell selected a layout
+		clicked  bool
+		purposes []purposeAt
+		want     bool
+	}{
+		{"password field", true, false, steady, true},
+		{"seen while it is an ordinary one for a moment", true, false, []purposeAt{{0, 0}, {5 * ms, PurposePassword}}, true},
+		{"ordinary for a moment after being seen", true, false,
+			[]purposeAt{{0, PurposePassword}, {2 * ms, 0}, {5 * ms, PurposePassword}}, true},
+		{"late after switching back", true, false, []purposeAt{{0, 0}, {80 * ms, PurposePassword}}, true},
+		{"ordinary field", true, false, []purposeAt{{0, 0}}, false},
+		{"just clicked, late", false, true, []purposeAt{{60 * ms, PurposePassword}}, true},
+		{"just clicked, ordinary field", false, true, []purposeAt{{0, 0}}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, e, _ := twoEngines()
+			a := &appBus{b: b, e: e, engine: EngineName, purposes: c.purposes}
+			cm := &Committer{Bus: b, FocusWait: 300 * ms, Switcher: &Switcher{API: a, Log: slog.New(slog.DiscardHandler), on: true}}
+			moved := time.Time{}
+			if c.layout {
+				a.engine = "xkb:us::eng"
+			} else {
+				b.engineFocus(e, 1, true)
+				e.setPurpose(2, 0)
+				go a.say(2)
+			}
+			if c.clicked {
+				moved = time.Now()
+			}
+			a.serial = 100
+			if got := cm.ToPassword(moved); got != c.want {
+				t.Errorf("%v", got)
+			}
+		})
+	}
+}
+
+// Without an answer of ibus-daemon the text is handled as for a password field
+func TestToPasswordNoAnswer(t *testing.T) {
+	b, e, _ := twoEngines()
+	cm := &Committer{Bus: b, Switcher: &Switcher{API: &appBus{b: b, e: e, hang: true}, Log: slog.New(slog.DiscardHandler), on: true}}
+	if !cm.ToPassword(time.Time{}) {
+		t.Error("handled as for an ordinary field")
 	}
 }
 
@@ -282,7 +379,7 @@ func TestToPasswordLogsNothing(t *testing.T) {
 		t.Fatalf("%d lines for the first change", n)
 	}
 	for range 3 {
-		if !cm.ToPassword() {
+		if !cm.ToPassword(time.Time{}) {
 			t.Fatal("not recognized")
 		}
 		k.onChanged(d.global) // of Yield
@@ -292,7 +389,7 @@ func TestToPasswordLogsNothing(t *testing.T) {
 		t.Fatalf("%d lines in a password field", n)
 	}
 	r.password = false
-	if cm.ToPassword() || lines() != 1 {
+	if cm.ToPassword(time.Time{}) || lines() != 1 {
 		t.Fatal("an ordinary field: one line for switching back expected")
 	}
 	selectLayout()
@@ -304,7 +401,7 @@ func TestToPasswordLogsNothing(t *testing.T) {
 	cm.CommitText("a") // logs that it switched back
 	lines()
 	d.global = "xkb:us::eng" // the signal is late
-	cm.ToPassword()
+	cm.ToPassword(time.Time{})
 	k.onChanged(d.global)
 	if n := lines(); n != 0 {
 		t.Fatalf("%d lines for a late signal", n)

@@ -191,6 +191,14 @@ type fakeFieldReg struct {
 	*fakeReg
 	password bool
 	looks    int
+	awaited  int // waits because the focus may have moved just before the text
+}
+
+func (r *fakeFieldReg) AwaitPassword(time.Duration) bool {
+	if r.global == ibus.EngineName {
+		r.awaited++
+	}
+	return r.Password()
 }
 
 func (r *fakeFieldReg) Password() bool           { return r.password && r.global == ibus.EngineName }
@@ -247,6 +255,34 @@ func TestTextForPasswordFieldInGnomeShell(t *testing.T) {
 				t.Error("looked for a field while locked")
 			}
 		})
+	}
+}
+
+// Right after a click, Tab or Enter the application may not have said yet that the field is for passwords
+func TestTextRightAfterFocusMoved(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	r := &fakeFieldReg{fakeReg: &fakeReg{global: ibus.EngineName}}
+	h := newTestHelper(t, "auto", nil, nil)
+	h.log, h.keeper.Log = e.h.log, e.h.log
+	h.keeper.Connect = func(func(string)) (ibus.Registered, error) { return r, nil }
+	e.h = h
+	h.setupText(e.cp)
+	for name, c := range map[string]struct {
+		input ipc.Message
+		waits int
+	}{
+		"click":  {&ipc.Button{X: 0.5, Y: 0.5, Buttons: 1}, 1},
+		"Tab":    {&ipc.Key{Code: "Tab", Down: true}, 1},
+		"Enter":  {&ipc.Key{Code: "Enter", Down: true}, 1},
+		"letter": {&ipc.Key{Code: "KeyA", Down: true}, 0},
+		"motion": {&ipc.Motion{X: 0.5, Y: 0.5}, 0},
+	} {
+		e.cp.focusMoved, r.awaited = time.Time{}, 0
+		h.handle(e.l, e.cp, c.input)
+		e.text("a")
+		if r.awaited != c.waits {
+			t.Errorf("%s: %d waits", name, r.awaited)
+		}
 	}
 }
 

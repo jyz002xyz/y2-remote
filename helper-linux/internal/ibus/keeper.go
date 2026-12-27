@@ -95,7 +95,8 @@ func (k *Keeper) openLocked() error {
 // PasswordBus reports whether the focused input field is a password or PIN field (implemented by *Bus).
 type PasswordBus interface {
 	Password() bool
-	SettlePassword() // waits while Password is about to change
+	AwaitPassword(d time.Duration) bool // waits up to d for Password to become true, and returns it
+	SettlePassword()                    // waits while Password is about to change
 	WatchPassword(fn func(bool))
 	BeginLook() // until EndLook, WatchPassword reports no changes
 	EndLook()   // reports what changed
@@ -119,7 +120,8 @@ func (k *Keeper) onChanged(name string) {
 	active, sw := k.active, k.sw
 	k.mu.Unlock()
 	if active && name != EngineName && sw != nil && sw.changedOutside() {
-		k.Log.Info("IBus global engine changed (will switch back to y2-remote-commit before the next committed text)", "engine", name)
+		// At Debug: with GNOME Shell this tells when a password field got the focus
+		k.Log.Debug("IBus global engine changed (will switch back to y2-remote-commit before the next committed text)", "engine", name)
 	}
 }
 

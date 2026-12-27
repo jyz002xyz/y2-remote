@@ -397,6 +397,7 @@ type capture struct {
 	clip         *clipshare.Manager // clipboard sharing
 	scene        *scene.Tracker     // secure input scene
 	securePeriod uint64             // last scene period counted in secure_input_sends
+	focusMoved   time.Time          // when a click, Tab or Enter was injected last (ibus.Committer.ToPassword)
 	passwordRun  bool               // no text for an ordinary field came since text for a password field was counted
 
 	// Host cursor (cursor_metadata). cursorModes are the drawing modes usable in this session (ipc.CursorMode*)
@@ -1066,6 +1067,7 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		}
 		cp.moves.Injected(v.X, v.Y)
 		err = in.Button(v.X, v.Y, v.Buttons)
+		cp.focusMoved = time.Now()
 	case *ipc.Wheel:
 		sc, _ := cp.scene.Scene()
 		if secure = scene.Secure(sc); !secure {
@@ -1074,6 +1076,9 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		cp.moves.Injected(v.X, v.Y)
 		err = in.Wheel(v.X, v.Y, v.DX, v.DY)
 	case *ipc.Key:
+		if v.Code == "Tab" || v.Code == "Enter" || v.Code == "NumpadEnter" {
+			cp.focusMoved = time.Now()
+		}
 		sc, period := cp.scene.Scene()
 		if secure = scene.Secure(sc); secure {
 			err = in.KeyQuiet(v.Code, v.Down)
@@ -1100,7 +1105,7 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		if cm, ok := cp.committer.(*ibus.Committer); ok {
 			// The scene can be out of date: GNOME Shell selects another engine in password fields
 			if sc, _ := cp.scene.Scene(); sc != ipc.SceneLocked {
-				password = cm.ToPassword()
+				password = cm.ToPassword(cp.focusMoved)
 			}
 		}
 		sc, period := cp.scene.SceneForText()

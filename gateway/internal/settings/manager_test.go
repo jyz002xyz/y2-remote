@@ -260,6 +260,20 @@ func TestValidateCertRequiredOffLoopback(t *testing.T) {
 	}
 }
 
+// With helper-trust = low the gateway does not start without host-layout, so it cannot be removed
+func TestHelperTrustNeedsLayout(t *testing.T) {
+	for _, trust := range []string{"normal", "low"} {
+		e := newEnv(t, "helper-trust = "+trust+"\nhost-layout = jp\n", func(o *Options) { o.HelperTrust = trust })
+		if r := e.m.Validate(ch("host-layout=us")); !r.OK {
+			t.Errorf("%s: %s", trust, errorText(r))
+		}
+		r := e.m.Validate([]admin.Change{{Key: "host-layout", Reset: true}})
+		if r.OK != (trust == "normal") || !r.OK && !strings.Contains(errorText(r), "requires host-layout") {
+			t.Errorf("%s, removed: %v %s", trust, r.OK, errorText(r))
+		}
+	}
+}
+
 // Which network the gateway listens on is decided in the file or by flags only; other settings can still be changed
 func TestAllowedNetwork(t *testing.T) {
 	const conf = "listen = network:8443\nallow-network = 10.8.0.0/24 if:wg0\nrp-id = example.net\nallow-host = host1.example.net\n"

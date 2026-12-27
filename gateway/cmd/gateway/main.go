@@ -268,6 +268,7 @@ func runGateway() int {
 	// Build the settings manager from the value layers (defaults, configuration files, command line)
 	mopt.Trial = *trial
 	mopt.AllowNetwork = allowNetwork
+	mopt.HelperTrust = *helperTrust
 	mopt.Defaults = map[string]string{}
 	for _, k := range settings.Keys() {
 		if f := flag.Lookup(k); f != nil {

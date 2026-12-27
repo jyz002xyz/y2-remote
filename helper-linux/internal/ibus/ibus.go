@@ -12,6 +12,7 @@ package ibus
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -456,6 +457,15 @@ func (b *Bus) SettlePassword() {
 	}
 }
 
+// AwaitPassword waits up to d for Password to become true, and returns it. Once true, it stays so for passwordHold.
+func (b *Bus) AwaitPassword(d time.Duration) bool {
+	for end := time.Now().Add(d); ; time.Sleep(5 * time.Millisecond) {
+		if p := b.Password(); p || !time.Now().Before(end) {
+			return p
+		}
+	}
+}
+
 // Password reports whether the focused input field is a password or PIN field.
 func (b *Bus) Password() bool {
 	b.pmu.Lock()
@@ -594,10 +604,24 @@ func (b *Bus) Close() error { return b.conn.Close() }
 // Alive reports whether the connection is still up (it drops when ibus-daemon restarts, for example).
 func (b *Bus) Alive() bool { return b.conn.Connected() }
 
+// How long to wait for ibus-daemon. The input waits meanwhile, also the release of what is held down. Other engines than
+// ours may have to be started first.
+const (
+	callWait        = 2 * time.Second
+	otherEngineWait = 20 * time.Second
+)
+
+// call calls a method of ibus-daemon. The error is context.DeadlineExceeded if there is no answer within d.
+func (b *Bus) call(d time.Duration, method string, args ...any) *dbus.Call {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return b.conn.Object(ibusName, ibusPath).CallWithContext(ctx, method, 0, args...)
+}
+
 // GlobalEngine returns the name of the current global engine ("" if none).
 func (b *Bus) GlobalEngine() (string, error) {
-	v, err := b.conn.Object(ibusName, ibusPath).GetProperty(ibusIface + ".GlobalEngine")
-	if err != nil {
+	var v dbus.Variant
+	if err := b.call(callWait, propsIface+".Get", ibusIface, "GlobalEngine").Store(&v); err != nil {
 		// It is an error when no engine is set
 		if strings.Contains(err.Error(), "No global engine") || strings.Contains(err.Error(), "not set") {
 			return "", nil
@@ -612,9 +636,11 @@ func (b *Bus) GlobalEngine() (string, error) {
 
 // SetGlobalEngine switches the global engine.
 func (b *Bus) SetGlobalEngine(name string) error {
-	return retryCancelled(func() error {
-		return b.conn.Object(ibusName, ibusPath).Call(ibusIface+".SetGlobalEngine", 0, name).Err
-	})
+	d := callWait
+	if name != EngineName {
+		d = otherEngineWait
+	}
+	return retryCancelled(func() error { return b.call(d, ibusIface+".SetGlobalEngine", name).Err })
 }
 
 // cancelledWait is how long retryCancelled waits before it asks again.

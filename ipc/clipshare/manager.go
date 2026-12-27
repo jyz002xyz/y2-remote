@@ -84,6 +84,7 @@ type Manager struct {
 
 	mu      sync.Mutex
 	policy  *ipc.ClipPolicy
+	owed    bool // the content has to be announced when paused ends: it is new, or it was locked
 	paused  bool // secure input scene: refuse new transfers, announce nothing
 	locked  bool // locked or lock state unknown: also abort running transfers
 	closed  bool
@@ -154,6 +155,9 @@ func (m *Manager) SetPolicy(p *ipc.ClipPolicy) {
 
 // SetScene tells the manager about the secure input scene: paused (any secure scene: no new transfers, no
 // announcements) and locked (locked or lock state unknown: running transfers are aborted with "locked" too).
+//
+// Leaving a password field does not announce the same content again: a device that copies by itself would then overwrite
+// what was copied there meanwhile.
 func (m *Manager) SetScene(paused, locked bool) {
 	paused = paused || locked
 	m.mu.Lock()
@@ -166,13 +170,16 @@ func (m *Manager) SetScene(paused, locked bool) {
 		if m.out != nil {
 			m.abortOutLocked("locked", true)
 		}
-	}
-	if paused {
 		m.gen++
 		m.dropSnapLocked()
+		m.owed = true
+	}
+	announce := was && !paused && m.owed
+	if announce {
+		m.owed = false
 	}
 	m.mu.Unlock()
-	if was && !paused {
+	if announce {
 		m.refresh()
 	}
 }
@@ -194,6 +201,7 @@ func (m *Manager) OwnerChanged(own bool, mimes []string) {
 			m.foreign = []string{}
 		}
 	}
+	m.owed = m.paused
 	gen, ok := m.gen, m.canAnnounceLocked()
 	m.mu.Unlock()
 	if !own && ok {
@@ -207,6 +215,7 @@ func (m *Manager) refresh() {
 	m.mu.Lock()
 	m.gen++
 	m.dropSnapLocked()
+	m.owed = m.owed || m.paused
 	mimes, gen, ok := m.foreign, m.gen, m.canAnnounceLocked() && m.foreign != nil
 	m.mu.Unlock()
 	if !ok {

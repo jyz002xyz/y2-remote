@@ -1,6 +1,7 @@
 package ibus
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -262,7 +263,13 @@ type Committer struct {
 //
 // Looking leaves no trace of a password field: it is not logged, and WatchPassword does not report the short moment.
 // Both would happen with every text, so that the characters could be counted.
-func (c *Committer) ToPassword() bool {
+//
+// moved is when a click or a key was sent last that can move the focus. What the application says about the field
+// arrives a little later, and Chromium takes it back for a few milliseconds with every character (passwordHold): so soon
+// after moved or after switching back, "no password field" counts only if it stays so for fieldWait.
+//
+// If ibus-daemon does not answer, the field is taken for a password field: nothing goes through the clipboard then.
+func (c *Committer) ToPassword(moved time.Time) bool {
 	pb, ok := c.Bus.(PasswordBus)
 	if !ok {
 		return false
@@ -270,14 +277,18 @@ func (c *Committer) ToPassword() bool {
 	pb.BeginLook()
 	defer pb.EndLook()
 	switched, seen := false, false
+	if d := fieldWait - time.Since(moved); d > 0 {
+		pb.AwaitPassword(min(d, fieldWait))
+	}
 	for range 3 { // the engine can be changed again while waiting
 		re, err := c.Switcher.Reassert()
 		if err != nil {
-			return seen || pb.Password()
+			return seen || errors.Is(err, context.DeadlineExceeded) || pb.Password()
 		}
 		if re {
 			switched = true
 			c.Bus.WaitFocus(c.FocusWait)
+			pb.AwaitPassword(fieldWait)
 		}
 		if !pb.Password() {
 			if switched {
@@ -303,6 +314,9 @@ func (c *Committer) ToPassword() bool {
 	}
 	return true
 }
+
+// fieldWait is how long an application may take to say that a field is for passwords (ToPassword).
+const fieldWait = 150 * time.Millisecond
 
 // yieldWait is waited after Yield before keys are typed.
 const yieldWait = 100 * time.Millisecond
