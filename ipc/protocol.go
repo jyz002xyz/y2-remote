@@ -133,6 +133,10 @@ const (
 	// set_sound asks for it, answers with sound_state, and stops when screen sharing ends or the connection closes
 	// (added 2026-12-27)
 	CapSound = "sound"
+	// CapLocksOut means the helper locks the desktop when the last device has left, and that it cannot be unlocked from
+	// a device then (-lock-after-use any, on the desktop in front of the machine). The page warns; nothing else follows
+	// (added 2026-12-28)
+	CapLocksOut = "locks_out"
 )
 
 // Secure input scenes (CONTROL input_scene)

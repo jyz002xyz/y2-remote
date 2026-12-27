@@ -24,6 +24,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - "Listen to the computer" in the Settings tab: a device can hear what the host plays. It is off until you switch it on, each time you
   open the page. The microphone is never recorded. `sound = false` turns it off for all devices ([Sound](docs/ARCHITECTURE.md#sound)).
   Linux only
+- `lock-after-use` in `helper.conf` locks the desktop a minute after the last device has left. It is off by default. Read
+  [Locking after use](docs/CONFIGURATION.md#locking-after-use) first: the desktop in front of the machine can then only be unlocked there. Linux only
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
   lost before, mostly noticed in Chrome and Chromium

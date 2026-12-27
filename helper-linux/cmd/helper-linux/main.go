@@ -103,6 +103,7 @@ func main() {
 	cursorMode := flag.String("cursor", cursorAuto, "cursor handling: auto (if y2-capture is usable, receive it as metadata and draw it on the client; otherwise draw it into the video) / embedded (draw it into the video)")
 	captureBin := flag.String("capture-bin", "", "y2-capture executable (empty means y2-capture in the same directory as helper-linux)")
 	sound := flag.Bool("sound", true, "send what this computer plays when a device asks for it; false refuses it whatever the gateway says")
+	lockAfter := flag.String("lock-after-use", lockOff, "lock the desktop a minute after the last device has left: off / headless (only a headless session, which can be unlocked from a device) / any (also the desktop in front of the machine, which then CANNOT be used from a device until someone unlocks it there)")
 	debug := flag.Bool("debug", false, "write debug logs (input type and code; never the content of TEXT)")
 	flag.String(conffile.FlagName, "", "config file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("helper"), " and ")+")")
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
@@ -154,6 +155,14 @@ func main() {
 		log.Error("-text-method must be auto, ibus or clipboard", "text_method", *textMethod)
 		os.Exit(2)
 	}
+	switch *lockAfter {
+	case lockOff, lockHeadless:
+	case lockAny:
+		log.Warn("the desktop will be locked after use; the one in front of the machine then has to be unlocked there before a device can use it again")
+	default:
+		log.Error("-lock-after-use must be off, headless or any", "lock_after_use", *lockAfter)
+		os.Exit(2)
+	}
 	if _, err := exec.LookPath(*gst); err != nil {
 		log.Error("gst-launch-1.0 not found (see scripts/setup-helper-linux.sh)", "err", err)
 		os.Exit(1)
@@ -178,6 +187,7 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
+		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}},
 		canSound:    soundUsable(*sound, capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
@@ -236,6 +246,7 @@ func main() {
 	for i := 0; i < 50 && busy.Load(); i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
+	h.lockAtExit()
 	if h.keeper != nil {
 		// Close the registering connection. Closing it unsets the global engine, so check and set it again with a
 		// non-registering connection
@@ -319,6 +330,8 @@ type helper struct {
 	now        func() time.Time
 
 	canSound bool // y2-capture can record the host's sound
+
+	after afterUse // lockafter.go
 
 	// closedUntold: sharing was stopped on the host, but the connection ended before the gateway was told. The next
 	// capture_start is answered with capture_closed. Used only by serve, which runs once at a time
@@ -816,6 +829,9 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	if h.canSound {
 		caps = append(caps, ipc.CapSound)
 	}
+	if h.locksOut(ctx) {
+		caps = append(caps, ipc.CapLocksOut)
+	}
 	// The host's keyboard layout (GNOME input sources), checked on every gateway connection
 	readLayout := h.readLayout
 	if readLayout == nil {
@@ -859,6 +875,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			case <-cp.sess.Done(): // also stopped on the host: the next connection has to know
 				h.reportClosedOutside(l)
 			default:
+				h.deviceLeft()
 			}
 		}
 	}()
@@ -930,6 +947,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 				h.log.Info("screen sharing start requested (a client connected)")
 				var err error
 				l.keyField = false // key_source starts as direct in every screen sharing period
+				lockDue := h.deviceCame()
 				cp, err = h.startCapture(ctx, l)
 				if errors.Is(err, backend.ErrClosedOutside) {
 					// Stopped on the host while it was starting
@@ -940,6 +958,9 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 				} else if err != nil {
 					h.log.Error("cannot start the screen sharing session", "err", err)
 					cp = nil
+					if lockDue {
+						h.deviceLeft()
+					}
 					// GNOME does not share the machine's own screen while it is locked: tell the client that this is why
 					// there is no picture (not logged, as in startClipboard)
 					if err := l.send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: h.lockScene(ctx)}); err != nil {
@@ -961,6 +982,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 					endLockWatch()
 					endLockWatch = h.reportLock(ctx, l)
 				default:
+					h.deviceLeft()
 				}
 				cp = nil
 			}

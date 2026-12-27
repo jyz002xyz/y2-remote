@@ -70,6 +70,7 @@ var (
 	passwordKey    string
 	inputCounts    bool
 	noFrames       bool
+	locksOut       bool // -locks-out
 	soundOn        bool // -sound (declare sound and send a tone when asked; sound.go)
 )
 
@@ -107,6 +108,7 @@ func main() {
 	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.StringVar(&passwordKey, "password-key", "", "with -input-scene normal, each press of this KeyboardEvent.code switches between the scenes normal and password (empty: never)")
+	flag.BoolVar(&locksOut, "locks-out", false, "declare locks_out: the page warns that the computer locks itself after use")
 	flag.BoolVar(&soundOn, "sound", false, "declare sound and send a tone when the gateway asks for it")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
@@ -201,6 +203,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 	if soundOn {
 		caps = append(caps, ipc.CapSound)
+	}
+	if locksOut {
+		caps = append(caps, ipc.CapLocksOut)
 	}
 	stopSound := func() {}
 	defer func() { stopSound() }()
