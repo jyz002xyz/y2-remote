@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/helper-linux/internal/backend"
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/scene"
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
@@ -19,7 +22,9 @@ type fakeDesk struct {
 	idle    time.Duration
 	seated  bool
 	seatErr error
-	fail    int  // Lock fails this many times
+	fail    int // Lock fails this many times
+	hintErr error
+	dark    bool // the screen is dark but not locked, until Lock
 	ignored bool // GNOME says yes and does nothing
 	locks   int  // calls of Lock
 }
@@ -32,9 +37,15 @@ func (d *fakeDesk) Lock(context.Context) error {
 		return errors.New("no answer")
 	}
 	if !d.ignored {
+		d.dark = false
 		d.lock.set(scene.Locked)
 	}
 	return nil
+}
+func (d *fakeDesk) Locked(ctx context.Context) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.hintErr == nil && !d.dark && d.lock.Read(ctx) == scene.Locked, d.hintErr
 }
 func (d *fakeDesk) Idle(context.Context) (time.Duration, error) {
 	d.mu.Lock()
@@ -85,6 +96,7 @@ func TestLockAfterUse(t *testing.T) {
 		{"headless does not lock out", lockHeadless, &fakeDesk{seated: true, idle: long}, 0, "only a headless session"},
 		{"not certain: as in front of the machine", lockHeadless, &fakeDesk{seatErr: errors.New("no logind"), idle: long}, 0, "only a headless session"},
 		{"no answer at first", lockHeadless, &fakeDesk{fail: 2}, 3, "locked the desktop after use"},
+		{"logind does not say", lockHeadless, &fakeDesk{hintErr: errors.New("no logind")}, 1, "locked the desktop after use"},
 		{"locking is switched off", lockHeadless, &fakeDesk{ignored: true}, lockTries, "GNOME did not lock"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -159,16 +171,110 @@ func TestLockAfterUseComesBack(t *testing.T) {
 	e.logged("locked the desktop after use")
 }
 
-// Stopped on the host: someone is there
+// Stopped on the host, by a button or because a monitor went away: locked too, except under the hands of someone there
 func TestLockAfterUseStoppedOnHost(t *testing.T) {
-	d := &fakeDesk{seated: true, idle: time.Hour}
-	e := newLockEnv(t, lockAny, d)
-	e.start()
-	e.closeOutside()
-	time.Sleep(2 * lockDelay)
-	if d.count() != 0 {
-		t.Error("locked")
+	for _, d := range []*fakeDesk{{}, {seated: true, idle: time.Hour}} {
+		e := newLockEnv(t, lockAny, d)
+		e.start()
+		e.closeOutside()
+		e.logged("locked the desktop after use")
 	}
+	// The device came back in time, but sharing was stopped while it started
+	d := &fakeDesk{}
+	e := newLockEnv(t, lockHeadless, d)
+	e.start()
+	e.send(ipc.CtrlCaptureStop)
+	e.logged("reason=capture_stop")
+	e.opener.mu.Lock()
+	e.opener.err = backend.ErrClosedOutside
+	e.opener.mu.Unlock()
+	e.send(ipc.CtrlCaptureStart)
+	e.waitFor(ipc.CtrlCaptureClosed)
+	e.logged("locked the desktop after use")
+}
+
+// A screen that is only dark is not locked, although the scene says so; a locked one is left alone
+func TestLockAfterUseDarkScreen(t *testing.T) {
+	d := &fakeDesk{dark: true}
+	e := newLockEnv(t, lockHeadless, d)
+	d.lock.set(scene.Locked)
+	if e.h.lockNow(time.Now()); d.count() != 1 {
+		t.Error("a dark screen was taken for a locked one")
+	}
+	if e.h.lockNow(time.Now()); d.count() != 1 {
+		t.Error("locked twice")
+	}
+}
+
+// A helper that ends without the lock leaves a note for the next one
+func TestLockAfterUseNote(t *testing.T) {
+	there := func(e *serveEnv) bool { _, err := os.Lstat(e.h.after.note); return err == nil }
+	note := filepath.Join(t.TempDir(), "lock-due")
+
+	// It is there while a device is connected, and until the lock
+	d := &fakeDesk{}
+	e := newLockEnv(t, lockHeadless, d)
+	e.h.after.note = note
+	e.start()
+	e.logged("screen sharing session started")
+	for end := time.Now().Add(5 * time.Second); !there(e) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	if !there(e) {
+		t.Fatal("no note")
+	}
+	e.send(ipc.CtrlCaptureStop)
+	e.logged("locked the desktop after use")
+	for end := time.Now().Add(5 * time.Second); there(e) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	if there(e) {
+		t.Fatal("the note is still there after the lock")
+	}
+
+	// The next helper: locks, or forgets it when that is off
+	for mode, locks := range map[string]int{lockHeadless: 1, lockOff: 0} {
+		d = &fakeDesk{}
+		e = newLockEnv(t, mode, d)
+		e.h.after.note = note
+		e.h.lockOwed() // nothing there: nothing happens
+		if e.h.after.timer != nil {
+			t.Fatal("a lock is due without a note")
+		}
+		e.h.keepNote(true)
+		e.h.lockOwed()
+		time.Sleep(3 * lockDelay)
+		if d.count() != locks || there(e) {
+			t.Errorf("%s: %d locks, note %v", mode, d.count(), there(e))
+		}
+	}
+
+	// Ended with a device connected: the desktop in front of the machine is not locked under it, a headless one is
+	for _, seated := range []bool{true, false} {
+		d = &fakeDesk{seated: seated, idle: time.Hour}
+		e = newLockEnv(t, lockAny, d)
+		e.h.after.note = note
+		ctx, stop := context.WithCancel(context.Background())
+		e.ctx = ctx
+		e.gw.Close()
+		<-e.done
+		e.connect()
+		e.start()
+		stop()
+		<-e.done
+		e.h.lockAtExit()
+		if (d.count() == 0) != seated || there(e) != seated {
+			t.Errorf("seated=%v: %d locks, note %v", seated, d.count(), there(e))
+		}
+		e.h.keepNote(false)
+	}
+}
+
+// The log says when the setting does nothing
+func TestLockAfterUseSaysSo(t *testing.T) {
+	e := newLockEnv(t, lockHeadless, &fakeDesk{seated: true})
+	e.gw.Close()
+	<-e.done
+	e.connect()
+	e.logged("will not be locked after use")
 }
 
 // The gateway went away, and with it the devices; and the helper itself ends before the time is up

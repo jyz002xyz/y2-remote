@@ -72,7 +72,8 @@ type serveEnv struct {
 	clock  time.Time
 	cmu    sync.Mutex
 	done   chan struct{}
-	caps   []string // what the gateway declares at the next connect
+	caps   []string        // what the gateway declares at the next connect
+	ctx    context.Context // of the next connect (nil: never ends)
 }
 
 func newServeEnv(t *testing.T) *serveEnv {
@@ -102,9 +103,13 @@ func (e *serveEnv) connect() {
 	ctls, done := make(chan *ipc.Control, 100), make(chan struct{})
 	e.ctls, e.done = ctls, done
 	hc, gc := net.Pipe()
+	ctx := e.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		defer close(done)
-		e.h.serve(context.Background(), hc)
+		e.h.serve(ctx, hc)
 	}()
 	gw, err := ipc.Handshake(gc, ipc.Hello{Role: ipc.RoleGateway, Capabilities: e.caps}, 3*time.Second)
 	if err != nil {
