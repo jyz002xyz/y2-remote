@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -830,7 +831,14 @@ var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
-		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js"}
+		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js", "/practice.js": "practice.js"}
+)
+
+// The practice page is index.html with practice.js before app.js: the same page, with a computer that exists only in the
+// browser. It does not use the host (no /ws)
+const (
+	appScript      = `<script src="/app.js"></script>`
+	practiceScript = `<script src="/practice.js"></script>`
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -853,6 +861,20 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		s.serveFile(w, r, "login.html") // only the login page when not authenticated
+	})
+	mux.HandleFunc("GET /practice", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.auth.SessionFromCookie(r); !ok {
+			s.serveFile(w, r, "login.html") // login.js comes back here
+			return
+		}
+		b, err := os.ReadFile(filepath.Join(s.cfg.WebDir, "index.html"))
+		if err != nil || bytes.Count(b, []byte(appScript)) != 1 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Clear-Site-Data", clearCache)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(bytes.Replace(b, []byte(appScript), []byte(practiceScript+"\n"+appScript), 1))
 	})
 	mux.HandleFunc("GET /enroll", func(w http.ResponseWriter, r *http.Request) { s.serveFile(w, r, "login.html") })
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {

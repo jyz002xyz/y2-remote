@@ -496,6 +496,8 @@ button {
   cursor: pointer;
 }
 
+.card button.second { background: transparent; border-color: #567; }
+
 #hud button { padding: 2px 8px; font-size: 12px; }
 
 button:disabled { opacity: 0.5; cursor: default; }

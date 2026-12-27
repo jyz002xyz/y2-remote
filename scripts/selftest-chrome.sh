@@ -81,6 +81,10 @@ pids+=("$low_pid")
 Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 sound >"$tmp/sound.log" 2>&1 &
 sound_pid=$!
 pids+=("$sound_pid")
+# The practice page
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 practice >"$tmp/practice.log" 2>&1 &
+practice_pid=$!
+pids+=("$practice_pid")
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
@@ -654,6 +658,9 @@ cat "$tmp/low-trust.log"
 echo "=== the sound of the host (ran beside the checks above)"
 wait "$sound_pid" || status=1
 cat "$tmp/sound.log"
+echo "=== the practice page (ran beside the checks above)"
+wait "$practice_pid" || status=1
+cat "$tmp/practice.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

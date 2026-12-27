@@ -4,11 +4,13 @@
 # directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
 # also runs alone, in about a minute.
 #
-# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound]
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound|practice]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
 # low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default).
 # sound: no interruptions; the mock helper has a tone, which the browser must hear (ports 18523/18524 by default).
+# practice: no interruptions; does the exercises of the practice page, during which the gateway must see no connection
+# (ports 18543/18544 by default). Y2_HUD_SHOTS=DIR keeps screenshots of it.
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,6 +19,7 @@ y2_sandbox_init
 secs=${1:-180}
 port=${Y2_SELFTEST_INTERRUPT_PORT:-18493}
 mock_args=() gw_args=() cdp_args=() interrupt=1 want_timeouts=1 # the one connection whose page does not answer
+want_clients=0 # not counted
 case ${2:-} in
   '') ;;
   windows)
@@ -30,6 +33,10 @@ case ${2:-} in
   sound)
     port=${Y2_SELFTEST_SOUND_PORT:-18523}
     mock_args=(-sound) cdp_args=(-sound) interrupt=0 want_timeouts=0
+    ;;
+  practice)
+    port=${Y2_SELFTEST_PRACTICE_PORT:-18543}
+    cdp_args=(-practice ${Y2_HUD_SHOTS:+-hud-shots "$Y2_HUD_SHOTS"}) interrupt=0 want_timeouts=0 want_clients=2
     ;;
   *) echo "unknown variant $2" >&2; exit 2 ;;
 esac
@@ -86,6 +93,11 @@ if ((interrupt)); then cdp_args+=(-interrupt "127.0.0.1:$((port + 1))" -interrup
 n=$(grep -c '"reason":"input_resume_timeout"' "$tmp/state/y2-remote/audit.log" || true)
 if ((status == 0 && n != want_timeouts)); then
   echo "  ✘ [interrupted] $n connections in the audit log with reason input_resume_timeout, want $want_timeouts" >&2
+  status=1
+fi
+n=$(grep -c 'msg="client connected"' "$tmp/gateway.log" || true)
+if ((status == 0 && want_clients && n != want_clients)); then
+  echo "  ✘ [practice] the gateway saw $n connections, want $want_clients: before and after the practice" >&2
   status=1
 fi
 grep -E 'msg="(WebRTC connection state|input resumed)' "$tmp/gateway.log" | sed -E 's/^time=[^T]*T([^+ ]*)[^ ]* level=[A-Z]+ /    \1 /; s/ session=[^ ]*//' || true

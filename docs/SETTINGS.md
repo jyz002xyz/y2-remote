@@ -330,6 +330,10 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   open. The last 20 steps of connecting are kept too, under their technical names (`signaling`, `signaling_open`,
   `signaling_closed`, then WebRTC's `connecting`, `connected`, `disconnected`, `failed` …), because the page itself shows
   them in plain words. Pressing the button does not take the focus from the input field
+- Practice: "Log in and practice first" on the login page, or "Practice" in the Settings tab (address `/practice`), opens the same page with a
+  computer that exists only in the browser. It has seven short exercises for the fingers or the mouse, and for the keyboard. Nothing is sent to
+  the host, and another device that is connected stays connected (opening it from the Settings tab ends the connection of this one). The
+  settings are the same as usual, so what you change there stays; words typed there are not learned
 - Values stored on a device (localStorage) are per Origin. After the listen port changes, the new URL has no stored values, so the server defaults apply
 - Session cookies are not separated by port, but sessions are lost when the gateway restarts, so you log in again with your passkey at the new URL
   (passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes)
