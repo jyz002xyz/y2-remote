@@ -162,30 +162,58 @@ func TestCountStop(t *testing.T) {
 }
 
 // The client connects again while the message that sharing was stopped is on its way: the helper takes the capture_start
-// after it stopped, so it has to be told to stop again
+// after it stopped, so it has to be told to stop again. "Reconnect" still starts it, as after any other stop
 func TestStoppedWhileReconnecting(t *testing.T) {
 	s := newTestServer(t, base())
 	h := withHelper(t, s, stopCaps)
 	c := login(t, s)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	ws := dialWS(t, srv.URL, c)
+	dial := func(query string) *websocket.Conn {
+		ws := dialWSQuery(t, srv.URL, query, c)
+		t.Cleanup(func() { ws.CloseNow() })
+		return ws
+	}
 	next := func(kind string) {
 		t.Helper()
 		if h.nextControl(t, kind, 3*time.Second) == nil {
 			t.Fatalf("no %s", kind)
 		}
 	}
+	ws := dial("")
 	next(ipc.CtrlCaptureStart)
 	ws.CloseNow()
 	next(ipc.CtrlCaptureStop)
-	ws = dialWS(t, srv.URL, c)
-	t.Cleanup(func() { ws.CloseNow() })
+	dial("")
 	next(ipc.CtrlCaptureStart)
 	h.send(t, &ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedExternal})
 	next(ipc.CtrlCaptureStop)
 	if h.nextControl(t, ipc.CtrlCaptureStart, 300*time.Millisecond) != nil {
 		t.Fatal("started again")
+	}
+	s.mu.Lock()
+	sid := s.cur.sid
+	s.mu.Unlock()
+	s.tellStopped(sid, s.stoppedReason(), func(_ any, arrived func()) { arrived() })
+	dial("?resume=1")
+	next(ipc.CtrlCaptureStart)
+}
+
+// "Reconnect" on a client that was not told does not undo a stop that comes while it is handled
+func TestStoppedWhileResuming(t *testing.T) {
+	s := newTestServer(t, base())
+	s.stoppedMu.Lock() // as setStopped has it
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.resume(&session{sid: "not told", log: s.log})
+	}()
+	time.Sleep(50 * time.Millisecond) // until resume waits for stoppedMu
+	s.setStoppedLocked(ipc.CaptureClosedExternal)
+	s.stoppedMu.Unlock()
+	<-done
+	if s.stoppedReason() == "" {
+		t.Fatal("no longer stopped")
 	}
 }
 

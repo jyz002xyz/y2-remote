@@ -52,6 +52,11 @@ func (s *Server) loadStopped() {
 func (s *Server) setStopped(reason string) (was string) {
 	s.stoppedMu.Lock() // keeps the file in step with the state
 	defer s.stoppedMu.Unlock()
+	return s.setStoppedLocked(reason)
+}
+
+// setStoppedLocked is setStopped (call with stoppedMu held).
+func (s *Server) setStoppedLocked(reason string) (was string) {
 	s.mu.Lock()
 	was = s.stopped
 	s.stopped = reason
@@ -145,10 +150,16 @@ func (s *Server) stoppedReason() string {
 // resume handles a connection made with "Reconnect". A device that was disconnected before sharing was stopped does
 // not know about it: its "Reconnect" only connects, it is told, and pressing the button again starts sharing.
 func (s *Server) resume(ss *session) {
+	s.stoppedMu.Lock() // sharing that is stopped between the check and the change stays stopped
 	s.mu.Lock()
 	untold := s.stopped != "" && !s.stoppedTold[ss.sid]
 	tooSoon := s.stopped != "" && time.Now().Before(s.resumeAfter)
 	s.mu.Unlock()
+	was := ""
+	if !untold && !tooSoon {
+		was = s.setStoppedLocked("")
+	}
+	s.stoppedMu.Unlock()
 	if tooSoon {
 		ss.log.Info("screen sharing was stopped on the host repeatedly; it stays stopped for a while")
 		return
@@ -157,7 +168,7 @@ func (s *Server) resume(ss *session) {
 		ss.log.Info("screen sharing was stopped on the host, which this client was not told yet; it stays stopped until the client asks again")
 		return
 	}
-	if was := s.setStopped(""); was != "" {
+	if was != "" {
 		ss.log.Info("a client asked for screen sharing again after it was stopped on the host")
 		s.audit.Write("sharing_resumed", map[string]any{"session": audit.Ref(ss.sid), "conn": ss.conn, "remote": ss.remote})
 		return
