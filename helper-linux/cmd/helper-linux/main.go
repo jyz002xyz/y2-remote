@@ -187,7 +187,7 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
-		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}},
+		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}, note: filepath.Join(filepath.Dir(*sock), "lock-due")},
 		canSound:    soundUsable(*sound, capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
@@ -221,6 +221,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); l.Close() }()
+	h.lockOwed()
 
 	var busy atomic.Bool
 	for {
@@ -242,8 +243,9 @@ func main() {
 			h.serve(ctx, c)
 		}()
 	}
-	// Wait for serve's cleanup (release everything and stop the session) to finish
-	for i := 0; i < 50 && busy.Load(); i++ {
+	// Wait for serve's cleanup (release everything and stop the session) to finish. Stopping the encoder alone may take
+	// 5 seconds, and only after all of it is it known whether a lock is due
+	for i := 0; i < 200 && busy.Load(); i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
 	h.lockAtExit()
@@ -869,14 +871,17 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			reason := "ipc_disconnect"
 			if ctx.Err() != nil {
 				reason = "shutdown"
+				h.after.mu.Lock()
+				h.after.cut = true
+				h.after.mu.Unlock()
 			}
 			h.stopCapture(cp, endedByHelper, reason, l.keyField)
 			select {
 			case <-cp.sess.Done(): // also stopped on the host: the next connection has to know
 				h.reportClosedOutside(l)
 			default:
-				h.deviceLeft()
 			}
+			h.deviceLeft()
 		}
 	}()
 
@@ -954,6 +959,9 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 					h.log.Info("screen sharing was stopped on the host while it was starting")
 					cp = nil
 					h.reportClosedOutside(l)
+					if lockDue {
+						h.deviceLeft()
+					}
 					endLockWatch = h.reportLock(ctx, l)
 				} else if err != nil {
 					h.log.Error("cannot start the screen sharing session", "err", err)
@@ -967,6 +975,9 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 						h.log.Debug("cannot send input_scene", "err", err)
 					}
 				} else {
+					if h.after.on() {
+						h.keepNote(true)
+					}
 					sendTextMethod(c, cp)
 					h.sendScrollPref(c)
 					sendCursorMode(c, cp)
@@ -982,8 +993,8 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 					endLockWatch()
 					endLockWatch = h.reportLock(ctx, l)
 				default:
-					h.deviceLeft()
 				}
+				h.deviceLeft()
 				cp = nil
 			}
 			continue
@@ -1031,6 +1042,7 @@ func (h *helper) endClosedOutside(l *link, cp *capture) {
 	cp.sound.end()
 	h.reportClosedOutside(l)
 	h.stopCapture(cp, endedByExternal, "session_closed", l.keyField)
+	h.deviceLeft()
 }
 
 // reportClosedOutside counts a close from outside and sends capture_closed.

@@ -79,7 +79,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 ### Locking after use
 
 With `lock-after-use`, the helper locks the GNOME desktop one minute after the last device has left, or at once when the helper
-itself ends in that minute. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
+itself ends in that minute. If the helper ended without locking (it crashed, for example), the next one does it a minute after it started. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
 
 | Value | Headless session | Desktop in front of the machine |
 |---|---|---|
@@ -89,8 +89,12 @@ itself ends in that minute. If a device comes back before that (you loaded the p
 
 - **`any` can shut you out**: GNOME does not share the desktop in front of the machine while it is locked, so after every use you have to go
   there once. The page says so when you connect. Do not choose it if you use that desktop while you are away
-- `any` does not lock while someone is using the machine's own keyboard or mouse, and neither value locks after sharing was stopped on the
-  machine (the stop button in the top bar)
+- When the helper is restarted while a device is connected (for an update, for example), the desktop in front of the machine is not locked at
+  once: a device that connects again within a minute can go on. A headless session is locked at once
+- `any` does not lock if someone uses the machine's own keyboard or mouse in that minute
+- After sharing was stopped on the machine (the stop button in the top bar), the desktop is locked a minute later, too: sharing also stops
+  when nobody is there, for example because a monitor went away
+- `headless` does nothing if the helper runs in the desktop in front of the machine. The log says so when the gateway connects
 - If locking is switched off in GNOME, the helper tries a few times and then writes an error to its log
 
 ## 2. Running as a service (user units)

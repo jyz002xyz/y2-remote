@@ -49,14 +49,37 @@ func (Desk) Idle(ctx context.Context) (time.Duration, error) {
 // Seated reports whether the desktop is the one in front of the machine (it has a seat; a headless session has none).
 // GNOME does not share that one while it is locked, so that nobody can unlock it from a device.
 func (Desk) Seated(ctx context.Context) (bool, error) {
-	c, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
+	v, err := display(ctx, "Seat")
 	if err != nil {
 		return false, err
+	}
+	return seatOf(v)
+}
+
+// Locked reports whether the desktop is locked, from the LockedHint that GNOME sets. The screen saver's GetActive is
+// also true while the screen is only dark, and then a key opens the desktop.
+func (Desk) Locked(ctx context.Context) (bool, error) {
+	v, err := display(ctx, "LockedHint")
+	if err != nil {
+		return false, err
+	}
+	locked, ok := v.(bool)
+	if !ok {
+		return false, errors.New("unexpected answer from logind about the lock")
+	}
+	return locked, nil
+}
+
+// display reads a property of the logind session of this user's desktop.
+func display(ctx context.Context, property string) (any, error) {
+	c, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
+	if err != nil {
+		return nil, err
 	}
 	defer c.Close()
 	var user dbus.ObjectPath
 	if err := c.Object(ldName, ldPath).CallWithContext(ctx, ldManager+".GetUser", 0, uint32(os.Getuid())).Store(&user); err != nil {
-		return false, err
+		return nil, err
 	}
 	get := func(p dbus.ObjectPath, iface, name string) (any, error) {
 		var v dbus.Variant
@@ -65,19 +88,16 @@ func (Desk) Seated(ctx context.Context) (bool, error) {
 	}
 	v, err := get(user, ldUser, "Display")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	display, ok := objectOf(v)
+	session, ok := objectOf(v)
 	if !ok {
-		return false, errors.New("logind knows no desktop of this user")
+		return nil, errors.New("logind knows no desktop of this user")
 	}
-	if !graphical(ctx, c, display) {
-		return false, errors.New("the session that logind has as the desktop is not a graphical one")
+	if !graphical(ctx, c, session) {
+		return nil, errors.New("the session that logind has as the desktop is not a graphical one")
 	}
-	if v, err = get(display, ldSession, "Seat"); err != nil {
-		return false, err
-	}
-	return seatOf(v)
+	return get(session, ldSession, property)
 }
 
 // objectOf reads a logind (name, object path) pair; false if it names nothing.
