@@ -140,6 +140,7 @@ printf '\x01\x00\x00\x00\x08\x00\x00\x00\x00\x05\x00\x00\xd0\x02\x00\x00' >&3
 if read -r -t 3 line && [ "$line" = resend ]; then
   printf '\x01\x00\x00\x00\x08\x00\x00\x00\x00\x05\x00\x00\xd0\x02\x00\x00' >&3
 fi
+sleep 0.3 # what is still unread when y2-capture exits is dropped
 exit 1
 `
 	e := testEncoder(fakeCapture(t, script))
