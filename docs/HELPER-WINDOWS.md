@@ -111,8 +111,9 @@ frame and y2-wincap, which encodes only real frames, sends nothing, so the clien
   first frame is the whole current screen)
 - The client shows "No picture from the computer: its screen may be off, …" when the
   WebRTC connection has been up for 3 seconds without one decoded frame (all hosts: the client decides it from its own
-  statistics, so it also covers a Linux or macOS host that sends no picture; the Linux helper has no display-off
-  handling of its own). When the gateway reports the helper as not connected, it shows "No picture: y2-remote is not
+  statistics, so it also covers a Linux or macOS host that sends no picture). When the helper told the reason
+  (`no_picture`, IPC.md section 9.4; on Windows: capturing or encoding failed), it shows that instead. The Linux helper
+  does not turn the display on, but it tells that it is off. When the gateway reports the helper as not connected, it shows "No picture: y2-remote is not
   running on the computer (its helper is not connected)" instead (also when a picture came before: it is
   covered, see IPC.md section 9.3)
 - Locking (Win+L, or the policy to lock after inactivity) is not held off: the lock screen comes as before

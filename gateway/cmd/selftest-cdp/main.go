@@ -46,7 +46,7 @@ func main() {
 	cursorToggle := flag.Bool("cursor-toggle", false, "with -video-only, also turn \"Draw the host cursor locally\" off and on again and check that the drawing mode goes back and forth without disconnecting (sends no input)")
 	imeFlag := flag.Bool("ime", false, "also check Japanese input (input field position, composition text, notice) (start the mock helper with -ime-reverted; use with -text-methods ibus,clipboard)")
 	flag.BoolVar(&idleNoInput, "idle-no-input", false, "with -idle, skip the activity during the warning (mouse move) and send no input at all (for the real helper-linux)")
-	noVideo := flag.String("expect-no-video", "", "with -video-only, expect no picture instead of video reception and check the client's notice in the middle: screen (start the mock helper with -no-frames) or helper (start the gateway without a helper)")
+	noVideo := flag.String("expect-no-video", "", "with -video-only, expect no picture instead of video reception and check the client's notice in the middle: screen (start the mock helper with -no-frames), permission, display_off or failed (also with -no-picture and that reason) or helper (start the gateway without a helper)")
 	idleFlag := flag.Bool("idle", false, "check the idle disconnect (use with -video-only; start the gateway with a short -idle-timeout)")
 	textMethods := flag.String("text-methods", "", "also check switching how committed text is entered: the list the helper (mock) announces (ibus,clipboard or clipboard; empty to skip)")
 	flag.StringVar(&settingsCmd, "settings-cmd", "", "also check a settings change: command run after the video check (sh -c; changes the listen port with y2-remotectl)")
@@ -98,7 +98,7 @@ func main() {
 		checks = videoChecks
 		switch *noVideo {
 		case "":
-		case "screen", "helper":
+		case "screen", "helper", "permission", "display_off", "failed":
 			if *wantVideo != "" || *cursorToggle || *idleFlag {
 				fmt.Fprintln(os.Stderr, "-expect-no-video cannot be used with -want-video-info, -cursor-toggle or -idle")
 				os.Exit(2)
@@ -107,7 +107,7 @@ func main() {
 			checks = append(append([]check(nil), videoChecks[:len(videoChecks)-1]...),
 				check{"[no picture] the notice in the middle (" + *noVideo + ")", regexp.MustCompile(`^SELFTEST no_video ` + *noVideo + `$`)})
 		default:
-			fmt.Fprintln(os.Stderr, "-expect-no-video must be screen or helper")
+			fmt.Fprintln(os.Stderr, "-expect-no-video must be screen, helper, permission, display_off or failed")
 			os.Exit(2)
 		}
 		if *wantVideo != "" {

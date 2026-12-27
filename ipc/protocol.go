@@ -133,6 +133,9 @@ const (
 	// set_sound asks for it, answers with sound_state, and stops when screen sharing ends or the connection closes
 	// (added 2026-12-27)
 	CapSound = "sound"
+	// CapNoPicture is declared by the gateway: it understands CONTROL no_picture. The helper sends that message only to a
+	// gateway that declares it, as an older one closes the connection on an unknown CONTROL (added 2026-12-28)
+	CapNoPicture = "no_picture"
 )
 
 // Secure input scenes (CONTROL input_scene)

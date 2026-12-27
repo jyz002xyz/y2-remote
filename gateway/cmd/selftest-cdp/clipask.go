@@ -149,7 +149,7 @@ const (
 	askAllow   = `Choose "Allow" in the browser's question about the clipboard`
 	askRefused = `The clipboard could not be read. Try again, then press "Paste"`
 	askAgain   = `The clipboard could not be read again. Another way: click the remote screen and press {key}`
-	askTouch   = `The clipboard could not be read again. Another way: on the Input tab, touch and hold "Send as keystrokes" and paste there (only characters on the keyboard)`
+	askTouch   = `The clipboard could not be read again. Another way: touch and hold the box below, and choose "Paste"`
 	askBlocked = `The browser blocks reading the clipboard on this site. Allow "Clipboard" in the site settings (the icon at the left of the address), then try again`
 )
 
@@ -219,16 +219,59 @@ func checkClipAsk(ctx context.Context, cdp *client, lines <-chan string, lang, o
 			return err
 		}
 		// Which other way is offered follows the pointer of the device
-		again := askAgain
+		again, box := askAgain, "0"
 		if v, err := evaluate(ctx, cdp, `String(matchMedia('(pointer: coarse)').matches)`); err != nil {
 			return err
 		} else if v == "true" {
-			again = askTouch
+			again, box = askTouch, "1"
 		}
 		if err := steps(see(at+"refused again: another way", "clip-ask", again),
+			want(at+"a box to paste into, only for touch", `String(document.getElementById('clip-ask-box').getClientRects().length)`, box),
 			down("clip-ask-close"), up, see(at+"closed", "clip-ask", "")); err != nil {
 			return err
 		}
+	}
+
+	// The box: typing does nothing, and a paste is sent as the button would have sent it, without getting into the page
+	touch := func(on bool) error {
+		_, err := cdp.call(ctx, "Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "pointer", "value": map[bool]string{true: "coarse"}[on]}}})
+		return err
+	}
+	if err := touch(true); err != nil {
+		return fmt.Errorf("Emulation.setEmulatedMedia: %w", err)
+	}
+	if v, err := evaluate(ctx, cdp, `String(matchMedia('(pointer: coarse)').matches)`); err != nil {
+		return err
+	} else if v != "true" { // Chrome cannot pretend it: answer for the page
+		if err := a.js(`(window.__y2Media = matchMedia, window.matchMedia = (q) => q === '(pointer: coarse)' ? { matches: true } : window.__y2Media.call(window, q), 'ok')`); err != nil {
+			return err
+		}
+		defer func() { _, _ = evaluate(ctx, cdp, `(window.matchMedia = window.__y2Media, 'ok')`) }()
+	}
+	refuse := js(`window.__y2Ask.refuse()`)
+	if err := steps(down("clip-send"), up, want("one read (box)", `String(window.__y2Ask.reads.length)`, "1"), refuse, see("refused (box)", "clip-ask", askRefused),
+		down("clip-ask-retry"), up, want("one more read (box)", `String(window.__y2Ask.reads.length)`, "1"), refuse, see("the box", "clip-ask", askTouch),
+		down("clip-ask-box"), up, want("the box has the focus", `document.activeElement.id`, "clip-ask-box"),
+		func() error {
+			_, err := cdp.call(ctx, "Input.insertText", map[string]any{"text": "typed"})
+			return err
+		},
+		want("typing does nothing", `document.getElementById('clip-ask-box').textContent`, ""),
+		js(fmt.Sprintf(`(() => { const d = new DataTransfer(); d.setData('text/plain', %q); d.setData('text/html', '<b>x</b>');
+			document.getElementById('clip-ask-box').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return 'ok'; })()`, clipText+" box"))); err != nil {
+		return err
+	}
+	if err := expectWithout(ctx, lines, []check{
+		{"[clipboard ask] the box: the text was sent to the host", regexp.MustCompile(`^SELFTEST clip sent kind=text$`)},
+		{"[clipboard ask] the box: the host announced it back", regexp.MustCompile(`^SELFTEST clip received kind=text items=1$`)},
+	}, regexp.MustCompile(`^SELFTEST clip paste key sent`), "[clipboard ask] the box must not press the paste key of \"Send clipboard to host\""); err != nil {
+		return err
+	}
+	if err := steps(see("closed after the paste", "clip-ask", ""), want("nothing got into the page", `document.getElementById('clip-ask-box').innerHTML`, "")); err != nil {
+		return err
+	}
+	if err := touch(false); err != nil {
+		return err
 	}
 
 	// Reading after "Try again" sends, once, what the first button would have sent (from here on in a large window)

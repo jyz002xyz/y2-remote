@@ -530,7 +530,23 @@ const (
 	// itself. Off is assumed when screen sharing starts and ends
 	CtrlSetSound   = "set_sound"
 	CtrlSoundState = "sound_state"
+	// CtrlNoPicture tells why there is no picture although screen sharing was asked for (helper -> gateway, only to a
+	// gateway with the no_picture capability; added 2026-12-28): reason. Sent only when the helper knows the reason; it
+	// holds until the next video frame. Error texts stay in the helper's log
+	CtrlNoPicture = "no_picture"
 )
+
+// Reasons of CONTROL no_picture
+const (
+	NoPicturePermission = "permission"  // the system does not allow screen recording (macOS)
+	NoPictureDisplayOff = "display_off" // the display is off
+	NoPictureFailed     = "failed"      // capturing or encoding failed
+)
+
+// IsNoPicture reports whether r is a known reason of no_picture.
+func IsNoPicture(r string) bool {
+	return r == NoPicturePermission || r == NoPictureDisplayOff || r == NoPictureFailed
+}
 
 // Sources of CONTROL key_source
 const (
@@ -575,7 +591,7 @@ type Control struct {
 	Counts *InputCounts `json:"counts,omitempty"`
 	// Active is used only by desktop, input_blocked, elevated_front, set_sound and sound_state (required)
 	Active *bool `json:"active,omitempty"`
-	// Reason is used only by capture_closed (required; CaptureClosed*)
+	// Reason is used only by capture_closed (required; CaptureClosed*) and no_picture (required; NoPicture*)
 	Reason string `json:"reason,omitempty"`
 	// Source is used only by key_source (required; KeySource*)
 	Source string `json:"source,omitempty"`
@@ -587,12 +603,13 @@ func (c *Control) Validate() error {
 	if (c.Kind == CtrlInputScene) != (c.Scene != "") || (c.Kind == CtrlHostLayout) != (c.Layout != "") ||
 		(c.Kind == CtrlInputCounts) != (c.Counts != nil) ||
 		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked || c.Kind == CtrlElevatedFront || c.Kind == CtrlSetSound || c.Kind == CtrlSoundState) != (c.Active != nil) ||
-		(c.Kind == CtrlCaptureClosed) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
+		(c.Kind == CtrlCaptureClosed || c.Kind == CtrlNoPicture) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
 		return invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (%s)", c.Kind)
 	}
 	switch c.Kind {
 	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest, CtrlDesktop,
-		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered, CtrlSetSound, CtrlSoundState:
+		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered, CtrlSetSound, CtrlSoundState,
+		CtrlNoPicture:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
 			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
 			return invalid("%s has extra fields", c.Kind)
@@ -605,6 +622,9 @@ func (c *Control) Validate() error {
 		}
 		if c.Kind == CtrlCaptureClosed && c.Reason != CaptureClosedExternal && c.Reason != CaptureClosedRepeated {
 			return invalid("invalid capture_closed reason (%q)", c.Reason)
+		}
+		if c.Kind == CtrlNoPicture && !IsNoPicture(c.Reason) {
+			return invalid("invalid no_picture reason (%q)", c.Reason)
 		}
 		if c.Kind == CtrlKeySource && c.Source != KeySourceDirect && c.Source != KeySourceKeyField {
 			return invalid("invalid key_source source (%q)", c.Source)

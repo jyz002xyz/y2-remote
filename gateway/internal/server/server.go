@@ -315,6 +315,10 @@ type Server struct {
 	// inputBlocked is the helper's last input_blocked (the host drops injected input, e.g. an elevated window is in
 	// the foreground on Windows). Reset with inputScene; replayed when the control channel opens
 	inputBlocked bool
+	// noPicture is why the helper has no picture (reason of no_picture; nil: not told). Until a video frame arrives or
+	// capturing is not wanted any more; also while the helper connects again, as it does after a failure. Atomic: read
+	// for every frame
+	noPicture atomic.Pointer[string]
 	// soundOn is the helper's last sound_state (sound.go)
 	soundOn bool
 	// stopped is why screen sharing was stopped on the host (reason of capture_closed; "" while it was not). Kept until
@@ -513,6 +517,9 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 	if s.stoppedReason() != "" {
 		return // stopped on the host: nothing is shown, whatever the helper sends
 	}
+	if s.noPicture.Load() != nil && s.noPicture.Swap(nil) != nil {
+		s.sendToClient(noPictureMsg(""))
+	}
 	if f.Keyframe {
 		if plid, ok := rtc.ProfileLevelID(f.Data); ok {
 			s.mu.Lock()
@@ -584,6 +591,7 @@ func (s *Server) updateCapture() {
 		s.inputScene = "" // the helper reports the scene again when capturing starts
 		s.inputBlocked = false
 		s.soundOn = false
+		s.noPicture.Store(nil)
 	}
 	s.mu.Unlock()
 	if s.link != nil { // test servers without a helper connection
@@ -1027,6 +1035,12 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			s.logHelper(s.helperLevel, "helper reports injected input blocked by the host", "blocked", *c.Active)
 		}
 		s.sendToClient(inputBlockedMsg(*c.Active))
+	case ipc.CtrlNoPicture:
+		// Kept for a client whose control channel opens later (the helper tells it once)
+		if prev := s.noPicture.Swap(&c.Reason); prev == nil || *prev != c.Reason {
+			s.logHelper(s.helperLevel, "the helper has no picture", "reason", c.Reason)
+		}
+		s.sendToClient(noPictureMsg(c.Reason))
 	case ipc.CtrlSoundState:
 		s.setSoundState(*c.Active)
 	case ipc.CtrlInputCounts:
@@ -1716,6 +1730,9 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 			}
 			if blocked {
 				p.SendControl(inputBlockedMsg(true))
+			}
+			if r := s.noPicture.Load(); r != nil {
+				p.SendControl(noPictureMsg(*r))
 			}
 			if r := s.stoppedReason(); r != "" {
 				s.tellStopped(ss.sid, r, p.SendControlArrived)

@@ -7,6 +7,19 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+// Only the modes in which the display is off count as off: not "on", not "unsupported" (-1, a virtual display) and not a
+// value of another type.
+func TestPowerSaveOff(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want bool
+	}{{int32(0), false}, {int32(1), true}, {int32(2), true}, {int32(3), true}, {int32(-1), false}, {uint32(3), false}, {nil, false}} {
+		if got := powerSaveOff(c.v); got != c.want {
+			t.Errorf("powerSaveOff(%T %v) = %v, want %v", c.v, c.v, got, c.want)
+		}
+	}
+}
+
 // state mimics a GetCurrentState reply (godbus converts a(ssss)... to [][]any).
 func state(lms ...[]any) []any {
 	return []any{uint32(1), [][]any{}, lms, map[string]any{}}

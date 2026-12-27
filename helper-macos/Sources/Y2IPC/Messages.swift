@@ -477,13 +477,14 @@ public struct Control: Equatable {
     public func validate() throws {
         if (kind == ControlKind.inputScene) != (scene != "") || (kind == ControlKind.hostLayout) != (layout != "")
             || (kind == ControlKind.inputCounts) != (counts != nil) || (kind == ControlKind.desktop) != (active != nil)
-            || (kind == ControlKind.captureClosed) != (reason != "")
+            || (kind == ControlKind.captureClosed || kind == ControlKind.noPicture) != (reason != "")
             || (kind == ControlKind.keySource) != (source != "") {
             throw invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (\(kind))")
         }
         switch kind {
         case ControlKind.inputScene, ControlKind.hostLayout, ControlKind.inputCounts, ControlKind.secureInputRefused,
-             ControlKind.inputCountsRequest, ControlKind.desktop, ControlKind.captureClosed, ControlKind.keySource:
+             ControlKind.inputCountsRequest, ControlKind.desktop, ControlKind.captureClosed, ControlKind.keySource,
+             ControlKind.noPicture:
             if hasVideoOrText || natural != nil || method != "" || methods != nil || mode != "" || modes != nil {
                 throw invalid("\(kind) has extra fields")
             }
@@ -494,6 +495,9 @@ public struct Control: Equatable {
             if kind == ControlKind.captureClosed && reason != CaptureClosed.external
                 && reason != CaptureClosed.repeated {
                 throw invalid("invalid capture_closed reason")
+            }
+            if kind == ControlKind.noPicture && !NoPicture.isReason(reason) {
+                throw invalid("invalid no_picture reason")
             }
             if kind == ControlKind.keySource && source != KeySource.direct && source != KeySource.keyField {
                 throw invalid("invalid key_source source")

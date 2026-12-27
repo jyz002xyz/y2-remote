@@ -171,6 +171,17 @@ final class GatewaySession {
                 startClipboard()
             } catch {
                 log.error("cannot start the screen sharing session", ["err": error])
+                if conn.remote.has(Capability.noPicture) {  // an older gateway does not know the message
+                    let reason: String
+                    if !SystemState.hasScreenCapturePermission() {
+                        reason = NoPicture.permission
+                    } else if DisplayPower.isOff(SystemState.displayID(preferred: env.options.display)) {
+                        reason = NoPicture.displayOff
+                    } else {
+                        reason = NoPicture.failed
+                    }
+                    send(.control(Control(kind: ControlKind.noPicture, reason: reason)))
+                }
             }
         case ControlKind.captureStop:
             if capture != nil {

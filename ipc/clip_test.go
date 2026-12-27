@@ -127,6 +127,8 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &Control{Kind: CtrlElevatedFront, Active: new(true)}, false},
 		{RoleHelper, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, true},
 		{RoleGateway, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, false},
+		{RoleHelper, &Control{Kind: CtrlNoPicture, Reason: NoPictureFailed}, true},
+		{RoleGateway, &Control{Kind: CtrlNoPicture, Reason: NoPictureFailed}, false},
 		{RoleHelper, &Control{Kind: CtrlTextUndelivered}, true},
 		{RoleGateway, &Control{Kind: CtrlTextUndelivered}, false},
 		{RoleGateway, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, true},
@@ -154,6 +156,10 @@ func TestSecureInputControls(t *testing.T) {
 		{Kind: CtrlElevatedFront},                                    // no active
 		{Kind: CtrlElevatedFront, Active: new(true), Text: "x"},      // never names the window or the program
 		{Kind: CtrlReleaseAll, Active: new(true)},                    // active only in desktop, input_blocked and elevated_front
+		{Kind: CtrlNoPicture},                                        // no reason
+		{Kind: CtrlNoPicture, Reason: CaptureClosedExternal},         // a reason of another kind
+		{Kind: CtrlCaptureClosed, Reason: NoPictureFailed},           // the same, the other way round
+		{Kind: CtrlNoPicture, Reason: NoPictureFailed, Text: "x"},    // never the error text
 		{Kind: CtrlTextUndelivered, Text: "x"},                       // never the dropped text
 		{Kind: CtrlTextUndelivered, Active: new(true)},               // no fields
 	}

@@ -206,6 +206,11 @@ func inputBlockedMsg(active bool) map[string]any {
 	return map[string]any{"type": "input_blocked", "active": active}
 }
 
+// noPictureMsg is the control message for the client: why there is no picture ("": there is one again).
+func noPictureMsg(reason string) map[string]any {
+	return map[string]any{"type": "no_picture", "reason": reason}
+}
+
 // inputSceneMsg is the control message for the client. Scene changes are never logged.
 func inputSceneMsg(scene string) map[string]any {
 	return map[string]any{"type": "input_scene", "scene": scene}

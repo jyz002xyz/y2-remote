@@ -70,7 +70,8 @@ var (
 	passwordKey    string
 	inputCounts    bool
 	noFrames       bool
-	soundOn        bool // -sound (declare sound and send a tone when asked; sound.go)
+	noPicture      string // -no-picture (the reason to report with no_picture; empty: none)
+	soundOn        bool   // -sound (declare sound and send a tone when asked; sound.go)
 )
 
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
@@ -110,7 +111,12 @@ func main() {
 	flag.BoolVar(&soundOn, "sound", false, "declare sound and send a tone when the gateway asks for it")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
+	flag.StringVar(&noPicture, "no-picture", "", "with -no-frames, tell the gateway why there is no picture (permission, display_off, failed; empty: not told)")
 	flag.Parse()
+	if noPicture != "" && (!noFrames || !ipc.IsNoPicture(noPicture)) {
+		fmt.Fprintln(os.Stderr, "-no-picture must be permission, display_off or failed, and needs -no-frames")
+		os.Exit(2)
+	}
 	if inputScene != "" && !ipc.IsScene(inputScene) {
 		fmt.Fprintln(os.Stderr, "-input-scene must be normal, locked, password or unknown")
 		os.Exit(2)
@@ -239,6 +245,11 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 	if inputScene != "" {
 		if err := c.Send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: inputScene}); err != nil {
+			return
+		}
+	}
+	if noPicture != "" && c.Remote().Has(ipc.CapNoPicture) {
+		if err := c.Send(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: noPicture}); err != nil {
 			return
 		}
 	}

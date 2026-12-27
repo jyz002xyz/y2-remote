@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -25,9 +26,13 @@ type fakeEncoder struct {
 	onMeta    func(cursor.Event)
 	keyframes *atomic.Int32
 	refreshes *atomic.Int32
+	err       error // Run fails with it at once
 }
 
 func (e *fakeEncoder) Run(ctx context.Context, out func(video.Frame) error) error {
+	if e.err != nil {
+		return e.err
+	}
 	e.onMeta(cursor.Monitor{Left: 0, Top: 0, Width: 1280, Height: 720})
 	e.onMeta(cursor.Format{Width: 1280, Height: 720})
 	px := make([]byte, 4*4*4)
@@ -111,6 +116,7 @@ type rig struct {
 	rf     *atomic.Int32 // refresh commands
 	done   chan struct{}
 	cancel context.CancelFunc
+	caps   []string // what the gateway declares at the next connect
 	// skipped holds the messages expect passed over, in order (the helper sends some concurrently)
 	skipped []ipc.Message
 }
@@ -157,7 +163,7 @@ func (r *rig) connect() {
 	r.cancel = cancel
 	msgs, done := r.msgs, r.done
 	go func() { defer close(done); _ = r.h.Serve(ctx, a) }()
-	gw, err := ipc.Handshake(b, ipc.Hello{Role: ipc.RoleGateway}, 2*time.Second)
+	gw, err := ipc.Handshake(b, ipc.Hello{Role: ipc.RoleGateway, Capabilities: r.caps}, 2*time.Second)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -172,6 +178,31 @@ func (r *rig) connect() {
 			msgs <- m
 		}
 	}()
+}
+
+// A failed capture is told to a gateway that understands no_picture, before the connection is closed; an older gateway
+// only sees the connection end
+func TestNoPictureFailed(t *testing.T) {
+	r := newRig(t, func(c *Config) {
+		c.NewEncoder = func(func(cursor.Event)) Encoder { return &fakeEncoder{err: errors.New("y2-wincap ended")} }
+	})
+	told := func() (reasons []string) {
+		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+		for m := range r.msgs { // until the connection ends
+			if c, ok := m.(*ipc.Control); ok && c.Kind == ipc.CtrlNoPicture {
+				reasons = append(reasons, c.Reason)
+			}
+		}
+		return reasons
+	}
+	if got := told(); len(got) != 0 {
+		t.Fatalf("an older gateway got %v", got)
+	}
+	r.caps = []string{ipc.CapNoPicture}
+	r.reconnect()
+	if got := told(); len(got) != 1 || got[0] != ipc.NoPictureFailed {
+		t.Fatalf("got %v", got)
+	}
 }
 
 // reconnect connects the gateway again to the same helper, after its last connection ended (done).
