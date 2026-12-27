@@ -25,13 +25,24 @@ func (r *soundRun) running() bool {
 	}
 }
 
+// end ends the recording without waiting for its end.
+func (r *soundRun) end() {
+	if r != nil {
+		r.cancel()
+	}
+}
+
 // stop ends the recording and waits for its end.
 func (r *soundRun) stop() {
 	if r != nil {
-		r.cancel()
+		r.end()
 		<-r.done
 	}
 }
+
+// soundUsable reports whether this helper can send the host's sound: not with sound = false in its own settings,
+// whatever the gateway asks for.
+func soundUsable(allowed bool, capture string) bool { return allowed && video.CanSound(capture) }
 
 // setSound starts or stops sending the host's sound (CONTROL set_sound). cp is nil while the screen is not shared:
 // nothing is recorded then. "On" is reported when the first packet was sent, "off" when nothing is recorded any more.

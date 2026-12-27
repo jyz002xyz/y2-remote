@@ -755,7 +755,8 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 			p.sink.RequestKeyframe()
 			return nil
 		case ipc.CtrlSetSound:
-			return p.setSound(*c.Active)
+			p.setSound(*c.Active)
+			return nil
 		}
 		return p.sendIfOpen(m)
 	}

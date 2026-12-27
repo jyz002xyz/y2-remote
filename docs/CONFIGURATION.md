@@ -71,6 +71,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | `cursor` | `auto` | `auto` (drawn on the client if y2-capture is available), `embedded` (drawn into the video) |
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
+| `sound` | `true` | Whether the helper sends what the host plays when a device asks for it. `false` refuses it whatever the gateway asks for |
 | `capture-bin`・`gst` | `y2-capture` in the same directory as the helper・`gst-launch-1.0` (from `PATH`) | Executables |
 | `socket`・`debug` | | Same as the gateway |
 

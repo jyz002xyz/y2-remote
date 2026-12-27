@@ -317,6 +317,10 @@ type Server struct {
 	inputBlocked bool
 	// soundOn is the helper's last sound_state (sound.go)
 	soundOn bool
+	// soundAsked is the last set_sound sent to the helper. soundMu is taken before mu
+	soundMu      sync.Mutex
+	soundAsked   bool
+	soundStopped time.Time // when a helper that sent unwanted sound was last told to stop
 	// stopped is why screen sharing was stopped on the host (reason of capture_closed; "" while it was not). Kept until
 	// a client asks for sharing again (stopped.go); stoppedMu keeps the file in step with it (taken before mu)
 	stopped      string

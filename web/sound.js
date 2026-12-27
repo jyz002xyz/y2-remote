@@ -92,6 +92,8 @@
         if (wanted && !away) o.send(true);
         show();
       },
+      // closed: nothing arrives without a connection. The switch stays for the next one
+      closed() { active = slow = false; show(); },
       available(yes) {
         o.row.hidden = !(yes && offered);
         if (!yes) { active = false; show(); }

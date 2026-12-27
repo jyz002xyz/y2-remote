@@ -217,16 +217,12 @@ func (p *Peer) SoundWanted() bool {
 	return t.on
 }
 
-// setSound handles set_sound from the page: the helper is asked to record only while the page wants the sound.
-func (p *Peer) setSound(on bool) error {
-	t := p.soundTrack()
-	if t == nil || !t.set(on) {
-		return nil
-	}
-	if p.hooks.OnSound != nil {
+// setSound handles set_sound from the page. The gateway asks the helper (hooks.OnSound): it knows whether another
+// connection has taken over.
+func (p *Peer) setSound(on bool) {
+	if t := p.soundTrack(); t != nil && t.set(on) && p.hooks.OnSound != nil {
 		p.hooks.OnSound(on)
 	}
-	return p.sendIfOpen(&ipc.Control{Kind: ipc.CtrlSetSound, Active: &on})
 }
 
 // endSound stops the sound when the connection ends, whether or not the page said so.
@@ -237,14 +233,8 @@ func (p *Peer) endSound() {
 	}
 	on := t.set(false)
 	t.close()
-	if !on {
-		return
-	}
-	if p.hooks.OnSound != nil {
+	if on && p.hooks.OnSound != nil {
 		p.hooks.OnSound(false)
-	}
-	if err := p.sink.Send(&ipc.Control{Kind: ipc.CtrlSetSound, Active: new(bool)}); err != nil {
-		p.log.Debug("cannot send set_sound", "err", err)
 	}
 }
 

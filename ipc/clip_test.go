@@ -131,6 +131,12 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &Control{Kind: CtrlTextUndelivered}, false},
 		{RoleGateway, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, true},
 		{RoleHelper, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, false},
+		{RoleHelper, &AudioFrame{Data: []byte{1}}, true},
+		{RoleGateway, &AudioFrame{Data: []byte{1}}, false},
+		{RoleGateway, &Control{Kind: CtrlSetSound, Active: new(bool)}, true},
+		{RoleHelper, &Control{Kind: CtrlSetSound, Active: new(bool)}, false},
+		{RoleHelper, &Control{Kind: CtrlSoundState, Active: new(bool)}, true},
+		{RoleGateway, &Control{Kind: CtrlSoundState, Active: new(bool)}, false},
 	}
 	for _, c := range cases {
 		if err := allowed(c.role, c.m); (err == nil) != c.ok {

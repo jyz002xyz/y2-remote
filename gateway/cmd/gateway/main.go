@@ -240,7 +240,7 @@ func runGateway() int {
 		level.Set(slog.LevelDebug)
 	}
 	if *devSelftest {
-		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags)["dev-selftest"]; !ok {
+		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags())["dev-selftest"]; !ok {
 			_ = openAudit()
 			return fail(2, "refusing to start", fmt.Errorf("dev-selftest can only be given on the command line"))
 		}
@@ -284,7 +284,7 @@ func runGateway() int {
 		return fail(2, "refusing to start", err)
 	}
 	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
-		Values: conffile.CommandLineValues(os.Args[1:], boolFlags)})
+		Values: conffile.CommandLineValues(os.Args[1:], boolFlags())})
 	mgr = settings.New(mopt)
 	if mgr.Begin() == settings.StartRestart {
 		return reexec(log)
@@ -568,8 +568,16 @@ func readLayers(specs []layerSpec) ([]settings.Layer, error) {
 	return out, nil
 }
 
-// boolFlags are the boolean flags (they take no separate value on the command line).
-var boolFlags = map[string]bool{"debug": true, "dev-selftest": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true}
+// boolFlags returns the boolean flags (they take no separate value on the command line).
+func boolFlags() map[string]bool {
+	m := map[string]bool{}
+	flag.VisitAll(func(f *flag.Flag) {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			m[f.Name] = true
+		}
+	})
+	return m
+}
 
 // ExitRestartFailed is the exit code when the gateway cannot re-execute itself (Restart=always in the user unit
 // starts it again).

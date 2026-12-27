@@ -23,6 +23,7 @@ Against requests arriving over the network, the security boundary is passkeys (W
 2. Input injection into the host (equivalent to arbitrary actions with that user's privileges)
 3. Authentication credentials (passkeys) and the privilege to perform administrative operations
 4. Typed characters (passwords may be typed)
+5. What the host plays (calls, notification sounds, videos), when a device listens to it
 
 ### Attackers and mitigations
 
@@ -80,6 +81,9 @@ the gateway then listens on that VPN or LAN instead of Tailscale.
 10. **You install a fake package**
     - Less likely: download only from this repository's Releases, and check the file with `gh attestation verify` ([Installation](README.md#installation-packages)). `SHA256SUMS` alone does not show a fake
 11. **It is used in a way it is not made for**: on the public internet, or one host shared by several people. The protections above assume neither
+12. **Whoever is connected hears the person at the host**: their calls, notification sounds and videos. Only after switching the sound on, but the host shows little of it ([ARCHITECTURE.md](docs/ARCHITECTURE.md#sound))
+    - Less likely: if other people use the host, turn the sound off for good with `sound = false`
+    - Less damage: the microphone is never recorded, and the audit log records when a device listened
 
 The protections come in this order:
 

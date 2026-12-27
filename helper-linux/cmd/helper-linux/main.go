@@ -102,6 +102,7 @@ func main() {
 	gst := flag.String("gst", "gst-launch-1.0", "gst-launch-1.0 executable")
 	cursorMode := flag.String("cursor", cursorAuto, "cursor handling: auto (if y2-capture is usable, receive it as metadata and draw it on the client; otherwise draw it into the video) / embedded (draw it into the video)")
 	captureBin := flag.String("capture-bin", "", "y2-capture executable (empty means y2-capture in the same directory as helper-linux)")
+	sound := flag.Bool("sound", true, "send what this computer plays when a device asks for it; false refuses it whatever the gateway says")
 	debug := flag.Bool("debug", false, "write debug logs (input type and code; never the content of TEXT)")
 	flag.String(conffile.FlagName, "", "config file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("helper"), " and ")+")")
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
@@ -177,7 +178,7 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
-		canSound:    video.CanSound(capPath),
+		canSound:    soundUsable(*sound, capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
 		downloadDir: filepath.Join(home, "Downloads", "y2-remote"),
@@ -1005,6 +1006,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 // creates a new session, unless the limit of external closes was reached.
 func (h *helper) endClosedOutside(l *link, cp *capture) {
 	cp.cancel() // no more video
+	cp.sound.end()
 	h.reportClosedOutside(l)
 	h.stopCapture(cp, endedByExternal, "session_closed", l.keyField)
 }

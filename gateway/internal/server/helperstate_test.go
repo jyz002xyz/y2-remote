@@ -109,7 +109,7 @@ func withHelper(t *testing.T, s *Server, caps []string) *testHelper {
 	h := startTestHelper(t, path, caps)
 	s.cursor = newCursorRelay(s.cursorTarget)
 	s.plidCh = make(chan struct{})
-	s.link = gwipc.NewLink(path, gwipc.Handlers{OnControl: s.onHelperControl,
+	s.link = gwipc.NewLink(path, gwipc.Handlers{OnControl: s.onHelperControl, OnSound: s.onHelperSound,
 		OnStatus: func(gwipc.Status) { s.pushHelperStatus() }, OnCaptureStart: s.pushHelperState},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())

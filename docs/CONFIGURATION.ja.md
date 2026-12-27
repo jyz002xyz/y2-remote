@@ -97,6 +97,7 @@ umask 002 の環境で `~/.config/y2-remote` を手で作ったときなどに�
 | `cursor` | `auto` | `auto`（y2-capture が使えれば、端末の側で描く）・`embedded`（映像の中に描く） |
 | `text-method` | `auto` | 確定した文字列の入れ方。`auto`・`ibus`・`clipboard` |
 | `paste-keys` | `ctrl+v` | 文字列をクリップボードで入れるときに、貼り付けに使うキー |
+| `sound` | `true` | 端末が求めたときに、ホストで鳴っている音を送るか。`false` にすると、ゲートウェイから何を頼まれても断る |
 | `capture-bin`・`gst` | ヘルパーと同じディレクトリの `y2-capture`・`gst-launch-1.0`（`PATH` から探す） | 使う実行ファイル |
 | `socket`・`debug` | | ゲートウェイと同じ |
 

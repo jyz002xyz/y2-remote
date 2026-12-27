@@ -288,6 +288,7 @@
     coverPicture(0); // the next connection counts its frames from 0
     updateNoVideo(null);
     clip.detach(); // running transfers end; nothing partial is kept
+    sound.closed();
     showScene(null);
     if (closeEvent) sendClientEvent(closeEvent);
     if (ws) {
@@ -1881,6 +1882,7 @@
   window.addEventListener('pagehide', () => {
     pageGone = true;
     onHidden('pagehide');
+    sound.stop(); // off again also when the page comes back from the back/forward cache
     teardown('close_pagehide');
   });
   document.addEventListener('visibilitychange', () => {
@@ -2650,6 +2652,7 @@
   // does not reconnect by itself
   function onCaptureClosed(reason) {
     showInputBlocked(false); // the gateway forgets it too; the next sharing period starts from "not blocked"
+    sound.stop(); // whoever stopped sharing did not mean the sound to come back with "Reconnect"
     const n = window.Y2KeyInput.captureClosedNotice(reason, scene);
     if (!n) return;
     captureClosedReason = reason;
