@@ -364,6 +364,35 @@ Everything done remotely is visible on the host's monitor, and anyone at the hos
 | An Indirect Display Driver (virtual monitor) and capture of that monitor while the physical one is off | Large: a user-mode driver (UMDF), its own signing (attestation signing through the Windows hardware program), installation and support |
 | Use a separate session (as Remote Desktop does) | Not possible on Windows client editions (one interactive session) |
 
+### The sign and the stop button
+
+While the screen is shared, the user helper shows a small window on the user's desktop: "This screen is being shared" and "Stop
+sharing" (`internal/indicator`). It is the counterpart of the indicator in GNOME's top bar.
+
+- **A window of the user helper itself**, not a program of its own. It has the rights of the signed-in user and never those of
+  SYSTEM. The program that captures the screen is the one that shows the sign, so ending one ends the other, and there is no
+  channel between the two that another program could use. Considered and not chosen: a separate program (a way to end only the
+  sign), a window of the secure helper (a window of SYSTEM on a desktop that the user's programs share), a notification icon
+  (Windows hides new ones)
+- **Not shared without the sign**: `capture_start` first opens it. If that fails, nothing is captured and `capture_closed` is sent.
+  Every 0.5 seconds the helper puts the window back (hidden, minimized, moved off the screen, made transparent or cut, no longer
+  topmost, the button disabled or renamed). If it cannot be seen for 3 seconds, sharing stops. The price is that sharing can stop
+  without need; "Reconnect" starts it again
+- **All the button can do is stop.** Any program of the same user can press it, which costs a "Reconnect". Starting to share or
+  changing a setting is not possible from there. After it, the video, clipboard and input of the period end at once, also in the
+  middle of a long text, and the gateway stops the secure helper too, also when a UAC prompt comes up in the same moment
+- **After a stop** it is as on Linux ([IPC.md](IPC.md) section 9.3): it stays stopped until "Reconnect" is pressed on a device, and
+  after the third stop within 5 minutes `capture_start` is refused for 5 minutes
+- **The secure desktop** (lock screen, sign-in screen, UAC prompt) shows no sign: that would be a window of SYSTEM next to the
+  password box. Sharing goes on there, as it is needed for signing in from a device. The time does not count towards the 3
+  seconds, and the sign is back with the user's desktop. When another user signs in, the helper of that session shows its own
+- The window does not take the focus (`WS_EX_NOACTIVATE`), is not in the taskbar, ignores `WM_CLOSE`, and can be dragged. It is
+  part of the captured picture, so it can also be pressed from the device
+- Not covered: another topmost window or an application that fills the screen can be over it, a program can show a false sign, and
+  a program of the same user can do more than that anyway
+- **(verify)** on a real desktop: the looks at different scales, cloaking on virtual desktops, full-screen applications, several
+  monitors
+
 ## 12. Test environment
 
 A Windows 11 Enterprise evaluation VM (libvirt, UEFI with Secure Boot, TPM 2.0 emulated by swtpm) on the Linux

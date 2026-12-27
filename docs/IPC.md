@@ -396,7 +396,7 @@ gateway's own counting.
 
 | type | Direction | Fields | Description |
 |---|---|---|---|
-| `capture_closed` | helper → gateway | `reason` (required): `external`, `repeated` | The screen sharing session was closed from outside (for example the stop button in GNOME's top bar); the helper keeps running. `external`: the next `capture_start` creates a new session. `repeated`: it was closed repeatedly and the helper refuses `capture_start` for a while |
+| `capture_closed` | helper → gateway | `reason` (required): `external`, `repeated` | The screen sharing session was closed from outside (for example the stop button in GNOME's top bar, or the button of the Windows sign; also when that sign cannot be shown); the helper keeps running. `external`: the next `capture_start` creates a new session. `repeated`: it was closed repeatedly and the helper refuses `capture_start` for a while |
 
 The gateway passes `{"type":"capture_closed","reason":...}` to the client and logs the reason only. **Sharing then stays
 stopped until someone presses "Reconnect" on a client** (a connection to `/ws?resume=1`); where in doubt, nothing is shown:

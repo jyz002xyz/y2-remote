@@ -35,6 +35,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/desktop"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/foreground"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/helper"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/indicator"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/keylayout"
 	"github.com/jyz002xyz/y2-remote/helper-windows/internal/power"
@@ -159,6 +160,13 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		cfg.InputDesktopSecure = inputDesktopSecure
 		cfg.KeepAwake = power.KeepAwake
 		cfg.WakeDisplay = power.WakeDisplay
+		cfg.Indicator = func(stop func()) (indicator.Sign, error) {
+			w, err := indicator.Open(stop)
+			if err != nil {
+				return nil, err // not w: a nil *Window is not a nil Sign
+			}
+			return w, nil
+		}
 		if w, err := uia.Start(ctx); err != nil {
 			log.Warn("password fields cannot be detected; use the key-input field of the client for passwords", "err", err)
 		} else {
