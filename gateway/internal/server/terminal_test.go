@@ -407,6 +407,41 @@ func TestTerminalUnavailable(t *testing.T) {
 	}
 }
 
+// The files of the terminal need a login, and are there only with shell = true
+func TestTerminalFiles(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		cfg := base()
+		if on {
+			cfg.ShellSocket = "/nonexistent/shell.sock"
+		}
+		s := newTestServer(t, cfg)
+		h, c := s.Handler(), login(t, s)
+		for p, f := range terminalFiles {
+			name := filepath.Join(s.cfg.WebDir, f)
+			if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, []byte("FILE:"+f), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out, in := http.StatusNotFound, http.StatusNotFound
+			if on {
+				out, in = http.StatusUnauthorized, http.StatusOK
+			}
+			if rec := get(h, "localhost:8443", p, nil); rec.Code != out {
+				t.Errorf("%s without a login (shell=%v): %d, want %d", p, on, rec.Code, out)
+			}
+			if rec := get(h, "localhost:8443", p, c); rec.Code != in {
+				t.Errorf("%s (shell=%v): %d, want %d", p, on, rec.Code, in)
+			}
+		}
+		// No looser policy for the terminal: xterm.js works with this one (web/terminal.js, strictDocument)
+		if p := get(h, "localhost:8443", "/", c).Header().Get("Content-Security-Policy"); strings.Contains(p, "unsafe") || !strings.HasPrefix(p, "default-src 'self';") {
+			t.Errorf("the policy (shell=%v): %s", on, p)
+		}
+	}
+}
+
 // Without shell = true, the channel is refused like any unknown one, and the page is not told about terminals
 func TestTerminalOff(t *testing.T) {
 	t.Parallel()

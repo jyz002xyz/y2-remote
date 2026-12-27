@@ -218,6 +218,7 @@
   // interrupted, it connects again
   const MOVE_ASK_MS = 3000;   // between questions, and how long the interruption must go on after an answer
   const MOVE_OPEN_MS = 8000;  // for opening a WebSocket (the name may still lead to the address in the other network)
+  let terminal = null; // the terminal while it covers the page (web/terminal.js; "The terminal" below)
   let twoNetworks = false;
   let moveTimer = null;
   function giveUp(sock) { // as if the WebSocket had closed now
@@ -289,6 +290,7 @@
     updateNoVideo(null);
     clip.detach(); // running transfers end; nothing partial is kept
     sound.closed();
+    if (terminal) terminal.lost();
     showScene(null);
     if (closeEvent) sendClientEvent(closeEvent);
     if (ws) {
@@ -417,6 +419,7 @@
       flushErrorReports();
       requestKeyframe('connected'); // get a complete picture (IDR) right away even when joining mid-stream
       sound.opened();
+      if (terminal) terminal.connected();
       if (selftestAuto) runSelftest();
     };
     for (const [name, c] of Object.entries(ch)) {
@@ -4831,6 +4834,53 @@
   $('settings-keep').addEventListener('click', () => settingsAction('confirm'));
   $('settings-revert').addEventListener('click', () => settingsAction('revert'));
 
+  // ---- The terminal (web/terminal.js, docs/TERMINAL.md) ----
+  // Its button is there only when the gateway has terminals (/api/session: shell). Its files are loaded when it is opened
+  // for the first time, and its channel is made then, too: without it, nothing differs
+  const termOpen = $('term-open');
+  let termConv = false;
+  let termFiles = null;
+  function loadTerminal() {
+    if (termFiles) return termFiles;
+    const add = (tag, attrs) => new Promise((resolve, reject) => {
+      const e = document.createElement(tag);
+      e.onload = resolve;
+      e.onerror = () => reject(new Error('cannot load ' + (attrs.src || attrs.href)));
+      Object.assign(e, attrs);
+      document.head.appendChild(e);
+    });
+    const script = (src) => add('script', { src, async: false }); // in this order
+    termFiles = Promise.all([add('link', { rel: 'stylesheet', href: '/vendor/xterm/xterm.css' }), add('link', { rel: 'stylesheet', href: '/terminal.css' }),
+      script('/webauthn.js'), script('/vendor/xterm/xterm.js'), script('/vendor/xterm/addon-unicode11.js'), script('/termkeys.js'), script('/terminal.js')]);
+    termFiles.catch(() => { termFiles = null; });
+    return termFiles;
+  }
+  function terminalChannel() {
+    if (!pc || !ch.control || ch.control.readyState !== 'open') return null;
+    if (!ch.terminal || !/^(connecting|open)$/.test(ch.terminal.readyState)) ch.terminal = pc.createDataChannel('terminal', { ordered: true });
+    return ch.terminal;
+  }
+  termOpen.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    if (terminal || termOpen.disabled) return;
+    termOpen.disabled = true;
+    try {
+      await loadTerminal();
+      releaseAll('terminal');
+      terminal = window.Y2Terminal.open({
+        channel: terminalChannel,
+        canConvert: () => termConv,
+        onClose: () => { terminal = null; termOpen.focus({ preventScroll: true }); termOpen.blur(); },
+        log: (s) => { if (selftest) console.log('SELFTEST ' + s); },
+      });
+    } catch (e) {
+      noteError('terminal', e);
+      showToast(msg('The terminal could not be loaded. Reload the page and try again.'), 5000);
+    } finally {
+      termOpen.disabled = false;
+    }
+  });
+
   // Receive the information for the logged-in client (host keyboard layout, device defaults, pending confirmation) before
   // connecting (low-latency playback is decided when connecting, so the defaults must be known first). If it cannot be
   // received, the built-in defaults stay
@@ -4853,6 +4903,8 @@
       twoNetworks = s.two_networks === true;
       sugSetDicts(s.dicts);
       if (jaHook) jaHook.setAvailable(s.conv === true);
+      termConv = s.conv === true;
+      termOpen.hidden = s.shell !== true;
     } catch (_) {
       /* keep the defaults */
     }

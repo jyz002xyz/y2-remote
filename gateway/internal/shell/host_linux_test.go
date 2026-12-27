@@ -147,9 +147,12 @@ func TestTmuxKeepsTerminal(t *testing.T) {
 			t.Errorf("%s is %q (%v), not %s", opt, got, err, want)
 		}
 	}
-	for _, table := range []string{"prefix", "root"} {
-		if out, _ := exec.Command(h.Tmux, h.tmux("list-keys", "-T", table)[1:]...).Output(); len(bytes.TrimSpace(out)) != 0 {
-			t.Errorf("tmux takes keys for itself (%s): %.300s", table, out)
+	for table, only := range map[string][]string{"prefix": nil, "root": {"WheelUpPane", "WheelDownPane", "User0"}} {
+		out, _ := exec.Command(h.Tmux, h.tmux("list-keys", "-T", table)[1:]...).Output()
+		for l := range strings.Lines(string(out)) {
+			if f := strings.Fields(l); len(f) < 4 || !slices.Contains(only, f[3]) {
+				t.Errorf("tmux takes a key for itself (%s): %.300s", table, l)
+			}
 		}
 	}
 	// Leaving the shell ends it
@@ -162,6 +165,60 @@ func TestTmuxKeepsTerminal(t *testing.T) {
 		t.Fatal("the terminal goes on after exit")
 	}
 	start(t, h, false)
+}
+
+// The page scrolls with the wheel, and typing goes back to the newest line without losing what was typed
+func TestTmuxScroll(t *testing.T) {
+	const up, down, newest = "\x1b[<64;5;5M", "\x1b[<65;5;5M", "\x1b[24;9~"
+	h := testHost(t, true)
+	term := start(t, h, false)
+	inMode := func() string {
+		out, _ := exec.Command(h.Tmux, h.tmux("display-message", "-p", "-t", "main", "#{pane_in_mode}#{scroll_position}")[1:]...).Output()
+		return strings.TrimSpace(string(out))
+	}
+	wait := func(what, want string) {
+		t.Helper()
+		got := ""
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if got = inMode(); got == want {
+				return
+			}
+		}
+		t.Fatalf("%s: %q, want %q", what, got, want)
+	}
+	write := func(s string) {
+		t.Helper()
+		if _, err := term.Write([]byte(s)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(t, term, "i=0; while [ $i -lt 200 ]; do echo line$i; i=$((i+1)); done; echo en''d\r", "end")
+	write(strings.Repeat(up, 30))
+	wait("scrolled up", "130")
+	write(strings.Repeat(down, 10))
+	wait("scrolled down", "120")
+	write(newest)
+	wait("newest", "0")
+	write(newest) // nothing to go back from: not typed into the shell
+	write(strings.Repeat(up, 3))
+	wait("scrolled up again", "13")
+	expect(t, term, "echo ty''ped\r", "typed")
+	wait("typing", "0")
+	write(strings.Repeat(up, 3))
+	wait("scrolled up a third time", "13")
+	expect(t, term, "\x1b[200~echo pas''ted\x1b[201~\r", "pasted")
+	write(strings.Repeat(up, 2) + strings.Repeat(down, 2))
+	wait("back at the end", "0")
+
+	// A program that fills the screen gets the arrow keys, one that asked for the mouse gets the wheel
+	expect(t, term, `stty raw -echo; printf '\033[?1049h'; echo re''ady; dd bs=1 count=3 2>/dev/null | od -c; echo do''ne`+"\r", "ready")
+	write(up)
+	expect(t, term, "", "A")
+	expect(t, term, "", "done")
+	expect(t, term, `printf '\033[?1000h\033[?1006h'; echo re''ady; dd bs=1 count=10 2>/dev/null | od -c; echo do''ne`+"\n", "ready")
+	write(up)
+	expect(t, term, "", "<   6   4")
+	expect(t, term, "", "done")
 }
 
 // The clipboard sequences of a program do not come through

@@ -834,6 +834,10 @@ var (
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
 		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js"}
+	// terminalFiles are private too, and only there when terminals are switched on (docs/TERMINAL.md)
+	terminalFiles = map[string]string{"/terminal.js": "terminal.js", "/termkeys.js": "termkeys.js", "/terminal.css": "terminal.css",
+		"/vendor/xterm/xterm.js": "vendor/xterm/xterm.js", "/vendor/xterm/xterm.css": "vendor/xterm/xterm.css",
+		"/vendor/xterm/addon-unicode11.js": "vendor/xterm/addon-unicode11.js"}
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -868,14 +872,20 @@ func (s *Server) Handler() http.Handler {
 	for p, f := range publicFiles {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { s.serveFile(w, r, f) })
 	}
-	for p, f := range privateFiles {
-		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := s.auth.SessionFromCookie(r); !ok {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			s.serveFile(w, r, f)
-		})
+	private := func(files map[string]string) {
+		for p, f := range files {
+			mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) {
+				if _, ok := s.auth.SessionFromCookie(r); !ok {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				s.serveFile(w, r, f)
+			})
+		}
+	}
+	private(privateFiles)
+	if s.cfg.ShellSocket != "" {
+		private(terminalFiles)
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

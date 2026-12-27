@@ -4,12 +4,15 @@
 # directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
 # also runs alone, in about a minute.
 #
-# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound]
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound|terminal]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
 # low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default).
 # sound: no interruptions; the mock helper has a tone, which the browser must hear (ports 18523/18524 by default).
-# Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
+# terminal: no interruptions; opens a terminal in the page (ports 18533/18534 by default), with the real service, tmux
+# and /bin/sh. Its home directory is a temporary one, and scripts/lib/no-systemd stands in for systemd-run.
+# Y2_SELFTEST_BIN=DIR uses the executables there instead of building them, Y2_SELFTEST_WEB=DIR another web directory.
+# Y2_HUD_SHOTS=DIR keeps screenshots of the terminal.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib/test-sandbox.sh
@@ -17,6 +20,7 @@ y2_sandbox_init
 secs=${1:-180}
 port=${Y2_SELFTEST_INTERRUPT_PORT:-18493}
 mock_args=() gw_args=() cdp_args=() interrupt=1 want_timeouts=1 # the one connection whose page does not answer
+terminal=0 web=${Y2_SELFTEST_WEB:-web}
 case ${2:-} in
   '') ;;
   windows)
@@ -30,6 +34,14 @@ case ${2:-} in
   sound)
     port=${Y2_SELFTEST_SOUND_PORT:-18523}
     mock_args=(-sound) cdp_args=(-sound) interrupt=0 want_timeouts=0
+    ;;
+  terminal)
+    port=${Y2_SELFTEST_TERMINAL_PORT:-18533}
+    gw_args=(-shell) interrupt=0 want_timeouts=0 terminal=1
+    if ! command -v tmux >/dev/null; then
+      echo "tmux not found" >&2
+      exit 1
+    fi
     ;;
   *) echo "unknown variant $2" >&2; exit 2 ;;
 esac
@@ -47,6 +59,7 @@ pids=()
 # shellcheck disable=SC2329 # called from the trap
 cleanup() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  if [[ -S $tmp/run/y2-remote/terminal/tmux.sock ]]; then tmux -S "$tmp/run/y2-remote/terminal/tmux.sock" kill-server 2>/dev/null || true; fi
   wait 2>/dev/null || true
   pkill -KILL -f -- "--user-data-dir=$tmp/chrome/" 2>/dev/null || true
   rm -rf "$tmp"
@@ -66,11 +79,24 @@ if [[ -z $bin ]]; then
   CGO_ENABLED=0 go build -o "$bin/gateway" ./gateway/cmd/gateway
   CGO_ENABLED=0 go build -o "$bin/mockhelper" ./mockhelper
   CGO_ENABLED=0 go build -o "$bin/selftest-cdp" ./gateway/cmd/selftest-cdp
+  CGO_ENABLED=0 go build -o "$bin/y2-remotectl" ./gateway/cmd/y2-remotectl
+fi
+
+if ((terminal)); then
+  # No bus of the user, no service manager, and no settings of a shell: whether the desktop of whoever runs this is
+  # locked does not matter, and nothing is shown there
+  mkdir -m 700 "$tmp/home"
+  : >"$tmp/home/.zshrc"
+  env "${envs[@]}" HOME="$tmp/home" SHELL=/bin/sh ENV= PS1='$ ' PATH="$PWD/scripts/lib/no-systemd:$PATH" \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent \
+    "$bin"/gateway shell-service -config none -shell -shell-when-locked -listen "127.0.0.1:$port" >"$tmp/shell.log" 2>&1 &
+  pids+=($!)
+  cdp_args+=(-terminal "env ${envs[*]} $bin/y2-remotectl shell allow selftest-interrupt" ${Y2_HUD_SHOTS:+-hud-shots "$Y2_HUD_SHOTS"})
 fi
 
 env "${envs[@]}" "$bin"/mockhelper "${mock_args[@]}" >"$tmp/mock.log" 2>&1 &
 pids+=($!)
-env "${envs[@]}" "$bin"/gateway -dev-selftest -config none -web web -host-layout jp -listen "127.0.0.1:$port" -ice-port "$((port + 1))" -clipboard-rate 256KiB/s "${gw_args[@]}" >"$tmp/gateway.log" 2>&1 &
+env "${envs[@]}" "$bin"/gateway -dev-selftest -config none -web "$web" -host-layout jp -listen "127.0.0.1:$port" -ice-port "$((port + 1))" -clipboard-rate 256KiB/s "${gw_args[@]}" >"$tmp/gateway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 50); do
   curl -fsS -o /dev/null -H "Host: localhost:$port" "http://127.0.0.1:$port/" 2>/dev/null && break
@@ -92,5 +118,9 @@ grep -E 'msg="(WebRTC connection state|input resumed)' "$tmp/gateway.log" | sed 
 if ((status != 0)); then
   echo "--- gateway log (interruptions)" >&2
   tail -n 40 "$tmp/gateway.log" >&2
+  if ((terminal)); then
+    echo "--- log of the service for terminals" >&2
+    tail -n 20 "$tmp/shell.log" >&2
+  fi
 fi
 exit "$status"

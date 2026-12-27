@@ -17,10 +17,11 @@ import (
 // the JavaScript again), it asks for a reload. The web directory can change while the gateway runs (the gateway
 // serves it as it is), so the fingerprint is worked out when asked, and kept while no file's size or time changed.
 
-// webFiles are the names of every file served from the web directory, sorted.
+// webFiles are the names of every file served from the web directory, sorted (those of the terminal also when it is
+// switched off: the version tells the files apart, not the settings).
 func webFiles() []string {
 	names := []string{"index.html", "login.html", "admin.html"}
-	for _, m := range []map[string]string{publicFiles, privateFiles} {
+	for _, m := range []map[string]string{publicFiles, privateFiles, terminalFiles} {
 		for _, f := range m {
 			names = append(names, f)
 		}
