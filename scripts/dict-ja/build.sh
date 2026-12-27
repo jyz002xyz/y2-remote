@@ -16,8 +16,13 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-work=${1:-$(mktemp -d)}
-mkdir -p "$work"
+if (($#)); then
+  work=$1
+  mkdir -p "$work"
+else
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+fi
 
 MOZC_COMMIT=63b631a422b8fffb37cfd409720c6056e053f784 # 2026-12-15
 BASE=https://raw.githubusercontent.com/google/mozc/$MOZC_COMMIT

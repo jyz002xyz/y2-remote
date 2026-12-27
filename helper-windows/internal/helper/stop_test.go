@@ -69,26 +69,96 @@ func TestStopWhileTypingUnsure(t *testing.T) {
 
 // A stop that the gateway could not be told about, because the connection ended, is told at the next capture_start.
 func TestStopAsTheConnectionEnds(t *testing.T) {
-	sg := &signs{}
-	enc := &slowEncoder{end: make(chan struct{})}
-	r := signRig(t, sg, func(c *Config) { c.NewEncoder = enc.create })
-	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
-	r.counts()
-	r.gw.Close()
-	time.Sleep(50 * time.Millisecond) // the period is ending, and the sign is still there
-	sg.last().press()
-	close(enc.end)
-	<-r.done
-	r.reconnect()
-	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
-	r.expect(ipc.CtrlCaptureClosed)
-	if sg.count() != 1 {
-		t.Fatal("shared again")
+	for name, pressFirst := range map[string]bool{"stopped after": false, "stopped before": true} {
+		t.Run(name, func(t *testing.T) {
+			sg := &signs{}
+			enc := &slowEncoder{end: make(chan struct{})}
+			r := signRig(t, sg, func(c *Config) { c.NewEncoder = enc.create })
+			r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+			r.counts()
+			steps := []func(){func() { r.gw.Close() }, sg.last().press}
+			if pressFirst {
+				steps[0], steps[1] = steps[1], steps[0]
+			}
+			steps[0]()
+			time.Sleep(50 * time.Millisecond) // the period is ending, and the sign is still there
+			steps[1]()
+			close(enc.end)
+			<-r.done
+			r.reconnect()
+			r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+			r.expect(ipc.CtrlCaptureClosed)
+			if sg.count() != 1 {
+				t.Fatal("shared again")
+			}
+			r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart}) // somebody asked for it
+			r.counts()
+			if sg.count() != 2 {
+				t.Fatal("not shared again")
+			}
+		})
 	}
-	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart}) // somebody asked for it
-	r.counts()
-	if sg.count() != 2 {
-		t.Fatal("not shared again")
+}
+
+// What a device copies does not reach the host's clipboard after the stop.
+// Repeated like TestStopWhileMessagesWait.
+func TestStopEndsClipboardFromDevice(t *testing.T) {
+	for range 16 {
+		sg := &signs{}
+		share := &fakeShare{}
+		r := signRig(t, sg, func(c *Config) { c.ClipShare = share; c.UnicodePace = 5 * time.Millisecond })
+		text := []byte("from the device")
+		r.send(&ipc.ClipControl{Kind: ipc.ClipPolicyKind, Policy: clipPolicy()})
+		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+		r.send(&ipc.ClipControl{Kind: ipc.ClipOffer, ID: 1, ClipKind: ipc.ClipText, Items: []ipc.ClipItem{{Size: int64(len(text))}}})
+		r.expectClip(ipc.ClipAccept)
+		r.send(&ipc.ClipData{ID: 1, Item: 0, Offset: 0, Data: text})
+		r.send(&ipc.Text{Text: longText})
+		go func() { _ = r.gw.Send(&ipc.ClipControl{Kind: ipc.ClipEnd, ID: 1}) }() // taken once the text ends
+		time.Sleep(20 * time.Millisecond)
+		sg.last().press()
+		r.expect(ipc.CtrlCaptureClosed)
+		share.mu.Lock()
+		set := len(share.set)
+		share.mu.Unlock()
+		if set != 0 {
+			t.Fatal("the host clipboard was set after the stop")
+		}
+	}
+}
+
+// While the desktops switch back and forth, the wait starts again with every switch, for the cursor too.
+func TestSecureGateWaitsAfterEverySwitch(t *testing.T) {
+	const settle = 200 * time.Millisecond
+	var secure atomic.Bool
+	fresh := make(chan struct{}, 4)
+	g := newSecureGate(secure.Load, settle, func() { fresh <- struct{}{} })
+	closed := func(when string) {
+		t.Helper()
+		if g.video(true) || g.cursor() {
+			t.Fatalf("open %s", when)
+		}
+	}
+	closed("at the start")
+	secure.Store(true)
+	closed("right after the first switch")
+	time.Sleep(settle / 2)
+	secure.Store(false)
+	closed("on the user's desktop")
+	secure.Store(true)
+	closed("right after the second switch")
+	time.Sleep(settle * 3 / 4) // the first wait would be over by now
+	closed("before the wait is over")
+	select {
+	case <-fresh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no new picture was asked for")
+	}
+	if g.video(false) || !g.cursor() || !g.video(true) || !g.video(false) {
+		t.Fatal("does not open with the next keyframe")
+	}
+	if len(fresh) != 0 {
+		t.Fatal("asked twice")
 	}
 }
 

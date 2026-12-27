@@ -247,6 +247,22 @@ func TestClosedOutsideRecreates(t *testing.T) {
 	}
 }
 
+// The gateway is told about the stop also when its capture_stop arrives at the same moment. Repeated, because it is
+// chance which of the two serve would take first
+func TestClosedOutsideAsStopArrives(t *testing.T) {
+	for range 12 {
+		e := newServeEnv(t)
+		e.start()
+		sent := make(chan struct{})
+		go func() { defer close(sent); e.gw.Send(&ipc.Control{Kind: ipc.CtrlCaptureStop}) }()
+		close(e.opener.last().done)
+		<-sent
+		if r := e.waitFor(ipc.CtrlCaptureClosed).Reason; r != ipc.CaptureClosedExternal {
+			t.Fatalf("reason %s", r)
+		}
+	}
+}
+
 // GNOME refuses to share a locked screen: the client is told that it is locked. Once it is unlocked, sharing starts
 func TestLockedScreenReported(t *testing.T) {
 	e := newServeEnv(t)

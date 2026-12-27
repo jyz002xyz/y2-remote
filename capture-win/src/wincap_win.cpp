@@ -516,6 +516,7 @@ int Run(const y2w::Options& opt) {
       meta.tracker.Reset();
       SendGeometry(meta, cap);
       if (!meta.flush()) break;
+      have_frame = false;  // the last picture may show another desktop: nothing is encoded before the first new one
       g_keyframe = true;
       continue;
     }
