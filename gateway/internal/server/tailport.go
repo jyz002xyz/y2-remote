@@ -43,12 +43,12 @@ func (p *Plan) planBoth(cfg Config, nw AllowedNetwork) error {
 // tailPort listens on the Tailscale address while the gateway also listens on an allowed network (network.go). The two
 // share nothing that could close one because of the other: here no check that fails closes anything. In doubt the port
 // stays open, because it is what lets the owner in when the check of the other network fails. It is closed when the
-// address is certainly in another network now, whose devices would reach it: while Tailscale is stopped, the network that
+// address is seen in another network now, whose devices would reach it: while Tailscale is stopped, the network that
 // this machine is connected to can hand out the same address.
 type tailPort struct {
 	addr     func() (net.IP, error) // this machine's Tailscale address, checked
 	present  func(net.IP) bool      // whether this machine has the address
-	foreign  func(net.IP) string    // the interface that has it, if that is certainly not Tailscale's
+	foreign  func(net.IP) string    // the interface that has it, if that is not Tailscale's
 	interval time.Duration          // between tries to listen
 	recheck  time.Duration          // between looks at the address
 	limit    *connLimit             // of its own, so that devices on the other network cannot use up the connections
@@ -64,8 +64,11 @@ const (
 
 func (s *Server) newTailPort() *tailPort {
 	return &tailPort{addr: s.cfg.TailnetAddr, present: HasAddr, interval: tailPortInterval, recheck: tailPortRecheck, reason: "not_checked",
-		foreign: func(ip net.IP) string { return foreignHolder(ip, SystemInterfaces) },
-		limit:   newConnLimit(maxConns, maxConnsPerSource, s.log)}
+		foreign: func(ip net.IP) string {
+			ifs, _ := SystemInterfaces() // without the list nothing is certain
+			return ForeignHolder(ip, ifs)
+		},
+		limit: newConnLimit(maxConns, maxConnsPerSource, s.log)}
 }
 
 // serveNetworks listens on the allowed network while that is there and, with also-listen, on Tailscale, until ctx is

@@ -173,7 +173,7 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - With `also-listen = network`, the gateway listens on the Tailscale address and on the allowed network (`gateway/internal/server/tailport.go`).
   Each side has its own sockets, limit of connections and WebRTC sockets, and refuses the peers of the other. The network side follows the
   rule above. The Tailscale side follows the opposite one, so that a mistake in recognizing the network cannot lock the owner out: no failed
-  check closes it. It closes, with all its connections, when the address is certainly on an interface that is not Tailscale's now, and
+  check closes it. It closes, with all its connections, when the address is on another interface now and not on Tailscale's, which is told by its name (`tailscale*`), and
   listens anew when Tailscale has a new address and the old one is gone. While there is no
   Tailscale address, it tries again every few seconds. The audit log has `tailscale_open`, and `tailscale_closed` with the reason. Screen sharing uses the side that its WebSocket came in on, and only that side's closing ends it
 - `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host.

@@ -184,6 +184,8 @@ func TestTailnetAddr(t *testing.T) {
 	}{
 		{"Tailscale's interface", []server.Interface{{Name: "tailscale0", Addrs: a}}, true},
 		{"a LAN", []server.Interface{{Name: "eth0", Addrs: a}}, false},
+		// `tailscale ip` tells the address while Tailscale is stopped, too
+		{"another VPN", []server.Interface{{Name: "wg0", Addrs: a, Tunnel: true}, {Name: "tailscale0", Tunnel: true}}, false},
 		{"none", nil, false},
 	} {
 		for _, listen := range []string{"tailscale:8443", "100.64.1.2:8443"} {

@@ -635,8 +635,8 @@ func tailnetAddrIn(listen string, interfaces func() ([]server.Interface, error))
 		if !slices.ContainsFunc(ifs, func(i server.Interface) bool { return slices.ContainsFunc(i.Addrs, ip.Equal) }) {
 			return nil, fmt.Errorf("this computer does not have the address %s now", ip)
 		}
-		if err := server.CheckTailnetAddr(ip, func() ([]server.Interface, error) { return ifs, nil }, tailscaleIPs); err != nil {
-			return nil, err
+		if in := server.ForeignHolder(ip, ifs); in != "" {
+			return nil, fmt.Errorf("the address %s belongs to the network interface %s; with also-listen, Tailscale's must be named tailscale0 or similar", ip, in)
 		}
 		return ip, nil
 	}
