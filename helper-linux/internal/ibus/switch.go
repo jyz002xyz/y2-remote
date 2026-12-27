@@ -368,11 +368,18 @@ func (c *Committer) CommitText(text string) error {
 	if re || !c.Bus.Focused() {
 		c.Bus.WaitFocus(c.FocusWait)
 	}
-	if pb, ok := c.Bus.(PasswordBus); ok && pb.Password() {
+	if c.PasswordNow() {
 		return ErrPasswordField // since ToPassword was asked
 	}
 	if !c.Bus.Focused() {
 		return ErrNoFocus
 	}
 	return c.Bus.Commit(text)
+}
+
+// PasswordNow reports whether a password field has the focus at this moment, without waiting for anything: the last
+// look right before entering text that ToPassword said was not for one.
+func (c *Committer) PasswordNow() bool {
+	pb, ok := c.Bus.(PasswordBus)
+	return ok && pb.Password()
 }

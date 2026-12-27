@@ -297,6 +297,12 @@ func (r *lateFieldReg) EndLook() { r.password = r.looks >= r.after }
 
 // A password field that gets the focus between the look and the text: it is typed as keys, or refused
 func TestPasswordFieldJustBeforeText(t *testing.T) {
+	for _, method := range []string{ipc.TextMethodIBus, ipc.TextMethodClipboard} {
+		t.Run(method, func(t *testing.T) { passwordFieldJustBeforeText(t, method) })
+	}
+}
+
+func passwordFieldJustBeforeText(t *testing.T, method string) {
 	e := newSecureEnv(t, ipc.LayoutJP)
 	r := &lateFieldReg{fakeFieldReg: &fakeFieldReg{fakeReg: &fakeReg{global: ibus.EngineName}}, after: 1}
 	h := newTestHelper(t, "auto", nil, nil)
@@ -304,13 +310,14 @@ func TestPasswordFieldJustBeforeText(t *testing.T) {
 	h.keeper.Connect = func(func(string)) (ibus.Registered, error) { return r, nil }
 	e.h = h
 	h.setupText(e.cp)
+	h.setTextMethod(e.cp, method)
 	e.logs.Reset()
 	e.sent.controls()
 	e.text("a")
 	r.password, r.looks = false, 0
 	e.text("あ")
-	if got := e.s.takeKeys(); !slices.Equal(got, []string{"30 true", "30 false"}) || len(r.commits) != 0 {
-		t.Errorf("keys %v, committed %v", got, r.commits)
+	if got := e.s.takeKeys(); !slices.Equal(got, []string{"30 true", "30 false"}) || len(r.commits) != 0 || len(e.s.clip) != 0 {
+		t.Errorf("keys %v, committed %v, on the clipboard %v", got, r.commits, e.s.clip)
 	}
 	if got := e.sent.controls(); !slices.Equal(got, []string{"secure_input_refused"}) {
 		t.Errorf("sent %v", got)
