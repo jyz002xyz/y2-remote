@@ -261,6 +261,25 @@ func runTerminalTouch(p terminalPage, steps func(...func() error) error) error {
 			return p.pad("x", "Ctrl", "c", "e", "c", "h", "o", "Space", "x", "Backspace", "o", "k", "Enter")
 		},
 		func() error { return p.wait("typing with it", row(`^ok`)) },
+		func() error { return p.pad("e", "c", "h", "o", "Space", "b", "c") },
+		func() error { // from the G key two steps to the left
+			x, y, err := at(`[...document.querySelectorAll('#term .kbd button')].find((b) => b._key.label === 'g').getBoundingClientRect()`)
+			if err != nil {
+				return err
+			}
+			if err := touchEvent(p.ctx, p.cdp, "touchStart", [2]float64{x, y}); err != nil {
+				return err
+			}
+			for _, d := range []float64{10, 20, 30, 42.5, 55} {
+				if err := touchEvent(p.ctx, p.cdp, "touchMove", [2]float64{x - d, y}); err != nil {
+					return err
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			return touchEvent(p.ctx, p.cdp, "touchEnd")
+		},
+		func() error { return p.pad("a", "Enter") },
+		func() error { return p.wait("a slide on the keys moves the cursor and types nothing", row(`^abc\s*$`)) },
 		func() error { return p.pad("s", "e", "q", "Space", "123", "2", "0", "0", "Enter") },
 		func() error { return p.wait("more output than there is room for", row(`^200`)) },
 		func() error { return p.shot("phone") },

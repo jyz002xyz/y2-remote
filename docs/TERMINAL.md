@@ -42,7 +42,7 @@ Press "Terminal" in the bar over the picture, then "Use the passkey". The termin
 | Move a finger up or down | scrolls. "Newest" goes back to the last line, and so does typing |
 | Hold | selects. Move the two marks to change the selection, then "Copy". New output waits until you let go of it |
 | Two fingers | change the size of the text, like A− and A+ |
-| Hold the space bar, then slide | moves the cursor |
+| Slide on the keys | moves the cursor, like the arrow keys, and types nothing. On the 12 keys a slide is a flick: hold the space bar there, then slide |
 | Ctrl, Alt, ⇧ | tap once for the next key, twice to keep it on |
 | あ / A | Japanese input: Space converts, Enter sends. The readings go to the dictionary of the gateway only, and nothing is learned |
 | ⤢ | hides the bar, for more lines |

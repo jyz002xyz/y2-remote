@@ -352,8 +352,11 @@
       guide.hidden = false;
     }
 
+    // A slide on the keys moves the cursor, as on the keyboard of the screen it moves the pointer. Not where slides are
+    // flicks: there, and everywhere else too, the held space bar does
     const pad = S.createKeyPad({
       dirOf: (dx, dy) => F.dir(dx, dy),
+      face: () => (ja && flick && page === 'abc' ? 'apart' : 'slide'),
       emit(a) {
         const k = a.key;
         switch (a.t) {
@@ -367,6 +370,7 @@
           }
           case 'flick': showGuide(k, a.dir); break;
           case 'cancel': slide = null; break;
+          case 'gesture': if (a.slid) steer(a.ids[0]); break;
           case 'repeat': case 'key':
             if (k.kind === 'page') {
               const s = slide;
@@ -402,26 +406,34 @@
     }
     function drop() { if (!held) return; clearTimeout(held.timer); held = null; el.classList.remove('track'); }
     const mine = (e) => held && held.id === e.pointerId;
+    // steer: from now on this finger moves the cursor
+    let last = null; // where the finger that moved last is
+    function steer(id) {
+      drop();
+      held = { id, x: last.x, y: last.y, on: true };
+      track.start(last.x, last.y);
+      el.dataset.hint = t('Slide to move the cursor');
+      el.classList.add('track');
+    }
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault(); // the focus stays where it is
       try { el.setPointerCapture(e.pointerId); } catch (_) { /* works without */ }
       if (held && held.on) return; // other fingers do not type meanwhile
       const k = near(e.clientX, e.clientY);
-      pad.down(e.pointerId, k, e.clientX, e.clientY);
+      pad.down(e.pointerId, k, e.clientX, e.clientY, e.pointerType === 'mouse');
       drop();
       if (!k || k.code !== 'Space') return;
       const h = held = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
       h.timer = setTimeout(() => {
-        h.on = true;
         pad.cancel(h.id);
-        track.start(h.x, h.y);
-        el.dataset.hint = t('Slide to move the cursor');
-        el.classList.add('track');
+        last = h;
+        steer(h.id);
         if (navigator.vibrate) navigator.vibrate(10);
       }, HOLD_MS);
     });
     el.addEventListener('pointermove', (e) => {
       if (mine(e)) { if (held.on) { track.move(e.clientX, e.clientY); return; } held.x = e.clientX; held.y = e.clientY; }
+      last = { x: e.clientX, y: e.clientY };
       pad.move(e.pointerId, e.clientX, e.clientY);
     });
     el.addEventListener('pointerup', (e) => { if (mine(e)) drop(); pad.up(e.pointerId, e.clientX, e.clientY); });
