@@ -835,18 +835,36 @@ func (s *session) transfer(mime string, serial uint32) {
 	// Nothing about the content (type, size) is logged
 }
 
+// goneAlready reports whether err, the reply to a call on the session, says that the session does not exist.
+func goneAlready(err error) bool {
+	var e dbus.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Name {
+	case "org.freedesktop.DBus.Error.UnknownObject", "org.freedesktop.DBus.Error.UnknownInterface",
+		"org.freedesktop.DBus.Error.UnknownMethod": // Mutter answers with the last one (GDBus)
+		return true
+	}
+	return false
+}
+
 func (s *session) markDone() {
 	s.closeOnce.Do(func() { close(s.done) })
 }
 
-// Close stops the session. It does not close Done (Done is closed only when the session is closed from outside).
+// Close stops the session. It does not close Done (Done is closed only when the session is closed from outside), unless
+// the session was gone already: then someone on the host was first, and its Closed may have come after stopping was set.
 func (s *session) Close() error {
 	if !s.stopping.CompareAndSwap(false, true) {
 		return nil
 	}
 	var err error
 	if s.started {
-		err = s.call("Stop")
+		if err = s.call("Stop"); goneAlready(err) {
+			s.markDone()
+			err = nil
+		}
 	}
 	if cerr := s.conn.Close(); err == nil {
 		err = cerr
