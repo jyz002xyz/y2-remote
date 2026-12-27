@@ -320,6 +320,8 @@ type Server struct {
 	stoppedTold  map[string]bool // login sessions that were told about it (guarded by mu)
 	stoppedMu    sync.Mutex
 	stoppedTimer *time.Timer // next try to write the file (guarded by stoppedMu)
+	stops        []time.Time // recent stops on the host (guarded by mu; countStop)
+	resumeAfter  time.Time   // "Reconnect" does not start sharing before this (guarded by mu)
 	// lastActive is when each login session last had input, so that connecting again does not restart the idle
 	// disconnect (guarded by mu)
 	lastActive map[string]time.Time
@@ -1026,8 +1028,13 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		// The screen sharing session was closed on the host (e.g. GNOME's stop button); the helper keeps running.
 		// Sharing stays stopped until a client asks for it again ("Reconnect"; stopped.go)
 		s.logHelper(slog.LevelInfo, "the host closed screen sharing", "reason", c.Reason)
-		if s.setStopped(c.Reason) == "" {
-			s.audit.Write("sharing_stopped", map[string]any{"reason": c.Reason})
+		reason := c.Reason
+		if s.setStopped(reason) == "" {
+			if s.countStop(time.Now()) && reason != ipc.CaptureClosedRepeated {
+				reason = ipc.CaptureClosedRepeated // the helper did not count them all, for example after a restart
+				s.setStopped(reason)
+			}
+			s.audit.Write("sharing_stopped", map[string]any{"reason": reason})
 		}
 		s.mu.Lock()
 		s.resetProfileLocked() // the next capture is a new stream: wait for its SPS
@@ -1042,9 +1049,9 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		cur := s.cur
 		s.mu.Unlock()
 		if cur != nil && (cur.peer() != nil || s.testToClient != nil) {
-			s.tellStopped(cur.sid, c.Reason, s.sendArrived(cur))
+			s.tellStopped(cur.sid, reason, s.sendArrived(cur))
 		} else {
-			s.sendToClient(captureClosedMsg(c.Reason))
+			s.sendToClient(captureClosedMsg(reason))
 		}
 	}
 }

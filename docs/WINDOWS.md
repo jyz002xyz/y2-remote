@@ -134,16 +134,21 @@ it, Tailscale connects only once somebody signs in.
 ### The sign on the screen
 
 "This screen is being shared" and the button "Stop sharing" are shown while a device sees the screen. Drag the sign away if it
-covers something. It is part of the picture on the device too, and can be pressed from there.
+covers something; it stays on the main monitor. It is part of the picture on the device too, and can be moved and pressed from there.
 
 - Anyone at the computer can press the button. Sharing ends at once, and stays stopped until somebody presses "Reconnect" on a
   registered device. Restarting the gateway or signing in as another user does not start it again
 - After the third time within 5 minutes, sharing cannot be started again for 5 minutes
 - The button does not stop y2-remote: a registered device can start sharing again. To prevent that, [stop y2-remote](#stop-y2-remote)
-- y2-remote does not share the screen without the sign. If the sign cannot be shown for about 3 seconds, sharing stops, and the
-  device says that it was stopped on the host. Press "Reconnect" there
-- The sign is not a protection against programs: one that runs as the same user can cover it, press the button, or show a sign of
-  its own
+- The device moves the same mouse pointer. If it keeps you from pressing the button, press Ctrl+Alt+Del and lock the computer or
+  sign out. A registered device still sees the lock screen then; to end that too, [stop y2-remote](#stop-y2-remote) or unplug the
+  network
+- y2-remote does not share your desktop without the sign. If the sign cannot be shown for about 3 seconds, or something hides it
+  again and again for that long, sharing stops, and the device says that it was stopped on the host. Press "Reconnect" there
+- The lock screen, the sign-in screen and the prompts of User Account Control are shared without a sign
+- The sign tells the person at the computer. It does not hold back whoever has a registered passkey and wants to hide it, for
+  example behind another window, nor programs: one that runs as the same user can cover it, press the button, or show a sign of its
+  own
 
 ### Stop y2-remote
 
