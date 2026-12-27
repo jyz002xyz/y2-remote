@@ -170,49 +170,10 @@ func TestEngineKeysPassThroughAndFocus(t *testing.T) {
 	if b.Focused() {
 		t.Fatal("no focus after FocusOut")
 	}
-	if v, _ := (engineProps{}).Get(engineIface, "FocusId"); v.Value() != false {
-		t.Error("FocusId must be false")
+	all, _ := (engineProps{}).GetAll(engineIface)
+	if v, _ := (engineProps{}).Get(engineIface, "FocusId"); v.Value() != true || all["FocusId"].Value() != true {
+		t.Error("FocusId must be true: ibus-daemon then says which input context has the focus")
 	}
-}
-
-// WatchField is told about the focus of text fields: at once if one has it, at every change, not while looking for a
-// password field, and nothing after it was stopped
-func TestWatchField(t *testing.T) {
-	b, e1, e2 := twoEngines()
-	var got []bool
-	want := func(step string, w ...bool) {
-		t.Helper()
-		if !slices.Equal(got, w) {
-			t.Fatalf("%s: got %v want %v", step, got, w)
-		}
-		got = nil
-	}
-	watch := func(on bool) { got = append(got, on) }
-	b.WatchField(watch)
-	want("no field yet")
-	b.engineFocus(e1, 1, true)
-	want("into a field", true)
-	b.engineFocus(e2, 2, true)
-	b.engineFocus(e1, 3, false)
-	want("to the next field")
-	b.engineFocus(e2, 4, false)
-	want("out of it", false)
-	b.BeginLook()
-	b.engineFocus(e1, 5, true)
-	b.engineFocus(e1, 6, false)
-	b.EndLook()
-	want("only while looking")
-	b.BeginLook()
-	b.engineFocus(e1, 7, true)
-	want("still looking")
-	b.EndLook()
-	want("after looking", true)
-	b.WatchField(nil)
-	b.engineFocus(e1, 8, false)
-	want("stopped")
-	b.engineFocus(e1, 9, true)
-	b.WatchField(watch)
-	want("one has it already", true)
 }
 
 // The password state follows the focused engine's content type purpose (8 password, 9 PIN)

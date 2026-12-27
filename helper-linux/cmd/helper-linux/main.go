@@ -408,6 +408,8 @@ type capture struct {
 	scene        *scene.Tracker     // secure input scene
 	securePeriod uint64             // last scene period counted in secure_input_sends
 	focusMoved   time.Time          // when a click, Tab or Enter was injected last (ibus.Committer.ToPassword)
+	fieldOn      bool               // the gateway wants to know the focus (watchField)
+	fieldLook    <-chan time.Time   // when to look for it again
 	passwordRun  bool               // no text for an ordinary field came since text for a password field was counted
 
 	// Host cursor (cursor_metadata). cursorModes are the drawing modes usable in this session (ipc.CursorMode*)
@@ -890,11 +892,15 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	}()
 	for {
 		var closedOutside <-chan struct{}
+		var fieldLook <-chan time.Time
 		if cp != nil {
-			closedOutside = cp.sess.Done()
+			closedOutside, fieldLook = cp.sess.Done(), cp.fieldLook
 		}
 		var m ipc.Message
 		select {
+		case <-fieldLook:
+			h.lookField(cp)
+			continue
 		case m = <-msgs:
 			// select takes either one when both are ready: what waited behind the stop must not be put into the host any
 			// more (committed text does not go through the session, which would refuse it)
@@ -1054,13 +1060,40 @@ func (h *helper) watchField(l *link, cp *capture, on bool) {
 	}
 	if !on || cp == nil || !cp.ibusOn {
 		h.keeper.WatchField(nil)
+		if cp != nil {
+			cp.fieldOn, cp.fieldLook = false, nil
+		}
 		return
 	}
+	cp.fieldOn = true
 	h.keeper.WatchField(func(focused bool) {
 		if err := l.send(&ipc.Control{Kind: ipc.CtrlTextField, Active: &focused}); err != nil {
 			h.log.Debug("cannot send text_field", "err", err)
 		}
 	})
+}
+
+// fieldLookAfter is how long after a click, Tab or Enter lookField is called: by then the application has moved the focus,
+// and GNOME Shell has selected the engine for it.
+const fieldLookAfter = 200 * time.Millisecond
+
+// movedFocus notes that a click, Tab or Enter was injected.
+func (cp *capture) movedFocus() {
+	cp.focusMoved = time.Now()
+	if cp.fieldOn {
+		cp.fieldLook = time.After(fieldLookAfter)
+	}
+}
+
+// lookField finds the focus again if GNOME Shell selected another engine, as it does in password fields. Input that
+// arrives meanwhile waits: keys typed while the engine changes can get lost.
+func (h *helper) lookField(cp *capture) {
+	cp.fieldLook = nil
+	if cm, ok := cp.committer.(*ibus.Committer); ok && cp.fieldOn {
+		if sc, _ := cp.scene.Scene(); sc != ipc.SceneLocked {
+			cm.LookField()
+		}
+	}
 }
 
 // handleLink handles messages that concern the gateway connection or clipboard sharing rather than input: host_layout,
@@ -1169,7 +1202,7 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		}
 		cp.moves.Injected(v.X, v.Y)
 		err = in.Button(v.X, v.Y, v.Buttons)
-		cp.focusMoved = time.Now()
+		cp.movedFocus()
 	case *ipc.Wheel:
 		sc, _ := cp.scene.Scene()
 		if secure = scene.Secure(sc); !secure {
@@ -1179,7 +1212,7 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		err = in.Wheel(v.X, v.Y, v.DX, v.DY)
 	case *ipc.Key:
 		if v.Code == "Tab" || v.Code == "Enter" || v.Code == "NumpadEnter" {
-			cp.focusMoved = time.Now()
+			cp.movedFocus()
 		}
 		sc, period := cp.scene.Scene()
 		if secure = scene.Secure(sc); secure {

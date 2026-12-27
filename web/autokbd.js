@@ -4,7 +4,8 @@
 //
 // It should not get in the way, so:
 //   - it opens only soon after a tap or a click of this person, not when a window takes the focus by itself
-//   - it closes only what it opened itself, and only when no field got the focus for a moment (HIDE_MS)
+//   - a tap while a field has the focus already opens it too, if the field still has it a moment later (STAY_MS)
+//   - it closes only what it opened itself,and only when no field got the focus for a moment (HIDE_MS)
 //   - closed by hand, it stays closed until another field gets the focus
 //   - a physical keyboard in use closes it and keeps it closed, until the keyboard is opened by hand
 //
@@ -14,6 +15,7 @@
 
   const ASK_MS = 1500; // a field that gets the focus later than this after a tap has another reason
   const HIDE_MS = 700;
+  const STAY_MS = 800; // the host needs up to about 0.6 seconds to say that a password field lost the focus
   const TYPED_MS = 2000; // not closed under the fingers: this long after the last key on it
 
   // create({ show, hide, isOpen, now, setTimer, clearTimer }): show() the own keyboard (false: no room for it) and
@@ -40,6 +42,7 @@
         else { mine = false; o.hide(); }
       }, ms);
     }
+    function open() { if (!closed && !physical && !o.isOpen()) mine = o.show() !== false; }
     function stop() { if (timer !== null) { clearTimer(timer); timer = null; } }
     function forget() { stop(); field = mine = closed = physical = false; tapped = -Infinity; }
 
@@ -47,7 +50,12 @@
       // the switch, and whether the host can say it
       enable(v) { if (v !== on) { on = v; forget(); } },
       // a tap or a click was sent to the host
-      tap() { tapped = now(); },
+      tap() {
+        tapped = now();
+        if (!on || !field || mine) return;
+        stop();
+        timer = setTimer(() => { timer = null; open(); }, STAY_MS);
+      },
       field(v) {
         if (!on) return;
         field = v;
@@ -55,8 +63,8 @@
         if (!v) {
           closed = false;
           if (mine) leave(HIDE_MS);
-        } else if (!closed && !physical && now() - tapped <= ASK_MS && !o.isOpen()) {
-          mine = o.show() !== false;
+        } else if (now() - tapped <= ASK_MS) {
+          open();
         }
       },
       // a finger on the own keyboard
@@ -71,12 +79,13 @@
       // a key of a physical keyboard
       key() {
         physical = true;
-        if (mine) { stop(); mine = false; o.hide(); }
+        stop();
+        if (mine) { mine = false; o.hide(); }
       },
     };
   }
 
-  const api = { create, ASK_MS, HIDE_MS };
+  const api = { create, ASK_MS, HIDE_MS, STAY_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2AutoKbd = api;
 })(typeof window !== 'undefined' ? window : this);

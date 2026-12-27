@@ -332,6 +332,49 @@ func TestTextRightAfterFocusMoved(t *testing.T) {
 	}
 }
 
+// While the gateway wants to know the focus, the helper looks for it again a moment after a click, Tab or Enter; not
+// otherwise, and not while locked
+func TestLookFieldAfterFocusMoved(t *testing.T) {
+	e := newSecureEnv(t, ipc.LayoutJP)
+	r := &fakeFieldReg{fakeReg: &fakeReg{global: ibus.EngineName}}
+	h := newTestHelper(t, "auto", nil, nil)
+	h.log, h.keeper.Log = e.h.log, e.h.log
+	h.keeper.Connect = func(func(string)) (ibus.Registered, error) { return r, nil }
+	h.setupText(e.cp)
+	click, on, off := &ipc.Button{X: 0.5, Y: 0.5, Buttons: 1}, true, false
+	h.handle(e.l, e.cp, click)
+	if e.cp.fieldLook != nil {
+		t.Error("the gateway did not ask for the focus")
+	}
+	h.watchField(e.l, e.cp, on)
+	h.handle(e.l, e.cp, &ipc.Key{Code: "KeyA", Down: true})
+	if e.cp.fieldLook != nil {
+		t.Error("a letter does not move the focus")
+	}
+	for _, m := range []ipc.Message{click, &ipc.Key{Code: "Tab", Down: true}, &ipc.Key{Code: "Enter", Down: true}} {
+		h.handle(e.l, e.cp, m)
+		if e.cp.fieldLook == nil {
+			t.Fatalf("%T: not to be looked for", m)
+		}
+		looks := r.looks
+		if h.lookField(e.cp); r.looks != looks+1 || e.cp.fieldLook != nil {
+			t.Errorf("%T: %d looks", m, r.looks-looks)
+		}
+	}
+	h.handle(e.l, e.cp, click)
+	looks := r.looks
+	e.lock.signal(scene.Locked)
+	if h.lookField(e.cp); r.looks != looks {
+		t.Error("looked for a field while locked")
+	}
+	e.lock.signal(scene.Unlocked)
+	h.handle(e.l, e.cp, click)
+	h.watchField(e.l, e.cp, off)
+	if h.lookField(e.cp); r.looks != looks || e.cp.fieldLook != nil {
+		t.Error("looked after the gateway stopped asking")
+	}
+}
+
 // lateFieldReg is a password field that gets the focus after the helper looked
 type lateFieldReg struct {
 	*fakeFieldReg

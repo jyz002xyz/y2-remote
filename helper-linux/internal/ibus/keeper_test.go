@@ -370,6 +370,7 @@ type appBus struct {
 	purposes []purposeAt // after our engine is selected
 	err      error       // of GlobalEngine
 	asked    int
+	fake     bool // no field has the focus
 }
 
 type purposeAt struct {
@@ -384,8 +385,17 @@ func (a *appBus) GlobalEngine() (string, error) {
 
 func (a *appBus) SetGlobalEngine(name string) error {
 	a.engine = name
-	a.serial++
-	a.b.engineFocus(a.e, a.serial, name == EngineName)
+	a.serial += 10
+	client := "gnome-shell"
+	if a.fake {
+		client = fakeClient
+	}
+	if name == EngineName { // ibus-daemon makes a new engine, which does not know the purpose yet
+		a.e.mu.Lock()
+		a.e.purpose, a.e.purposeAt = 0, 0
+		a.e.mu.Unlock()
+	}
+	a.b.engineFocusOf(a.e, a.serial, name == EngineName, client)
 	if name == EngineName {
 		go a.say(a.serial)
 	}

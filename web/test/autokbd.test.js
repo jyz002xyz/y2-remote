@@ -49,6 +49,26 @@ test('a field that takes the focus by itself does not open it', () => {
   assert.deepEqual(r.did, []);
 });
 
+test('a tap in the field that has the focus already opens it, unless the field loses the focus or it was closed by hand', () => {
+  const r = rig();
+  r.a.field(true); // from before the connection
+  r.a.tap(); r.wait(A.STAY_MS - 1);
+  assert.deepEqual(r.did, []);
+  r.wait(1);
+  assert.deepEqual(r.did, ['show']);
+  r.open = false; r.a.byHand(false);
+  r.a.tap(); r.wait(5000);
+  assert.deepEqual(r.did, ['show']);
+  const s = rig();
+  s.a.field(true); s.a.tap(); s.wait(300); s.a.field(false); s.wait(5000); // the tap was elsewhere
+  s.a.tap(); s.wait(5000); // no field has the focus
+  s.a.field(true); s.a.tap(); s.a.key(); s.wait(5000); // a physical keyboard
+  assert.deepEqual(s.did, []);
+  const u = rig();
+  u.tapField(); u.a.tap(); u.a.field(false); u.a.tap(); u.wait(A.HIDE_MS); // a tap does not keep it open
+  assert.deepEqual(u.did, ['show', 'hide']);
+});
+
 test('opened by hand, it is left alone; closed by hand, it stays closed until another field', () => {
   const r = rig();
   r.open = true; r.a.byHand(true);
