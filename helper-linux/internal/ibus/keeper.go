@@ -45,6 +45,7 @@ type Keeper struct {
 	conn    Registered
 	sw      *Switcher
 	active  bool
+	before  string // the engine to restore, while there is no connection (reconnect)
 	pwWatch func(bool)
 }
 
@@ -137,7 +138,27 @@ func (k *Keeper) Start() (*Committer, error) {
 		return nil, err
 	}
 	k.active = true
-	return &Committer{Bus: k.conn, Switcher: k.sw, FocusWait: k.FocusWait}, nil
+	return &Committer{Bus: k.conn, Switcher: k.sw, FocusWait: k.FocusWait, Reconnect: k.reconnect}, nil
+}
+
+// reconnect connects again while screen sharing goes on, after ibus-daemon was restarted, and switches the engine again.
+func (k *Keeper) reconnect() (Registered, *Switcher, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.active {
+		return nil, nil, errors.New("screen sharing has ended")
+	}
+	if k.sw != nil {
+		k.before = k.sw.before
+	}
+	if err := k.openLocked(); err != nil {
+		return nil, nil, err
+	}
+	k.sw.before = k.before
+	if err := k.sw.Activate(); err != nil {
+		return nil, nil, err
+	}
+	return k.conn, k.sw, nil
 }
 
 // Stop restores the global engine when screen sharing ends. The registering connection is not closed.
@@ -152,6 +173,9 @@ func (k *Keeper) stopLocked() error {
 		return nil
 	}
 	k.active = false
+	if k.sw == nil { // reconnect failed: GNOME Shell selects its input source in the new ibus-daemon
+		return nil
+	}
 	restored, err := k.sw.Restore()
 	if err != nil {
 		return err

@@ -187,6 +187,62 @@ func TestKeeperReconnects(t *testing.T) {
 	}
 }
 
+// After a restart of ibus-daemon during screen sharing the next text connects again, and the input source from before
+// still comes back at the end. Until that works, text is handled as for a password field
+func TestReconnectWhileActive(t *testing.T) {
+	d := &fakeDaemon{global: "xkb:jp::jpn"}
+	st := statePath(t)
+	k, regs := newKeeper(d, st)
+	cm, err := k.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*regs)[0].dead = true
+	d.global = ""
+	connect := k.Connect
+	k.Connect = func(func(string)) (Registered, error) { d.connects++; return nil, errors.New("not running yet") }
+	for range 3 {
+		if !cm.ToPassword(time.Time{}) {
+			t.Error("handled as for an ordinary field")
+		}
+	}
+	if d.connects != 2 {
+		t.Errorf("%d connections, want one more", d.connects)
+	}
+	k.Connect, cm.pauseUntil = connect, time.Time{}
+	for range 2 { // the field is not known right after connecting
+		if !cm.ToPassword(time.Time{}) || d.global != EngineName {
+			t.Error("handled as for an ordinary field")
+		}
+	}
+	cm.pauseUntil = time.Time{}
+	if cm.ToPassword(time.Time{}) || d.global != EngineName || cm.CommitText("a") != nil {
+		t.Errorf("not connected again, engine %q", d.global)
+	}
+	if err := k.Stop(); err != nil || d.global != "xkb:jp::jpn" || exists(st) {
+		t.Errorf("%v, engine %q, record %v", err, d.global, exists(st))
+	}
+	if cm.Bus.(*fakeReg).dead = true; !cm.ToPassword(time.Time{}) || d.connects != 3 {
+		t.Errorf("connected again after the end")
+	}
+}
+
+// The end of screen sharing while ibus-daemon is gone
+func TestStopWithoutConnection(t *testing.T) {
+	d := &fakeDaemon{global: "xkb:jp::jpn"}
+	k, regs := newKeeper(d, statePath(t))
+	cm, err := k.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*regs)[0].dead = true
+	k.Connect = func(func(string)) (Registered, error) { return nil, errors.New("gone") }
+	cm.ToPassword(time.Time{})
+	if err := k.Stop(); err != nil {
+		t.Error(err)
+	}
+}
+
 // If the user selected another input source during screen sharing, keep that choice at stop and after exit
 func TestKeeperRespectsUserChoice(t *testing.T) {
 	d := &fakeDaemon{global: "xkb:jp::jpn"}

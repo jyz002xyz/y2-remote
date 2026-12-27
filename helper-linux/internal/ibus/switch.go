@@ -106,10 +106,10 @@ func (s *Switcher) Activate() error {
 	if err != nil {
 		return fmt.Errorf("cannot read the current global engine: %w", err)
 	}
-	if cur == EngineName {
-		// Our own engine is still selected (for example Recover could not restore it). The restore target is unknown,
-		// so the default input source is used
-		cur = ""
+	if cur == EngineName || cur == "" {
+		// Our own engine is still selected (for example Recover could not restore it), or ibus-daemon was just
+		// restarted. Without an engine from before that, the restore target is unknown
+		cur = s.before
 	}
 	if err := writeState(s.State, cur); err != nil {
 		return fmt.Errorf("cannot record the engine name before switching: %w", err)
@@ -254,9 +254,14 @@ type Committer struct {
 	// be nil). helper-linux sends ime_reverted to the gateway to tell the client to use its local IME (added
 	// 2026-12-19)
 	OnReassert func()
+	// Reconnect connects again after ibus-daemon was restarted (may be nil).
+	Reconnect func() (Registered, *Switcher, error)
 
 	pauseUntil time.Time // see noAnswerPause
 }
+
+// ErrPasswordField means that a password field got the focus just before the text was delivered: nothing was entered.
+var ErrPasswordField = errors.New("a password field has the focus")
 
 // ToPassword reports whether committed text would go to a password or PIN field, where it is to be typed as keys. Call it
 // before deciding how to enter the text. The field is only known while y2-remote-commit is the engine, so that is
@@ -274,12 +279,24 @@ type Committer struct {
 // then. It is not asked again for noAnswerPause, so that what comes after the text (also the release of what is held
 // down) does not wait for every text.
 func (c *Committer) ToPassword(moved time.Time) bool {
+	if time.Now().Before(c.pauseUntil) {
+		return true
+	}
+	if r, ok := c.Bus.(Registered); ok && c.Reconnect != nil && !r.Alive() {
+		start := time.Now()
+		bus, sw, err := c.Reconnect()
+		if err != nil {
+			c.pauseUntil = time.Now().Add(max(reconnectPause, 5*time.Since(start)))
+			return true
+		}
+		c.Bus, c.Switcher = bus, sw
+		// GNOME Shell connects again too, in a second or two. The field is not known before
+		c.pauseUntil = time.Now().Add(reconnectPause)
+		return true
+	}
 	pb, ok := c.Bus.(PasswordBus)
 	if !ok {
 		return false
-	}
-	if time.Now().Before(c.pauseUntil) {
-		return true
 	}
 	pb.BeginLook()
 	defer pb.EndLook()
@@ -330,6 +347,9 @@ const fieldWait = 150 * time.Millisecond
 // noAnswerPause is how long ToPassword does not ask ibus-daemon again after it did not answer.
 const noAnswerPause = 10 * time.Second
 
+// reconnectPause is how long at least every text is handled as for a password field after connecting again, or trying to.
+const reconnectPause = 2 * time.Second
+
 // yieldWait is waited after Yield before keys are typed.
 const yieldWait = 100 * time.Millisecond
 
@@ -347,6 +367,9 @@ func (c *Committer) CommitText(text string) error {
 	}
 	if re || !c.Bus.Focused() {
 		c.Bus.WaitFocus(c.FocusWait)
+	}
+	if pb, ok := c.Bus.(PasswordBus); ok && pb.Password() {
+		return ErrPasswordField // since ToPassword was asked
 	}
 	if !c.Bus.Focused() {
 		return ErrNoFocus
