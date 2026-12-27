@@ -614,6 +614,23 @@ func TestPasswordFieldAnnouncesNothingAgain(t *testing.T) {
 	}
 }
 
+// Every copy on the host is announced, also of the same content again: before, in and after a password field
+func TestEveryCopyIsAnnounced(t *testing.T) {
+	text := []string{"text/plain;charset=utf-8"}
+	e := newEnv(t)
+	for _, c := range []string{"hunter2", "hunter2", "other", "other", "hunter2"} {
+		for _, inField := range []bool{false, true, false} {
+			e.host.foreign = map[string][]byte{text[0]: []byte(c)}
+			e.m.SetScene(inField, false)
+			e.m.OwnerChanged(false, text)
+			e.m.SetScene(false, false)
+			e.m.Wait()
+			cs, _ := e.gw.take()
+			expect(t, cs, ipc.ClipControl{Kind: ipc.ClipAvailable, ClipKind: "text", Items: items(len(c))})
+		}
+	}
+}
+
 // A read that ends in the password field is announced afterwards
 func TestReadEndsInPasswordField(t *testing.T) {
 	e := newEnv(t)
