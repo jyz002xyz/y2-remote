@@ -59,6 +59,7 @@ func main() {
 	flag.BoolVar(&clipByTap, "clipboard-by-tap", false, "also check that copies from the host need a tap (start the gateway with -helper-trust low)")
 	flag.BoolVar(&checkFit, "fit-screen", false, "also check that the host's screen gets the shape of the device (start the mock helper with -fit-screen)")
 	flag.BoolVar(&checkAutoKbd, "auto-keyboard", false, "also check the own keyboard that comes and goes by itself (start the mock helper with -text-fields)")
+	flag.BoolVar(&checkPractice, "practice", false, "also do the exercises of the practice page (scripts/selftest-interrupt.sh practice)")
 	flag.BoolVar(&checkSound, "sound", false, "also check the sound of the host (start the mock helper with -sound)")
 	flag.StringVar(&clipServer, "clipboard-server", "", "also check a restricted server clipboard policy: the kinds the gateway allows, e.g. \"to_host=text to_client=\" (start the gateway with the matching -clipboard-to-host/-clipboard-to-client)")
 	flag.BoolVar(&bigKeysOnly, "big-keys", false, "with -touch-url, check only the own keyboard's big keys there (instead of the key row, the notebook layout and the rest)")
@@ -579,6 +580,11 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	}
 	if checkSound {
 		if err := runSound(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if checkPractice {
+		if err := runPractice(ctx, cdp, lines); err != nil {
 			return err
 		}
 	}
