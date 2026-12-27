@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ const (
 // desk is what locking needs from the host (scene.Desk).
 type desk interface {
 	Lock(ctx context.Context) error
+	Locked(ctx context.Context) (bool, error)
 	Idle(ctx context.Context) (time.Duration, error)
 	Seated(ctx context.Context) (bool, error)
 }
@@ -31,10 +33,12 @@ type desk interface {
 type afterUse struct {
 	mode string
 	desk desk
+	note string // a file that is there from the start of sharing until the lock, for a helper that ends in between ("": none)
 
 	mu    sync.Mutex
 	timer *time.Timer // running while a lock is due
 	left  time.Time   // when the last device left
+	cut   bool        // the helper ended while a device was connected
 	busy  sync.WaitGroup
 }
 
@@ -50,6 +54,42 @@ const lockTries = 5
 // idleSlack: releasing what a device held down, when it leaves, counts as input too.
 const idleSlack = 5 * time.Second
 
+func (a *afterUse) on() bool { return a.mode == lockHeadless || a.mode == lockAny }
+
+// lockOwed is called when the helper starts: one before it may have ended without the lock that was due.
+func (h *helper) lockOwed() {
+	a := &h.after
+	if a.note == "" {
+		return
+	}
+	if _, err := os.Lstat(a.note); err != nil {
+		return
+	}
+	if !a.on() {
+		h.keepNote(false)
+		return
+	}
+	h.log.Info("the desktop was not locked after the last use; it will be, unless a device connects")
+	h.deviceLeft()
+}
+
+// keepNote writes or removes the note.
+func (h *helper) keepNote(keep bool) {
+	a := &h.after
+	if a.note == "" {
+		return
+	}
+	var err error
+	if keep {
+		err = os.WriteFile(a.note, nil, 0o600)
+	} else if err = os.Remove(a.note); os.IsNotExist(err) {
+		err = nil
+	}
+	if err != nil {
+		h.log.Warn("cannot keep the note that the desktop has to be locked", "err", err)
+	}
+}
+
 // deviceCame is called when screen sharing is about to start. It reports whether a lock was due: if sharing does not
 // start, deviceLeft has to be called again.
 func (h *helper) deviceCame() (due bool) {
@@ -64,11 +104,12 @@ func (h *helper) deviceCame() (due bool) {
 	return true
 }
 
-// deviceLeft is called when screen sharing ended because no device is left, or the gateway is gone; not when it was
-// stopped on the host, where someone is then.
+// deviceLeft is called when screen sharing ended: no device is left, the gateway is gone, or it was stopped on the host.
+// (The last one does not mean that someone is there: a monitor that goes away stops it too, and a headless session has
+// nobody. Someone who does use the computer is spared by lockNow.)
 func (h *helper) deviceLeft() {
 	a := &h.after
-	if a.mode == lockOff || a.mode == "" {
+	if !a.on() {
 		return
 	}
 	a.mu.Lock()
@@ -102,24 +143,40 @@ func (a *afterUse) due(h *helper, d time.Duration, try int) {
 		a.timer = nil
 		if again {
 			a.due(h, lockRetry, try+1)
+			return
 		}
+		h.keepNote(false)
 	})
 	a.timer = t
 }
 
-// lockAtExit locks at once if a lock is due: nothing would do it later.
+// lockAtExit locks at once if a lock is due. Only the desktop in front of the machine is left alone if a device was
+// connected until now: often the helper is just being restarted, from that very device, which would be locked out. The
+// note stays, and the next helper locks unless the device comes back.
 func (h *helper) lockAtExit() {
 	a := &h.after
 	a.mu.Lock()
-	due, left := a.timer != nil, a.left
+	due, left, cut := a.timer != nil, a.left, a.cut
 	if due {
 		a.timer.Stop()
 		a.timer = nil
 	}
 	a.mu.Unlock()
 	a.busy.Wait()
-	if due {
-		h.lockNow(left)
+	if !due {
+		return
+	}
+	if cut && a.note != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		seated, err := a.desk.Seated(ctx)
+		cancel()
+		if seated || err != nil {
+			h.log.Info("not locking yet, as a device was connected: the helper does it when it runs again, unless a device connects")
+			return
+		}
+	}
+	if !h.lockNow(left) {
+		h.keepNote(false)
 	}
 }
 
@@ -136,14 +193,14 @@ func (h *helper) lockNow(left time.Time) (again bool) {
 		h.log.Warn("not locking: only a headless session can be unlocked from a device", "lock_after_use", a.mode)
 		return false
 	}
-	src := h.lockSource()
-	defer src.Close()
-	if src.Read(ctx) == scene.Locked {
+	// If this cannot be told, lock: that does nothing to a desktop that is locked. The scene does not tell it: it is
+	// "locked" for a screen that is only dark, too
+	if locked, lerr := a.desk.Locked(ctx); lerr == nil && locked {
 		h.log.Info("already locked after use")
 		return false
 	}
 	if seated || err != nil {
-		// Someone may have sat down at the machine meanwhile
+		// Someone may be at the machine
 		if idle, ierr := a.desk.Idle(ctx); ierr == nil && idle < time.Since(left)-idleSlack {
 			h.log.Info("not locking: the computer is being used")
 			return false
@@ -153,8 +210,14 @@ func (h *helper) lockNow(left time.Time) (again bool) {
 		h.log.Error("cannot lock the desktop after use", "err", err)
 		return true
 	}
+	src := h.lockSource()
+	defer src.Close()
 	for end := time.Now().Add(lockSettle); time.Now().Before(end); time.Sleep(lockSettle / 20) {
-		if src.Read(ctx) == scene.Locked {
+		locked, lerr := a.desk.Locked(ctx)
+		if lerr != nil {
+			locked = src.Read(ctx) == scene.Locked
+		}
+		if locked {
 			h.log.Info("locked the desktop after use", "lock_after_use", a.mode)
 			return false
 		}
@@ -164,13 +227,19 @@ func (h *helper) lockNow(left time.Time) (again bool) {
 }
 
 // locksOut reports whether a device will find the desktop locked, with no way to unlock it from there (hello capability
-// locks_out: the page then warns).
+// locks_out: the page then warns). It also says in the log when the setting does nothing for this desktop.
 func (h *helper) locksOut(ctx context.Context) bool {
-	if h.after.mode != lockAny {
+	if !h.after.on() {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	seated, err := h.after.desk.Seated(ctx)
-	return seated || err != nil
+	if h.after.mode == lockAny {
+		return seated || err != nil
+	}
+	if seated {
+		h.log.Warn("the desktop will not be locked after use: it is the one in front of the machine, not a headless session", "lock_after_use", h.after.mode)
+	}
+	return false
 }
