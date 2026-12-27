@@ -191,6 +191,7 @@ func (s *Server) Info() Info {
 	s.mu.Lock()
 	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: s.clients, Sound: s.soundOn}
 	s.mu.Unlock()
+	i.Sound = i.Sound && s.soundWanted()
 	if e := s.engine.Load(); e != nil {
 		i.ICE = e.Addr()
 	}

@@ -97,6 +97,7 @@ umask 002 の環境で `~/.config/y2-remote` を手で作ったときなどに�
 | `cursor` | `auto` | `auto`（y2-capture が使えれば、端末の側で描く）・`embedded`（映像の中に描く） |
 | `text-method` | `auto` | 確定した文字列の入れ方。`auto`・`ibus`・`clipboard` |
 | `paste-keys` | `ctrl+v` | 文字列をクリップボードで入れるときに、貼り付けに使うキー |
+| `sound` | `true` | 端末が求めたときに、ホストで鳴っている音を送るか。`false` にすると、ゲートウェイから何を頼まれても断る |
 | `capture-bin`・`gst` | ヘルパーと同じディレクトリの `y2-capture`・`gst-launch-1.0`（`PATH` から探す） | 使う実行ファイル |
 | `socket`・`debug` | | ゲートウェイと同じ |
 
@@ -337,6 +338,7 @@ allow-host = host1.rd.example.net
 - `*.rd.example.net` のワイルドカード証明書が使えるのは、`host1.rd.example.net` のような 1 段下の名前だけです。`lan.host1.rd.example.net` には使えません
 - **2 つの待ち受けは、互いに影響しません。** LAN を確かめられなくなると、LAN の側だけを閉じます。Tailscale の側は開いたままで、そこでつないでいる端末も切れません。
   Tailscale が動いていなくても、LAN の側は開きます。Tailscale の側は、数秒ごとに試して、動いたら待ち受けます
+- Tailscale が入れるファイアウォールの規則は、そのまま使ってください（`--netfilter-mode=on`。Linux での既定です）。ほかのネットワークから Tailscale のアドレスに届くのを防ぎます
 - つないだまま家を出ると、接続はいったん切れます。端末で Tailscale が動いていれば、ページが自分でつなぎ直します。同じ名前なら、ログインし直す必要はありません
 - 今の状態は `y2-remotectl status` で、直し方は `y2-remote-gateway doctor` で分かります
 

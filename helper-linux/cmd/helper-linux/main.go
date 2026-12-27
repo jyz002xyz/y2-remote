@@ -102,6 +102,7 @@ func main() {
 	gst := flag.String("gst", "gst-launch-1.0", "gst-launch-1.0 executable")
 	cursorMode := flag.String("cursor", cursorAuto, "cursor handling: auto (if y2-capture is usable, receive it as metadata and draw it on the client; otherwise draw it into the video) / embedded (draw it into the video)")
 	captureBin := flag.String("capture-bin", "", "y2-capture executable (empty means y2-capture in the same directory as helper-linux)")
+	sound := flag.Bool("sound", true, "send what this computer plays when a device asks for it; false refuses it whatever the gateway says")
 	debug := flag.Bool("debug", false, "write debug logs (input type and code; never the content of TEXT)")
 	flag.String(conffile.FlagName, "", "config file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("helper"), " and ")+")")
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
@@ -177,7 +178,7 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
-		canSound:    video.CanSound(capPath),
+		canSound:    soundUsable(*sound, capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
 		downloadDir: filepath.Join(home, "Downloads", "y2-remote"),
@@ -898,6 +899,16 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 		var m ipc.Message
 		select {
 		case m = <-msgs:
+			// select takes either one when both are ready: what waited behind the stop must not be put into the host any
+			// more (committed text does not go through the session, which would refuse it)
+			select {
+			case <-closedOutside:
+				h.endClosedOutside(l, cp)
+				cp = nil
+				endLockWatch()
+				endLockWatch = h.reportLock(ctx, l)
+			default:
+			}
 		case err := <-recvErr:
 			if ctx.Err() == nil && !ipc.IsClosed(err) && !errors.Is(err, io.EOF) {
 				h.log.Error("received an invalid message; disconnecting", "err", err)
@@ -917,7 +928,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			switch {
 			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil && h.recreateBlocked():
 				h.log.Warn("screen sharing start refused (the session was closed from outside repeatedly)")
-				h.sendClosed(l, ipc.CaptureClosedRepeated)
+				h.refuseStart(l)
 			case ctl.Kind == ipc.CtrlCaptureStart && cp == nil && h.closedUntold:
 				h.log.Info("screen sharing start refused (it was stopped on the host, which the gateway was not told yet)")
 				h.sendClosed(l, ipc.CaptureClosedExternal)
@@ -997,12 +1008,15 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	}
 }
 
-// endClosedOutside ends a screen sharing period whose session was closed from outside: the same cleanup as a normal
-// stop, then capture_closed to the gateway. The helper keeps running; the next capture_start creates a new session,
-// unless the limit of external closes was reached.
+// endClosedOutside ends a screen sharing period whose session was closed from outside: capture_closed to the gateway, then
+// the same cleanup as a normal stop. In this order because the cleanup can take seconds, and until the gateway knows, a
+// device that connects again in that time would start sharing again. The helper keeps running; the next capture_start
+// creates a new session, unless the limit of external closes was reached.
 func (h *helper) endClosedOutside(l *link, cp *capture) {
-	h.stopCapture(cp, endedByExternal, "session_closed", l.keyField)
+	cp.cancel() // no more video
+	cp.sound.end()
 	h.reportClosedOutside(l)
+	h.stopCapture(cp, endedByExternal, "session_closed", l.keyField)
 }
 
 // reportClosedOutside counts a close from outside and sends capture_closed.
@@ -1024,6 +1038,16 @@ func (h *helper) sendClosed(l *link, reason string) {
 	if err != nil {
 		h.log.Debug("cannot send capture_closed", "err", err)
 	}
+}
+
+// refuseStart answers a capture_start within the limit of external closes. A refusal that cannot be sent is not kept: it
+// is no stop, and the next capture_start is refused again as long as the limit lasts.
+func (h *helper) refuseStart(l *link) {
+	if err := l.send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedRepeated}); err != nil {
+		h.log.Debug("cannot send capture_closed", "err", err)
+		return
+	}
+	h.closedUntold = false // a stop that was still to be told is told with it
 }
 
 // handleLink handles messages that concern the gateway connection or clipboard sharing rather than input: host_layout,

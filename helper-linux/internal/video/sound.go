@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -21,10 +24,21 @@ func CanSound(path string) bool {
 	return exec.CommandContext(ctx, path, "--check-sound").Run() == nil
 }
 
+// soundEnv returns env without the variables of PipeWire's clients that choose what a stream is connected to
+// (PIPEWIRE_NODE, PIPEWIRE_PROPS and the like): set for other programs, they could turn the recording of the output into
+// one of a microphone. Those that say where PipeWire is stay.
+func soundEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return strings.HasPrefix(k, "PIPEWIRE_") && k != "PIPEWIRE_REMOTE" && k != "PIPEWIRE_RUNTIME_DIR"
+	})
+}
+
 // RunSound records what the host plays with the y2-capture at path until ctx ends, and passes each Opus packet to out.
 // It returns nil if ctx ended, otherwise why the recording ended. The recording is over when it returns.
 func RunSound(ctx context.Context, path string, out func(pts uint64, packet []byte) error) error {
 	cmd := exec.CommandContext(ctx, path, "--sound")
+	cmd.Env = soundEnv(os.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 4096}
 	stdin, err := cmd.StdinPipe() // held open: y2-capture ends when it closes, also if this process is killed
