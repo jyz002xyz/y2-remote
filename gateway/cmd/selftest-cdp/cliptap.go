@@ -14,6 +14,10 @@ var clipByTap bool // -clipboard-by-tap
 // clipboard only after a tap, also in Chrome, which otherwise copies by itself. The page says so.
 func runClipboardByTap(ctx context.Context, cdp *client, lines <-chan string) error {
 	fmt.Println("--- a helper that is trusted less: copies from the host need a tap")
+	if v, err := evaluate(ctx, cdp, `String(!document.getElementById('st-locks').hidden && document.getElementById('st-locks').textContent.includes('only be unlocked there'))`); err != nil || v != "true" {
+		return fmt.Errorf("[locks out] the Status tab does not say that the computer locks itself (got %q, %v)", v, err)
+	}
+	fmt.Println("  ✔ [locks out] the Status tab says that the computer locks itself")
 	const mine = "what this device had copied"
 	origin, err := evaluate(ctx, cdp, `location.origin`)
 	if err != nil {

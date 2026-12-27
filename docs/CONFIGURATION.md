@@ -72,8 +72,26 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
 | `sound` | `true` | Whether the helper sends what the host plays when a device asks for it. `false` refuses it whatever the gateway asks for |
+| `lock-after-use` | `off` | Lock the desktop when the last device has left: `off`, `headless`, `any`. Read [Locking after use](#locking-after-use) before choosing `any` |
 | `capture-bin`・`gst` | `y2-capture` in the same directory as the helper・`gst-launch-1.0` (from `PATH`) | Executables |
 | `socket`・`debug` | | Same as the gateway |
+
+### Locking after use
+
+With `lock-after-use`, the helper locks the GNOME desktop one minute after the last device has left, or at once when the helper
+itself ends in that minute. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
+
+| Value | Headless session | Desktop in front of the machine |
+|---|---|---|
+| `off` (default) | not locked | not locked |
+| `headless` | locked. You unlock it from the device with your password | not locked |
+| `any` | locked, as above | locked. **Nobody can connect until someone has unlocked it at the machine** |
+
+- **`any` can shut you out**: GNOME does not share the desktop in front of the machine while it is locked, so after every use you have to go
+  there once. The page says so when you connect. Do not choose it if you use that desktop while you are away
+- `any` does not lock while someone is using the machine's own keyboard or mouse, and neither value locks after sharing was stopped on the
+  machine (the stop button in the top bar)
+- If locking is switched off in GNOME, the helper tries a few times and then writes an error to its log
 
 ## 2. Running as a service (user units)
 

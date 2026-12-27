@@ -31,6 +31,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   (macOS), or capturing failed
 - When a touch device's clipboard could not be read twice, a box appears: hold a finger on it and choose "Paste" to send text,
   pictures or files ([Clipboard](docs/CLIPBOARD.md))
+- `lock-after-use` in `helper.conf` locks the desktop a minute after the last device has left. It is off by default. Read
+  [Locking after use](docs/CONFIGURATION.md#locking-after-use) first: the desktop in front of the machine can then only be unlocked there. Linux only
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
   lost before, mostly noticed in Chrome and Chromium

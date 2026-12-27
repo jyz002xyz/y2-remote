@@ -588,6 +588,9 @@
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
         if (helperState === 'down') awaitNewPicture();
         helperState = 'up';
+        const locks = Array.isArray(m.capabilities) && m.capabilities.includes('locks_out');
+        if (locks && $('st-locks').hidden) showToast(msg('After use, the computer locks itself and can only be unlocked there'), LOCKS_NOTICE_MS, 'locks_out');
+        $('st-locks').hidden = !locks;
         updateSummary();
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
         setStatus(ui.platform, m.platform + caps, 'ok');
@@ -2444,6 +2447,7 @@
 
   // The host's input source (IBus global engine) was changed from outside and the helper switched it back (ime_reverted).
   // Shown once per connection
+  const LOCKS_NOTICE_MS = 8000; // once for a page (onControl, helper)
   const IME_NOTICE_MS = 6000;
   function onImeReverted() {
     if (imeNoticeShown) {

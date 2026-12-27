@@ -7,7 +7,8 @@
 # Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
-# low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default).
+# low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default), and the warning
+# about a computer that locks itself after use.
 # sound: no interruptions; the mock helper has a tone, which the browser must hear, and a screen that takes the shape of
 # the browser's window (ports 18523/18524 by default).
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
@@ -26,7 +27,7 @@ case ${2:-} in
     ;;
   low-trust)
     port=${Y2_SELFTEST_LOW_TRUST_PORT:-18513}
-    gw_args=(-helper-trust low) cdp_args=(-clipboard-by-tap) interrupt=0 want_timeouts=0
+    mock_args=(-locks-out) gw_args=(-helper-trust low) cdp_args=(-clipboard-by-tap) interrupt=0 want_timeouts=0
     ;;
   sound)
     port=${Y2_SELFTEST_SOUND_PORT:-18523}
