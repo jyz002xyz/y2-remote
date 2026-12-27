@@ -385,6 +385,12 @@
   //   { t: 'press', key, on }     a key is shown pressed or not (for drawing)
   // A page key (kind 'page', bigKeys) also tells where it was touched and lifted (x, y with 'press' and 'key'), and
   // { t: 'cancel', key } when its finger was taken away.
+  // opts.face says whether the keys are the trackpad too (2026-12-28):
+  //   'apart' (without it)  no
+  //   'space'  while Space is held (it does not repeat then): { t: 'pad', on }; the finger that holds it moves the pointer
+  //            ({ t: 'slide', dx, dy }), any other finger is handed over ('gesture')
+  //   'slide'  a finger that slides off its key is handed over ('gesture' with slid), and its key is not sent
+  const HOLD_SLOP = 6, SLIDE_PX = 16; // CSS px
   const GESTURE_MS = 100, REPEAT_DELAY_MS = 400, REPEAT_MS = 50;
   // (of FUTO's recorded swipes 99.9 % are longer than both)
   const SWIPE_START = 0.8, SWIPE_MIN_PX = 24, SWIPE_MIN_MS = 100;
@@ -397,9 +403,17 @@
     const touches = new Map(); // id -> { key, t, timer, done }
     function stop(p) { if (p.timer !== null) { clearTimer(p.timer); p.timer = null; } }
     const dirOf = opts.dirOf || (() => 'c');
+    const face = opts.face || (() => 'apart');
     function down(id, key, x, y) {
       const t = now();
-      const p = { key, t, timer: null, done: false, x0: x || 0, y0: y || 0, dir: 'c', size: null, path: null, swiping: false };
+      const p = { key, t, timer: null, done: false, x0: x || 0, y0: y || 0, dir: 'c', size: null, path: null, swiping: false,
+        x: x || 0, y: y || 0, holding: false, slid: false };
+      for (const h of touches.values()) {
+        if (!h.holding) continue;
+        h.x0 = h.x; h.y0 = h.y; h.slid = false; // it may tremble while the other finger taps
+        emit({ t: 'gesture', ids: [id] });
+        return;
+      }
       for (const q of touches.values()) endSwipe(q, t);
       if (key && touches.size === 0 && opts.swipe) p.size = opts.swipe(key);
       if (p.size) p.path = [{ x: p.x0, y: p.y0 }];
@@ -414,7 +428,13 @@
         return;
       }
       if (!key) return;
-      if (key.repeat) {
+      if (key.code === 'Space' && !key.flick && face() === 'space') {
+        p.timer = setTimer(() => {
+          p.timer = null; p.done = true; p.holding = true; p.x0 = p.x; p.y0 = p.y;
+          emit({ t: 'press', key, on: false });
+          emit({ t: 'pad', on: true });
+        }, REPEAT_DELAY_MS);
+      } else if (key.repeat) {
         const again = () => { emit({ t: 'repeat', key }); p.timer = setTimer(again, REPEAT_MS); };
         p.timer = setTimer(() => { p.repeated = true; again(); }, REPEAT_DELAY_MS);
       } else if (key.kind === 'mod') {
@@ -436,6 +456,7 @@
       if (p.swiping && x !== undefined) p.path.push({ x, y });
       touches.delete(id);
       stop(p);
+      if (p.holding) { emit({ t: 'pad', on: false }); return; }
       if (p.swiping) {
         if (now() - p.t >= SWIPE_MIN_MS) { emit({ t: 'swipe', phase: 'end', key: p.key, path: p.path }); return; }
         emit({ t: 'swipe', phase: 'cancel', key: p.key });
@@ -449,6 +470,22 @@
     }
     function move(id, x, y) {
       const p = touches.get(id);
+      if (p && p.holding) {
+        const dx = x - p.x, dy = y - p.y;
+        p.x = x; p.y = y;
+        if (p.slid) emit({ t: 'slide', dx, dy });
+        else p.slid = Math.hypot(x - p.x0, y - p.y0) > HOLD_SLOP;
+        return;
+      }
+      if (p) { p.x = x; p.y = y; }
+      if (p && p.key && !p.done && !p.repeated && !p.key.flick && p.key.kind !== 'page' && face() === 'slide') {
+        if (Math.hypot(x - p.x0, y - p.y0) < SLIDE_PX) return;
+        stop(p);
+        touches.delete(id);
+        emit({ t: 'press', key: p.key, on: false });
+        emit({ t: 'gesture', ids: [id], slid: true });
+        return;
+      }
       if (p && p.path && !p.done) {
         if (p.path.length < SWIPE_MAX_POINTS) p.path.push({ x, y });
         if (p.swiping) { emit({ t: 'swipe', phase: 'move', key: p.key, path: p.path }); return; }
@@ -472,7 +509,8 @@
       if (!p) return;
       touches.delete(id);
       stop(p);
-      if (p.swiping) emit({ t: 'swipe', phase: 'cancel', key: p.key });
+      if (p.holding) emit({ t: 'pad', on: false });
+      else if (p.swiping) emit({ t: 'swipe', phase: 'cancel', key: p.key });
       else if (p.key) emit({ t: 'press', key: p.key, on: false });
       if (p.key && p.key.kind === 'page') emit({ t: 'cancel', key: p.key });
     }

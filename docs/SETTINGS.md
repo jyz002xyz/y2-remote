@@ -241,6 +241,12 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the
     trackpad instead of typing
+    - "Trackpad" in the Settings tab puts it on the keys instead (kept on the device; "Below the keys" is the default). A low bar stays under
+      the keys: tap on it to click. The height gained makes the keys taller, or the video's part higher ("Taller keys", "Larger video")
+    - "On the keys: hold Space": while Space is held, the keys are the trackpad. The finger on Space moves the pointer, and other fingers
+      tap, slide and scroll as above. Space does not repeat then
+    - "On the keys: slide": a finger that slides 16 px or more from a key moves the pointer, and the key is not sent; two fingers scroll. This takes
+      the place of swipe typing. On the 12 keys, flicks stay flicks
   - Word suggestions: the strip between the HUD bar and the keyboard shows up to three English words for the word typed
     on the own keyboard (corrections of typing mistakes and completions). Tapping one sends Backspace for each character
     of the typed word, then the word and a space; nothing is corrected by itself. EN at the left of the strip turns

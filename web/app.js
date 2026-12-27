@@ -2949,6 +2949,40 @@
   nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(keysAreBig() ? 'full' : 'big')));
   showKeysChoice();
 
+  // Where the trackpad is (2026-12-28), kept on the device: under the keys ('apart', the default), or on the keys while
+  // Space is held ('space') or by sliding on them ('slide', in place of swipe typing). On the keys, only a low bar is
+  // left under them, and nbGain says what the height gained goes to
+  const nbFaceSel = $('nb-face');
+  const nbGainSel = $('nb-gain');
+  const NB_FACE_KEY = 'y2-remote.notebook.face';
+  const NB_GAIN_KEY = 'y2-remote.notebook.gain';
+  let nbFace = 'apart';
+  let nbGain = 'keys';
+  const slidIds = new Set(); // the fingers that slid off a key and are on the trackpad now
+  try {
+    const f = localStorage.getItem(NB_FACE_KEY);
+    if (f === 'space' || f === 'slide') nbFace = f;
+    if (localStorage.getItem(NB_GAIN_KEY) === 'video') nbGain = 'video';
+  } catch (_) { /* private mode */ }
+  nbFaceSel.value = nbFace;
+  nbGainSel.value = nbGain;
+  nbGainSel.hidden = nbFace === 'apart';
+  nbFaceSel.addEventListener('change', () => {
+    nbFace = ['space', 'slide'].includes(nbFaceSel.value) ? nbFaceSel.value : 'apart';
+    nbGainSel.hidden = nbFace === 'apart';
+    try { localStorage.setItem(NB_FACE_KEY, nbFace); } catch (_) { /* private mode */ }
+    padReset();
+    queueLayout();
+    if (selftest) console.log('SELFTEST notebook face=' + nbFace);
+  });
+  nbGainSel.addEventListener('change', () => {
+    nbGain = nbGainSel.value === 'video' ? 'video' : 'keys';
+    try { localStorage.setItem(NB_GAIN_KEY, nbGain); } catch (_) { /* private mode */ }
+    queueLayout();
+  });
+  // The flicks of the 12 keys go before the slides
+  function keysFace() { return nbFace === 'slide' && jaHook && jaHook.padMode() === 'flick' ? 'apart' : nbFace; }
+
   function viewportSegments() {
     const vp = window.viewport;
     return vp && vp.segments ? Array.from(vp.segments) : null;
@@ -2969,6 +3003,7 @@
     I.setText(nbStatus, st);
     if (!!was !== !!split) {
       padTouches.clear();
+      slidIds.clear();
       keyPad.reset();
       trackpad.reset();
       bigPage = 'abc';
@@ -2996,7 +3031,8 @@
     nbEl.classList.toggle('nb-full', portrait);
     // the top part is no higher than the video (manual split); the rest goes to the keyboard and the trackpad
     split = window.Y2Layout.fitStage(split, window.innerWidth, videoAspect());
-    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H, padBig);
+    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H, padBig,
+      nbFace === 'apart' ? null : nbGain);
     for (const [el, r] of [[stage, p.stage]]) {
       el.style.left = r.left + 'px';
       el.style.top = r.top + 'px';
@@ -3284,6 +3320,13 @@
         showPadMods();
         sugShow();
         break;
+      case 'pad': // Space is held, or no longer
+        nbKbd.classList.toggle('as-pad', a.on);
+        if (selftest) console.log('SELFTEST notebook space-pad=' + a.on);
+        break;
+      case 'slide': // by the finger that holds Space, while no other finger is on the trackpad
+        if (trackpad.size() === 0) onTrackpad({ t: 'move', dx: a.dx, dy: a.dy });
+        break;
       case 'cancel': // the finger on a page key was taken away: the page stays
         bigFrom = null;
         break;
@@ -3292,6 +3335,7 @@
         // the fingers are a trackpad gesture now: hand them over with their current positions
         for (const id of a.ids) {
           padTouches.set(id, 'pad');
+          if (a.slid) slidIds.add(id);
           const p = padPoints.get(id);
           if (p) trackpad.down(id, p.x, p.y);
         }
@@ -3301,7 +3345,7 @@
     }
   }
   const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
-    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key) });
+    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key), face: keysFace });
 
   // ---- Word suggestions (E1, 2026-12-22; web/suggest.js) ----
   // The strip between the HUD bar and the keyboard shows up to three words for the word typed on the own keyboard;
@@ -3445,7 +3489,7 @@
 
   // the size of a key when a swipe may start on this one now, else null
   function swipeKeySize(key) {
-    if (!/^Key[A-Z]$/.test(key.code || '') || (jaHook && jaHook.padMode() !== 'qwerty') || sugStopReason() !== '') return null;
+    if (nbFace === 'slide' || !/^Key[A-Z]$/.test(key.code || '') || (jaHook && jaHook.padMode() !== 'qwerty') || sugStopReason() !== '') return null;
     const r = padButtons.get(key.id).getBoundingClientRect();
     return r.width > 0 && r.height > 0 ? { w: r.width, h: r.height } : null;
   }
@@ -4042,7 +4086,7 @@
     }
   }
   const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref });
-  padReset = () => { padTouches.clear(); keyPad.reset(); trackpad.reset(); };
+  padReset = () => { padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); };
 
   // ---------------- Gesture settings ("Gestures…" in the Settings tab, 2026-12-26) ----------------
   // What some touch gestures do (web/touch.js GESTURE_CHOICES). The gateway keeps them for the passkey, one set for each
@@ -4206,7 +4250,8 @@
     if (sugEl.contains(ev.target)) return; // the suggestion strip: its buttons take the tap (click), not the trackpad
     padPoints.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
-    if (nbKbd.contains(ev.target)) {
+    // (beside a finger that slides on the keys, another one scrolls with it)
+    if (nbKbd.contains(ev.target) && !slidIds.size) {
       padTouches.set(ev.pointerId, 'kbd');
       keyPad.down(ev.pointerId, padKeyAt(ev), ev.clientX, ev.clientY);
     } else {
@@ -4228,6 +4273,7 @@
       const where = padTouches.get(ev.pointerId);
       padTouches.delete(ev.pointerId);
       padPoints.delete(ev.pointerId);
+      slidIds.delete(ev.pointerId);
       if (!where) return;
       ev.preventDefault();
       ev.stopPropagation();

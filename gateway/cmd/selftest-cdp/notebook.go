@@ -295,6 +295,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := notebookSafeArea(ctx, cdp); err != nil {
 		return err
 	}
+	if err := notebookFace(ctx, cdp, lines); err != nil {
+		return err
+	}
 	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {
 		return err
 	}
