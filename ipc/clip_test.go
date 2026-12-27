@@ -135,6 +135,8 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &AudioFrame{Data: []byte{1}}, false},
 		{RoleGateway, &Control{Kind: CtrlSetSound, Active: new(bool)}, true},
 		{RoleHelper, &Control{Kind: CtrlSetSound, Active: new(bool)}, false},
+		{RoleGateway, &Control{Kind: CtrlSetScreen, Width: 640, Height: 984}, true},
+		{RoleHelper, &Control{Kind: CtrlSetScreen, Width: 640, Height: 984}, false},
 		{RoleHelper, &Control{Kind: CtrlSoundState, Active: new(bool)}, true},
 		{RoleGateway, &Control{Kind: CtrlSoundState, Active: new(bool)}, false},
 	}

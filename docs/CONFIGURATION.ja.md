@@ -90,7 +90,7 @@ umask 002 の環境で `~/.config/y2-remote` を手で作ったときなどに�
 | キー | 既定 | 内容 |
 |---|---|---|
 | `capture` | `auto` | 取り込む画面。`auto`（物理モニタがなければ仮想モニタ）・`monitor`・`virtual` |
-| `virtual-size` | `1280x720` | 仮想モニタの大きさ |
+| `virtual-size` | `1280x720` | 仮想モニタの大きさ。端末が自分に合わせた大きさを求めたときは、そちらになる（[画面の大きさ](ARCHITECTURE.ja.md#画面の大きさ)） |
 | `monitor` | 主モニタ | 取り込む物理モニタの connector 名（例 `eDP-1`） |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | 映像の fps、x264enc の目標ビットレート（kbps）、映像を縮めるときの幅 |
 | `encoder` | `auto` | `auto`（VA-API が使えれば VA-API、使えなければ x264enc）・`va`・`x264` |

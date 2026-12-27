@@ -530,7 +530,27 @@ const (
 	// itself. Off is assumed when screen sharing starts and ends
 	CtrlSetSound   = "set_sound"
 	CtrlSoundState = "sound_state"
+	// CtrlSetScreen asks for a size of the host's virtual monitor (gateway -> helper, fit_screen; added 2026-12-28): width
+	// and height, or neither for the usual size. It holds until the next set_screen or the end of the connection. The
+	// gateway sends it before capture_start, and again while the screen is shared when the client's size changes
+	CtrlSetScreen = "set_screen"
 )
+
+// Limits of set_screen
+const (
+	MinScreenSide   = 320
+	MaxScreenSide   = 3840
+	MaxScreenPixels = 3840 * 2160
+)
+
+// IsScreenSize reports whether set_screen can ask for w x h (0 x 0: the usual size).
+func IsScreenSize(w, h int) bool {
+	if w == 0 && h == 0 {
+		return true
+	}
+	return w >= MinScreenSide && h >= MinScreenSide && w <= MaxScreenSide && h <= MaxScreenSide && w%2 == 0 && h%2 == 0 &&
+		w*h <= MaxScreenPixels
+}
 
 // Sources of CONTROL key_source
 const (
@@ -657,6 +677,13 @@ func (c *Control) Validate() error {
 	case CtrlKeyframeRequest, CtrlReleaseAll, CtrlCaptureStart, CtrlCaptureStop, CtrlScrollPref, CtrlIMEReverted:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" {
 			return invalid("%s has extra fields", c.Kind)
+		}
+	case CtrlSetScreen:
+		if c.FPS != 0 || c.Text != "" || c.Encoder != "" {
+			return invalid("%s has extra fields", c.Kind)
+		}
+		if !IsScreenSize(c.Width, c.Height) {
+			return invalid("invalid %s size (%dx%d)", c.Kind, c.Width, c.Height)
 		}
 	case CtrlSetVideo, CtrlVideoInfo:
 		if c.Text != "" {

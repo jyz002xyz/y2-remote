@@ -144,6 +144,9 @@ func CaptureArgs(elem, conv string, st backend.Stream, p Params) []string {
 	w, h := OutputSize(st.Width, st.Height, p)
 	args := []string{"--node", strconv.FormatUint(uint64(st.Node), 10), "--cursor-fd", "3",
 		"--fps", strconv.Itoa(p.FPS), "--keepalive-ms", "100", "--framed", "--idr-ms", "1000"}
+	if st.Resizable {
+		args = append(args, "--size", fmt.Sprintf("%dx%d", st.Width, st.Height))
+	}
 	if st.Remote != nil {
 		args = append(args, "--pw-fd", "4")
 	}
@@ -220,6 +223,8 @@ type Info struct {
 	Encoder       string
 	Width, Height int
 	FPS           int
+	// ScreenWidth and ScreenHeight are the size of the screen being captured (Resize changes it)
+	ScreenWidth, ScreenHeight int
 }
 
 // Encoder keeps gst-launch-1.0 running (y2-capture for streams that deliver the cursor as metadata).
@@ -240,6 +245,25 @@ type Encoder struct {
 	havePTS bool
 	ctl     io.Writer // standard input of the running y2-capture (to send commands), or nil
 	embed   bool      // have y2-capture overlay the cursor on the video (SetEmbed; carried over across restarts)
+
+	want    [2]int             // size asked for with Resize (zero: the stream's own)
+	again   context.CancelFunc // ends the running y2-capture so that it starts again with want (Stream.Resizable only)
+	resized bool               // want changed since the running one started
+}
+
+// Resize sets the size of a virtual monitor that takes the size its reader asks for (Stream.Resizable): y2-capture is
+// started again with it. The Mutter session (input, clipboard, the applications' windows) stays. Before Run, it sets
+// the size to start with. Other streams ignore it.
+func (e *Encoder) Resize(w, h int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.want == [2]int{w, h} {
+		return
+	}
+	e.want, e.resized = [2]int{w, h}, true
+	if e.again != nil {
+		e.again()
+	}
 }
 
 // SetEmbed switches whether y2-capture overlays the cursor on the video (the helper's "draw into the video" mode).
@@ -365,19 +389,36 @@ func (e *Encoder) Run(ctx context.Context, st backend.Stream, onInfo func(Info),
 	}
 	var crashes []time.Time
 	for {
+		rctx, cancel := context.WithCancel(ctx)
+		if st.Resizable {
+			e.mu.Lock()
+			if e.want != ([2]int{}) {
+				st.Width, st.Height = e.want[0], e.want[1]
+			}
+			e.again, e.resized = cancel, false
+			e.mu.Unlock()
+		}
 		w, h := OutputSize(st.Width, st.Height, e.Params)
 		elem, conv, err := e.Pick(w, h)
 		if err != nil {
+			cancel()
 			return err
 		}
-		onInfo(Info{Encoder: elem, Width: w, Height: h, FPS: e.Params.FPS})
-		n, err := e.runOnce(ctx, elem, conv, st, out)
+		onInfo(Info{Encoder: elem, Width: w, Height: h, FPS: e.Params.FPS, ScreenWidth: st.Width, ScreenHeight: st.Height})
+		n, err := e.runOnce(rctx, elem, conv, st, out)
+		cancel()
 		if ctx.Err() != nil {
 			return nil
 		}
 		var oe outError
 		if errors.As(err, &oe) {
 			return oe.error
+		}
+		e.mu.Lock()
+		resized := e.resized
+		e.mu.Unlock()
+		if resized {
+			continue
 		}
 		// On the y2-capture path, VA-API is suspected only on GStreamer element errors ("GStreamer error" in the
 		// y2-capture log), so failures of PipeWire or of y2-capture itself do not disable VA-API

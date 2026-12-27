@@ -97,7 +97,7 @@ JSON の payload はすべて厳格に解釈する。具体的には、UTF-8 と
 | host_layout | string（省略可） | helper だけ（2026-12-19 追加）。helper が調べたホストのキー配列：`us`、`jp`、ほかの xkb の名前（`gb`、`us+dvorak` など）、わからなければ省略。印字できる ASCII で 64 バイトまで。ゲートウェイは `host-layout` が設定されていないときに使う（docs/CONFIGURATION.ja.md） |
 | host_layout_from | string（省略可） | helper だけ。`host_layout` をどこから調べたか（ログ用。例：`mru-sources ibus:anthy -> sources xkb:jp`）。印字できる ASCII で 200 バイトまで |
 
-既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）、`sound`（2026-12-27 追加。9.5 節）。
+既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）、`sound`（2026-12-27 追加。9.5 節）、`fit_screen`（2026-12-28 追加。9.6 節）。
 
 `capture_on_demand`：ヘルパーは、接続しただけでは画面の取得と入力の注入を始めず、CONTROL の `capture_start` を受けてから始め、`capture_stop`（または切断）で止める。ゲートウェイは、認証済みのクライアント（画面共有の WebSocket）が 1 つ以上になったときに `capture_start` を、0 になったときに `capture_stop` を送る。ヘルパーが再接続したときは、クライアントがいれば `capture_start` を送り直す。画面の取得をしていない間にヘルパーが受け取った入力は捨てる。宣言しないヘルパー（モックなど）には送らず、従来どおり接続中ずっと映像を受け取る。
 
@@ -457,7 +457,19 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
   ゲートウェイはパケットの中身を変えずに渡す。どの端末も求めていないものは捨て、
   `active` が `false` の `set_sound` をもう一度送る（多くても 1 秒に 1 回）。`sound` を宣言していないヘルパーからのものは無視する
 
-### 9.6 引き続き予定（設計のみ）
+### 9.6 ホストの画面の大きさ：CONTROL `set_screen`、capability `fit_screen`
+
+2026-12-28 追加。働きは [ARCHITECTURE.ja.md](ARCHITECTURE.ja.md#画面の大きさ) を見てください。
+
+- 大きさを選べる仮想の画面を共有するヘルパーが、`fit_screen` を宣言する。helper-linux は、ゲートウェイがつながるたびにモニターの有無を見て決める
+- `set_screen`（gateway → helper。`width` と `height`）：端末に合わせた大きさ。各辺は 320〜3840 の偶数で、全体で 3840 × 2160 画素まで。
+  両方がなければ（0 × 0）、いつもの大きさ（`virtual-size`）。ゲートウェイがつなぐたびに、いつもの大きさから始まる
+- ゲートウェイは、ヘルパーが持っている大きさと違うときに、`capture_start` の前に送る。画面を共有している間は、選んだ大きさどうしの変更なら `set_screen` だけを送り、
+  いつもの大きさとの間の変更なら `capture_stop`・`set_screen`・`capture_start` を送る。ヘルパーは、新しい映像の大きさを `video_info` で知らせる
+- クライアントは、`/ws?screen=幅x高さ`（正しくなければ、いつもの大きさ）と、control チャネルの `{"type":"set_screen","width":…,"height":…}` で求める。
+  クライアントに送る `helper` には `fit_screen`（真偽値）が付く。聞くのは、いまの接続からのものだけ
+
+### 9.7 引き続き予定（設計のみ）
 
 | 項目 | 設計の文書 | 要点 |
 |---|---|---|

@@ -343,6 +343,8 @@ type Server struct {
 	plidCh chan struct{}
 	// captureMu serializes calls to link.SetCapture (to deliver the latest clients value in order)
 	captureMu sync.Mutex
+	// screenMu does the same for link.SetScreen (screen.go). Taken before mu
+	screenMu sync.Mutex
 	// profileWait is the upper limit for waiting for the SPS while handling an offer
 	profileWait time.Duration
 	// live holds the settings applied immediately (ApplyLive)
@@ -509,6 +511,7 @@ type helperLink interface {
 	RequestKeyframe()
 	SetCapture(want bool)
 	AskAgain()
+	SetScreen(w, h int)
 	BeginShutdown()
 }
 
@@ -830,7 +833,7 @@ var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
-		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js"}
+		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js", "/fit.js": "fit.js"}
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -1088,7 +1091,7 @@ func (s *Server) helperStatusMsg() map[string]any {
 		caps = []string{}
 	}
 	return map[string]any{"type": "helper", "connected": st.Connected, "platform": st.Hello.Platform, "capabilities": caps,
-		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust(), "sound": s.soundAvailable()}
+		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust(), "sound": s.soundAvailable(), "fit_screen": s.helperHas(ipc.CapFitScreen)}
 }
 
 func (s *Server) pushHelperStatus() {
@@ -1406,6 +1409,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	} else if s.stoppedReason() != "" {
 		ss.log.Info("screen sharing was stopped on the host; it stays stopped until a client asks for it")
 	}
+	s.setScreen(ss, screenSize(r.URL.Query().Get("screen")))
 	s.updateCapture()
 	// A switch of the committed-text input method is valid only for the session. A new session goes back to the
 	// default (the device default client-text-method)
@@ -1718,6 +1722,7 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 			s.cursor.controlOpen()
 		},
 		OnSound:      func(on bool) { s.onSound(ss, on) },
+		OnScreen:     func(w, h int) { s.setScreen(ss, [2]int{w, h}) },
 		OnCursorOpen: s.cursor.cursorOpen,
 		OnResumeTimeout: func() { // the page connects again by itself
 			ss.end("input_resume_timeout")

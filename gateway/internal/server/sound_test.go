@@ -49,6 +49,7 @@ type soundRig struct {
 	*Server
 	h     *testHelper
 	url   string
+	query string // of /ws
 	audit string
 	stop  chan struct{} // ends the sound that the helper sends
 }
@@ -90,7 +91,7 @@ func (r *soundRig) device(t *testing.T) *soundDevice {
 	ck := login(t, r.Server)
 	origin := r.plan.Origins[0]
 	host := strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")
-	ws, _, err := websocket.Dial(t.Context(), strings.Replace(r.url, "http://", "ws://", 1)+"/ws", &websocket.DialOptions{
+	ws, _, err := websocket.Dial(t.Context(), strings.Replace(r.url, "http://", "ws://", 1)+"/ws"+r.query, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": {origin}, "Cookie": {ck.String()}}, Host: host, Subprotocols: wsProtocols(ck)})
 	if err != nil {
 		t.Fatal(err)

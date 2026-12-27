@@ -168,7 +168,7 @@ func allowed(role string, m Message) error {
 			ok = v.Kind == CtrlKeyframeRequest || v.Kind == CtrlSetVideo || v.Kind == CtrlReleaseAll ||
 				v.Kind == CtrlCaptureStart || v.Kind == CtrlCaptureStop || v.Kind == CtrlSetTextMethod ||
 				v.Kind == CtrlSetCursorMode || v.Kind == CtrlHostLayout || v.Kind == CtrlInputCountsRequest ||
-				v.Kind == CtrlKeySource || v.Kind == CtrlSetSound
+				v.Kind == CtrlKeySource || v.Kind == CtrlSetSound || v.Kind == CtrlSetScreen
 		case *ClipControl:
 			ok = v.Kind != ClipAvailable
 		}

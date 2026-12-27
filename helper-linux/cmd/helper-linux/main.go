@@ -304,6 +304,7 @@ type helper struct {
 	log           *slog.Logger
 	opener        backend.Opener
 	captureBroken atomic.Bool // y2-capture became unusable (later sessions draw the cursor into the video)
+	noFit         atomic.Bool // y2-capture gave no video at a size that the client chose (fit.go)
 	enc           *video.Encoder
 	paste         []uint32
 	textMethod    string       // -text-method
@@ -543,6 +544,9 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 			}
 		}
 	}()
+	if st.Resizable {
+		h.enc.Resize(st.Width, st.Height)
+	}
 	run := h.runVideo
 	if run == nil {
 		run = h.enc.Run
@@ -550,13 +554,18 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 	go func() {
 		defer close(cp.encDone)
 		err := run(cctx, st, func(i video.Info) {
+			noteSize(sess, i)
 			h.log.Info("video parameters", "encoder", i.Encoder, "size", fmt.Sprintf("%dx%d", i.Width, i.Height), "fps", i.FPS)
 			_ = c.Send(&ipc.Control{Kind: ipc.CtrlVideoInfo, Width: i.Width, Height: i.Height, FPS: i.FPS, Encoder: i.Encoder})
 		}, func(f video.Frame) error {
 			return c.Send(&ipc.VideoFrame{PTSMicros: f.PTSMicro, Keyframe: f.Keyframe, Data: f.Data})
 		})
 		if err != nil && cctx.Err() == nil {
-			if errors.Is(err, video.ErrCaptureBroken) {
+			if errors.Is(err, video.ErrCaptureBroken) && st.Resizable {
+				// Try the usual size before giving up y2-capture: the next connection does not declare fit_screen
+				h.noFit.Store(true)
+				h.log.Warn("no video at the size that the client chose; back to the usual size until the helper is restarted; closing the connection to recreate the session", "err", err)
+			} else if errors.Is(err, video.ErrCaptureBroken) {
 				// From now on draw the cursor into the video (the gateway's reconnect recreates the session in that mode)
 				h.captureBroken.Store(true)
 				h.log.Warn("y2-capture is not usable; falling back to drawing the cursor into the video; closing the connection to recreate the session", "err", err)
@@ -821,6 +830,11 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	if h.canSound {
 		caps = append(caps, ipc.CapSound)
 	}
+	fit := h.canFit(ctx)
+	if fit {
+		caps = append(caps, ipc.CapFitScreen)
+	}
+	h.setScreen(nil, 0, 0) // every connection starts with the usual size
 	// The host's keyboard layout (GNOME input sources), checked on every gateway connection
 	readLayout := h.readLayout
 	if readLayout == nil {
@@ -972,6 +986,12 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			continue
 		}
 		if h.handleLink(l, cp, m) {
+			continue
+		}
+		if ctl, ok := isSetScreen(m); ok {
+			if fit {
+				h.setScreen(cp, ctl.Width, ctl.Height)
+			}
 			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && ctl.Kind == ipc.CtrlSetSound {
