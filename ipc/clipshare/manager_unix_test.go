@@ -571,6 +571,81 @@ func TestLockedAndPaused(t *testing.T) {
 	expect(t, cs, ipc.ClipControl{Kind: ipc.ClipAvailable, ClipKind: "text", Items: items(7)})
 }
 
+// Leaving a password field announces only what was not announced before: a device that copies by itself would overwrite
+// its own clipboard with old content
+func TestPasswordFieldAnnouncesNothingAgain(t *testing.T) {
+	text := []string{"text/plain;charset=utf-8"}
+	available := ipc.ClipControl{Kind: ipc.ClipAvailable, ClipKind: "text", Items: items(7)}
+	for _, c := range []struct {
+		name  string
+		while func(e *env) // in the password field
+		want  bool
+	}{
+		{"nothing changed", func(*env) {}, false},
+		{"copied", func(e *env) { e.m.OwnerChanged(false, text) }, true},
+		{"written by y2-remote", func(e *env) { e.m.OwnerChanged(true, nil) }, false},
+		{"another policy", func(e *env) { e.m.SetPolicy(e.m.policy) }, true},
+		{"locked too", func(e *env) { e.m.SetScene(true, true); e.m.SetScene(true, false) }, true},
+	} {
+		e := newEnv(t)
+		e.host.foreign = map[string][]byte{text[0]: []byte("hunter2")}
+		e.m.OwnerChanged(false, text)
+		cs, _ := e.gw.take()
+		expect(t, cs, available)
+		for range 2 {
+			e.m.SetScene(true, false)
+			e.ctl(&ipc.ClipControl{Kind: ipc.ClipFetch, ID: 2, ClipKind: "text"})
+			c.while(e)
+			e.m.SetScene(false, false)
+			e.m.Wait()
+			want := []ipc.ClipControl{{Kind: ipc.ClipReject, ID: 2, Reason: "locked"}}
+			if c.want {
+				want = append(want, available)
+			}
+			cs, _ = e.gw.take()
+			t.Log(c.name)
+			expect(t, cs, want...)
+		}
+		if c.name == "nothing changed" { // what was announced before can still be fetched
+			if e.ctl(&ipc.ClipControl{Kind: ipc.ClipFetch, ID: 3, ClipKind: "text"}); e.m.out == nil {
+				t.Error("not sent after the password field")
+			}
+		}
+	}
+}
+
+// Every copy on the host is announced, also of the same content again: before, in and after a password field
+func TestEveryCopyIsAnnounced(t *testing.T) {
+	text := []string{"text/plain;charset=utf-8"}
+	e := newEnv(t)
+	for _, c := range []string{"hunter2", "hunter2", "other", "other", "hunter2"} {
+		for _, inField := range []bool{false, true, false} {
+			e.host.foreign = map[string][]byte{text[0]: []byte(c)}
+			e.m.SetScene(inField, false)
+			e.m.OwnerChanged(false, text)
+			e.m.SetScene(false, false)
+			e.m.Wait()
+			cs, _ := e.gw.take()
+			expect(t, cs, ipc.ClipControl{Kind: ipc.ClipAvailable, ClipKind: "text", Items: items(len(c))})
+		}
+	}
+}
+
+// A read that ends in the password field is announced afterwards
+func TestReadEndsInPasswordField(t *testing.T) {
+	e := newEnv(t)
+	e.host.foreign = map[string][]byte{"text/plain;charset=utf-8": []byte("hunter2")}
+	e.m.Host = &slowHost{e.host, func(context.Context) { e.m.SetScene(true, false) }}
+	e.m.OwnerChanged(false, []string{"text/plain;charset=utf-8"})
+	cs, _ := e.gw.take()
+	expect(t, cs)
+	e.m.Host = e.host
+	e.m.SetScene(false, false)
+	e.m.Wait()
+	cs, _ = e.gw.take()
+	expect(t, cs, ipc.ClipControl{Kind: ipc.ClipAvailable, ClipKind: "text", Items: items(7)})
+}
+
 // slowHost calls onRead while the clipboard is being read.
 type slowHost struct {
 	*fakeHost

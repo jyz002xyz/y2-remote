@@ -64,6 +64,7 @@ func (m *Manager) snapshotAndAnnounce(gen uint64, mimes []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if gen != m.gen || m.owners.Load() != 0 || !m.canAnnounceLocked() {
+		m.owed = m.owed || m.paused
 		s.release()
 		return
 	}
