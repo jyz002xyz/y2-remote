@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -69,7 +70,7 @@ const (
 
 	wsExTopmost     = 0x00000008
 	wsExTransparent = 0x00000020
-	wsExToolWindow  = 0x00000080 // not in the taskbar, and on every virtual desktop
+	wsExToolWindow  = 0x00000080 // not in the taskbar, and probably on every virtual desktop
 	wsExLayered     = 0x00080000
 	wsExNoActivate  = 0x08000000 // clicking it does not take the focus away from the program in use
 	exStyle         = wsExTopmost | wsExToolWindow | wsExNoActivate
@@ -79,10 +80,9 @@ const (
 	wmClose         = 0x0010
 	wmMouseActivate = 0x0021
 	wmSetFont       = 0x0030
+	wmPosChanging   = 0x0046 // WM_WINDOWPOSCHANGING
 	wmNCHitTest     = 0x0084
 	wmCommand       = 0x0111
-	wmEnterSizeMove = 0x0231
-	wmExitSizeMove  = 0x0232
 	wmApp           = 0x8000
 
 	swShowNoActivate = 4
@@ -97,7 +97,6 @@ const (
 	idStop       = 1
 
 	monitorPrimary = 1
-	monitorNearest = 2
 
 	dtSingleLine = 0x20
 	dtVCenter    = 0x04
@@ -116,7 +115,8 @@ var (
 	gwlExStyle     = ^uintptr(19)    // -20
 	hwndTopmost    = ^uintptr(0)     // -1
 	dpiPerMonitor2 = ^uintptr(3)     // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4)
-	answerWait     = 2 * time.Second // a window thread that does not answer for so long counts as a missing sign
+	openWait       = 2 * time.Second // for the window to open
+	answerWait     = time.Second     // a window thread that does not answer for so long counts as a missing sign
 )
 
 type rect struct{ left, top, right, bottom int32 }
@@ -169,6 +169,12 @@ type nonClientMetrics struct {
 	paddedBorder                          int32
 }
 
+type windowPos struct {
+	hwnd, insertAfter uintptr
+	x, y, cx, cy      int32
+	flags             uint32
+}
+
 type monitorInfo struct {
 	size          uint32
 	monitor, work rect
@@ -176,12 +182,16 @@ type monitorInfo struct {
 }
 
 // Window is the sign: a small window at the top of the primary monitor, above the other windows, that can be dragged
-// away. It lives on a locked OS thread of its own.
+// to another place on that monitor. It lives on a locked OS thread of its own.
+//
+// It never leaves the primary monitor, not even while it is dragged: whoever uses a device has the mouse too, and could
+// otherwise hold it outside the screen, or leave it on a monitor that is off.
 type Window struct {
 	hwnd, button uintptr
 	onStop       func()
 	work         chan func()
 	done         chan struct{}
+	closing      atomic.Bool
 	texts        signTexts
 
 	// used on the window's thread only
@@ -190,7 +200,6 @@ type Window struct {
 	width, height int32
 	textRight     int32
 	placed        bool
-	moving        bool // being dragged
 }
 
 var (
@@ -214,7 +223,7 @@ func Open(onStop func()) (*Window, error) {
 		if err != nil {
 			return nil, err
 		}
-	case <-time.After(answerWait):
+	case <-time.After(openWait):
 		go func() { // a window that comes too late is taken away again
 			if <-ready == nil {
 				w.Close()
@@ -244,15 +253,30 @@ func (w *Window) do(f func() error) error {
 	}
 }
 
-// Check puts the window back above the others, on a monitor, visible and in its own style, whatever changed that.
-func (w *Window) Check() error { return w.do(w.check) }
-
-// Close removes the window.
-func (w *Window) Close() {
-	_ = w.do(func() error {
-		_, _, _ = procDestroyWindow.Call(w.hwnd)
-		return nil
+// Check puts the window back above the others, on the monitor, visible and in its own style, whatever changed that.
+func (w *Window) Check() (repaired bool, err error) {
+	var r atomic.Bool // check may still run after do gave up waiting
+	err = w.do(func() error {
+		repaired, err := w.check()
+		r.Store(repaired)
+		return err
 	})
+	return r.Load() && err == nil, err
+}
+
+// Close removes the window. If its thread does not answer now, the window goes as soon as it does.
+func (w *Window) Close() {
+	select {
+	case <-w.done:
+		return // its handle may belong to another window by now
+	default:
+	}
+	w.closing.Store(true)
+	_, _, _ = procPostMessage.Call(w.hwnd, wmApp, 0, 0)
+	select {
+	case <-w.done:
+	case <-time.After(answerWait):
+	}
 }
 
 func (w *Window) loop(ready chan<- error) {
@@ -315,6 +339,10 @@ func wndProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 	if w != nil {
 		switch m {
 		case wmApp:
+			if w.closing.Load() {
+				_, _, _ = procDestroyWindow.Call(hwnd)
+				return 0
+			}
 			for {
 				select {
 				case f := <-w.work:
@@ -338,8 +366,8 @@ func wndProc(hwnd uintptr, m uint32, wp, lp uintptr) uintptr {
 			return htCaption // everything but the button drags the window
 		case wmMouseActivate:
 			return maNoActivate
-		case wmEnterSizeMove, wmExitSizeMove:
-			w.moving = m == wmEnterSizeMove
+		case wmPosChanging:
+			w.keepIn(*(**windowPos)(unsafe.Pointer(&lp)))
 			return 0
 		case wmPaint:
 			w.paint()
@@ -418,25 +446,34 @@ func (w *Window) layout(dpi uint32) error {
 }
 
 // check is Check on the window's thread.
-func (w *Window) check() error {
-	if ex, _, _ := procGetWindowLongPtr.Call(w.hwnd, gwlExStyle); ex&(wsExLayered|wsExTransparent) != 0 {
+func (w *Window) check() (repaired bool, err error) {
+	ex, _, _ := procGetWindowLongPtr.Call(w.hwnd, gwlExStyle)
+	repaired = !w.visible() || ex&wsExTopmost == 0
+	if ex&(wsExLayered|wsExTransparent) != 0 {
 		_, _, _ = procSetWindowLongPtr.Call(w.hwnd, gwlExStyle, exStyle)
+		repaired = true
 	}
 	var r rect
 	if kind, _, _ := procGetWindowRgnBox.Call(w.hwnd, uintptr(unsafe.Pointer(&r))); kind != 0 { // a shape cut out of it
 		_, _, _ = procSetWindowRgn.Call(w.hwnd, 0, 1)
+		repaired = true
 	}
-	if err := w.place(); err != nil {
-		return err
+	moved, err := w.place()
+	if err != nil {
+		return false, err
 	}
 	// The button could have been switched off, hidden or renamed. The text next to it is painted from memory
-	_, _, _ = procEnableWindow.Call(w.hwnd, 1)
-	_, _, _ = procEnableWindow.Call(w.button, 1)
-	_, _, _ = procShowWindow.Call(w.button, swShowNoActivate)
+	off, _, _ := procEnableWindow.Call(w.hwnd, 1) // "was it disabled"
+	buttonOff, _, _ := procEnableWindow.Call(w.button, 1)
+	buttonShown, _, _ := procShowWindow.Call(w.button, swShowNoActivate) // "was it visible"
+	if moved || off != 0 || buttonOff != 0 || buttonShown == 0 {
+		repaired = true
+	}
 	var buf [64]uint16
 	_, _, _ = procGetWindowText.Call(w.button, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	if windows.UTF16ToString(buf[:]) != w.texts.Stop {
 		_, _, _ = procSetWindowText.Call(w.button, uintptr(unsafe.Pointer(utf16(w.texts.Stop))))
+		repaired = true
 	}
 	if i, _, _ := procIsIconic.Call(w.hwnd); i != 0 {
 		_, _, _ = procShowWindow.Call(w.hwnd, swShowNoActivate)
@@ -444,13 +481,13 @@ func (w *Window) check() error {
 	// Not ShowWindow, whose first call can be overridden by whoever started the process
 	_, _, _ = procSetWindowPos.Call(w.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpShowWindow)
 	if !w.visible() {
-		return errors.New("the sign cannot be shown")
+		return false, errors.New("the sign cannot be shown")
 	}
 	var cloaked uint32
 	if hr, _, _ := procDwmGetAttribute.Call(w.hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), unsafe.Sizeof(cloaked)); hr == 0 && cloaked != 0 {
-		return fmt.Errorf("the sign is kept off the screen by the system (%d)", cloaked)
+		return false, fmt.Errorf("the sign is kept off the screen by the system (%d)", cloaked)
 	}
-	return nil
+	return repaired, nil
 }
 
 func (w *Window) visible() bool {
@@ -459,41 +496,62 @@ func (w *Window) visible() bool {
 	return v != 0 && i == 0
 }
 
-// place gives the window its size and keeps all of it on a monitor: first at the top of the primary one, then wherever
-// it was dragged to.
-func (w *Window) place() error {
-	if w.moving {
-		return nil
-	}
+// place gives the window its size and keeps all of it on the primary monitor: first at the top, then wherever it was
+// dragged to. moved: it was somewhere else, or had another size.
+func (w *Window) place() (moved bool, err error) {
 	if dpi, _, _ := procGetDpiForWindow.Call(w.hwnd); dpi != 0 && uint32(dpi) != w.dpi {
 		if err := w.layout(uint32(dpi)); err != nil {
-			return err
+			return false, err
 		}
 	}
 	var r rect
 	if ok, _, err := procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 {
-		return fmt.Errorf("GetWindowRect: %w", err)
+		return false, fmt.Errorf("GetWindowRect: %w", err)
 	}
-	from := uintptr(monitorNearest)
-	if !w.placed {
-		r, from = rect{}, monitorPrimary
-	}
-	mon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&r)), from)
-	mi := monitorInfo{size: uint32(unsafe.Sizeof(monitorInfo{}))}
-	if ok, _, err := procGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); ok == 0 {
-		return fmt.Errorf("GetMonitorInfo: %w", err)
+	mi, err := primaryMonitor()
+	if err != nil {
+		return false, err
 	}
 	x, y := r.left, r.top
 	if !w.placed {
 		x, y = (mi.work.left+mi.work.right-w.width)/2, mi.work.top
 	}
-	x = max(mi.monitor.left, min(x, mi.monitor.right-w.width))
-	y = max(mi.monitor.top, min(y, mi.monitor.bottom-w.height))
+	x, y = w.clamp(mi, x, y)
 	if want := (rect{x, y, x + w.width, y + w.height}); r != want {
 		if ok, _, err := procSetWindowPos.Call(w.hwnd, 0, uintptr(x), uintptr(y), uintptr(w.width), uintptr(w.height), swpNoZOrder|swpNoActivate); ok == 0 {
-			return fmt.Errorf("SetWindowPos: %w", err)
+			return false, fmt.Errorf("SetWindowPos: %w", err)
 		}
+		moved = true
 	}
 	w.placed = true
-	return nil
+	return moved, nil
+}
+
+func primaryMonitor() (monitorInfo, error) {
+	mon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&rect{})), monitorPrimary)
+	mi := monitorInfo{size: uint32(unsafe.Sizeof(monitorInfo{}))}
+	if ok, _, err := procGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); ok == 0 {
+		return mi, fmt.Errorf("GetMonitorInfo: %w", err)
+	}
+	return mi, nil
+}
+
+// clamp is the place nearest to x, y where all of the window is on the monitor.
+func (w *Window) clamp(mi monitorInfo, x, y int32) (int32, int32) {
+	return max(mi.monitor.left, min(x, mi.monitor.right-w.width)), max(mi.monitor.top, min(y, mi.monitor.bottom-w.height))
+}
+
+// keepIn corrects a move before it happens (WM_WINDOWPOSCHANGING), also every step of a drag.
+func (w *Window) keepIn(p *windowPos) {
+	if !w.placed || p == nil {
+		return
+	}
+	if p.flags&swpNoSize == 0 {
+		p.cx, p.cy = w.width, w.height
+	}
+	if p.flags&swpNoMove == 0 {
+		if mi, err := primaryMonitor(); err == nil {
+			p.x, p.y = w.clamp(mi, p.x, p.y)
+		}
+	}
 }

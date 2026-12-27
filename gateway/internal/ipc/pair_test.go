@@ -94,6 +94,8 @@ type pairRecorder struct {
 	ctl    []string
 	status []Status
 	ch     chan struct{}
+
+	onClosed func() // runs for capture_closed
 }
 
 func (r *pairRecorder) handlers() Handlers {
@@ -111,6 +113,9 @@ func (r *pairRecorder) handlers() Handlers {
 			poke()
 		},
 		OnControl: func(c *proto.Control) {
+			if c.Kind == proto.CtrlCaptureClosed && r.onClosed != nil {
+				r.onClosed()
+			}
 			r.mu.Lock()
 			s := c.Kind
 			if c.Kind == proto.CtrlInputScene {
@@ -524,6 +529,10 @@ func TestPairCaptureClosed(t *testing.T) {
 	setSwitchDrop(t, 0)
 	closed := func(pt *pairTest) {
 		t.Helper()
+		pt.rec.onClosed = func() { // as the server does, once it noted that sharing is stopped
+			pt.p.CaptureClosed()
+			pt.p.SetCapture(false)
+		}
 		pt.user.send(t, &proto.Control{Kind: proto.CtrlCaptureClosed, Reason: proto.CaptureClosedExternal})
 		pt.rec.waitFor(t, "capture_closed", func() bool { return pt.rec.lastCtl() == proto.CtrlCaptureClosed })
 	}
@@ -537,12 +546,42 @@ func TestPairCaptureClosed(t *testing.T) {
 		closed(pt)
 		expectSeq(t, pt.secure.got, proto.CtrlCaptureStop)
 		none(t, pt.user.got)
-		pt.p.CaptureClosed() // as the server does
-		pt.p.SetCapture(false)
-		none(t, pt.secure.got)
 		pt.p.SetCapture(true)
 		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
 		expectSeq(t, pt.secure.got, proto.CtrlCaptureStart)
+	})
+	t.Run("a client connects at the same moment", func(t *testing.T) {
+		pt := startPair(t)
+		pt.p.SetCapture(true)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+		pt.rec.onClosed = func() {
+			pt.p.SetCapture(true) // the server did not note yet that sharing is stopped
+			pt.p.CaptureClosed()
+			pt.p.SetCapture(false)
+		}
+		pt.user.send(t, &proto.Control{Kind: proto.CtrlCaptureClosed, Reason: proto.CaptureClosedExternal})
+		pt.rec.waitFor(t, "capture_closed", func() bool { return pt.rec.lastCtl() == proto.CtrlCaptureClosed })
+		none(t, pt.user.got)
+		pt.p.SetCapture(true)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+		pt.p.SetCapture(false)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStop)
+	})
+	t.Run("a UAC prompt before the server is done", func(t *testing.T) {
+		pt := startPair(t)
+		pt.p.SetCapture(true)
+		expectSeq(t, pt.user.got, proto.CtrlCaptureStart)
+		pt.rec.onClosed = func() {
+			pt.p.CaptureClosed()
+			pt.p.mu.Lock()
+			pt.p.secureDesk = true
+			pt.p.mu.Unlock()
+			pt.p.update()
+			pt.p.SetCapture(false)
+		}
+		pt.user.send(t, &proto.Control{Kind: proto.CtrlCaptureClosed, Reason: proto.CaptureClosedExternal})
+		expectSeq(t, pt.secure.got, proto.CtrlKeyframeRequest) // of the switch; no capture_start
+		none(t, pt.secure.got)
 	})
 	t.Run("a UAC prompt at the same moment", func(t *testing.T) {
 		pt := startPair(t)

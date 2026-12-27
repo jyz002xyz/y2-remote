@@ -108,6 +108,53 @@ func TestStoppedResumes(t *testing.T) {
 	}
 }
 
+// After the third stop within a few minutes "Reconnect" does not start sharing for a while, whatever the helper counts
+func TestStoppedRepeatedly(t *testing.T) {
+	s, h, dial := stoppedServer(t)
+	resume := func() bool {
+		s.mu.Lock()
+		s.stoppedTold = map[string]bool{s.cur.sid: true}
+		s.mu.Unlock()
+		dial("?resume=1")
+		return h.nextControl(t, ipc.CtrlCaptureStart, time.Second) != nil
+	}
+	for i, want := range []string{ipc.CaptureClosedExternal, ipc.CaptureClosedRepeated} {
+		if !resume() {
+			t.Fatalf("no capture_start after stop %d", i+1)
+		}
+		h.send(t, &ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedExternal})
+		for deadline := time.Now().Add(3 * time.Second); s.stoppedReason() != want; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("stop %d: %q, want %q", i+2, s.stoppedReason(), want)
+			}
+		}
+	}
+	if resume() || s.stoppedReason() != ipc.CaptureClosedRepeated {
+		t.Fatalf("shared again after the third stop (%q)", s.stoppedReason())
+	}
+	s.mu.Lock()
+	s.resumeAfter = time.Now()
+	s.mu.Unlock()
+	if !resume() {
+		t.Fatal("no capture_start after the limit is over")
+	}
+}
+
+func TestCountStop(t *testing.T) {
+	s := newTestServer(t, base())
+	now := time.Unix(1000, 0)
+	for range 5 {
+		if s.countStop(now) {
+			t.Fatal("limited although the stops are far apart")
+		}
+		now = now.Add(stopWindow/2 + time.Second)
+	}
+	now = now.Add(stopWindow)
+	if s.countStop(now) || s.countStop(now) || !s.countStop(now) || !s.resumeAfter.Equal(now.Add(stopWindow)) {
+		t.Fatalf("not limited at the third stop (until %v)", s.resumeAfter)
+	}
+}
+
 // No video reaches the clients while stopped, whatever the helper sends (a helper without capture_on_demand)
 func TestStoppedDropsVideo(t *testing.T) {
 	s, _, _ := stoppedServer(t)

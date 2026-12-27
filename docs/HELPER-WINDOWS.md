@@ -280,7 +280,7 @@ The secure helper is the only code that runs as SYSTEM besides the launcher. To 
 
 | Threat | What it can do | Mitigation |
 |---|---|---|
-| W1: the gateway is compromised (remote code execution in the gateway) | Everything the gateway service account can do: read its own data (passkey public keys, audit log), use the network. Through the pipes: send input to the console session, **including the secure desktop** | The gateway has no channel to the launcher, so it cannot start anything or choose what runs. It cannot read the helpers' memory or files. The helpers accept only IPC v1 messages, parsed strictly (fuzzed). The result is the same as on Linux: a compromised gateway is equivalent to an authenticated remote user |
+| W1: the gateway is compromised (remote code execution in the gateway) | Everything the gateway service account can do: read its own data (passkey public keys, audit log), use the network. Through the pipes: send input to the console session, **including the secure desktop** | The gateway has no channel to the launcher, so it cannot start anything or choose what runs. It cannot read the helpers' memory or files. The helpers accept only IPC v1 messages, parsed strictly (fuzzed). The user's desktop is captured for it only with the sign on the screen (section 11). The result is the same as on Linux: a compromised gateway is equivalent to an authenticated remote user |
 | W2: another local account (not an administrator) | Squat the pipe names, connect to the pipes, bind the gateway's ports, read the gateway's files | `FILE_FLAG_FIRST_PIPE_INSTANCE`, a protected name for the secure helper and the gateway's server-process check (taking the user helper's name can only keep it from being used, section 2); pipe DACLs; `SO_EXCLUSIVEADDRUSE`; `%ProgramData%\y2-remote` DACLs |
 | W3: another process of the same user | As on Linux, out of scope: it can already read the screen and send input as that user. The secure helper and the launcher are not reachable from it | Not weakening the boundary: the user helper has only the user's rights |
 | W4: an attacker who can start or replace files in the installation directory | Already an administrator | Out of scope |
@@ -375,21 +375,27 @@ sharing" (`internal/indicator`). It is the counterpart of the indicator in GNOME
   sign), a window of the secure helper (a window of SYSTEM on a desktop that the user's programs share), a notification icon
   (Windows hides new ones)
 - **Not shared without the sign**: `capture_start` first opens it. If that fails, nothing is captured and `capture_closed` is sent.
-  Every 0.5 seconds the helper puts the window back (hidden, minimized, moved off the screen, made transparent or cut, no longer
-  topmost, the button disabled or renamed). If it cannot be seen for 3 seconds, sharing stops. The price is that sharing can stop
-  without need; "Reconnect" starts it again
+  Every 0.5 seconds the helper puts the window back (hidden, minimized, made transparent or cut, no longer topmost, the button
+  disabled or renamed). If no look finds it as it should be for about 3 seconds, because it cannot be shown or because it had to be
+  put back every time, sharing stops. The price is that sharing can stop without need; "Reconnect" starts it again
 - **All the button can do is stop.** Any program of the same user can press it, which costs a "Reconnect". Starting to share or
   changing a setting is not possible from there. After it, the video, clipboard and input of the period end at once, also in the
   middle of a long text, and the gateway stops the secure helper too, also when a UAC prompt comes up in the same moment
 - **After a stop** it is as on Linux ([IPC.md](IPC.md) section 9.3): it stays stopped until "Reconnect" is pressed on a device, and
-  after the third stop within 5 minutes `capture_start` is refused for 5 minutes
+  after the third stop within 5 minutes sharing cannot be started for 5 minutes. The helper and the gateway both count
 - **The secure desktop** (lock screen, sign-in screen, UAC prompt) shows no sign: that would be a window of SYSTEM next to the
   password box. Sharing goes on there, as it is needed for signing in from a device. The time does not count towards the 3
   seconds, and the sign is back with the user's desktop. When another user signs in, the helper of that session shows its own
-- The window does not take the focus (`WS_EX_NOACTIVATE`), is not in the taskbar, ignores `WM_CLOSE`, and can be dragged. It is
-  part of the captured picture, so it can also be pressed from the device
-- Not covered: another topmost window or an application that fills the screen can be over it, a program can show a false sign, and
-  a program of the same user can do more than that anyway
+- **The secure helper sends pictures and the cursor only while the secure desktop is the input desktop.** It checks that itself for
+  every frame, whatever the gateway asks for, and starts with a new keyframe about 0.2 seconds after a switch to it. The user's
+  desktop is shared by the user helper alone, and so never without the sign
+- The window does not take the focus (`WS_EX_NOACTIVATE`), is not in the taskbar, ignores `WM_CLOSE`, and can be dragged within the
+  primary monitor: every move is limited to it before it happens (`WM_WINDOWPOSCHANGING`). It is part of the captured picture, so it
+  can also be moved and pressed from the device
+- Not covered: the sign tells the person at the computer, it does not hold back whoever has a passkey and wants to hide it. The
+  device moves the same pointer and can make the button hard to press (what helps then: Ctrl+Alt+Del at the computer, or
+  unplugging the network). Another topmost window or an application that fills the screen can be over it, a program can show a
+  false sign, and a program of the same user can do more than that anyway
 - **(verify)** on a real desktop: the looks at different scales, cloaking on virtual desktops, full-screen applications, several
   monitors
 

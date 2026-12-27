@@ -132,6 +132,10 @@ func run(log *slog.Logger, role, sidFlag, wincap string, params video.Params) er
 		st := &desktop.State{}
 		go desktop.Poll(ctx, st, 100*time.Millisecond, log)
 		cfg.Desktop = st
+		cfg.DesktopNow = func() bool {
+			secure, known := desktop.Classify(desktop.InputDesktopName())
+			return secure && known
+		}
 		// On the normal desktop the secure helper injects only while an elevated program's window is in front or under
 		// the mouse cursor, checked on the injection thread right before each injection (decision D25)
 		var target foreground.Target

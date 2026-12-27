@@ -18,11 +18,11 @@ type fakeSign struct {
 	closed atomic.Bool
 }
 
-func (f *fakeSign) Check() error {
+func (f *fakeSign) Check() (bool, error) {
 	if f.broken.Load() {
-		return errors.New("covered")
+		return false, errors.New("covered")
 	}
-	return nil
+	return false, nil
 }
 func (f *fakeSign) Close() { f.closed.Store(true) }
 

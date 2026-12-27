@@ -1,0 +1,249 @@
+package helper
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/cursor"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/desktop"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/input"
+	"github.com/jyz002xyz/y2-remote/helper-windows/internal/video"
+	"github.com/jyz002xyz/y2-remote/ipc"
+)
+
+// What waits behind a long text when the button is pressed is handled as after the stop, whichever Serve takes first:
+// repeated, because it is chance which one that is.
+func TestStopWhileMessagesWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next func() ipc.Message
+	}{
+		{"input", func() ipc.Message { return &ipc.Key{Code: "KeyQ", Down: true} }},
+		{"capture_stop", func() ipc.Message { return &ipc.Control{Kind: ipc.CtrlCaptureStop} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 12 {
+				sg := &signs{}
+				r := signRig(t, sg, func(c *Config) { c.UnicodePace = 5 * time.Millisecond })
+				r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+				r.counts()
+				r.send(&ipc.Text{Text: longText})
+				go func() { _ = r.gw.Send(tc.next()) }() // taken once the text ends
+				time.Sleep(20 * time.Millisecond)
+				r.sender.take()
+				sg.last().press()
+				if c := r.expect(ipc.CtrlCaptureClosed); c.Reason != ipc.CaptureClosedExternal {
+					t.Fatalf("reason %q", c.Reason)
+				}
+				for _, e := range r.sender.take() {
+					if e.Flags&input.KeyUnicode == 0 && e.Flags&input.KeyUp == 0 {
+						t.Fatalf("a key was pressed after the stop: %+v", e)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Typing into a field that cannot be told apart from one for passwords ends too.
+func TestStopWhileTypingUnsure(t *testing.T) {
+	sg := &signs{}
+	r := signRig(t, sg, func(c *Config) {
+		c.UnicodePace = 20 * time.Millisecond
+		c.PasswordFocused = func(bool) (bool, bool) { return false, false }
+	})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.counts()
+	r.send(&ipc.Text{Text: longText})
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	sg.last().press()
+	r.expect(ipc.CtrlCaptureClosed)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("stopped after %v", d)
+	}
+}
+
+// A stop that the gateway could not be told about, because the connection ended, is told at the next capture_start.
+func TestStopAsTheConnectionEnds(t *testing.T) {
+	sg := &signs{}
+	enc := &slowEncoder{end: make(chan struct{})}
+	r := signRig(t, sg, func(c *Config) { c.NewEncoder = enc.create })
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.counts()
+	r.gw.Close()
+	time.Sleep(50 * time.Millisecond) // the period is ending, and the sign is still there
+	sg.last().press()
+	close(enc.end)
+	<-r.done
+	r.reconnect()
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.expect(ipc.CtrlCaptureClosed)
+	if sg.count() != 1 {
+		t.Fatal("shared again")
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart}) // somebody asked for it
+	r.counts()
+	if sg.count() != 2 {
+		t.Fatal("not shared again")
+	}
+}
+
+// slowEncoder goes on sending frames after its context ended, until end is closed (y2-wincap that hangs).
+type slowEncoder struct {
+	fakeEncoder
+	end      chan struct{}
+	canceled atomic.Bool
+}
+
+func (e *slowEncoder) create(func(cursor.Event)) Encoder {
+	e.keyframes, e.refreshes = &atomic.Int32{}, &atomic.Int32{}
+	return e
+}
+
+func (e *slowEncoder) Run(ctx context.Context, out func(video.Frame) error) error {
+	for {
+		select {
+		case <-e.end:
+			return nil
+		case <-ctx.Done():
+			e.canceled.Store(true)
+		default:
+		}
+		if err := out(video.Frame{Data: []byte{0, 0, 0, 1, 0x65, 0x88}, Keyframe: true, PTSMicro: 1}); err != nil {
+			<-e.end
+			return nil
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// The button ends the pictures and the clipboard at once, also while y2-wincap takes long to end.
+func TestStopIsImmediate(t *testing.T) {
+	sg := &signs{}
+	share := &fakeShare{}
+	enc := &slowEncoder{end: make(chan struct{})}
+	r := signRig(t, sg, func(c *Config) { c.ClipShare, c.NewEncoder = share, enc.create })
+	r.send(&ipc.ClipControl{Kind: ipc.ClipPolicyKind, Policy: clipPolicy()})
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	r.counts()
+	share.copyOnHost("copied before the stop")
+	r.expectClip(ipc.ClipAvailable)
+	sg.last().press()
+	time.Sleep(100 * time.Millisecond) // what was on its way
+	for more := true; more; {
+		select {
+		case <-r.msgs:
+		default:
+			more = false
+		}
+	}
+	if !enc.canceled.Load() {
+		t.Fatal("the capture was not ended at once")
+	}
+	share.copyOnHost("copied after the stop")
+	select {
+	case m := <-r.msgs:
+		t.Fatalf("sent after the stop: %+v", m)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if sg.last().closed.Load() {
+		t.Fatal("the sign went before the capture ended")
+	}
+	close(enc.end)
+	r.expect(ipc.CtrlCaptureClosed)
+}
+
+// gateRig is a secure helper whose y2-wincap sends keyframes and other frames in turn.
+type gateEncoder struct {
+	onMeta func(cursor.Event)
+	asked  atomic.Int32 // keyframes asked for
+}
+
+func (e *gateEncoder) Run(ctx context.Context, out func(video.Frame) error) error {
+	e.onMeta(cursor.Monitor{Width: 1280, Height: 720})
+	e.onMeta(cursor.Format{Width: 1280, Height: 720})
+	for i := 0; ctx.Err() == nil; i++ {
+		if err := out(video.Frame{Data: []byte{0, 0, 0, 1, 0x65, byte(e.asked.Load())}, Keyframe: i%4 == 0, PTSMicro: 1}); err != nil {
+			return err
+		}
+		e.onMeta(cursor.Shape{ID: 11, Width: 4, Height: 4, RGBA: []byte(strings.Repeat("x", 64))})
+		e.onMeta(cursor.State{Visible: true, ShapeID: 11, X: 640, Y: 360})
+		time.Sleep(2 * time.Millisecond)
+	}
+	return nil
+}
+func (e *gateEncoder) RequestKeyframe() { e.asked.Add(1) }
+func (e *gateEncoder) ResendCursor()    {}
+func (e *gateEncoder) Refresh()         {}
+
+// The secure helper sends pictures and the cursor only while the secure desktop is the input desktop, whatever the
+// gateway asks for: there is no sign for what it captures.
+func TestSecureHelperSendsOnlySecureDesktop(t *testing.T) {
+	var secure atomic.Bool
+	st := &desktop.State{}
+	st.Set(false)
+	enc := &gateEncoder{}
+	r := newRig(t, func(c *Config) {
+		c.Secure, c.Desktop, c.DesktopNow, c.Clipboard = true, st, secure.Load, nil
+		c.NewEncoder = func(on func(cursor.Event)) Encoder { enc.onMeta = on; return enc }
+	})
+	// pictures and cursor messages that arrive within d
+	seen := func(d time.Duration) (frames []*ipc.VideoFrame, cursors int) {
+		t.Helper()
+		for end := time.After(d); ; {
+			select {
+			case m := <-r.msgs:
+				switch v := m.(type) {
+				case *ipc.VideoFrame:
+					frames = append(frames, v)
+				case *ipc.CursorShape, *ipc.CursorState:
+					cursors++
+				}
+			case <-end:
+				return frames, cursors
+			}
+		}
+	}
+	for range 3 {
+		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+		if f, c := seen(60 * time.Millisecond); len(f) != 0 || c != 0 {
+			t.Fatalf("%d pictures and %d cursor messages of the user's desktop", len(f), c)
+		}
+		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	seen(20 * time.Millisecond)
+
+	// a UAC prompt comes up: first a new keyframe, and nothing captured before it
+	asked := enc.asked.Load()
+	secure.Store(true)
+	if f, _ := seen(gateSettle / 2); len(f) != 0 {
+		t.Fatalf("%d pictures right after the switch", len(f))
+	}
+	f, c := seen(2 * gateSettle)
+	if len(f) == 0 || c == 0 {
+		t.Fatalf("%d pictures and %d cursor messages of the secure desktop", len(f), c)
+	}
+	if !f[0].Keyframe || int32(f[0].Data[5]) != asked+1 {
+		t.Fatalf("the first picture: keyframe %v, after %d requests (want %d)", f[0].Keyframe, f[0].Data[5], asked+1)
+	}
+
+	// and goes away
+	secure.Store(false)
+	seen(20 * time.Millisecond)
+	if f, c := seen(60 * time.Millisecond); len(f) != 0 || c != 0 {
+		t.Fatalf("%d pictures and %d cursor messages after the switch back", len(f), c)
+	}
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
+
+	// started on the lock screen: at once
+	secure.Store(true)
+	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
+	if f, _ := seen(gateSettle / 2); len(f) == 0 || !f[0].Keyframe {
+		t.Fatalf("%d pictures of the lock screen", len(f))
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
@@ -110,6 +111,26 @@ func (s *Server) tellStopped(sid, reason string, send func(v any, arrived func()
 	})
 }
 
+// After stopLimit stops on the host within stopWindow, "Reconnect" does not start sharing for stopWindow. The helpers have
+// the same limit, but count from zero when they start again.
+const (
+	stopLimit  = 3
+	stopWindow = 5 * time.Minute
+)
+
+// countStop counts a stop on the host and reports whether the limit was reached.
+func (s *Server) countStop(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stops = slices.DeleteFunc(s.stops, func(t time.Time) bool { return now.Sub(t) >= stopWindow })
+	s.stops = append(s.stops, now)
+	if len(s.stops) < stopLimit {
+		return false
+	}
+	s.stops, s.resumeAfter = nil, now.Add(stopWindow)
+	return true
+}
+
 func (s *Server) stoppedReason() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,7 +142,12 @@ func (s *Server) stoppedReason() string {
 func (s *Server) resume(ss *session) {
 	s.mu.Lock()
 	untold := s.stopped != "" && !s.stoppedTold[ss.sid]
+	tooSoon := s.stopped != "" && time.Now().Before(s.resumeAfter)
 	s.mu.Unlock()
+	if tooSoon {
+		ss.log.Info("screen sharing was stopped on the host repeatedly; it stays stopped for a while")
+		return
+	}
 	if untold {
 		ss.log.Info("screen sharing was stopped on the host, which this client was not told yet; it stays stopped until the client asks again")
 		return
