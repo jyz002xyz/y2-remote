@@ -20,6 +20,7 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 | Gateway (`gateway/`, `y2-remote-gateway` in packages) | Go (no cgo) | WebRTC (Pion), WebAuthn (passkeys), signaling, login sessions, audit log, serving the static client | None |
 | Helper (`helper-linux/`) | Go (no cgo) | Screen capture, H.264 encoding, input injection, committed-text input | **Yes (this process only)** |
 | y2-capture (`capture/`) | C | Receives video and cursor metadata from PipeWire and feeds them to the front of the GStreamer pipeline (a child process of the helper) | Only the PipeWire node handed over by the helper |
+| Terminals (`y2-remote-gateway shell-service`; off by default) | Go (no cgo) | A process of its own that opens a shell for passkeys that are allowed to, and checks them itself ([TERMINAL.md](TERMINAL.md)) | None, but a shell can do anything that the user can |
 | Client (`web/`) | Plain HTML / JavaScript | Login, enrollment and admin pages, video display, input sending, HUD | ― |
 | Mock helper (`mockhelper/`) | Go | For testing. Sends test video and logs the input it receives | None |
 | IPC (`ipc/`) | Go | Codec shared by the gateway and helper, and config file loading | ― |
