@@ -126,13 +126,20 @@ for f in /etc/y2-remote/gateway.conf /etc/y2-remote/helper.conf; do
   grep -qx "$f" "$work/ctl/conffiles" && ok "$f is a conffile" || ng "$f is not in conffiles"
 done
 # Unit substitutions
-for u in gateway helper; do
+for u in gateway helper shell; do
   f=$work/x/usr/lib/systemd/user/y2-remote-$u.service
   grep -v '^#' "$f" | grep -q '@' && ng "y2-remote-$u.service has an unsubstituted @...@" || ok "every @...@ in y2-remote-$u.service is substituted"
   grep -q 'RestartPreventExitStatus=2' "$f" && ok "y2-remote-$u.service: no restart on a configuration error (2)" || ng "y2-remote-$u.service has no RestartPreventExitStatus=2"
 done
 grep -qx 'ExecStart=/usr/bin/y2-remote-gateway' "$work/x/usr/lib/systemd/user/y2-remote-gateway.service" && ok "the gateway's ExecStart" || ng "the gateway's ExecStart"
 grep -qx 'ExecCondition=/usr/libexec/y2-remote/is-headless-session' "$work/x/usr/lib/systemd/user/y2-remote-helper.service" && ok "the helper's ExecCondition" || ng "the helper's ExecCondition"
+grep -qx 'ExecStart=/usr/bin/y2-remote-gateway shell-service' "$work/x/usr/lib/systemd/user/y2-remote-shell.service" && ok "the ExecStart of the terminals" || ng "the ExecStart of the terminals"
+# Terminals are off: the service refuses to run without shell = true (exit code 2, which systemd does not retry)
+set +e
+out=$(env "${envs[@]}" "$work/x/usr/bin/y2-remote-gateway" shell-service -config "$work/x/etc/y2-remote/gateway.conf" 2>&1)
+c=$?
+set -e
+[[ $c == 2 && $out == *"terminals are off"* ]] && ok "terminals are off with the installed settings" || ng "shell-service with the installed settings: $c $out"
 # The gateway's default web directory
 "$work/x/usr/bin/y2-remote-gateway" -h 2>&1 | grep -q '(default "/usr/share/y2-remote/web")' && ok "the gateway's default web directory is /usr/share/y2-remote/web" || ng "the gateway's default web directory"
 # Dependencies
@@ -172,6 +179,25 @@ ldd "$work/x/usr/libexec/y2-remote/y2-capture" | grep -q 'not found' && ng "a li
 glibc=$(LC_ALL=C grep -aoE 'GLIBC_[0-9]+(\.[0-9]+)+' "$work/x/usr/libexec/y2-remote/y2-capture" | sort -Vu | tail -1)
 [[ -n $glibc && $(printf '%s\n' "$glibc" GLIBC_2.41 | sort -V | tail -1) == GLIBC_2.41 ]] &&
   ok "y2-capture needs no newer glibc than Debian 13 has (${glibc#GLIBC_})" || ng "y2-capture needs glibc ${glibc#GLIBC_}; Debian 13 has 2.41"
+
+echo "=== The .deb for servers without a desktop"
+if VERSION=0.0.0~test RELEASE=1 ARCH=amd64 "$nfpm" package -f packaging/nfpm-terminal.yaml -p deb -t "$work/terminal.deb" >"$work/terminal.log" 2>&1; then
+  dpkg-deb -c "$work/terminal.deb" >"$work/tlist"
+  dpkg-deb -I "$work/terminal.deb" >"$work/tinfo"
+  ok "built ($(du -h "$work/terminal.deb" | cut -f1))"
+  for f in ./usr/bin/y2-remote-gateway ./usr/bin/y2-remotectl ./usr/share/y2-remote/web/index.html ./etc/y2-remote/gateway.conf \
+    ./usr/lib/systemd/user/y2-remote-gateway.service ./usr/lib/systemd/user/y2-remote-shell.service; do
+    grep -qE " $f$" "$work/tlist" && ok "$f" || ng "$f is missing"
+  done
+  # (the documents are the same)
+  parts=$(grep -v ' ./usr/share/doc/' "$work/tlist" | grep -E 'helper|y2-capture|settings|contrib' || true)
+  [[ -z $parts ]] && ok "no parts for the screen" || ng "it has parts for the screen: $parts"
+  grep -qE 'Depends:.*(gnome|gstreamer|pipewire|python)' "$work/tinfo" && ng "it depends on a desktop" || ok "it does not depend on a desktop"
+  [[ $(grep -c 'Conflicts:' "$work/tinfo" "$work/info" | grep -c ':1$') == 2 ]] && ok "the two packages exclude each other" || ng "Conflicts"
+  [[ $(sed -n 's/^ *Version: //p' "$work/tinfo") == 0.0.0~test* ]] && ok "the version" || ng "the version"
+else
+  ng "nfpm failed: $(tail -3 "$work/terminal.log")"
+fi
 
 echo "=== 3. .rpm (not for distribution; only checks that it can be built)"
 if command make -s rpm VERSION=0.0.0~test NFPM="$nfpm" >"$work/rpm.log" 2>&1; then

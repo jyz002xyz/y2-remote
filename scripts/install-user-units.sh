@@ -12,12 +12,13 @@
 #     configuration file
 #   - y2-remote-helper.service: started and stopped with graphical-session.target. Its ExecCondition makes it run only
 #     in a seatless (headless) session; it does not start in the local seat0 session
+#   - y2-remote-shell.service: installed, but not enabled (terminals are off by default; docs/TERMINAL.md)
 # bin/gateway and bin/helper-linux are built here too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$(pwd)
 dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-units=(y2-remote-gateway.service y2-remote-helper.service)
+units=(y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service)
 
 if ((EUID == 0)); then
   echo "run this as your own user (no sudo needed)" >&2
@@ -77,7 +78,7 @@ fi
 
 changed=0
 for u in "${units[@]}"; do
-  sed -e "s|@WORKDIR@|$repo|g" -e "s|@GATEWAY@|$repo/bin/gateway -web $repo/web|g" \
+  sed -e "s|@WORKDIR@|$repo|g" -e "s|@GATEWAY@|$repo/bin/gateway -web $repo/web|g" -e "s|@GATEWAYBIN@|$repo/bin/gateway|g" \
     -e "s|@HELPER@|$repo/bin/helper-linux|g" -e "s|@IS_HEADLESS@|$repo/scripts/is-headless-session.sh|g" \
     "deploy/systemd-user/$u" >"$dir/.$u.tmp"
   if [[ -f $dir/$u ]] && cmp -s "$dir/.$u.tmp" "$dir/$u"; then

@@ -62,6 +62,7 @@ type Config struct {
 	AdminSocket string // admin socket (issuing enrollment tokens)
 	HelperTrust string // HelperTrustNormal (also when empty) or HelperTrustLow
 	NoSound     bool   // devices cannot listen to the sound of the host (sound = false)
+	ShellSocket string // socket of the service that opens terminals (empty: there are no terminals; shell = true)
 
 	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
 	// In the serve setup, specify the MagicDNS name used by tailscale serve.
@@ -328,6 +329,8 @@ type Server struct {
 	// lastActive is when each login session last had input, so that connecting again does not restart the idle
 	// disconnect (guarded by mu)
 	lastActive map[string]time.Time
+
+	terms map[*terminal]struct{} // the open channels for terminals (terminal.go; guarded by mu)
 	// counts matches the helper's input_counts replies to requests (input_counts capability)
 	counts countsQueue
 	// testToClient replaces the control channel of the current client (tests only)
@@ -1043,6 +1046,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			}
 			s.audit.Write("sharing_stopped", map[string]any{"reason": reason})
 		}
+		s.closeTerminals(termStopped)
 		s.mu.Lock()
 		s.resetProfileLocked() // the next capture is a new stream: wait for its SPS
 		s.inputScene = ""
@@ -1648,7 +1652,12 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	if engine == nil {
 		return errors.New("the allowed network is not present")
 	}
+	var onTerminal func(*rtc.TermChannel)
+	if s.cfg.ShellSocket != "" {
+		onTerminal = func(ch *rtc.TermChannel) { s.runTerminal(ss, ch) }
+	}
 	p, err := engine.NewPeerH264(plid, s.link, ss.log, rtc.Hooks{
+		OnTerminal:  onTerminal,
 		OnCandidate: func(c webrtc.ICECandidateInit) { ss.send(signalMsg{Type: "candidate", Candidate: &c}) },
 		OnState: func(st webrtc.PeerConnectionState) {
 			ss.mu.Lock()

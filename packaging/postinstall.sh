@@ -28,7 +28,7 @@ case "$1:$2" in
   configure: | 1:) ;;
   configure:* | [2-9]:)
     echo "y2-remote: updated. If you use it, restart its services as your own user (this disconnects connected devices):"
-    echo "  systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service"
+    echo "  systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service"
     ;;
 esac
 exit 0

@@ -14,6 +14,10 @@ var messagesJA = map[string]string{
   y2-remotectl config confirm                         keep the pending change
   y2-remotectl config revert [--yes]                  undo the pending change
   y2-remotectl recover                                while the gateway is stopped, restore the configuration file from before the pending change
+  y2-remotectl shell [status] [--json]                show whether terminals can be opened, and by which passkeys
+  y2-remotectl shell allow <passkey>                  let a passkey open a terminal on this computer
+  y2-remotectl shell deny <passkey>                   take that back
+  y2-remotectl shell close                            disconnect all terminals
 Common flags:
   --json            print JSON
   --yes             do not ask (required for changes that need a restart when not run from a terminal)
@@ -29,6 +33,10 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
   y2-remotectl config confirm                        確定待ちの変更を確定する
   y2-remotectl config revert [--yes]                 確定待ちの変更を取り消す
   y2-remotectl recover                               ゲートウェイが止まっているときに、確定待ちの前の設定ファイルに戻す
+  y2-remotectl shell [status] [--json]               端末を開けるか、どのパスキーに許しているか
+  y2-remotectl shell allow <パスキー>                 このパソコンの端末を開くことを、パスキーに許す
+  y2-remotectl shell deny <パスキー>                  その許可を取り消す
+  y2-remotectl shell close                           開いている端末をすべて切る
 共通のフラグ:
   --json            JSON で出す
   --yes             確認を省く（端末でないときは、再起動が要る変更に必須）
@@ -38,6 +46,22 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 `,
 	"Write changes as key=value: %q":      "「項目=値」の形で書いてください: %q",
 	"y2-remotectl: invalid arguments: %s": "y2-remotectl: 引数が不正です: %s",
+
+	// shell
+	"All terminals are disconnected. Programs in a terminal that is kept go on (to end them: systemctl --user stop y2-remote-terminal.service).": "端末をすべて切りました。続きから戻れる端末の中のプログラムは動き続けます（終わらせるには: systemctl --user stop y2-remote-terminal.service）。",
+	"Terminals are off: the service that opens them is not running.":                                                                             "端末は使えません。端末を開くサービスが動いていません。",
+	"To use them, set shell = true in gateway.conf, restart the gateway, and run: systemctl --user enable --now y2-remote-shell.service":         "使うには、gateway.conf に shell = true と書いてゲートウェイを再起動し、次を実行してください: systemctl --user enable --now y2-remote-shell.service",
+	"Terminals open now: %d":                                              "いま開いている端末: %d",
+	"While the desktop is locked: allowed":                                "画面のロック中: 開ける",
+	"While the desktop is locked: refused":                                "画面のロック中: 開けない",
+	"tmux is not installed: a terminal ends when the device disconnects.": "tmux が入っていないため、機器との接続が切れると端末も終わります。",
+	"Passkeys:":   "パスキー:",
+	"allowed":     "許可",
+	"not allowed": "不許可",
+	"No passkey is called %q (see: y2-remotectl shell status).":                                                  "%q という名前のパスキーはありません（一覧: y2-remotectl shell status）。",
+	"More than one passkey is called %q. Give the beginning of its ID instead (see: y2-remotectl shell status).": "%q という名前のパスキーが複数あります。代わりに ID の先頭を指定してください（一覧: y2-remotectl shell status）。",
+	"The passkey %q may now open a terminal. Whoever uses it can do on this computer everything that you can.":   "パスキー %q で端末を開けるようになりました。これを使う人は、このパソコンで、あなたにできることをすべてできます。",
+	"The passkey %q may not open terminals any more. One that it has open is disconnected.":                      "パスキー %q では端末を開けなくなりました。開いている端末は切れます。",
 
 	// connection
 	"You may not manage the gateway. On Windows, run this from a terminal opened as administrator.": "ゲートウェイを管理する権限がありません。Windows では、管理者として開いたターミナルから実行してください。",

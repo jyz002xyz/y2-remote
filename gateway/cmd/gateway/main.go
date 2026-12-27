@@ -7,7 +7,8 @@
 //	gateway enroll [--admin] [--label NAME]   ask the running gateway to issue an enrollment token
 //	gateway check-idle [-idle-timeout DUR]    check the idle disconnect timing
 //	gateway check-config [flags]              print the settings that would take effect, and check them
-//	gateway service-layout                    Windows: create (as an elevated administrator) or check the service layout
+//	gateway shell-service [flags]             run the service that opens terminals (shell.go; docs/TERMINAL.md)
+//	gateway service-layout                  Windows: create (as an elevated administrator) or check the service layout
 //
 // On Windows the same executable is also the service y2-remote-gateway (service_windows.go).
 //
@@ -38,6 +39,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/settings"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/shell"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
@@ -78,6 +80,10 @@ func main() {
 		}
 		os.Args = append(os.Args[:1:1], os.Args[2:]...)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "shell-service" { // the rest as above
+		shellService = true
+		os.Args = append(os.Args[:1:1], os.Args[2:]...)
+	}
 	os.Exit(runGateway())
 }
 
@@ -114,6 +120,9 @@ func runGateway() int {
 	sock := flag.String("socket", defSock, "helper IPC socket")
 	helperTrust := flag.String("helper-trust", server.HelperTrustNormal, "how far the helper is trusted: normal, or low for a helper in another machine that may be taken over (requires -host-layout; nothing copied on the host reaches a device's clipboard without a tap)")
 	sound := flag.Bool("sound", true, "let a device listen to what this computer plays, after it is switched on there (never with -helper-trust low)")
+	shellOn := flag.Bool("shell", false, "let passkeys that were allowed to (y2-remotectl shell allow) open a terminal on this computer, through the service y2-remote-shell (Linux only)")
+	shellLocked := flag.Bool("shell-when-locked", false, "with -shell: also while the desktop is locked or its owner is not logged in to it")
+	shellSock := flag.String("shell-socket", "", "socket of the service that opens terminals (default: shell.sock next to the default admin socket)")
 	adminSock := flag.String("admin-socket", defAdmin, "admin socket (used by gateway enroll)")
 	rpID := flag.String("rp-id", "localhost", "WebAuthn RP ID (with localhost, open http://localhost:<port>)")
 	rpName := flag.String("rp-name", "y2-remote", "WebAuthn RP display name")
@@ -192,7 +201,7 @@ func runGateway() int {
 	var mgr *settings.Manager
 	fail := func(code int, msg string, err error) int {
 		log.Error(msg, "err", err)
-		if checkConfig {
+		if checkConfig || shellService {
 			return code
 		}
 		if mgr == nil {
@@ -206,7 +215,7 @@ func runGateway() int {
 	}
 	// openAudit uses its own error variable so that calling it does not overwrite the caller's err
 	openAudit := func() error {
-		if aud != nil || checkConfig {
+		if aud != nil || checkConfig || shellService {
 			return nil
 		}
 		p := *auditPath
@@ -250,6 +259,21 @@ func runGateway() int {
 	}
 	if checkConfig {
 		return printConfig(confFiles, allowHosts, allowNetwork)
+	}
+	if shellService {
+		// The gateway checks these settings, too; here they decide which Origins are accepted
+		addr := *listen
+		if *alsoListen == "" {
+			if addr, err = resolveTailscale(addr, true); err != nil {
+				return fail(1, "cannot start (-listen)", err)
+			}
+		}
+		explicit := map[string]bool{}
+		flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+		cert, key := tlsFiles(addr, *tlsCert, *tlsKey, explicit["tls-cert"] || explicit["tls-key"])
+		return runShellService(shellConfig{on: *shellOn, whenLocked: *shellLocked, socket: *shellSock, credDir: *credDir,
+			server: server.Config{Listen: addr, ICEPort: *icePort, AllowHosts: allowHosts, RPID: *rpID, TLSCert: cert, TLSKey: key,
+				AllowNetwork: allowNetwork, AlsoListen: *alsoListen}}, log.With("component", "shell"))
 	}
 	if err := openAudit(); err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start (audit log):", err)
@@ -325,8 +349,18 @@ func runGateway() int {
 		return 1
 	}
 
+	shellPath := ""
+	if *shellOn {
+		if shellPath, err = shell.SocketPath(*shellSock); err != nil {
+			return fail(2, "refusing to start", err)
+		}
+	} else if *shellLocked {
+		log.Warn("shell-when-locked is not used because shell is off")
+	}
+
 	s, err := server.New(server.Config{
-		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
+		ShellSocket: shellPath,
+		Listen:      *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
 		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust, NoSound: !*sound,
 		AlsoListen: *alsoListen, TailnetAddr: tailnetAddr(*listen),
@@ -564,7 +598,7 @@ func readLayers(specs []layerSpec) ([]settings.Layer, error) {
 }
 
 // boolFlags are the boolean flags (they take no separate value on the command line).
-var boolFlags = map[string]bool{"debug": true, "dev-selftest": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true}
+var boolFlags = map[string]bool{"debug": true, "dev-selftest": true, "sound": true, "shell": true, "shell-when-locked": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true}
 
 // ExitRestartFailed is the exit code when the gateway cannot re-execute itself (Restart=always in the user unit
 // starts it again).
