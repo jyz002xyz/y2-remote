@@ -22,6 +22,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   Password fields were not recognized before; what is still not covered is in
   [When the scene cannot be determined](docs/SECURE-INPUT.md#when-the-scene-cannot-be-determined)
 - Headless sessions: the first letter you type after connecting now arrives. It was usually lost before
+- Sharing could go on when a device connected again right after the stop button was pressed on the host. It now stays stopped until
+  "Reconnect" is pressed
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
 - Documentation: do not make devices trust a self-signed certificate

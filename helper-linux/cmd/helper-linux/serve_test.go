@@ -75,8 +75,7 @@ type serveEnv struct {
 }
 
 func newServeEnv(t *testing.T) *serveEnv {
-	e := &serveEnv{t: t, opener: &fakeOpener{}, ctls: make(chan *ipc.Control, 100), logs: &syncBuffer{},
-		clock: time.Unix(1_000_000, 0), done: make(chan struct{})}
+	e := &serveEnv{t: t, opener: &fakeOpener{}, logs: &syncBuffer{}, clock: time.Unix(1_000_000, 0)}
 	h := newTestHelper(t, "clipboard", nil, nil)
 	h.log = slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	h.opener = e.opener
@@ -91,11 +90,19 @@ func newServeEnv(t *testing.T) *serveEnv {
 	h.downloadDir = t.TempDir()
 	h.now = func() time.Time { e.cmu.Lock(); defer e.cmu.Unlock(); return e.clock }
 	e.h = h
+	e.connect()
+	return e
+}
 
+// connect connects a gateway (again, after the previous serve has ended).
+func (e *serveEnv) connect() {
+	t := e.t
+	ctls, done := make(chan *ipc.Control, 100), make(chan struct{})
+	e.ctls, e.done = ctls, done
 	hc, gc := net.Pipe()
 	go func() {
-		defer close(e.done)
-		h.serve(context.Background(), hc)
+		defer close(done)
+		e.h.serve(context.Background(), hc)
 	}()
 	gw, err := ipc.Handshake(gc, ipc.Hello{Role: ipc.RoleGateway}, 3*time.Second)
 	if err != nil {
@@ -106,23 +113,22 @@ func newServeEnv(t *testing.T) *serveEnv {
 		for {
 			m, err := gw.Recv()
 			if err != nil {
-				close(e.ctls)
+				close(ctls)
 				return
 			}
 			if c, ok := m.(*ipc.Control); ok {
-				e.ctls <- c
+				ctls <- c
 			}
 		}
 	}()
 	t.Cleanup(func() {
 		gw.Close()
 		select {
-		case <-e.done:
+		case <-done:
 		case <-time.After(5 * time.Second):
 			t.Error("serve did not end after the gateway disconnected")
 		}
 	})
-	return e
 }
 
 func (e *serveEnv) advance(d time.Duration) {
@@ -245,6 +251,125 @@ func TestClosedOutsideRecreates(t *testing.T) {
 	if strings.Count(logs, "by=external") != 3 {
 		t.Errorf("external ends: %d", strings.Count(logs, "by=external"))
 	}
+}
+
+// The gateway is told about the stop on the host also when its capture_stop arrives at the same moment (repeated, because
+// it is chance which of the two serve takes first), and when the session is closed while it is starting or ending
+func TestClosedOutsideInBetween(t *testing.T) {
+	t.Run("same moment", func(t *testing.T) {
+		for range 12 {
+			e := newServeEnv(t)
+			e.start()
+			close(e.opener.last().done)
+			e.send(ipc.CtrlCaptureStop)
+			if r := e.waitFor(ipc.CtrlCaptureClosed).Reason; r != ipc.CaptureClosedExternal {
+				t.Fatalf("reason %s", r)
+			}
+		}
+	})
+	t.Run("while starting", func(t *testing.T) {
+		e := newServeEnv(t)
+		e.opener.err = backend.ErrClosedOutside
+		e.send(ipc.CtrlCaptureStart)
+		if r := e.waitFor(ipc.CtrlCaptureClosed).Reason; r != ipc.CaptureClosedExternal {
+			t.Fatalf("reason %s", r)
+		}
+	})
+	t.Run("while ending", func(t *testing.T) {
+		e := newServeEnv(t)
+		ending, end := make(chan struct{}), make(chan struct{})
+		e.h.runVideo = func(ctx context.Context, _ backend.Stream, _ func(video.Info), _ func(video.Frame) error) error {
+			<-ctx.Done()
+			close(ending)
+			<-end
+			return nil
+		}
+		e.start()
+		e.send(ipc.CtrlCaptureStop)
+		<-ending
+		close(e.opener.last().done)
+		close(end)
+		if r := e.waitFor(ipc.CtrlCaptureClosed).Reason; r != ipc.CaptureClosedExternal {
+			t.Fatalf("reason %s", r)
+		}
+	})
+}
+
+// The gateway is told about the stop on the host also when the connection ends before that: the next gateway connection
+// gets capture_closed for its first capture_start, and a new session for the one after it
+func TestClosedOutsideUntold(t *testing.T) {
+	for name, stopFirst := range map[string]bool{"stop, then disconnect": true, "disconnect, then stop": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newServeEnv(t)
+			ending, end := make(chan struct{}), make(chan struct{})
+			e.h.runVideo = func(ctx context.Context, _ backend.Stream, _ func(video.Info), _ func(video.Frame) error) error {
+				<-ctx.Done()
+				close(ending)
+				<-end
+				return nil
+			}
+			e.start()
+			if stopFirst {
+				close(e.opener.last().done)
+				<-ending
+				e.gw.Close()
+			} else {
+				e.gw.Close()
+				<-ending
+				close(e.opener.last().done)
+			}
+			close(end)
+			<-e.done
+			e.h.runVideo = func(ctx context.Context, _ backend.Stream, _ func(video.Info), _ func(video.Frame) error) error {
+				<-ctx.Done()
+				return nil
+			}
+			e.connect()
+			e.send(ipc.CtrlCaptureStart)
+			if r := e.waitFor(ipc.CtrlCaptureClosed).Reason; r != ipc.CaptureClosedExternal {
+				t.Fatalf("reason %s", r)
+			}
+			if n := e.opener.count(); n != 1 {
+				t.Fatalf("%d sessions", n)
+			}
+			e.start()
+			if n := e.opener.count(); n != 2 {
+				t.Fatalf("%d sessions after the second request", n)
+			}
+		})
+	}
+}
+
+// A stop the gateway was not told about counts once towards the limit
+func TestClosedOutsideUntoldCounts(t *testing.T) {
+	e := newServeEnv(t)
+	ending, end := make(chan struct{}), make(chan struct{})
+	e.h.runVideo = func(ctx context.Context, _ backend.Stream, _ func(video.Info), _ func(video.Frame) error) error {
+		<-ctx.Done()
+		ending <- struct{}{}
+		<-end
+		return nil
+	}
+	for range externalCloseLimit {
+		e.start()
+		e.gw.Close()
+		<-ending
+		close(e.opener.last().done)
+		end <- struct{}{}
+		<-e.done
+		e.connect()
+		e.send(ipc.CtrlCaptureStart)
+		want := ipc.CaptureClosedExternal
+		if e.opener.count() == externalCloseLimit {
+			want = ipc.CaptureClosedRepeated
+		}
+		if r := e.waitFor(ipc.CtrlCaptureClosed).Reason; r != want {
+			t.Fatalf("reason %s after %d stops", r, e.opener.count())
+		}
+	}
+	e.advance(externalCloseWindow + time.Second)
+	e.start()
+	go func() { <-ending; end <- struct{}{} }() // the end of the test disconnects
 }
 
 // GNOME refuses to share a locked screen: the client is told that it is locked. Once it is unlocked, sharing starts

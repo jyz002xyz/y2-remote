@@ -449,7 +449,7 @@ type helperLink interface {
 	SendKey(k *ipc.Key, source string) error
 	RequestKeyframe()
 	SetCapture(want bool)
-	CaptureClosed()
+	AskAgain()
 	BeginShutdown()
 }
 
@@ -934,10 +934,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 		s.inputScene = ""
 		s.inputBlocked = false
 		s.mu.Unlock()
-		if s.link != nil {
-			s.link.CaptureClosed()
-		}
-		s.updateCapture()
+		s.updateCapture() // capture_stop, also if the helper started again on a capture_start that was on its way
 		s.mu.Lock()
 		cur := s.cur
 		s.mu.Unlock()

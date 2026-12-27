@@ -403,8 +403,8 @@ func (p *Pair) SetCapture(want bool) {
 	p.links[other].setCapture(want2[other], true)
 }
 
-// CaptureClosed records that the video side's capture was closed from outside (Link.CaptureClosed).
-func (p *Pair) CaptureClosed() { p.activeLink().CaptureClosed() }
+// AskAgain makes the next SetCapture(true) ask the video side again (Link.AskAgain).
+func (p *Pair) AskAgain() { p.activeLink().AskAgain() }
 
 // BeginShutdown tells both links that the gateway is shutting down.
 func (p *Pair) BeginShutdown() {

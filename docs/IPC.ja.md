@@ -408,6 +408,10 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
 `capture_closed` の後の 3 秒だけロックの状態を読み、その間にロックされていれば `input_scene` の `locked` を送る。クライアントの
 知らせは、ロックが原因だと伝えるものに替わる。
 
+ゲートウェイは `capture_closed` に `capture_stop` で答える。行き違いの `capture_start` で、また始まっていることがあるため。
+取り込んでいないヘルパーは、これを無視する。`capture_closed` を送る前に接続が切れたときは、ヘルパーは次の `capture_start` で
+始めずに、`capture_closed` を返す。
+
 止まっている間、ゲートウェイは `capture_start` を送らず、ヘルパーが何を送っても映像を渡さない。監査ログには
 `sharing_stopped`（`reason`）と `sharing_resumed`（`session`・`conn`・`remote`）を残す。取り込みを求めてから映像が一度も来ていない
 ときは、`/ws?resume=1` でヘルパーにもう一度求める（始めるのに失敗していることがあるため）。

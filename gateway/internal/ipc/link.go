@@ -66,6 +66,8 @@ type Link struct {
 	// there are clients); sentCapture is the state last sent on the current connection
 	wantCapture bool
 	sentCapture bool
+	// askAgain sends the next capture_start even if sentCapture is already true (AskAgain)
+	askAgain bool
 	// quietCapture logs the next capture start or stop at Debug (setCapture)
 	quietCapture bool
 
@@ -96,16 +98,15 @@ func (l *Link) setCapture(want, quiet bool) {
 	l.syncCapture()
 }
 
-// CaptureClosed records that the helper's capture was closed from outside (CONTROL capture_closed): capturing is no
-// longer running, so the next SetCapture(true) (a new client connection) sends capture_start again even though
-// clients were connected all along. Nothing is sent now: a client that stays connected does not restart capturing by
-// itself (the user decides by reconnecting).
-func (l *Link) CaptureClosed() {
+// AskAgain makes the next SetCapture(true) send capture_start again although the last one was not taken back: the helper
+// may have failed to start capturing. Nothing is sent now. SetCapture(false) still sends capture_stop, because the helper
+// may be capturing after all.
+func (l *Link) AskAgain() {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
-	l.sentCapture = false
+	l.askAgain = true
 	l.mu.Unlock()
 }
 
@@ -115,13 +116,14 @@ func (l *Link) syncCapture() {
 	defer l.keyMu.Unlock()
 	l.mu.Lock()
 	c := l.conn
-	if c == nil || !c.Remote().Has(proto.CapCaptureOnDemand) || l.sentCapture == l.wantCapture {
+	want := l.wantCapture
+	if c == nil || !c.Remote().Has(proto.CapCaptureOnDemand) || (l.sentCapture == want && !(want && l.askAgain)) {
 		l.mu.Unlock()
 		return
 	}
-	want := l.wantCapture
 	quiet := l.quietCapture
 	l.sentCapture = want
+	l.askAgain = false
 	if want {
 		l.keySource = proto.KeySourceDirect
 	}
@@ -258,6 +260,7 @@ func (l *Link) serve(ctx context.Context, c *proto.Conn, quiet bool) {
 	l.mu.Lock()
 	l.conn = c
 	l.sentCapture = false
+	l.askAgain = false
 	l.keySource = proto.KeySourceDirect
 	l.statusCache = Status{Connected: true, Hello: remote}
 	l.mu.Unlock()

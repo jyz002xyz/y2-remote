@@ -415,6 +415,10 @@ when the lock screen has slid in, so the helper cannot tell a lock from the stop
 again by itself after unlocking. The Linux helper reads the lock state for 3 seconds after `capture_closed`; if the screen is
 locked by then, it sends `input_scene` `locked`, and the client's notice names the lock as the cause.
 
+The gateway answers `capture_closed` with `capture_stop`, because a `capture_start` may have been on its way; a helper that is
+not capturing ignores it. If the connection ends before the helper could send `capture_closed`, the helper answers the next
+`capture_start` with it instead of starting.
+
 While sharing is stopped the gateway sends no `capture_start` and passes no video on, whatever the helper sends. The audit
 log records `sharing_stopped` (`reason`) and `sharing_resumed` (`session`, `conn`, `remote`). `/ws?resume=1` also asks the
 helper again when no picture has come since capturing was asked for (its start may have failed).

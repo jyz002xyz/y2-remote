@@ -94,15 +94,21 @@ type Opener struct {
 func (o *Opener) Name() string { return "mutter" }
 
 // Open creates a RemoteDesktop session and a ScreenCast session bound to it, and starts capturing the monitor.
-func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
+// It returns backend.ErrClosedOutside if the session was closed (the stop button) before it was ready.
+func (o *Opener) Open(ctx context.Context) (_ backend.Session, err error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to the session bus (check DBUS_SESSION_BUS_ADDRESS): %w", err)
 	}
 	s := &session{conn: conn, log: o.Log, done: make(chan struct{}), changeCh: make(chan struct{}, 1)}
 	ok := false
+	sig := make(chan *dbus.Signal, 64)
 	defer func() {
 		if !ok {
+			// Any step after Start fails when the session is closed meanwhile
+			if s.started && !errors.Is(err, backend.ErrClosedOutside) && s.closedSoon(sig, 200*time.Millisecond) {
+				err = backend.ErrClosedOutside
+			}
 			_ = s.Close()
 		}
 	}()
@@ -172,7 +178,6 @@ func (o *Opener) Open(ctx context.Context) (backend.Session, error) {
 	}
 
 	s.rdOwner, s.scOwner = dbusutil.NewOwner(conn, rdBus), dbusutil.NewOwner(conn, scBus)
-	sig := make(chan *dbus.Signal, 64)
 	conn.Signal(sig)
 	for _, m := range [][]dbus.MatchOption{
 		{dbus.WithMatchSender(scBus), dbus.WithMatchObjectPath(s.stPath), dbus.WithMatchInterface(scStream)},
@@ -203,8 +208,8 @@ wait:
 				node, _ = v.Body[0].(uint32)
 				break wait
 			}
-			if v.Path == s.rdPath && v.Name == rdSession+".Closed" {
-				return nil, errors.New("session was closed right after starting")
+			if s.isClosed(v) {
+				return nil, backend.ErrClosedOutside
 			}
 		case <-timeout.C:
 			return nil, errors.New("PipeWire stream was not announced within 10 seconds")
@@ -464,7 +469,7 @@ type session struct {
 	stPath dbus.ObjectPath
 	stream backend.Stream
 
-	rdOwner, scOwner *dbusutil.Owner // Mutter's connection, whose signals count
+	rdOwner, scOwner interface{ Sent(sender string) bool } // Mutter's connection, whose signals count
 
 	started   bool
 	clipboard bool
@@ -662,6 +667,29 @@ func (s *session) fromMutter(v *dbus.Signal) bool {
 	return false
 }
 
+// isClosed reports whether v (from Mutter) says that the session was closed.
+func (s *session) isClosed(v *dbus.Signal) bool {
+	return v.Path == s.rdPath && v.Name == rdSession+".Closed"
+}
+
+// closedSoon reports whether Mutter says within wait that the session was closed (for Open, before dispatch runs).
+func (s *session) closedSoon(sig <-chan *dbus.Signal, wait time.Duration) bool {
+	timeout := time.After(wait)
+	for {
+		select {
+		case v, ok := <-sig:
+			if !ok {
+				return false
+			}
+			if s.fromMutter(v) && s.isClosed(v) {
+				return true
+			}
+		case <-timeout:
+			return false
+		}
+	}
+}
+
 // dispatch handles signals from Mutter.
 func (s *session) dispatch(sig chan *dbus.Signal) {
 	defer close(s.changeCh)
@@ -670,7 +698,7 @@ func (s *session) dispatch(sig chan *dbus.Signal) {
 			continue
 		}
 		switch {
-		case v.Path == s.rdPath && v.Name == rdSession+".Closed":
+		case s.isClosed(v):
 			if s.stopping.Load() {
 				continue
 			}

@@ -396,8 +396,8 @@ func TestControlFloodDisconnects(t *testing.T) {
 	}
 }
 
-// After capture_closed the next SetCapture(true) sends capture_start again; nothing is sent by itself
-func TestCaptureClosedRestartsOnNextConnection(t *testing.T) {
+// After AskAgain the next SetCapture(true) sends capture_start again; nothing is sent by itself
+func TestAskAgain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")
 	kinds, stopHelper := fakeHelper(t, path, []string{proto.CapCaptureOnDemand, proto.CapCaptureRecreate})
 	defer stopHelper()
@@ -407,7 +407,7 @@ func TestCaptureClosedRestartsOnNextConnection(t *testing.T) {
 	if k := next(t, kinds); k != proto.CtrlCaptureStart {
 		t.Fatalf("got %s", k)
 	}
-	l.CaptureClosed()
+	l.AskAgain()
 	none(t, kinds)
 	l.SetCapture(true) // a new client connection while the old one is still counted
 	if k := next(t, kinds); k != proto.CtrlCaptureStart {
@@ -415,6 +415,14 @@ func TestCaptureClosedRestartsOnNextConnection(t *testing.T) {
 	}
 	l.SetCapture(true)
 	none(t, kinds)
+	l.AskAgain()
+	l.SetCapture(false) // the helper may be capturing: it is told to stop all the same
+	if k := next(t, kinds); k != proto.CtrlCaptureStop {
+		t.Fatalf("got %s", k)
+	}
+	l.AskAgain()
+	l.SetCapture(false) // it was told already
+	none(t, kinds)
 	var nl *Link
-	nl.CaptureClosed() // must not panic
+	nl.AskAgain() // must not panic
 }
