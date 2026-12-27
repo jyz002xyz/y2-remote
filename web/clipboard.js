@@ -1091,7 +1091,10 @@
     const askShow = (el, text, state) => {
       el.hidden = !state;
       const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-      if (el === dom.ask) dom.askBox.hidden = !askBox(state, touch);
+      if (el === dom.ask) {
+        dom.askBox.hidden = !askBox(state, touch);
+        dom.askBox.textContent = ''; // (what an input method composed there cannot be prevented)
+      }
       if (state) {
         I.setText(text, askMessage(state, {
           family: askFamily(nav),
