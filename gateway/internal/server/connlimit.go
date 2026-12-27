@@ -144,9 +144,9 @@ func (c *connLimit) connState(conn net.Conn, state http.ConnState) {
 		conn = u.NetConn()
 	}
 	if lc, ok := conn.(*limitedConn); ok {
-		c.mu.Lock()
+		lc.c.mu.Lock() // not c: there is one limit per network
 		lc.hijacked = true
-		c.mu.Unlock()
+		lc.c.mu.Unlock()
 	}
 }
 

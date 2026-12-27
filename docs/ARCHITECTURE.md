@@ -146,6 +146,11 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - The gateway is told by the kernel and by NetworkManager when something changes, and then checks at once; if it cannot be told, the network
   counts as not there. The time asleep is the difference between two clocks of the kernel. It is looked at for every connection and
   every packet, so nothing is accepted after waking up before the network was checked again
+- With `also-listen = network`, the gateway listens on the Tailscale address and on the allowed network (`gateway/internal/server/tailport.go`).
+  Each side has its own sockets, limit of connections and WebRTC sockets, and refuses the peers of the other. The network side follows the
+  rule above. The Tailscale side follows the opposite one, so that a mistake in recognizing the network cannot lock the owner out: no check
+  closes it, and only a new Tailscale address, once the old one is gone, makes it listen anew. While there is no
+  Tailscale address, it tries again every few seconds. Screen sharing uses the side that its WebSocket came in on, and only that side's closing ends it
 - `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host.
   Both change no settings. They ask the default routers whether they are there (a ping and an empty UDP packet); `doctor` also looks up the
   `allow-host` names and opens the ports for a moment

@@ -53,10 +53,14 @@ type Config struct {
 	// AllowNetwork is the network to listen on when Listen is network:<port> (one value; internal/vpnnet and
 	// internal/lannet)
 	AllowNetwork []string
-	WebDir       string // directory of the static client
-	Socket       string // helper IPC socket
-	AdminSocket  string // admin socket (issuing enrollment tokens)
-	HelperTrust  string // HelperTrustNormal (also when empty) or HelperTrustLow
+	// AlsoListen is "network" to listen on AllowNetwork next to the Tailscale address (tailport.go). TailnetAddr then
+	// returns that address, checked to be Tailscale's (it is asked again and again while there is none)
+	AlsoListen  string
+	TailnetAddr func() (net.IP, error)
+	WebDir      string // directory of the static client
+	Socket      string // helper IPC socket
+	AdminSocket string // admin socket (issuing enrollment tokens)
+	HelperTrust string // HelperTrustNormal (also when empty) or HelperTrustLow
 
 	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
 	// In the serve setup, specify the MagicDNS name used by tailscale serve.
@@ -151,6 +155,7 @@ type Plan struct {
 	ListenIP   net.IP
 	ListenPort int
 	Network    AllowedNetwork // listen on this network while it is present; ListenIP and ICEIP are nil then
+	Tailnet    bool           // with Network: listen on the Tailscale address too (ListenIP, if it is known already)
 	Loopback   bool
 	TLS        bool
 	ICEIP      net.IP
@@ -186,7 +191,9 @@ func MakePlan(cfg Config) (*Plan, error) {
 	}
 	var ip net.IP
 	port, onNetwork, err := NetworkListenPort(cfg.Listen)
-	if !onNetwork {
+	if p, ok := splitPort(cfg.Listen); ok && cfg.AlsoListen != "" {
+		port = p // the address is looked up while running
+	} else if !onNetwork {
 		ip, port, err = ValidateListen(cfg.Listen)
 	}
 	if err != nil {
@@ -194,6 +201,10 @@ func MakePlan(cfg Config) (*Plan, error) {
 	}
 	p := &Plan{ListenIP: ip, ListenPort: port, Loopback: ip.IsLoopback()}
 	switch {
+	case cfg.AlsoListen != "":
+		if err := p.planBoth(cfg, nw); err != nil {
+			return nil, err
+		}
 	case onNetwork && nw == nil:
 		return nil, errors.New("listen = network:<port> requires allow-network (for example: allow-network = 10.8.0.0/24 if:wg0)")
 	case onNetwork && cfg.ICEIP != "" && cfg.ICEIP != NetworkHost:
@@ -217,7 +228,7 @@ func MakePlan(cfg Config) (*Plan, error) {
 		return nil, errors.New("ICE port must differ from the listen port")
 	}
 	p.ICEIP = ip
-	if cfg.ICEIP != "" && !onNetwork {
+	if cfg.ICEIP != "" && p.Network == nil {
 		if p.ICEIP, err = ValidateICEIP(cfg.ICEIP); err != nil {
 			return nil, err
 		}
@@ -257,6 +268,8 @@ func MakePlan(cfg Config) (*Plan, error) {
 	return p, nil
 }
 
+type enginePointer = atomic.Pointer[rtc.Engine]
+
 // Server is the gateway itself.
 type Server struct {
 	webVer webVersionCache // the fingerprint of the served web files (webversion.go)
@@ -272,10 +285,12 @@ type Server struct {
 	audit  *audit.Log
 	admin  *admin.Server
 
-	engine atomic.Pointer[rtc.Engine] // nil while the allowed network is closed (network.go)
-	gate   *networkGate               // nil unless listening on an allowed network
-	link   helperLink
-	cursor *cursorRelay // relay of the host cursor (cursor.go)
+	engine    enginePointer // nil while the allowed network is closed (network.go)
+	lanEngine enginePointer // that of the allowed network when listening on Tailscale too (engine is Tailscale's then)
+	gate      *networkGate  // nil unless listening on an allowed network
+	tail      *tailPort     // nil unless listening on Tailscale and on an allowed network (tailport.go)
+	link      helperLink
+	cursor    *cursorRelay // relay of the host cursor (cursor.go)
 
 	mu         sync.Mutex
 	cur        *session
@@ -450,6 +465,9 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if plan.Network != nil {
 		s.gate = s.newNetworkGate()
 	}
+	if plan.Tailnet {
+		s.tail = s.newTailPort()
+	}
 	s.plidCh = make(chan struct{})
 	s.profileWait = 3 * time.Second
 	s.cursor = newCursorRelay(s.cursorTarget)
@@ -505,8 +523,10 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 		}
 	}
-	if e := s.engine.Load(); e != nil {
-		e.WriteFrame(f)
+	for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
+		if e := p.Load(); e != nil {
+			e.WriteFrame(f)
+		}
 	}
 }
 
@@ -575,8 +595,10 @@ func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
 // Run runs the HTTP server, the helper connection and the admin socket until ctx is done.
 func (s *Server) Run(ctx context.Context) error {
 	defer func() {
-		if e := s.engine.Load(); e != nil {
-			e.Close()
+		for _, p := range []*enginePointer{&s.engine, &s.lanEngine} {
+			if e := p.Load(); e != nil {
+				e.Close()
+			}
 		}
 	}()
 	if s.ownAudit {
@@ -630,6 +652,9 @@ func (s *Server) Run(ctx context.Context) error {
 	msg, listen, ice, also := "listening", "", "", []string(nil)
 	if s.plan.Network != nil {
 		msg, listen, ice = "starting; listening only while the allowed network is present", s.plan.Network.String(), "same"
+		if s.plan.Tailnet {
+			also = append(also, s.cfg.Listen)
+		}
 	} else {
 		listen, ice = scheme+"://"+lns[0].Addr().String()+"/", s.engine.Load().Addr()
 		for _, l := range lns[1:] {
@@ -654,16 +679,23 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.cfg.OnListening != nil {
 		s.cfg.OnListening()
 	}
-	serve := func(l net.Listener) error {
-		l = limit.wrap(l)
-		if s.certs != nil {
-			return srv.ServeTLS(l, "", "")
+	serveWith := func(limit *connLimit) func(net.Listener) error {
+		return func(l net.Listener) error {
+			l = limit.wrap(l)
+			if s.certs != nil {
+				return srv.ServeTLS(l, "", "")
+			}
+			return srv.Serve(l)
 		}
-		return srv.Serve(l)
 	}
+	serve := serveWith(limit)
 	if s.gate != nil {
 		s.gate.serve = serve
 		go s.gate.run(ctx)
+		if s.tail != nil {
+			// Limits of its own, so that devices on the other network cannot use up the connections
+			go s.runTailPort(ctx, serveWith(newConnLimit(maxConns, maxConnsPerSource, s.log)))
+		}
 		<-shutdownDone // a network that goes away is not an error
 		return nil
 	}
@@ -1106,6 +1138,7 @@ type session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	log    *slog.Logger
+	local  netip.Addr // address of this machine that the WebSocket came in on
 
 	mu sync.Mutex
 	p  *rtc.Peer
@@ -1316,7 +1349,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 << 10)
 	ctx, cancel := context.WithCancel(r.Context())
 	conn := newConnID()
-	ss := &session{sid: sess.ID, ws: ws, ctx: ctx, cancel: cancel, conn: conn, remote: r.RemoteAddr,
+	ss := &session{sid: sess.ID, ws: ws, ctx: ctx, cancel: cancel, conn: conn, remote: r.RemoteAddr, local: localAddr(r),
 		started: time.Now(), wsClose: -1,
 		log: s.log.With("client", r.RemoteAddr, "session", audit.Ref(sess.ID), "conn", conn)}
 
@@ -1592,7 +1625,7 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	var p *rtc.Peer
 	plid := s.profileLevelID(ss)
 	ss.log.Info("profile-level-id used for H.264 negotiation", "profile_level_id", plid, "level", rtc.LevelName(plid))
-	engine := s.engine.Load()
+	engine := s.engineFor(ss)
 	if engine == nil {
 		return errors.New("the allowed network is not present")
 	}

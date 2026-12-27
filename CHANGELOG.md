@@ -10,6 +10,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
 - It can also listen on your own LAN, only while it recognizes that network. Every device in the LAN then reaches the login page: read
   [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) first. Linux only
+- `also-listen = network` listens on Tailscale and on your LAN or VPN at the same time, so that a device at home connects without Tailscale
+  ([Over the LAN at home](docs/CONFIGURATION.md#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only
 - `y2-remote-gateway networks` prints the settings for the networks the host is connected to, and `y2-remote-gateway doctor` looks for
   what keeps devices from connecting and says what to do
 - `helper-trust = low` is for a host that may be taken over, such as a virtual machine used to open untrusted files: nothing copied

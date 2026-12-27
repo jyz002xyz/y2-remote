@@ -59,7 +59,8 @@ umask 002 の環境で `~/.config/y2-remote` を手で作ったときなどに�
 |---|---|---|
 | `listen` | `127.0.0.1:8443` | 待ち受けるアドレスとポート。書けるのは、ループバックか Tailscale のアドレス範囲の `IP:ポート` だけ。`tailscale:8443` と書くと、起動するときに `tailscale ip -4` で調べたアドレスを使う。ループバック以外では TLS が必須。`network:8443` と書くと、`allow-network` で指定した VPN か LAN で待ち受ける |
 | `ice-ip` | `listen` の IP | WebRTC（ICE）で使う IP アドレス。`tailscale` とも書ける。`listen = network:…` のときは、書かないか `network` と書く |
-| `allow-network` | なし | `listen = network:…` で待ち受けるネットワーク。VPN なら、アドレスの範囲とインターフェースを `10.8.0.0/24 if:wg0` のように書く（[自分の VPN で使う](#自分の-vpn-で使うwireguard)）。LAN なら、`y2-remote-gateway networks` が表示する行を書く（[自分の LAN で使う](#自分の-lan-で使うwi-fi有線)）。1 つだけ。Linux だけ。書かなければ、待ち受けるのはループバックか Tailscale だけ。変えられるのは、設定ファイルかフラグだけ |
+| `also-listen` | なし | `network` と書くと、`listen` の Tailscale に加えて、`allow-network` のネットワークでも待ち受ける（[家では LAN、外では Tailscale で使う](#家では-lan外では-tailscale-で使う)）。Linux だけ。変えられるのは、設定ファイルかフラグだけ |
+| `allow-network` | なし | `listen = network:…` か `also-listen = network` で待ち受けるネットワーク。VPN なら、アドレスの範囲とインターフェースを `10.8.0.0/24 if:wg0` のように書く（[自分の VPN で使う](#自分の-vpn-で使うwireguard)）。LAN なら、`y2-remote-gateway networks` が表示する行を書く（[自分の LAN で使う](#自分の-lan-で使うwi-fi有線)）。1 つだけ。Linux だけ。書かなければ、待ち受けるのはループバックか Tailscale だけ。変えられるのは、設定ファイルかフラグだけ |
 | `ice-port` | `8444` | ICE で使うポート（UDP と TCP） |
 | `rp-id` | `localhost` | WebAuthn の RP ID。パスキーは、この名前に結び付く |
 | `rp-name` | `y2-remote` | パスキーを作るときに表示される、このサービスの名前（WebAuthn の RP の表示名） |
@@ -299,7 +300,43 @@ allow-host = host1.rd.example.net
 - ケーブルはつながったまま、その先だけが替わったとき（スイッチングハブを別のネットワークにつないだときなど）は、気付くまでに数秒かかります。
   ルーターが ping に答えない場合は、最長で約 1 分です。その間は、別のネットワークからもログインの画面まで届きます。ルーターが一度いなくなった後やゲートウェイを起動した後は、待ち受けを始めるまでにも、同じくらいかかることがあります
 - 使えないもの：ルーターのない有線のネットワーク、ブリッジなどの仮想のインターフェース、NetworkManager を使わない Wi-Fi
-- 許せるネットワークは 1 つだけです。家でも外でも使いたいなら、VPN のほうが向いています
+- 許せるネットワークは 1 つだけです。家でも外でも使いたいなら、VPN を使うか、Tailscale と組み合わせてください（次の節）
+
+### 家では LAN、外では Tailscale で使う
+
+Tailscale で待ち受けたまま、許したネットワークでも待ち受けることができます（Linux だけ）。家にいる端末は、Tailscale を切っていてもつながります。
+上の直接 TLS 構成に、2 行を足します。
+
+```ini
+listen = tailscale:8443
+also-listen = network
+allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666     # y2-remote-gateway networks が表示する行
+rp-id = rd.example.net
+allow-host = host1.rd.example.net
+```
+
+ポートはどちらも同じです。`ice-ip` は書きません。許す前に確かめることと、ファイアウォールの設定は、LAN だけで使うときと同じです。
+
+**名前は 1 つのままにします。** そうすれば、証明書もパスキーも今のものを使え、ブックマークもログインも、家と外で共通です。
+
+- 公開の DNS では、これまでどおり、ホストの名前をホストの Tailscale のアドレスに向けます
+- 家の DNS（ルーターなど）でだけ、同じ名前に、ホストの LAN のアドレスを答えさせます。有効期間（TTL）は 60 秒など短くします
+
+| 端末 | つながる道 |
+|---|---|
+| 家にいて、Tailscale を切っている | LAN |
+| 家にいて、Tailscale を入れている | 家の DNS にたずねる端末は LAN、Tailscale で決めた DNS サーバーにたずねる端末は Tailscale。どちらでもつながる |
+| 外にいて、Tailscale を入れている | Tailscale |
+| 家の DNS を使わない（プライベート DNS、DNS over HTTPS、プロバイダーの DNS など） | Tailscale。入れていなければつながらない |
+
+- 家の DNS に名前を足せないときは、証明書に入っている別の名前を LAN のアドレスに向け、`allow-host` にその名前の行も足します。
+  名前は、`rp-id` と同じか、その下のものに限ります。`rp-id` が `rd.example.net` なら、`host1-lan.rd.example.net` は同じパスキーで使えます。
+  ただし、ブックマーク、ログイン、画面の設定は、名前ごとに別になります。公開の DNS に書くと、LAN のアドレスはだれでも見られます
+- `*.rd.example.net` のワイルドカード証明書が使えるのは、`host1.rd.example.net` のような 1 段下の名前だけです。`lan.host1.rd.example.net` には使えません
+- **2 つの待ち受けは、互いに影響しません。** LAN を確かめられなくなると、LAN の側だけを閉じます。Tailscale の側は開いたままで、そこでつないでいる端末も切れません。
+  Tailscale が動いていなくても、LAN の側は開きます。Tailscale の側は、数秒ごとに試して、動いたら待ち受けます
+- つないだまま家を出ると、接続はいったん切れます。端末で Tailscale が動いていれば、ページが自分でつなぎ直します。同じ名前なら、ログインし直す必要はありません
+- 今の状態は `y2-remotectl status` で、直し方は `y2-remote-gateway doctor` で分かります
 
 ## 4. パスキーを登録する
 

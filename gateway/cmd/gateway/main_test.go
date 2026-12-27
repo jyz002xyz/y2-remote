@@ -145,6 +145,12 @@ func TestCheckConfigNetwork(t *testing.T) {
 	if !strings.Contains(out, "/nonexistent/c.pem") || !strings.Contains(out, `"allowed": "10.8.0.0/24 if:y2none0"`) {
 		t.Error(out)
 	}
+	// Next to Tailscale: that it is not there is no error either
+	out = run("-listen", "100.64.255.254:18471", "-also-listen", "network", "-allow-network", "10.8.0.0/24 if:y2none0", "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
+	if !strings.Contains(out, "/nonexistent/c.pem") || !strings.Contains(out, `"allowed": "10.8.0.0/24 if:y2none0"`) ||
+		!strings.Contains(out, "does not have the address 100.64.255.254 now") {
+		t.Error(out)
+	}
 }
 
 func TestTLSFiles(t *testing.T) {
@@ -158,6 +164,7 @@ func TestTLSFiles(t *testing.T) {
 	}{
 		{"direct TLS (Tailscale address) uses the default certificate", "100.100.10.20:8443", c, false, c},
 		{"an allowed network uses the default certificate", "network:8443", c, false, c},
+		{"a Tailscale address that is not known yet uses the default certificate", "tailscale:8443", c, false, c},
 		{"direct TLS with an explicit certificate", "100.100.10.20:8443", "/tmp/x.pem", true, "/tmp/x.pem"},
 		{"local and serve setups are plain text", "127.0.0.1:8443", c, false, ""},
 		{"loopback uses TLS when set explicitly", "127.0.0.1:18453", "/tmp/x.pem", true, "/tmp/x.pem"},

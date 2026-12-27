@@ -10,6 +10,8 @@
   待ち受けるのは、VPN がつながっている間だけです（[自分の VPN で使う](docs/CONFIGURATION.ja.md#自分の-vpn-で使うwireguard)）。Linux だけの機能です
 - 自分の LAN でも待ち受けられるようにしました。待ち受けるのは、許したネットワークだと分かる間だけです。LAN の中のすべての機器がログインの画面まで届くようになるので、
   先に[自分の LAN で使う](docs/CONFIGURATION.ja.md#自分の-lan-で使うwi-fi有線)を読んでください。Linux だけの機能です
+- `also-listen = network` を書くと、Tailscale と、自分の LAN か VPN の両方で待ち受けます。家にいる端末は、Tailscale がなくてもつながります
+  （[家では LAN、外では Tailscale で使う](docs/CONFIGURATION.ja.md#家では-lan外では-tailscale-で使う)）。Linux だけです
 - `y2-remote-gateway networks` は、つながっているネットワークを許すための設定の行を表示します。`y2-remote-gateway doctor` は、端末からつながらない原因を調べて、直し方を表示します
 - 信頼できないファイルを開くための仮想マシンのように、乗っ取られるおそれのあるホスト向けに `helper-trust = low` を足しました。
   そこでコピーしたものは、タップするまで端末のクリップボードに入りません（[設定](docs/CONFIGURATION.ja.md)）
