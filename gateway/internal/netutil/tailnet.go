@@ -11,9 +11,12 @@ import (
 var (
 	tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
 	tailnetV6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+	// Tailscale gives no device an address in this part of its range, which ChromeOS uses for its virtual machines
+	notTailnet = netip.MustParsePrefix("100.115.92.0/23")
 )
 
-// IsTailnet reports whether ip is in the Tailscale address range (100.64.0.0/10, fd7a:115c:a1e0::/48).
+// IsTailnet reports whether ip is in the Tailscale address range (100.64.0.0/10 without the part of ChromeOS,
+// fd7a:115c:a1e0::/48).
 func IsTailnet(ip net.IP) bool {
 	a, ok := netip.AddrFromSlice(ip)
 	return ok && isTailnetAddr(a)
@@ -30,7 +33,7 @@ func OverlapsTailnet(p netip.Prefix) bool { return tailnetV4.Overlaps(p) || tail
 
 func isTailnetAddr(a netip.Addr) bool {
 	a = a.Unmap().WithZone("")
-	return tailnetV4.Contains(a) || tailnetV6.Contains(a)
+	return tailnetV4.Contains(a) && !notTailnet.Contains(a) || tailnetV6.Contains(a)
 }
 
 // peerFilter decides which peers a socket on a Tailscale address accepts. Binding to the address is not enough to be

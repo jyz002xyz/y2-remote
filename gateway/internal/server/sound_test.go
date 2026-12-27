@@ -374,6 +374,11 @@ func TestSoundRefused(t *testing.T) {
 			if r.Info().Sound && !allowed {
 				t.Error("the status says that a device listens")
 			}
+			r.Server.mu.Lock()
+			if r.soundOn && !allowed {
+				t.Error("what the helper says about the sound is passed on")
+			}
+			r.Server.mu.Unlock()
 		})
 	}
 }
