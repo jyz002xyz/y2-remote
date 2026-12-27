@@ -408,7 +408,7 @@ stopped until someone presses "Reconnect" on a client** (a connection to `/ws?re
 | The gateway starts again | Stays stopped | The state is kept in `sharing-stopped` next to the audit log. If the gateway cannot tell, it takes sharing as stopped |
 | The page connects again by itself, or is reloaded | Stays stopped | Not a decision to share again. The gateway sends `capture_closed` when the control channel opens, so the page says why |
 | Another device or browser connects | Stays stopped | Its user may not know that sharing was stopped; the page says so |
-| "Reconnect" is pressed, on any client | Starts again | An explicit request. It counts only in a login session that has been told that sharing was stopped (the gateway says so again otherwise). With `repeated`, the helper may still refuse and report `capture_closed` again |
+| "Reconnect" is pressed, on any client | Starts again | An explicit request. It counts only in a login session that has been told that sharing was stopped (the gateway says so again otherwise). After the third stop within 5 minutes the gateway reports `repeated` and does not start sharing for 5 minutes, whatever reason the helper gave; the helper may refuse too and report `capture_closed` again |
 
 Locking the screen also closes the session, and is treated the same. GNOME closes the session first and reports the lock only
 when the lock screen has slid in, so the helper cannot tell a lock from the stop button for certain, and sharing does not start

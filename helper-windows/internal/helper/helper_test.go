@@ -101,6 +101,7 @@ func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 
 type rig struct {
 	t      *testing.T
+	h      *Helper
 	gw     *ipc.Conn
 	msgs   chan ipc.Message
 	sender *fakeSender
@@ -139,31 +140,46 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 	if mod != nil {
 		mod(&cfg)
 	}
+	r.h = New(cfg)
+	r.connect()
+	t.Cleanup(func() {
+		r.cancel()
+		r.gw.Close()
+		<-r.done
+	})
+	return r
+}
+
+func (r *rig) connect() {
+	r.t.Helper()
 	a, b := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
-	go func() { defer close(r.done); _ = New(cfg).Serve(ctx, a) }()
+	msgs, done := r.msgs, r.done
+	go func() { defer close(done); _ = r.h.Serve(ctx, a) }()
 	gw, err := ipc.Handshake(b, ipc.Hello{Role: ipc.RoleGateway}, 2*time.Second)
 	if err != nil {
-		t.Fatal(err)
+		r.t.Fatal(err)
 	}
 	r.gw = gw
 	go func() {
 		for {
 			m, err := gw.Recv()
 			if err != nil {
-				close(r.msgs)
+				close(msgs)
 				return
 			}
-			r.msgs <- m
+			msgs <- m
 		}
 	}()
-	t.Cleanup(func() {
-		cancel()
-		gw.Close()
-		<-r.done
-	})
-	return r
+}
+
+// reconnect connects the gateway again to the same helper, after its last connection ended (done).
+func (r *rig) reconnect() {
+	r.t.Helper()
+	r.cancel()
+	r.msgs, r.done = make(chan ipc.Message, 64), make(chan struct{})
+	r.connect()
 }
 
 func (r *rig) send(m ipc.Message) {
