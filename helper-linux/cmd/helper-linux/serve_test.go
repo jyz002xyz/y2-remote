@@ -313,10 +313,13 @@ func TestClosedOutsideUntold(t *testing.T) {
 				return nil
 			}
 			e.start()
+			now := e.h.now
 			if stopFirst {
+				// The stop is counted just before it is told: the connection ends right there
+				gw := e.gw
+				e.h.now = func() time.Time { gw.Close(); return now() }
 				close(e.opener.last().done)
 				<-ending
-				e.gw.Close()
 			} else {
 				e.gw.Close()
 				<-ending
@@ -324,6 +327,7 @@ func TestClosedOutsideUntold(t *testing.T) {
 			}
 			close(end)
 			<-e.done
+			e.h.now = now
 			e.h.runVideo = func(ctx context.Context, _ backend.Stream, _ func(video.Info), _ func(video.Frame) error) error {
 				<-ctx.Done()
 				return nil
