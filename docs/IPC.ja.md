@@ -446,7 +446,7 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
   ヘルパーが切れるまで状態を保ち、クライアントへ `{"type":"input_blocked","active":…}` を中継し、control チャネルが開いたときに
   `true` を送り直す。クライアントは、続いている間、知らせを出す
 - CONTROL `no_picture`（helper → gateway、すべてのホスト、フィールド `reason`：必須。2026-12-28 追加）：画面共有を求められたのに
-  映像がない理由。`permission`：システムが画面収録を許可していない（macOS）。`display_off`：画面が消えている（Linux）。
+  映像がない理由。`permission`：システムが画面収録を許可していない（macOS）。`display_off`：画面が消えている（Linux、macOS）。
   `failed`：取り込みか符号化に失敗した。ヘルパーは、理由が分かるときだけ、HELLO で capability `no_picture` を宣言した
   ゲートウェイにだけ送る（古いゲートウェイは、知らない CONTROL を受け取ると接続を閉じるため）。エラーの文はヘルパーのログにだけ残す。
   ゲートウェイは、クライアントへ `{"type":"no_picture","reason":…}` を中継し、control チャネルが開いたときに送り直す。

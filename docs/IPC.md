@@ -456,7 +456,7 @@ says whether the display is off, screen recording is not allowed or capturing fa
   opens; the client shows a notice for as long as it lasts
 - CONTROL `no_picture` (helper → gateway, all hosts, field `reason`: required; added 2026-12-28): why there is no picture
   although screen sharing was asked for. `permission`: the system does not allow screen recording (macOS). `display_off`:
-  the display is off (Linux). `failed`: capturing or encoding failed. The helper sends it only when it knows the reason,
+  the display is off (Linux, macOS). `failed`: capturing or encoding failed. The helper sends it only when it knows the reason,
   and only to a gateway that declares the capability `no_picture` in its HELLO (an older gateway closes the connection on
   an unknown CONTROL). Error texts stay in the helper's log. The gateway relays
   `{"type":"no_picture","reason":…}` to the client and replays it when the control channel opens. The next video frame

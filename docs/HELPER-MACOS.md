@@ -57,6 +57,8 @@ Items marked **(verify)** are assumptions to be checked on a real Mac before or 
   on if it is off (D21). ScreenCaptureKit does not list a display that is off, and a capture ends when its display goes
   off; if someone turns it off during sharing, the gateway reconnects and it comes on again. With the lid closed and no
   other display there is no picture. Locking the Mac is not held off
+- When capturing fails, the helper tells the gateway why (`no_picture`, IPC.md section 9.4): Screen Recording is not
+  allowed, the display is off, or something else (the error text stays in the helper's log). The page shows it
 - Display choice: the main display by default (like `-monitor primary`); an option selects another display by ID
 - **macOS 15 and later (verify):** apps that capture the screen without the system picker are asked again periodically
   ("… is requesting to bypass the system private window picker"). For unattended use this prompt appears on the host's
