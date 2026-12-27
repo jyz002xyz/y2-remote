@@ -13,6 +13,7 @@
 #ifndef Y2W_PROTOCOL_H
 #define Y2W_PROTOCOL_H
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -43,6 +44,15 @@ class CommandReader {
   std::string line_;
   bool overflow_ = false;
 };
+
+// TakeKeyframe is asked right before a picture is encoded. It takes the keyframe request (key) and returns whether the
+// picture may be encoded: not when a refresh is still to be done, because the picture is from before it. In this order:
+// the helper asks for the refresh first, so whoever sees its keyframe request also sees the refresh. Re-creating the
+// duplication asks for a keyframe again, so the request is not lost.
+inline bool TakeKeyframe(std::atomic<bool>& keyframe, const std::atomic<bool>& refresh, bool& key) {
+  key = keyframe.exchange(false);
+  return !refresh.load();
+}
 
 // ---- options ----
 

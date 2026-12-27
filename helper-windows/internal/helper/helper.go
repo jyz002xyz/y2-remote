@@ -148,9 +148,9 @@ type Helper struct {
 	cmu    sync.Mutex
 	closes []time.Time // recent stops at the computer (within externalCloseWindow)
 	until  time.Time   // capture_start is refused until then (after too many)
-	// owed: the connection ended while the gateway was still to be told about a stop. The next capture_start gets that
-	// answer (used by Serve only, which runs once at a time)
-	owed string
+	// owed: the connection ended while the gateway was still to be told about a stop. The next capture_start is answered
+	// with capture_closed (used by Serve only, which runs once at a time)
+	owed bool
 }
 
 // recordExternalClose records that sharing was stopped at the computer and reports whether that reached the limit.
@@ -308,7 +308,8 @@ func (h *Helper) Serve(ctx context.Context, nc net.Conn) error {
 	}
 	defer func() {
 		if s.cp != nil && s.stopCapture("ipc_disconnect") {
-			h.owed = s.closeReason()
+			s.closeReason() // counted now, told later
+			h.owed = true
 		}
 	}()
 	type received struct {
@@ -381,11 +382,24 @@ func (s *session) closeReason() string {
 	return ipc.CaptureClosedRepeated
 }
 
+// sendClosed tells the gateway about a stop. If that fails, the connection is gone: it is told at the next
+// capture_start.
 func (s *session) sendClosed(reason string) {
-	if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason}); err != nil {
+	err := s.c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: reason})
+	s.h.owed = err != nil
+	if err != nil {
 		s.log.Debug("cannot send capture_closed", "err", err)
-		s.h.owed = reason // the connection is gone: told at the next capture_start
 	}
+}
+
+// refuseStart answers a capture_start within the limit of stops. A refusal that cannot be sent is not kept: it is no
+// stop, and the next capture_start is refused again as long as the limit lasts.
+func (s *session) refuseStart() {
+	if err := s.c.Send(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedRepeated}); err != nil {
+		s.log.Debug("cannot send capture_closed", "err", err)
+		return
+	}
+	s.h.owed = false // a stop that was still to be told is told with it
 }
 
 // reportDesktop sends CONTROL desktop now and after every change (secure helper). When the secure desktop stops
@@ -683,14 +697,13 @@ func (s *session) control(ctx context.Context, v *ipc.Control) {
 			s.log.Debug("screen sharing start requested")
 			if s.h.recreateBlocked() {
 				s.log.Warn("screen sharing start refused (it was stopped at the computer repeatedly)")
-				s.h.owed = ""
-				s.sendClosed(ipc.CaptureClosedRepeated)
+				s.refuseStart()
 				return
 			}
-			if r := s.h.owed; r != "" {
+			if s.h.owed {
+				// Not repeated, even if it was when it happened: the limit is over by now
 				s.log.Debug("screen sharing was stopped at the computer when the last connection ended")
-				s.h.owed = ""
-				s.sendClosed(r)
+				s.sendClosed(ipc.CaptureClosedExternal)
 				return
 			}
 			s.startCapture(ctx)
