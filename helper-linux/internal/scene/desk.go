@@ -19,6 +19,12 @@ const (
 	imName  = "org.gnome.Mutter.IdleMonitor"
 	imPath  = "/org/gnome/Mutter/IdleMonitor/Core"
 	imIface = "org.gnome.Mutter.IdleMonitor"
+
+	sdName    = "org.freedesktop.systemd1"
+	sdPath    = "/org/freedesktop/systemd1"
+	sdManager = "org.freedesktop.systemd1.Manager"
+	sdUnit    = "org.freedesktop.systemd1.Unit"
+	sdJob     = "org.freedesktop.systemd1.Job"
 )
 
 // Lock asks GNOME to lock the screen. GNOME answers before the lock screen is there, and also when locking is switched
@@ -68,6 +74,45 @@ func (Desk) Locked(ctx context.Context) (bool, error) {
 		return false, errors.New("unexpected answer from logind about the lock")
 	}
 	return locked, nil
+}
+
+// Restarting reports whether systemd is ending this process in order to start it again (and not to stop it).
+func (Desk) Restarting(ctx context.Context) (bool, error) {
+	c, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
+	if err != nil {
+		return false, err
+	}
+	defer c.Close()
+	var unit dbus.ObjectPath
+	if err := c.Object(sdName, sdPath).CallWithContext(ctx, sdManager+".GetUnitByPID", dbus.FlagNoAutoStart, uint32(os.Getpid())).Store(&unit); err != nil {
+		return false, err
+	}
+	get := func(p dbus.ObjectPath, iface, name string) (any, error) {
+		var v dbus.Variant
+		err := c.Object(sdName, p).CallWithContext(ctx, propIface+".Get", dbus.FlagNoAutoStart, iface, name).Store(&v)
+		return v.Value(), err
+	}
+	v, err := get(unit, sdUnit, "Job")
+	if err != nil {
+		return false, err
+	}
+	job, ok := jobOf(v)
+	if !ok {
+		return false, nil
+	}
+	kind, err := get(job, sdJob, "JobType")
+	return kind == "restart", err
+}
+
+// jobOf reads the Job property of a unit: (0, "/") without a job.
+func jobOf(v any) (dbus.ObjectPath, bool) {
+	s, _ := v.([]any)
+	if len(s) != 2 {
+		return "", false
+	}
+	id, _ := s[0].(uint32)
+	p, _ := s[1].(dbus.ObjectPath)
+	return p, id != 0 && p.IsValid()
 }
 
 // display reads a property of the logind session of this user's desktop.
