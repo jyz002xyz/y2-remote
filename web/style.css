@@ -277,6 +277,10 @@ body.input-active #video {
   background: #1d1d1d; border: 1px solid #444; touch-action: none;
 }
 
+/* Space is held: the keys are the trackpad now (app.js nbFace) */
+#nb-kbd.as-pad { background: #1d1d1d; }
+#nb-kbd.as-pad .nb-row button { opacity: 0.25; }
+
 /* Key row (web/softkeys.js). One line that scrolls sideways; under the HUD bar, or right above the software keyboard
    (.docked; app.js sets left, top and width) */
 #keyrow {

@@ -486,12 +486,13 @@
       up: (id) => up(id, false),
       cancel: (id) => up(id, true),
       reset: () => { touches.clear(); if (held) setButtons(0); mode = 'idle'; lastTap = null; },
+      size: () => touches.size,
       get mode() { return mode; },
       get held() { return held; },
     };
   }
 
-  const api = { createRecognizer, createTrackpad, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
+  const api ={ createRecognizer, createTrackpad, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
     PINCH_RATIO, SCROLL_SLOP, SWIPE_DIST, GESTURE_CHOICES, cleanPrefs, prefValue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Touch = api;
