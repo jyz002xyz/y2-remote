@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,4 +134,38 @@ func TestNoPictureOldGateway(t *testing.T) {
 	e.opener.err = nil
 	e.start()
 	e.noneOf(ipc.CtrlNoPicture, 200*time.Millisecond)
+
+	e.h.runVideo = func(context.Context, backend.Stream, func(video.Info), func(video.Frame) error) error {
+		return errors.New("the encoder ended")
+	}
+	e.reconnect()
+	e.send(ipc.CtrlCaptureStart)
+	e.noneOf(ipc.CtrlNoPicture, 200*time.Millisecond)
+	<-e.done
+}
+
+// A virtual monitor is not a display that could be off: what the real displays do says nothing about it
+func TestNoPictureVirtualMonitor(t *testing.T) {
+	var asked atomic.Int32
+	h := newTestHelper(t, "clipboard", nil, nil)
+	h.noPictureEvery = 10 * time.Millisecond
+	h.displayOff = func(context.Context) (bool, error) { asked.Add(1); return false, nil }
+	hc, gc := net.Pipe()
+	go func() {
+		_, _ = ipc.Handshake(gc, ipc.Hello{Role: ipc.RoleGateway, Capabilities: []string{ipc.CapNoPicture}}, 3*time.Second)
+	}()
+	c, err := ipc.Handshake(hc, ipc.Hello{Role: ipc.RoleHelper, Platform: ipc.PlatformMock}, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for virtual, want := range map[bool]bool{true: false, false: true} {
+		asked.Store(0)
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		h.watchFirstFrame(ctx, c, backend.Stream{Virtual: virtual}, new(atomic.Bool))
+		cancel()
+		if got := asked.Load() > 0; got != want {
+			t.Errorf("virtual %v: asked whether the display is off: %v", virtual, got)
+		}
+	}
 }

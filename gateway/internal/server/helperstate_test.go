@@ -420,6 +420,27 @@ func TestNoPictureForwarded(t *testing.T) {
 	}
 }
 
+// A device that connects after the helper told why there is no picture hears it too
+func TestNoPictureToLaterDevice(t *testing.T) {
+	r := newSoundRig(t, base())
+	r.device(t) // keeps the screen shared
+	r.onHelperControl(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: ipc.NoPictureDisplayOff})
+	d := r.device(t)
+	for end := time.After(5 * time.Second); ; {
+		select {
+		case m := <-d.told:
+			if strings.Contains(m, `"no_picture"`) {
+				if !strings.Contains(m, `"display_off"`) {
+					t.Fatal(m)
+				}
+				return
+			}
+		case <-end:
+			t.Fatal("not told")
+		}
+	}
+}
+
 // host_layout and clip_policy reach a helper with the capabilities when it connects and when settings change; never a
 // helper without them
 func TestHelperStatePushed(t *testing.T) {
