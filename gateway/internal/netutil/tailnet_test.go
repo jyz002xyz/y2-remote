@@ -20,6 +20,7 @@ func TestIsTailnet(t *testing.T) {
 		"100.64.0.1": true, "100.127.255.254": true, "100.63.255.255": false, "100.128.0.0": false,
 		"::ffff:100.64.0.1": true, "fd7a:115c:a1e0::1": true, "fd7a:115c:a1e1::1": false,
 		"127.0.0.1": false, "192.168.1.2": false, "::1": false,
+		"100.115.91.255": true, "100.115.92.0": false, "::ffff:100.115.93.255": false, "100.115.94.0": true,
 	} {
 		if got := IsTailnet(net.ParseIP(s)); got != want {
 			t.Errorf("%s: %v", s, got)

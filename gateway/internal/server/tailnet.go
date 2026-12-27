@@ -17,10 +17,13 @@ type Interface struct {
 	Tunnel bool // it may be a tunnel: no Ethernet or Wi-Fi, whose addresses others in that network can choose
 }
 
+// named reports whether i has the name that Tailscale gives its interface on Linux and Windows.
+func (i Interface) named() bool { return strings.HasPrefix(strings.ToLower(i.Name), "tailscale") }
+
 // tailscale reports whether i is Tailscale's interface by its name, or by an address in Tailscale's own IPv6 range. The
 // address counts on a tunnel only: on a LAN, any device can announce an IPv6 range.
 func (i Interface) tailscale() bool {
-	return strings.HasPrefix(strings.ToLower(i.Name), "tailscale") || i.Tunnel && slices.ContainsFunc(i.Addrs, netutil.IsTailnetV6)
+	return i.named() || i.Tunnel && slices.ContainsFunc(i.Addrs, netutil.IsTailnetV6)
 }
 
 // SystemInterfaces lists the network interfaces of this machine with their addresses.
@@ -77,18 +80,20 @@ func holder(ip net.IP, ifs []Interface) (h Interface, ok bool) {
 	return h, ok
 }
 
-// foreignHolder returns the name of the interface that has the address ip in the Tailscale address range, if that is
-// certainly not Tailscale's: "" when in doubt, and when no interface has it.
-func foreignHolder(ip net.IP, interfaces func() ([]Interface, error)) string {
+// ForeignHolder returns the name of the interface that has the address ip in the Tailscale address range, if Tailscale's
+// does not have it ("" also when none has it). It is for also-listen, which opens the port while other networks come and
+// go, on Linux only: there, Tailscale's interface is told by its name alone. Another VPN can hand out any address.
+func ForeignHolder(ip net.IP, ifs []Interface) (name string) {
 	if !isTailnet(ip) {
 		return ""
 	}
-	ifs, err := interfaces()
-	if err != nil {
-		return ""
+	for _, i := range ifs {
+		if slices.ContainsFunc(i.Addrs, ip.Equal) {
+			if i.named() {
+				return ""
+			}
+			name = i.Name
+		}
 	}
-	if i, held := holder(ip, ifs); held && !i.Tunnel && !i.tailscale() {
-		return i.Name
-	}
-	return ""
+	return name
 }
