@@ -131,12 +131,25 @@ body.input-active #video {
 /* Gestures: two columns, each list under its name, so that all of them fit on a phone held either way */
 #hud .gest-head { margin-bottom: 4px; }
 #hud .gest-head button, #hud .gest-reset button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
-#hud .tab > .gest { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+#hud .tab > .gest:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
 #hud .gest label { display: block; min-width: 0; }
 #hud .gest label span { display: block; font-size: 11px; color: #9ab; overflow: hidden; text-overflow: ellipsis; }
 #hud .gest select { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
 #hud .gest-reset { align-self: end; min-width: 0; }
 #hud .gest-reset button { max-width: 100%; margin: 0; }
+#hud .gest input[type=text] { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
+#hud .sc-state { color: #9ab; font-size: 12px; }
+#hud .sc-list { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-bottom: 4px; }
+#hud .sc-list > div { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#hud .sc-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hud .sc-list button { min-width: 32px; min-height: 30px; margin: 0; }
+#hud .sc-mods { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+#hud .sc-mods label { min-height: 28px; }
+/* The person's own shortcut buttons, under the bar's buttons */
+#hud .sc-bar { margin-top: 4px; white-space: nowrap; overflow-x: auto; }
+#hud .sc-bar button { min-height: 32px; min-width: 40px; max-width: 160px; padding: 4px 10px; margin: 0 6px 0 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+#hud[data-layout=side] .sc-bar { white-space: normal; }
+#hud[data-layout=side] .sc-bar button { max-width: 100%; margin: 0 6px 6px 0; }
 #gest-state { color: #9ab; font-size: 12px; }
 #gest-state.bad { color: #f77; }
 

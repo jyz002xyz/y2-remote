@@ -300,6 +300,11 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     from the Mozc dictionary files, see NOTICE; scripts/dict-ja/build.sh) is read by the gateway at the first
     conversion (under a second, about 70 MiB of memory), only when its name carries the start of its content's SHA-256;
     it is not served to the browser. `/api/session` carries `conv: true` when a dictionary is there
+- Your own buttons: "Buttons…" in the Settings tab puts up to eight buttons for shortcuts under the bar's buttons, one set for each
+  operating system of the host, kept on this device. Start from an example (copy, close the window, lock the screen, ...) or choose the
+  modifiers and a key (letters, digits, F1 to F12, the arrows, Enter and the like, or the modifiers alone), and give it a name if you
+  like. A press sends the keys to the host as the key row does, with the modifiers that are on in the key row. The page does not ask
+  before it sends a shortcut that closes or logs out something: whether the host asks is up to the host. Without any, the bar is as before
 - Gestures: "Gestures…" in the Settings tab chooses what some gestures do. What one and two fingers do (click, drag, right click,
   scroll, zoom) cannot be changed, so no choice leaves a device without a click
   - Long press on the video: right click (the default), middle click or nothing

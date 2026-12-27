@@ -137,12 +137,12 @@ func openHudTab(ctx context.Context, cdp *client, t string) error {
 		}
 	}
 	btn := "tab-btn-" + t
-	if t == "gestures" {
+	if inSettings := map[string]string{"gestures": "gest-open", "buttons": "sc-open"}[t]; inSettings != "" {
 		if err := tapElement(ctx, cdp, "tab-btn-settings"); err != nil {
 			return err
 		}
 		time.Sleep(200 * time.Millisecond)
-		btn = "gest-open"
+		btn = inSettings
 	}
 	if err := tapElement(ctx, cdp, btn); err != nil {
 		return err
@@ -288,7 +288,7 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 				return fmt.Errorf("cannot measure the HUD: %s", v)
 			}
 			if i == 0 {
-				tabs = append(f.Tabs, "gestures") // opened from the Settings tab, the last one
+				tabs = append(f.Tabs, "gestures", "buttons") // opened from the Settings tab, the last one
 			}
 			fmt.Printf("  %s %dx%d keyboard %d, tab %s: placement %s (floating %v), HUD %v, panel %v, %d controls\n",
 				s.name, s.w, s.h, s.kbH, f.Tab, f.Layout, f.Float, f.Hud, f.Panel, f.Controls)
