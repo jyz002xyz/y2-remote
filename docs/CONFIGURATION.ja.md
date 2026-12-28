@@ -1,123 +1,124 @@
-# 設定と使い方
+# 設定と使用方法
 
 [English](CONFIGURATION.md)
 
-初めて使うときは、[README の「最初の手順」](../README.ja.md#最初の手順)から始めてください。この文書では、設定の項目、ほかの構成、更新と削除の手順を説明します。
+初めて使用する場合は、[README の「最初の手順」](../README.ja.md#最初の手順)から始めてください。このドキュメントでは、設定項目、そのほかの構成、アップデートとアンインストールの手順を説明します。
+操作に使うスマートフォンやコンピューターを「デバイス」（画面では「端末」と表示）と呼びます。
 
 - `host1.rd.example.net` や `host1.tailnet-example.ts.net` は例です。自分の環境の名前に置き換えてください
-- コマンドは、パッケージで入れたときの名前で書いています。ゲートウェイは `y2-remote-gateway`、ヘルパーは `/usr/libexec/y2-remote/helper-linux` です。
-  ソースから使うときは、`./bin/gateway` と `./bin/helper-linux` に読み替えてください
+- コマンドは、パッケージをインストールした場合の名前で記載しています。ゲートウェイは `y2-remote-gateway`、ヘルパーは `/usr/libexec/y2-remote/helper-linux` です。
+  ソースコードからビルドした場合は、それぞれ `./bin/gateway` と `./bin/helper-linux` に読み替えてください
 
 ## 1. 設定ファイル
 
-**ゲートウェイを動かしたまま設定を変えるときは、ファイルを直接書き換えず、`y2-remotectl`（コマンド）か `y2-remote-settings`（設定のアプリ）を使ってください。**
-値が正しいかを確かめ、変更を監査ログに残します。再起動が要る変更は、確定しなければ元に戻ります（[SETTINGS.ja.md](SETTINGS.ja.md)）。
+**ゲートウェイの動作中に設定を変更する場合は、ファイルを直接編集せず、`y2-remotectl`（コマンド）または `y2-remote-settings`（設定アプリ）を使用してください。**
+値が検証され、変更が監査ログに記録されます。再起動が必要な変更は、確定しないと元の設定に戻ります（[SETTINGS.ja.md](SETTINGS.ja.md)）。
 
-ゲートウェイとヘルパーは、設定を次の順に読みます。同じ項目があれば、後に読んだものを使います。
+ゲートウェイとヘルパーは、設定を次の順に読み込みます。同じ項目がある場合は、後から読み込んだ値が優先されます。
 
-1. システムの設定：`/etc/y2-remote/gateway.conf` と `/etc/y2-remote/helper.conf`。パッケージは、すべての行をコメントにした見本を置きます
-2. ユーザーごとの設定：`~/.config/y2-remote/gateway.conf` と `~/.config/y2-remote/helper.conf`。`$XDG_CONFIG_HOME` を設定していれば、その下です
+1. システムの設定：`/etc/y2-remote/gateway.conf` と `/etc/y2-remote/helper.conf`。パッケージは、すべての行をコメントアウトしたサンプルをインストールします
+2. ユーザーごとの設定：`~/.config/y2-remote/gateway.conf` と `~/.config/y2-remote/helper.conf`。`$XDG_CONFIG_HOME` を設定している場合は、そのディレクトリの下です
 3. コマンドラインのフラグ
 
-これは Linux の置き場所です。macOS と Windows では、設定、パスキーの情報、監査ログ、ソケットの既定の置き場所が違います（[PLATFORMS.ja.md](PLATFORMS.ja.md) の 3 節）。
-どの OS でも、`$XDG_*` を設定すればそちらを使います。
+これらは Linux での場所です。macOS と Windows では、設定、パスキーの情報、監査ログ、ソケットの既定の場所が異なります（[PLATFORMS.ja.md](PLATFORMS.ja.md) の 3 節）。
+どの OS でも、`$XDG_*` を設定した場合は、そのディレクトリが使用されます。
 
 ### 書き方
 
-- 1 行に 1 つ、`キー = 値` の形で書きます。キーは、フラグの名前から先頭の `-` を取ったものです
-- `#` で始まる行と空行は読み飛ばします。値の全体を `"…"` で囲んでもかまいません
-- 何度も指定できるキー（`allow-host`）は、行を分けて書きます。このキーだけは、後のファイルが前のファイルを上書きせず、すべての名前を受け付けます
-- `-config <パス>` を付けると、1 と 2 を読まずに、そのファイルだけを読みます。`-config none` なら、どの設定ファイルも読みません（試験用）
+- 1 行に 1 項目ずつ、`キー = 値` の形式で記述します。キーは、フラグの名前から先頭の `-` を除いたものです
+- `#` で始まる行と空行は無視されます。値全体を `"…"` で囲むこともできます
+- 複数回指定できるキー（`allow-host`）は、1 行に 1 つずつ記述します。このキーでは、後から読み込んだファイルの値が前の値を上書きせず、すべて追加されます
+- `-config <パス>` を指定すると、1 と 2 の代わりに、指定したファイルだけを読み込みます。`-config none` を指定すると、設定ファイルを読み込みません（テスト用）
 
-### 起動しないとき、警告が出るとき
+### 起動しない場合と警告が表示される場合
 
-次のときは、起動を拒否します（終了コード 2。ユーザーユニットは起動をやり直しません）。
+次の場合は起動しません（終了コード 2。ユーザーユニットは再起動を試みません）。
 
-- 知らないキーがある、値が正しくない、`キー = 値` の形でない行がある
-- 設定ファイルに、持ち主以外の人も書き込める（`chmod go-w` で直します）
-- 設定ファイルの持ち主が、root でも自分でもない
+- 不明なキー、無効な値、または `キー = 値` の形式になっていない行がある
+- 所有者以外のユーザーが、設定ファイルに書き込める（`chmod go-w` で修正します）
+- 設定ファイルの所有者が、root でも自分でもない
 
-設定ファイルのあるディレクトリに持ち主以外の人も書き込めるときは、起動はしますが、ログに「configuration file directory is not private」の警告が出ます。
-umask 002 の環境で `~/.config/y2-remote` を手で作ったときなどに起こります。`chmod go-w` で直してください。
+設定ファイルのあるディレクトリに所有者以外のユーザーが書き込める場合は、起動しますが、ログに「configuration file directory is not private」という警告が記録されます。
+umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合などに起こります。`chmod go-w` で修正してください。
 
-ゲートウェイが設定を変える機能でファイルを書くときは、ディレクトリの権限を 0700 にします（グループとほかの人の権限を外します）。シンボリックリンクの先には書きません。
+設定機能によってゲートウェイがファイルを書き込むときは、ディレクトリのアクセス権を 0700 に変更します（グループとほかのユーザーのアクセス権を削除します）。シンボリックリンクを経由した書き込みは行いません。
 
-どのファイルを読んだかは、起動したときのログの「configuration files」の行で分かります。
+読み込んだファイルは、起動時のログの「configuration files」の行で確認できます。
 
-### 起動する前に設定を確かめる
+### 起動前の設定の確認
 
-`y2-remote-gateway check-config [フラグ]` は、ゲートウェイと同じ順に設定を読み、実際に使われる値を JSON で表示します。
+`y2-remote-gateway check-config [フラグ]` は、ゲートウェイと同じ順に設定を読み込み、実際に使用される値を JSON で表示します。
 
-- `tailscale` と書いた所は、実際のアドレスに直して表示します。使う TLS のファイル、ICE のアドレス、許可する Origin、無操作で切るまでの時間も分かります
-- `effective.client` は、ログインした端末に渡す値です（キー配列と、端末の設定の既定値）
-- TLS の証明書も読んで確かめます
-- 待ち受けは始めず、動いているゲートウェイにも影響しません。終了コードが 0 なら、その設定で起動できます
+- `tailscale` と記述した項目は、実際のアドレスに変換して表示します。使用する TLS のファイル、ICE のアドレス、許可する Origin、操作がない場合に切断するまでの時間も確認できます
+- `effective.client` は、ログインしたデバイスに渡される値です（キーボードレイアウトと、デバイスの設定の既定値）
+- TLS 証明書も読み込んで確認します
+- 待ち受けは開始せず、動作中のゲートウェイにも影響しません。終了コードが 0 の場合は、その設定で起動できます
 
 ### ゲートウェイのキー
 
-| キー | 既定 | 内容 |
+| キー | 既定値 | 説明 |
 |---|---|---|
-| `listen` | `127.0.0.1:8443` | 待ち受けるアドレスとポート。書けるのは、ループバックか Tailscale のアドレス範囲の `IP:ポート` だけ。`tailscale:8443` と書くと、起動するときに `tailscale ip -4` で調べたアドレスを使う。ループバック以外では TLS が必須。`network:8443` と書くと、`allow-network` で指定した VPN か LAN で待ち受ける |
-| `ice-ip` | `listen` の IP | WebRTC（ICE）で使う IP アドレス。`tailscale` とも書ける。`listen = network:…` のときは、書かないか `network` と書く |
-| `allow-network` | なし | `listen = network:…` で待ち受けるネットワーク。VPN なら、アドレスの範囲とインターフェースを `10.8.0.0/24 if:wg0` のように書く（[自分の VPN で使う](#自分の-vpn-で使うwireguard)）。LAN なら、`y2-remote-gateway networks` が表示する行を書く（[自分の LAN で使う](#自分の-lan-で使うwi-fi有線)）。1 つだけ。Linux だけ。書かなければ、待ち受けるのはループバックか Tailscale だけ。変えられるのは、設定ファイルかフラグだけ |
-| `ice-port` | `8444` | ICE で使うポート（UDP と TCP） |
-| `rp-id` | `localhost` | WebAuthn の RP ID。パスキーは、この名前に結び付く |
-| `rp-name` | `y2-remote` | パスキーを作るときに表示される、このサービスの名前（WebAuthn の RP の表示名） |
-| `allow-host` | なし | 受け付ける Host 名。待ち受けるアドレスと `localhost` は、書かなくても受け付ける。何度でも指定できる。許可する Origin もこの名前で決まり、serve 構成では `https://<名前>`、直接 TLS 構成では `https://<名前>:<ポート>` になる |
-| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外で待ち受けるときは、必ず使う。ループバックでは、指定したときだけ使う。ファイルを更新すると自動で読み直す |
-| `host-layout` | 未設定（`us`） | ホストのキー配列（`us`・`jp`）。「鍵入力」の欄の文字をキーに直すときと、どのキーを文字として送るかを決めるときに使う。設定しなければ、helper-linux がホストで調べた配列を使い、分からなければ `us` にする。設定した値がホストと違うと、ログに警告を出し、端末にも表示する（[ARCHITECTURE.ja.md](ARCHITECTURE.ja.md)「ホストのキー配列」） |
-| `helper-trust` | `normal` | `low` は、ヘルパーを別のマシンで動かし、そこで動くものに乗っ取られるおそれがあるときに使う（信頼できないファイルを開くための仮想マシンなど）。ゲートウェイがヘルパーから受け取るものを減らす。ホストでコピーした文字や画像は、Chrome でも、タップするまで端末のクリップボードに入らない。タップの後すぐ（10 秒、大きい画像はもう少し長く）に届かなければ、中止する。ファイル名など、ヘルパーが表示させようとする文字列は、通知に表示しない。ヘルパーが知らせるキー配列は使わないので、`host-layout` の設定が必要になる。画面の内容と打った文字は、この設定でもそのマシンを通る。知られて困るパスワードは、そこで打たない。監査ログのキーと文字列の件数は、この設定でもヘルパーが知らせた数になる |
-| `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切るまでの時間と、切る何分前に予告するか。`idle-timeout` は `0` なら切らず、最小は `4s`。`idle-warn` は `idle-timeout` の半分まで |
-| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | 端末ごとの設定の既定値。順に、低遅延の再生、ホストのカーソルを端末の側で描く、HUD の詳細を開いておく、確定した文字列の入れ方、表示の言語（`auto`・`en`・`ja`）。端末で変えた項目は、その端末では変えた値を使う（[SETTINGS.ja.md](SETTINGS.ja.md)） |
-| `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | クリップボードで共有する種類。前者は端末からホストへ、後者はホストから端末へ。`text`・`image`・`file` をコンマで区切って書く。その向きを使わないときは `none` と書く（空の値は受け付けない）。端末の側では、ここで許した範囲をさらに絞ることだけができる（[CLIPBOARD.ja.md](CLIPBOARD.ja.md)） |
-| `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | 文字（`1KiB`〜`16MiB`）、画像（`64KiB`〜`256MiB`）、ファイル 1 つ（`1MiB`〜`4GiB`）の大きさの上限。整数に `B`・`KiB`・`MiB`・`GiB` を付けて書く。単位がなければバイト |
-| `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | 1 回で送れるファイルの数（1〜100）と、その合計の大きさ（`1MiB`〜`16GiB`） |
-| `clipboard-rate` | `8MiB/s` | クリップボードの内容を送る速さ（`256KiB/s`〜`100MiB/s`。`/s` は省ける） |
-| `settings-trial` | `2m` | 動かしたまま、再起動が要る設定を変えたとき、確定されるのを待つ時間（3 秒〜30 分）。過ぎると元の設定に戻す |
-| `cred-dir` | `~/.config/y2-remote/credentials` | 登録したパスキーの情報の置き場所 |
-| `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ。16 MiB になると `audit.log.1` に名前を変え（前の `audit.log.1` は上書き）、新しいファイルを始める |
-| `web` | `/usr/share/y2-remote/web`（ソースでは `web`） | ブラウザに渡すファイルの置き場所 |
-| `socket`・`admin-socket` | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`・`admin.sock` | ヘルパーとの通信に使うソケットと、管理用のソケット |
-| `debug` | `false` | デバッグ用のログを出す（入力の内容は書かない） |
+| `listen` | `127.0.0.1:8443` | 待ち受けるアドレスとポート。指定できるのは、ループバックまたは Tailscale のアドレス範囲の `IP:ポート` だけです。`tailscale:8443` と記述すると、起動時に `tailscale ip -4` で取得したアドレスを使用します。ループバック以外では TLS が必須です。`network:8443` と記述すると、`allow-network` で指定した VPN または LAN で待ち受けます |
+| `ice-ip` | `listen` の IP | WebRTC（ICE）で使用する IP アドレス。`tailscale` とも記述できます。`listen = network:…` の場合は、省略するか `network` と記述します |
+| `allow-network` | なし | `listen = network:…` で待ち受けるネットワーク。VPN の場合は、アドレス範囲とインターフェースを `10.8.0.0/24 if:wg0` のように記述します（[自分の VPN で使う](#自分の-vpn-で使うwireguard)）。LAN の場合は、`y2-remote-gateway networks` で表示された行を記述します（[自分の LAN で使う](#自分の-lan-で使うwi-fi有線)）。指定できるのは 1 つだけです。Linux のみ対応しています。指定しない場合、待ち受けるのはループバックまたは Tailscale だけです。設定ファイルまたはフラグでのみ変更できます |
+| `ice-port` | `8444` | ICE で使用するポート（UDP と TCP） |
+| `rp-id` | `localhost` | WebAuthn の RP ID。パスキーは、この名前に関連付けられます |
+| `rp-name` | `y2-remote` | パスキーの作成時に表示される、このサービスの名前（WebAuthn の RP の表示名） |
+| `allow-host` | なし | 許可するホスト名。待ち受けるアドレスと `localhost` は、指定しなくても許可されます。複数回指定できます。許可する Origin もこの名前から決まり、serve 構成では `https://<名前>`、直接 TLS 構成では `https://<名前>:<ポート>` になります |
+| `tls-cert`・`tls-key` | `/etc/y2-remote/tls/fullchain.pem`・`privkey.pem` | TLS の証明書と秘密鍵。ループバック以外で待ち受ける場合は、常に使用されます。ループバックでは、明示的に指定した場合だけ使用されます。ファイルが更新されると、自動的に再読み込みされます |
+| `host-layout` | 未設定（`us`） | ホストのキーボードレイアウト（`us`・`jp`）。「鍵入力」の欄の文字をキーに変換するときと、文字として送信するキーを判定するときに使用されます。設定しない場合は、helper-linux がホストで検出したレイアウトを使用し、検出できなければ `us` を使用します。設定した値がホストのレイアウトと異なる場合は、警告がログに記録され、デバイスにも表示されます（[ARCHITECTURE.ja.md](ARCHITECTURE.ja.md)「ホストのキー配列」） |
+| `helper-trust` | `normal` | `low` は、ヘルパーを別のマシンで動作させ、そのマシンのプログラムにヘルパーを乗っ取られるおそれがある場合に使用します（信頼できないファイルを開くための仮想マシンなど）。ゲートウェイがヘルパーから受け取る情報を制限します。ホストでコピーした文字や画像は、Chrome でも、タップするまでデバイスのクリップボードに入りません。タップした後、短時間（10 秒。大きい画像では、より長い時間）のうちに届かない場合は、中止されます。ファイル名など、ヘルパーが表示を求める文字列は、通知に表示されません。ヘルパーが報告するキーボードレイアウトは使用されないため、`host-layout` の設定が必要です。この設定でも、画面の内容と入力した文字はそのマシンを経由します。そのマシンに知られてはならないパスワードは、入力しないでください。監査ログに記録されるキーと文字列の件数は、この設定でもヘルパーが報告した数です |
+| `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切断するまでの時間と、切断の何分前に通知するか。`idle-timeout` に `0` を指定すると、切断されません。最小値は `4s` です。`idle-warn` の上限は `idle-timeout` の半分です |
+| `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | デバイスごとの設定の既定値。順に、低遅延の再生、ホストのカーソルのデバイス側での描画、HUD の詳細を開いたままにするか、確定した文字列の入力方式、表示言語（`auto`・`en`・`ja`）です。デバイスで変更した項目は、そのデバイスでは変更後の値が優先されます（[SETTINGS.ja.md](SETTINGS.ja.md)） |
+| `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | クリップボードで共有する種類。前者はデバイスからホスト、後者はホストからデバイスへの共有です。`text`・`image`・`file` をコンマ区切りで記述します。その方向の共有を無効にするには、`none` と記述します（空の値は指定できません）。デバイス側では、ここで許可した範囲をさらに制限することだけができます（[CLIPBOARD.ja.md](CLIPBOARD.ja.md)） |
+| `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | 文字（`1KiB`〜`16MiB`）、画像（`64KiB`〜`256MiB`）、1 つのファイル（`1MiB`〜`4GiB`）のサイズの上限。整数に `B`・`KiB`・`MiB`・`GiB` を付けて記述します。単位を省略した場合はバイトです |
+| `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | 1 回で転送できるファイルの数（1〜100）と、合計サイズ（`1MiB`〜`16GiB`）の上限 |
+| `clipboard-rate` | `8MiB/s` | クリップボードの内容の転送速度（`256KiB/s`〜`100MiB/s`。`/s` は省略できます） |
+| `settings-trial` | `2m` | 再起動が必要な設定を動作中に変更した場合に、確定を待つ時間（3 秒〜30 分）。この時間を過ぎると、元の設定に戻ります |
+| `cred-dir` | `~/.config/y2-remote/credentials` | 登録したパスキーの情報の保存場所 |
+| `audit-log` | `~/.local/state/y2-remote/audit.log` | 監査ログ。16 MiB に達すると、名前を `audit.log.1` に変更し（以前の `audit.log.1` は上書きされます）、新しいファイルに記録します |
+| `web` | `/usr/share/y2-remote/web`（ソースコードからビルドした場合は `web`） | ブラウザに配信するファイルの場所 |
+| `socket`・`admin-socket` | `$XDG_RUNTIME_DIR/y2-remote/helper.sock`・`admin.sock` | ヘルパーとの通信（IPC）に使用するソケットと、管理用のソケット |
+| `debug` | `false` | デバッグログを出力します（入力の内容は記録されません） |
 
-開発用に、`-dev-selftest` というフラグもあります。ブラウザの画面に組み込んだ自己試験（URL の `#selftest`）を動かせるようにするもので、普段使うゲートウェイには付けないでください。
-コマンドラインでだけ指定でき、設定ファイルに書くと起動しません。
+開発用に、`-dev-selftest` フラグもあります。ブラウザの画面に組み込まれたセルフテスト（URL の `#selftest`）を実行できるようにするもので、実際に使用するゲートウェイには指定しないでください。
+コマンドラインでのみ指定できます。設定ファイルに記述すると、ゲートウェイは起動しません。
 
 ### ヘルパーのキー
 
-| キー | 既定 | 内容 |
+| キー | 既定値 | 説明 |
 |---|---|---|
-| `capture` | `auto` | 取り込む画面。`auto`（物理モニタがなければ仮想モニタ）・`monitor`・`virtual` |
-| `virtual-size` | `1280x720` | 仮想モニタの大きさ |
-| `monitor` | 主モニタ | 取り込む物理モニタの connector 名（例 `eDP-1`） |
-| `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | 映像の fps、x264enc の目標ビットレート（kbps）、映像を縮めるときの幅 |
-| `encoder` | `auto` | `auto`（VA-API が使えれば VA-API、使えなければ x264enc）・`va`・`x264` |
-| `cursor` | `auto` | `auto`（y2-capture が使えれば、端末の側で描く）・`embedded`（映像の中に描く） |
-| `text-method` | `auto` | 確定した文字列の入れ方。`auto`・`ibus`・`clipboard` |
-| `paste-keys` | `ctrl+v` | 文字列をクリップボードで入れるときに、貼り付けに使うキー |
-| `capture-bin`・`gst` | ヘルパーと同じディレクトリの `y2-capture`・`gst-launch-1.0`（`PATH` から探す） | 使う実行ファイル |
+| `capture` | `auto` | 取得する画面。`auto`（物理モニターがない場合は仮想モニター）・`monitor`・`virtual` |
+| `virtual-size` | `1280x720` | 仮想モニターのサイズ |
+| `monitor` | プライマリモニター | 取得する物理モニターのコネクター名（例：`eDP-1`） |
+| `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | 映像のフレームレート、x264enc の目標ビットレート（kbps）、映像を縮小するときの幅 |
+| `encoder` | `auto` | `auto`（VA-API を使用できる場合は VA-API、できない場合は x264enc）・`va`・`x264` |
+| `cursor` | `auto` | `auto`（y2-capture を使用できる場合は、デバイス側で描画）・`embedded`（映像の中に描画） |
+| `text-method` | `auto` | 確定した文字列の入力方式。`auto`・`ibus`・`clipboard` |
+| `paste-keys` | `ctrl+v` | 文字列の入力にクリップボードを使用する場合の、貼り付けのキー |
+| `capture-bin`・`gst` | ヘルパーと同じディレクトリの `y2-capture`・`gst-launch-1.0`（`PATH` から検索） | 使用する実行ファイル |
 | `socket`・`debug` | | ゲートウェイと同じ |
 
-## 2. 常駐させる（ユーザーユニット）
+## 2. サービスとしての常駐（ユーザーユニット）
 
-ゲートウェイとヘルパーは、root ではなく、ホストのユーザーの権限で動かします。
+ゲートウェイとヘルパーは、root ではなく、ホストのユーザーの権限で動作します。
 
 ```sh
-# パッケージで入れたとき（ユニットは /usr/lib/systemd/user/ にある）
+# パッケージをインストールした場合（ユニットは /usr/lib/systemd/user/ にある）
 systemctl --user enable --now y2-remote-gateway.service
-systemctl --user enable y2-remote-helper.service   # グラフィカルなセッションと一緒に起動する
+systemctl --user enable y2-remote-helper.service   # グラフィカルセッションと同時に起動する
 
-# ソースから使うとき（bin/ をビルドし、ユニットを ~/.config/systemd/user/ に置く）
+# ソースコードを使用する場合（bin/ をビルドし、ユニットを ~/.config/systemd/user/ に置く）
 ./scripts/install-user-units.sh
 ```
 
-ログは `journalctl --user -u y2-remote-gateway -u y2-remote-helper` で見られます。
+ログは、`journalctl --user -u y2-remote-gateway -u y2-remote-helper` で確認できます。
 
-**ログアウトしている間もゲートウェイを動かす**には、`loginctl enable-linger` を実行します。自分のユーザーの設定なので、sudo は要らないことがほとんどです。
-polkit の設定によっては、認証を求められます。
+**ログアウトしている間もゲートウェイを動作させる**には、`loginctl enable-linger` を実行します。自分のユーザーの設定なので、通常は sudo を必要としません。
+polkit の設定によっては、認証を求められることがあります。
 
-**普段のデスクトップを操作する**には、次のドロップインを置きます。ヘルパーは、既定では GDM のヘッドレスセッションのような席のないセッションでしか動かず、
-ホストの前の画面（seat0）を共有しないためです。画面を共有している間は、GNOME の上のバーに表示が出ます。
+**普段使用しているデスクトップを操作する**には、次のドロップインを追加します。ヘルパーは、既定では、GDM のヘッドレスセッションのようにシート（seat）が割り当てられていないセッションでのみ動作し、
+ホストの画面（seat0）を共有しないためです。画面を共有している間は、GNOME のトップバーにインジケーターが表示されます。
 
 ```sh
 mkdir -p ~/.config/systemd/user/y2-remote-helper.service.d
@@ -125,15 +126,15 @@ printf '[Service]\nExecCondition=\n' > ~/.config/systemd/user/y2-remote-helper.s
 systemctl --user daemon-reload && systemctl --user restart y2-remote-helper.service
 ```
 
-### ユニットの制限を強くする（任意）
+### ユニットの制限の強化（任意）
 
-どちらのユニットも、できることを始めから絞っています（`NoNewPrivileges=`、`RestrictAddressFamilies=`、`SystemCallArchitectures=`、`UMask=0077`。
-ゲートウェイは `MemoryDenyWriteExecute=` も）。どの環境のユーザーユニットでも効く設定です。
+どちらのユニットでも、既定で権限を制限しています（`NoNewPrivileges=`、`RestrictAddressFamilies=`、`SystemCallArchitectures=`、`UMask=0077`。
+ゲートウェイでは `MemoryDenyWriteExecute=` も）。これらは、どの環境のユーザーユニットでも有効な設定です。
 
-さらに、書き込めるファイルも絞れます（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=`）。これには、一般のユーザーが使える名前空間（ユーザー名前空間）が要ります。
-制限しているディストリビューションでは、サービスが状態 226/NAMESPACE で起動しなくなるので、必要な人だけがドロップインを置く形にしています。
+さらに、書き込み可能なファイルも制限できます（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=`）。この制限には、一般ユーザーが使用できるユーザー名前空間が必要です。
+ユーザー名前空間を制限しているディストリビューションでは、サービスがステータス 226/NAMESPACE で起動に失敗します。そのため、必要な場合にだけドロップインを追加する方式にしています。
 
-次のコマンドは、ソースのディレクトリで実行します。パッケージで入れたときは、`/usr/share/doc/y2-remote` で実行します。
+次のコマンドは、ソースコードのディレクトリで実行します。パッケージをインストールした場合は、`/usr/share/doc/y2-remote` で実行します。
 
 ```sh
 mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
@@ -141,16 +142,16 @@ cp deploy/systemd-user/y2-remote-gateway-sandbox.conf ~/.config/systemd/user/y2-
 cp deploy/systemd-user/y2-remote-helper-sandbox.conf ~/.config/systemd/user/y2-remote-helper.service.d/sandbox.conf
 systemctl --user daemon-reload
 systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
-systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # 起動しなかったほうの sandbox.conf を消す
+systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # 起動に失敗したサービスの sandbox.conf を削除する
 ```
 
-置いた後に書き込める場所は、次だけになります。
+ドロップインを追加した後に書き込めるのは、次の場所だけです。
 
-- ゲートウェイ：実行時のディレクトリ、`~/.config/y2-remote`、`~/.local/state/y2-remote`
-- ヘルパー：実行時のディレクトリ、`~/.local/state/y2-remote`、`~/.cache`（GStreamer とドライバーのキャッシュ）
+- ゲートウェイ：ランタイムディレクトリ、`~/.config/y2-remote`、`~/.local/state/y2-remote`
+- ヘルパー：ランタイムディレクトリ、`~/.local/state/y2-remote`、`~/.cache`（GStreamer とドライバーのキャッシュ）
 
-パッケージで入れたときは、このドロップインを置くと、サービスが `config file /etc/y2-remote/… is owned by uid 65534` と出して起動しません。
-ユーザー名前空間の中では、root のファイルの所有者を確かめられないためです。自分の設定ファイルだけを読むようにしてください。
+パッケージをインストールした場合、このドロップインを追加すると、サービスは `config file /etc/y2-remote/… is owned by uid 65534` というエラーで起動しません。
+ユーザー名前空間の中では、root が所有するファイルの所有者を確認できないためです。次のコマンドで、自分の設定ファイルだけを読み込むように変更してください。
 
 ```sh
 mkdir -p -m 700 ~/.config/y2-remote
@@ -162,30 +163,30 @@ printf '[Service]\nExecStart=\nExecStart=/usr/bin/y2-remote-gateway -config %%h/
 systemctl --user daemon-reload && systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
 ```
 
-## 3. 構成を選ぶ
+## 3. 構成の選択
 
-| 構成 | 使う場面 | 証明書 |
+| 構成 | 用途 | 証明書 |
 |---|---|---|
-| ローカル構成 | ホスト自身のブラウザから使う | 要らない |
-| serve 構成 | ほかの端末から使う（標準） | Tailscale が用意する |
-| 直接 TLS 構成 | 自分で用意した証明書を使う。ほかの人も使うパソコンをホストにする | 自分で用意する |
+| ローカル構成 | ホスト自身のブラウザから使用する | 不要 |
+| serve 構成 | ほかのデバイスから使用する（標準） | Tailscale の証明書を使用する |
+| 直接 TLS 構成 | 自分で用意した証明書を使用する。複数のユーザーが使用するコンピューターをホストにする | 自分で用意する |
 
-### ローカル構成（同じマシンのブラウザから。設定は不要）
+### ローカル構成（同じマシンのブラウザから使用。設定は不要）
 
-既定のまま起動し、`http://localhost:8443/` を開きます。127.0.0.1 ではなく localhost で開いてください。WebAuthn に名前が要るためです。
+既定の設定で起動し、`http://localhost:8443/` を開きます。127.0.0.1 ではなく、localhost を指定してください。WebAuthn では名前が必要なためです。
 
-**ほかの人もログインするパソコンでは、直接 TLS 構成を使ってください。** ループバックのポートは、そのパソコンの全ユーザーが共有します。
-ゲートウェイが動いていない間（自分がログインする前や、再起動にかかる 1 秒ほど）に、別のユーザーが同じポートで待ち受けると、ブラウザはその人のプログラムにつながります。
-ゲートウェイは 127.0.0.1 と ::1 の両方のポートを押さえ、systemd は数秒のうちにゲートウェイを再起動しますが、この隙間はなくなりません。
-直接 TLS 構成なら、別のユーザーは証明書の鍵を読めないので、ブラウザがその人のプログラムを拒否します。
+**ほかの人もログインするコンピューターでは、直接 TLS 構成を使用してください。** ループバックのポートは、そのコンピューターのすべてのユーザーが共有します。
+ゲートウェイが動作していない間（自分がログインする前や、再起動にかかる約 1 秒の間など）に、別のユーザーが同じポートで待ち受けると、ブラウザはそのユーザーのプログラムに接続します。
+ゲートウェイは 127.0.0.1 と ::1 の両方のポートを確保し、systemd はゲートウェイを数秒以内に再起動しますが、この問題を完全に防ぐことはできません。
+直接 TLS 構成では、別のユーザーは証明書の秘密鍵を読み取れないため、ブラウザがそのユーザーのプログラムへの接続を拒否します。
 
-`tailscale serve` も同じループバックのポートにつなぐので、serve 構成にも同じ限界があります。
-別のプログラムが待ち受けている間に端末でそのアドレスを開いてしまったら、端末のブラウザで、このサイトのデータを消してください。消さないと、そのプログラムが残したページがまた表示されることがあります。
+`tailscale serve` も同じループバックのポートに転送するため、serve 構成にも同じ制限があります。
+別のプログラムが待ち受けている間にデバイスでこのアドレスを開いた場合は、デバイスのブラウザで、このサイトのデータを削除してください。削除しないと、そのプログラムが残したページが再び表示されることがあります。
 
 ### serve 構成（tailscale serve で TLS を終端する）
 
-証明書を自分で用意しない構成です。ゲートウェイはループバックで待ち受けます。HTTPS は `tailscale serve` が、MagicDNS の名前の証明書を使って受け持ちます。
-映像と操作の通信（WebRTC）は、Tailscale のアドレスで直接受けます。
+証明書を自分で用意しない場合の構成です。ゲートウェイはループバックで待ち受けます。HTTPS は、`tailscale serve` が MagicDNS の名前の証明書を使って終端します。
+映像と操作の通信（WebRTC）は、Tailscale のアドレスで直接受信します。
 
 ```ini
 # ~/.config/y2-remote/gateway.conf
@@ -194,21 +195,21 @@ rp-id = host1.tailnet-example.ts.net
 allow-host = host1.tailnet-example.ts.net
 ```
 
-- `tailscale serve` を設定するには、root か operator の権限が要ります（例：`sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`）。
-  **`tailscale funnel` はインターネットに公開するので、使わないでください**
-- 証明書を取ると、ホストの名前と tailnet の名前が、誰でも見られる記録（Certificate Transparency）に載り、消せません。
-  初めてページを開くときは、証明書を取るので、1 分ほどかかることがあります
-- ログインの失敗は、端末ごとではなく全体で数えます。serve を通った要求は、どれも 127.0.0.1 から来たように見えるためです
-- 自分だけがログインするパソコンで使ってください。serve は、ゲートウェイが動いていない間もループバックのポートにつなぎ続けます（理由は上のローカル構成と同じ）。
-  ゲートウェイを使わなくなったら、serve も止めてください（`sudo tailscale serve --https=443 off`）
+- `tailscale serve` の設定には、root または operator の権限が必要です（例：`sudo tailscale serve --bg --https=443 http://127.0.0.1:8443`）。
+  **`tailscale funnel` はインターネットに公開する機能なので、使用しないでください**
+- 証明書を取得すると、ホストの名前と tailnet の名前が、誰でも閲覧できるログ（Certificate Transparency）に記録され、削除できません。
+  初めてページを開くときは、証明書を取得するため、表示されるまでに 1 分ほどかかることがあります
+- ログインの失敗回数は、デバイスごとではなく全体で数えます。serve を経由したアクセスは、すべて 127.0.0.1 からのアクセスとして扱われるためです
+- 自分だけがログインするコンピューターで使用してください。serve は、ゲートウェイが動作していない間も、ループバックのポートへの転送を続けます（理由は、上のローカル構成と同じです）。
+  ゲートウェイを使用しなくなった場合は、serve もオフにしてください（`sudo tailscale serve --https=443 off`）
 
 ### 直接 TLS 構成（ゲートウェイが TLS を終端する）
 
-自分で用意した証明書を使う構成です。証明書は、自分のドメインに公開の認証局が発行したものでも、自前の認証局が発行したものでもかまいません
+自分で用意した証明書を使用する構成です。自分のドメインに対して公的な認証局が発行した証明書と、自分で運用する認証局が発行した証明書のどちらも使用できます
 （[証明書の選び方](../README.ja.md#証明書の選び方)）。
 
 ```ini
-# /etc/y2-remote/gateway.conf か ~/.config/y2-remote/gateway.conf
+# /etc/y2-remote/gateway.conf または ~/.config/y2-remote/gateway.conf
 listen = tailscale:8443
 ice-ip = tailscale
 rp-id = rd.example.net
@@ -217,29 +218,29 @@ allow-host = host1.rd.example.net
 
 **名前**
 
-- ホストの名前は、そのホストの Tailscale のアドレスを指すようにします（公開 DNS か、Tailscale の DNS を使います）
-- 複数のホストで同じパスキーを使うときは、RP ID を共通の親ドメイン（例 `rd.example.net`）にし、ホストの名前を `<ホスト名>.rd.example.net` にします
-- **`allow-host` には、そのホスト自身の名前だけを書いてください。** ほかのホストの名前も書くと、Origin と結び付ける守りが成り立たなくなります
+- ホストの名前を、そのホストの Tailscale のアドレスに解決されるように設定します（公開 DNS または Tailscale の DNS を使用します）
+- 複数のホストで同じパスキーを使用する場合は、RP ID を共通の親ドメイン（例：`rd.example.net`）にし、ホストの名前を `<ホスト名>.rd.example.net` にします
+- **`allow-host` には、そのホスト自身の名前だけを指定してください。** ほかのホストの名前も指定すると、Origin との関連付けによる保護が機能しなくなります
 
 **証明書**
 
-証明書の発行と更新は、certbot、lego、acme.sh、`tailscale cert` など、ゲートウェイとは別の道具で行います。できたファイルを次の場所に置きます。
+証明書の発行と更新は、certbot、lego、acme.sh、`tailscale cert` など、ゲートウェイとは別のツールで行います。発行された証明書と秘密鍵を、次の場所に置きます。
 
-| ファイル | 持ち主と権限 |
+| ファイル | 所有者とアクセス権 |
 |---|---|
-| `/etc/y2-remote/tls/`（パッケージが作る） | `root:y2-remote-tls` 0750。更新の道具が新しいファイルを置けるように、その道具を動かすユーザーを持ち主にしてもよい |
+| `/etc/y2-remote/tls/`（パッケージが作成） | `root:y2-remote-tls` 0750。更新ツールが新しいファイルを置けるように、そのツールを実行するユーザーを所有者にすることもできます |
 | `fullchain.pem` | 0644 |
 | `privkey.pem` | グループは `y2-remote-tls`、0640 |
 
-- ゲートウェイを動かすユーザーを `y2-remote-tls` グループに入れ（`sudo usermod -aG y2-remote-tls <ユーザー名>`）、ログインし直します。
-  ソースがあれば、`Y2_RP_ID=rd.example.net ./scripts/check-tls-group.sh` で、証明書を読めるかを確かめられます
-- 更新するときは、同じディレクトリに一時ファイルを作り、rename で置き換えます。鍵、証明書の順に置き換えてください。ゲートウェイは、変わったことに気付いて読み直します
-- 証明書が読めない、期限が切れている、鍵と合わないときは、ゲートウェイは理由を表示して、起動しません
+- ゲートウェイを実行するユーザーを `y2-remote-tls` グループに追加し（`sudo usermod -aG y2-remote-tls <ユーザー名>`）、ログインし直します。
+  ソースコードがある場合は、`Y2_RP_ID=rd.example.net ./scripts/check-tls-group.sh` で、証明書を読み取れるかを確認できます
+- 証明書を更新するときは、同じディレクトリに一時ファイルを作成し、名前の変更（rename）によって置き換えます。秘密鍵、証明書の順に置き換えてください。ゲートウェイは変更を検出し、自動的に再読み込みします
+- 証明書を読み取れない場合、有効期限が切れている場合、または秘密鍵と一致しない場合、ゲートウェイは理由を表示し、起動しません
 
 ### 自分の VPN で使う（WireGuard）
 
-Tailscale を使わず、自分で動かしている WireGuard の VPN で待ち受けることもできます。TUN のインターフェースを使うほかの VPN でもかまいません。
-上の直接 TLS 構成のうち、`tailscale` と書いた行を次のように変えます。ホストの名前は、VPN の中のホストのアドレスに向けてください。
+Tailscale を使用せず、自分で運用する WireGuard の VPN で待ち受けることもできます。TUN インターフェースを使用するほかの VPN にも対応しています。
+上の直接 TLS 構成の設定のうち、`tailscale` と記述した行を次のように変更します。ホストの名前は、VPN の中でのホストのアドレスに解決されるように設定してください。
 
 ```ini
 listen = network:8443
@@ -248,152 +249,152 @@ rp-id = rd.example.net
 allow-host = host1.rd.example.net
 ```
 
-- **VPN の中のすべての端末が、ログインの画面まで届きます。** 自分の端末だけをつないだ VPN で使ってください。ほかの利用者が同じ範囲にいるかもしれない、事業者の VPN では使わないでください
-- 待ち受けるのは、インターフェースが動いていて、種類が WireGuard か TUN で、範囲の中のアドレスがちょうど 1 つある間だけです。2 秒ごとに確かめます。
-  条件から外れたときや、確かめられないときは、待ち受けをやめて接続も切ります。VPN が戻れば、自動で待ち受けを再開します。
-  今の状態は `y2-remotectl status` で分かります。監査ログには `network_open` と `network_closed` が残ります
-- 受け付けるのは、そのインターフェースから届いた、範囲の中のほかの端末からの通信だけです。そのため、ホスト自身のブラウザからは、この名前で開けません
-- VPN が切れている間、ゲートウェイはポートを使っていません。その間に、ホストのほかのプログラムやユーザーがポートを取ると、待ち受けられなくなります。
-  そのときは、状態が `cannot_listen` になり、監査ログに `listen_conflict` が残ります。ほかの人も使うホストでは、この設定を使わないでください
-- 書ける範囲は、私的なアドレス（10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、100.64.0.0/10、fc00::/7）の中で、IPv4 なら /16、IPv6 なら /48 までの広さです。この書き方では、LAN のインターフェースは使えません。同じ範囲を使う別の LAN と見分けられないためです
-- ホストでファイアウォールを使っているなら、VPN のインターフェースにだけ、TCP の 8443 と、TCP と UDP の 8444 を許してください（ufw なら `sudo ufw allow in on wg0 to any port 8443 proto tcp`。`8444` も、`proto tcp` と `proto udp` で同じように許します）
+- **VPN 内のすべてのデバイスが、ログイン画面にアクセスできます。** 自分のデバイスだけが接続する VPN で使用してください。ほかの利用者が同じアドレス範囲にいる可能性のある、事業者の VPN では使用しないでください
+- 待ち受けるのは、インターフェースが有効で、種類が WireGuard または TUN であり、指定した範囲内のアドレスがちょうど 1 つある間だけです。2 秒ごとに確認します。
+  条件を満たさなくなった場合や、確認できない場合は、待ち受けを停止し、接続を切断します。VPN が復旧すると、自動的に待ち受けを再開します。
+  現在の状態は `y2-remotectl status` で確認できます。監査ログには、`network_open` と `network_closed` が記録されます
+- 受け付けるのは、そのインターフェースから届いた、範囲内のほかのデバイスからの通信だけです。そのため、ホスト自身のブラウザから、この名前でページを開くことはできません
+- VPN が切断されている間、ゲートウェイはポートを確保していません。その間に、ホストのほかのプログラムやユーザーがポートを使用すると、待ち受けができなくなります。
+  その場合は、状態が `cannot_listen` になり、監査ログに `listen_conflict` が記録されます。複数のユーザーが使用するホストでは、この設定を使用しないでください
+- 指定できる範囲は、プライベートアドレス（10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、100.64.0.0/10、fc00::/7）の中で、IPv4 では /16、IPv6 では /48 までの広さです。この形式では、LAN のインターフェースは指定できません。同じ範囲を使用する別の LAN と区別できないためです
+- ホストでファイアウォールを使用している場合は、VPN のインターフェースでのみ、TCP の 8443 と、TCP と UDP の 8444 を許可してください（ufw の場合は `sudo ufw allow in on wg0 to any port 8443 proto tcp`。`8444` も、`proto tcp` と `proto udp` で同様に許可します）
 
 ### 自分の LAN で使う（Wi-Fi、有線）
 
-家の中などの LAN で待ち受けることもできます。家でも職場でも店でも、同じアドレスの範囲がよく使われるので、範囲だけでは決めません。
-ネットワークが確かに許したものだと分かる間だけ待ち受け、分からない間は待ち受けません。設定は、上の直接 TLS 構成をもとにします。
+自宅などの LAN で待ち受けることもできます。自宅、職場、店舗では、同じアドレス範囲がよく使用されるため、アドレス範囲だけではネットワークを判別しません。
+許可したネットワークであると確認できている間だけ待ち受け、確認できない間は待ち受けません。設定は、上の直接 TLS 構成を基にします。
 
-1. 使いたいネットワークにつないだ状態で、`y2-remote-gateway networks` を実行します。許せるネットワークごとに、設定に書く行が出ます
+1. 使用するネットワークに接続した状態で、`y2-remote-gateway networks` を実行します。許可できるネットワークごとに、設定ファイルに記述する行が表示されます
 
    ```ini
    allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666                            # Wi-Fi
    allow-network = 192.168.1.0/24 nm:9a7b5c3d-1111-2222-3333-444455556666 router:02:00:5e:10:00:01   # 有線
-   allow-network = 192.168.1.0/24 if:enp3s0 router:02:00:5e:10:00:01                                 # 有線で、NetworkManager がないとき
+   allow-network = 192.168.1.0/24 if:enp3s0 router:02:00:5e:10:00:01                                 # 有線（NetworkManager を使用していない場合）
    ```
 
-2. そのうち 1 行を、`listen = network:8443` といっしょに `gateway.conf` に書きます。`rp-id` と `allow-host` は、VPN のときと同じです。
-   ホストの名前は、LAN の中のホストのアドレスに向けます。ルーターの設定で、ホストのアドレスがいつも同じになるようにしてください
-3. ホストでファイアウォールを使っているなら、その範囲からの TCP の 8443 と、TCP と UDP の 8444 を許します
-   （ufw なら `sudo ufw allow in on enp3s0 from 192.168.1.0/24 to any port 8443 proto tcp`。`8444` も、`proto tcp` と `proto udp` で同じように許します）
-4. ゲートウェイを再起動します。端末からつながらないときは、ホストで `y2-remote-gateway doctor` を実行してください。設定、ネットワーク、ポート、証明書を調べて、直し方を表示します
+2. 表示された行のうち 1 行を、`listen = network:8443` とともに `gateway.conf` に記述します。`rp-id` と `allow-host` は、VPN の場合と同じです。
+   ホストの名前は、LAN の中でのホストのアドレスに解決されるように設定します。ホストに常に同じアドレスが割り当てられるように、ルーターを設定してください
+3. ホストでファイアウォールを使用している場合は、その範囲からの TCP の 8443 と、TCP と UDP の 8444 を許可します
+   （ufw の場合は `sudo ufw allow in on enp3s0 from 192.168.1.0/24 to any port 8443 proto tcp`。`8444` も、`proto tcp` と `proto udp` で同様に許可します）
+4. ゲートウェイを再起動します。デバイスから接続できない場合は、ホストで `y2-remote-gateway doctor` を実行してください。設定、ネットワーク、ポート、証明書を確認し、対処方法を表示します
 
-**許す前に、次のことを確かめてください。**
+**LAN を許可する前に、次の点を確認してください。**
 
-- **LAN の中のすべての機器が、ログインの画面まで届きます。** 客の端末、家電、乗っ取られた機器も含みます。客には、別の Wi-Fi（ゲスト用）を使ってもらってください。
-  パスキーがなければ、その先には進めません
-- **LAN の中の機器は、接続を邪魔することもできます。** LAN の機器どうしが相手を見つける仕組みを乱されると、接続が切れ、続く間はつながりません。それで中に入られることはありません
-- **パスワードをほかの人も知っている Wi-Fi は、許さないでください。** 店やホテルの Wi-Fi、客にパスワードを教えた Wi-Fi などです。パスワードを知っている人は、
-  同じに見える偽の Wi-Fi を作れます。ゲートウェイには見分けられません
-- 有線では、ルーターを MAC アドレス（機器に付いた番号）で見分けます。別のネットワークでうっかり待ち受けることは防げますが、わざとルーターになりすます人は防げません
+- **LAN 内のすべての機器が、ログイン画面にアクセスできます。** 来客のデバイス、家電、乗っ取られた機器も含まれます。来客には、別の Wi-Fi（ゲスト用）を使用してもらってください。
+  パスキーがなければ、ログインはできません
+- **LAN 内の機器は、接続を妨害することもできます。** LAN の機器どうしが相手を見つける仕組みを妨害されると、接続が切断され、妨害が続く間は接続できません。この方法でログインされることはありません
+- **ほかの人がパスワードを知っている Wi-Fi は、許可しないでください。** 店舗やホテルの Wi-Fi、来客にパスワードを教えた Wi-Fi などです。パスワードを知っている人は、
+  見分けのつかない偽の Wi-Fi を設置できます。ゲートウェイは、偽の Wi-Fi を区別できません
+- 有線では、ルーターの MAC アドレスでネットワークを判別します。これにより、別のネットワークで誤って待ち受けることを防ぎます。ただし、意図的にルーターになりすます攻撃は防げません
 
-見分け方は次のとおりです。
+ネットワークを判別する条件は次のとおりです。
 
 | | 待ち受ける条件 |
 |---|---|
-| Wi-Fi | 保存してあるその接続でつながっていると NetworkManager が答え、その接続が、全員で同じパスワードを使う方式（WPA2・WPA3 のパーソナル）であること。パスワードのない Wi-Fi と、人ごとにログインする Wi-Fi（エンタープライズ）は使えない |
-| 有線 | 既定のルーターが、`router:` に書いた MAC アドレスで応答すること。NetworkManager があれば、その接続でつながっていることも要る |
+| Wi-Fi | 保存済みのその接続が有効であることを NetworkManager で確認でき、その接続が、全員で同じパスワードを使用する方式（WPA2・WPA3 のパーソナル）であること。パスワードのない Wi-Fi と、ユーザーごとにログインする Wi-Fi（エンタープライズ）は使用できません |
+| 有線 | デフォルトルーターが、`router:` に指定した MAC アドレスで応答すること。NetworkManager を使用している場合は、その接続が有効であることも必要です |
 
-- どちらも、そのインターフェースに、範囲の中のアドレスがちょうど 1 つあることが要ります。Wi-Fi の行に `router:` を足すこともできます
-- VPN のときと同じく、ホスト自身のブラウザからは、この名前で開けません。ほかの人も使うホストには向きません
-- つながり方が変わると、すぐに気付いて確かめ直します。変わらなくても 2 秒ごとに確かめます。許したネットワークだと分からなくなれば、待ち受けをやめて接続も切ります。
-  パソコンがスリープした後は、確かめ終わるまで何も受け付けません
-- ケーブルはつながったまま、その先だけが替わったとき（スイッチングハブを別のネットワークにつないだときなど）は、気付くまでに数秒かかります。
-  ルーターが ping に答えない場合は、最長で約 1 分です。その間は、別のネットワークからもログインの画面まで届きます。ルーターが一度いなくなった後やゲートウェイを起動した後は、待ち受けを始めるまでにも、同じくらいかかることがあります
-- 使えないもの：ルーターのない有線のネットワーク、ブリッジなどの仮想のインターフェース、NetworkManager を使わない Wi-Fi
-- 許せるネットワークは 1 つだけです。家でも外でも使いたいなら、VPN のほうが向いています
+- どちらの場合も、そのインターフェースに、範囲内のアドレスがちょうど 1 つあることが必要です。Wi-Fi の行に `router:` を追加することもできます
+- VPN の場合と同様に、ホスト自身のブラウザから、この名前でページを開くことはできません。複数のユーザーが使用するホストには適していません
+- 接続が変化すると、ゲートウェイは変化を検出して再確認します。変化がない場合も、2 秒ごとに確認します。許可したネットワークであることを確認できなくなると、待ち受けを停止し、接続を切断します。
+  コンピューターがスリープから復帰した後は、確認が完了するまで接続を受け付けません
+- ケーブルを接続したまま、その先の機器だけが変わった場合（スイッチングハブを別のネットワークに接続した場合など）は、検出までに数秒かかります。
+  ルーターが ping に応答しない場合は、最長で約 1 分かかります。その間は、別のネットワークからもログイン画面にアクセスできます。ルーターが一時的に応答しなくなった後や、ゲートウェイの起動後は、待ち受けを開始するまでに同程度の時間がかかることがあります
+- 次の環境では使用できません：ルーターのない有線ネットワーク、ブリッジなどの仮想インターフェース、NetworkManager を使用しない Wi-Fi
+- 許可できるネットワークは 1 つだけです。自宅と外出先の両方で使用する場合は、VPN のほうが適しています
 
-## 4. パスキーを登録する
+## 4. パスキーの登録
 
-1. ゲートウェイが動いている状態で、登録用の URL をホストで発行します。URL が使えるのは 1 回だけで、10 分で無効になります
+1. ゲートウェイの動作中に、ホストで登録用の URL を発行します。URL は 1 回だけ使用でき、10 分で無効になります
 
    ```sh
-   y2-remote-gateway enroll --admin --label phone     # 最初の 1 つは管理者にする
-   y2-remote-gateway enroll --label laptop            # 2 つ目から（管理者にしないとき）
+   y2-remote-gateway enroll --admin --label phone     # 最初のパスキーは管理者として登録する
+   y2-remote-gateway enroll --label laptop            # 2 つ目以降（管理者にしない場合）
    ```
 
-2. 表示された `https://…/enroll#token=…` を、登録したい端末のブラウザで開き、パスキーを作ります
-3. 次からは `https://<名前>:8443/`（構成に合わせた URL）を開き、パスキーでログインします
-4. パスキーの一覧を見る、ラベルを変える、消すときは、管理者のパスキーでログインして `/admin` を開きます
+2. 表示された `https://…/enroll#token=…` を、登録するデバイスのブラウザで開き、パスキーを作成します
+3. 次回からは、`https://<名前>:8443/`（構成に応じた URL）を開き、パスキーでログインします
+4. パスキーの一覧表示、ラベルの変更、削除を行うには、管理者のパスキーでログインして `/admin` を開きます
 
-## 5. 操作のない接続を切る時間を変える
+## 5. 操作のない接続を切断するまでの時間の変更
 
-既定では、操作のないまま 30 分たつと切れます。その 1 分前に予告が出ます。時間は `idle-timeout` と `idle-warn` で変えます。
+既定では、操作のない状態が 30 分続くと切断されます。切断の 1 分前に通知が表示されます。時間は、`idle-timeout` と `idle-warn` で変更できます。
 
-ゲートウェイが動いていれば、次のコマンドで、再起動せずに変えられます。次の接続から効きます（[SETTINGS.ja.md](SETTINGS.ja.md)）。
+ゲートウェイの動作中は、次のコマンドを使用すると、再起動せずに変更できます。変更は次の接続から有効になります（[SETTINGS.ja.md](SETTINGS.ja.md)）。
 
 ```sh
 y2-remotectl config set idle-timeout=2m idle-warn=1m
 ```
 
-起動する前に値を確かめるには、`y2-remote-gateway check-idle -idle-timeout 2m -idle-warn 1m` を使います。
+起動する前に値を確認するには、`y2-remote-gateway check-idle -idle-timeout 2m -idle-warn 1m` を実行します。
 
-設定ファイルを書き換えて、一時的に短くして試すこともできます。sudo は要りません。再起動すると、接続中の端末は切れます。
+設定ファイルを編集し、一時的に時間を短くしてテストすることもできます。sudo は必要ありません。再起動すると、接続中のデバイスは切断されます。
 
 ```sh
 mkdir -p ~/.config/y2-remote
 printf 'idle-timeout = 2m\nidle-warn = 1m\n' >> ~/.config/y2-remote/gateway.conf
 chmod 0600 ~/.config/y2-remote/gateway.conf
 systemctl --user restart y2-remote-gateway.service
-journalctl --user -u y2-remote-gateway --since -1min | grep 'idle disconnect'   # setting="disconnect after 2m0s (warn 1m0s before)"（2 分で切り、1 分前に予告する）
+journalctl --user -u y2-remote-gateway --since -1min | grep 'idle disconnect'   # setting="disconnect after 2m0s (warn 1m0s before)"（2 分で切断し、その 1 分前に通知する）
 ```
 
-試し終わったら、足した 2 行を消し、もう一度 `systemctl --user restart y2-remote-gateway.service` を実行します。
+確認が終わったら、追加した 2 行を削除し、もう一度 `systemctl --user restart y2-remote-gateway.service` を実行します。
 
-## 6. ヘッドレスセッション（任意。システムの設定を変える）
+## 6. ヘッドレスセッション（任意。システムの設定を変更）
 
-ホストの前の画面を使わず、GDM のヘッドレスセッションの中でヘルパーを動かせます。手順は [contrib/system/README.ja.md](../contrib/system/README.ja.md) にあります。
-パッケージを入れただけでは、何も変わりません。スクリプトの中身を読み、必要なものだけを root で実行してください。
+ホストの画面を使用せず、GDM のヘッドレスセッションの中でヘルパーを動作させることができます。手順は、[contrib/system/README.ja.md](../contrib/system/README.ja.md) に記載しています。
+パッケージをインストールしただけでは、システムの設定は変更されません。スクリプトの内容を確認し、必要なものだけを root で実行してください。
 
-## 7. ファイルの場所・更新・削除
+## 7. ファイルの場所・アップデート・アンインストール
 
-### 何がどこにあるか
+### ファイルの場所
 
-| 場所 | 中身 | `apt remove` | `apt purge` |
+| 場所 | 内容 | `apt remove` | `apt purge` |
 |---|---|---|---|
-| `/usr/bin/y2-remote-gateway`・`y2-remotectl`・`y2-remote-settings`、`/usr/libexec/y2-remote/`、`/usr/share/y2-remote/`、`/usr/share/doc/y2-remote/`、ユーザーユニット | プログラム | 消える | 消える |
-| `/etc/y2-remote/gateway.conf`・`helper.conf` | システムの設定 | 残る | 消える |
+| `/usr/bin/y2-remote-gateway`・`y2-remotectl`・`y2-remote-settings`、`/usr/libexec/y2-remote/`、`/usr/share/y2-remote/`、`/usr/share/doc/y2-remote/`、ユーザーユニット | プログラム | 削除される | 削除される |
+| `/etc/y2-remote/gateway.conf`・`helper.conf` | システムの設定 | 残る | 削除される |
 | `/etc/y2-remote/tls/`、システムグループ `y2-remote-tls` | TLS の証明書と秘密鍵 | 残る | 残る |
 | `~/.config/y2-remote/` | 自分の設定と、登録したパスキー（`credentials/`） | 残る | 残る |
-| `~/.local/state/y2-remote/` | 監査ログ、確定を待っている設定の変更、入力の診断（「診断を保存」で送ったものだけ） | 残る | 残る |
-| `~/.config/systemd/user/y2-remote-*.service.d/` | 自分で置いたドロップイン（2 章） | 残る | 残る |
-| `~/Downloads/y2-remote/` | クリップボードの共有で受け取ったファイル | 残る | 残る |
-| `$XDG_RUNTIME_DIR/y2-remote/` | ソケット（ログアウトすると消える） | 残る | 残る |
+| `~/.local/state/y2-remote/` | 監査ログ、確定待ちの設定の変更、入力の診断情報（「診断を保存」で送信したものだけ） | 残る | 残る |
+| `~/.config/systemd/user/y2-remote-*.service.d/` | 自分で追加したドロップイン（2 章） | 残る | 残る |
+| `~/Downloads/y2-remote/` | クリップボードの共有で受信したファイル | 残る | 残る |
+| `$XDG_RUNTIME_DIR/y2-remote/` | ソケット（ログアウトすると削除される） | 残る | 残る |
 
-contrib/system のスクリプトは、ほかの場所も変えます。変える場所と戻し方は、[contrib/system/README.ja.md](../contrib/system/README.ja.md) にあります。
+contrib/system のスクリプトは、これ以外の場所も変更します。変更する場所と元に戻す方法は、[contrib/system/README.ja.md](../contrib/system/README.ja.md) に記載しています。
 
-### 更新
+### アップデート
 
-新しい版の .deb を入れてから、サービスを自分で再起動します。接続中の端末は切れます。
+新しいバージョンの .deb パッケージをインストールしてから、サービスを再起動します。接続中のデバイスは切断されます。
 
 ```sh
 systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
 ```
 
-ゲートウェイとヘルパーは自分のユーザーのセッションで動いているので、パッケージを入れても自動では再起動しません。
-再起動するまでは、古いゲートウェイが新しいページを配るので、ホストの画面の代わりに知らせが出ることがあります。
+ゲートウェイとヘルパーは自分のユーザーセッションで動作しているため、パッケージをインストールしても、自動では再起動されません。
+再起動するまでは、古いゲートウェイが新しい Web ページを配信するため、ホストの画面の代わりに通知が表示されることがあります。
 
-### 削除
+### アンインストール
 
-上から順に実行します。2 は、パッケージの中のスクリプトを使うので、パッケージを消す前に行ってください。
+上から順に実行します。2 では、パッケージに含まれるスクリプトを使用するため、パッケージを削除する前に実行してください。
 
 ```sh
-# 1. 自分のユーザーで、サービスを止める
+# 1. y2-remote を使用しているユーザーで、サービスを停止する
 systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service
-# 2. パッケージのほかに設定したものを戻す（使ったものだけ）
+# 2. パッケージのインストール以外に行った設定を元に戻す（使用したものだけ）
 sudo tailscale serve --https=443 off
 sudo bash /usr/share/y2-remote/contrib/system/teardown-headless-session.sh "$USER"
 sudo bash /usr/share/y2-remote/contrib/system/headless-static-user.sh --restore "$USER"
 sudo bash /usr/share/y2-remote/contrib/system/lid-ignore.sh --restore
 sudo bash /usr/share/y2-remote/contrib/system/disable-system-rdp.sh --restore
-loginctl disable-linger            # ほかに使っているものがなければ
-# 3. パッケージを消す（purge は /etc/y2-remote/*.conf も消す）
+loginctl disable-linger            # ほかの用途で使用していない場合
+# 3. パッケージを削除する（purge では /etc/y2-remote/*.conf も削除される）
 sudo apt purge y2-remote
-# 4. 自分のデータを消す。登録したパスキーと監査ログは、元に戻せない
+# 4. 自分のデータを削除する。登録したパスキーと監査ログは、元に戻せない
 rm -r ~/.config/y2-remote ~/.local/state/y2-remote
 rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
-# 5. 証明書の置き場所とグループを消す。パッケージが作ったもので、purge では消えない（証明書を置いていなくても行う）
+# 5. 証明書用のディレクトリとグループを削除する。パッケージが作成したもので、purge では削除されない（証明書を置いていない場合も実行する）
 sudo rm -r /etc/y2-remote && sudo groupdel y2-remote-tls
 ```
 
-端末に保存したパスキーは、この手順では消えません。それぞれの端末の、パスワードを管理する機能で消してください。
-端末ごとの設定と覚えた語は、端末のブラウザに残っています。ブラウザで、このページのデータを消してください。
+デバイスに保存されたパスキーは、この手順では削除されません。各デバイスのパスワード管理機能で削除してください。
+デバイスごとの設定と学習した単語は、デバイスのブラウザに保存されています。ブラウザで、このページのデータを削除してください。
