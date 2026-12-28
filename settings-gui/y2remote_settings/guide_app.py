@@ -10,7 +10,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango  # noqa: E402
 
 from . import APP_ID, protocol  # noqa: E402
 from .guide import SERVICES, Guide, GuideError, effect, valid_name  # noqa: E402
@@ -36,6 +36,32 @@ def button(text, on_click, *classes, **props):
         b.add_css_class(c)
     b.connect("clicked", lambda *_a: on_click())
     return b
+
+
+class Code(Gtk.Widget):
+    """A QR code, dark on white in any color scheme, with the margin that readers need.
+
+    Drawn without cairo, whose Python binding for GTK is a package of its own."""
+
+    def __init__(self, rows):
+        super().__init__(width_request=260, height_request=260, halign=Gtk.Align.CENTER)
+        self.rows = rows
+        self.update_property([Gtk.AccessibleProperty.LABEL], [_("QR code for registration")])
+
+    def do_snapshot(self, snapshot):
+        width, height, n = self.get_width(), self.get_height(), len(self.rows) + 8
+        size = max(1, min(width, height) // n)  # whole pixels, so that no gaps are drawn
+        left, top = (width - size * n) // 2, (height - size * n) // 2
+
+        def fill(color, x, y, w, h):
+            rgba = Gdk.RGBA()
+            rgba.parse(color)
+            snapshot.append_color(rgba, Graphene.Rect().init(left + x * size, top + y * size, w * size, h * size))
+        fill("white", 0, 0, n, n)
+        for y, row in enumerate(self.rows):
+            for x, dark in enumerate(row):
+                if dark == "1":
+                    fill("black", x + 4, y + 4, 1, 1)
 
 
 class GuideWindow(Adw.ApplicationWindow):
@@ -418,7 +444,7 @@ class GuideWindow(Adw.ApplicationWindow):
         self.page(_("Scan this with your device"),
                   _("Use the camera of the device that you want to connect from. It must be in the same network as you chose (for Tailscale: Tailscale is on). It then asks you to make a passkey."),
                   back=self.look, next_label=_("New Code"), on_next=self.enroll, step=6)
-        self.code_area = self.qr(enrolled["qr"])
+        self.code_area = Code(enrolled["qr"])
         self.box.append(self.code_area)
         self.state = label(_("Waiting for the device"), "heading", accessible_role=Gtk.AccessibleRole.STATUS)
         self.box.append(self.state)
@@ -460,27 +486,6 @@ class GuideWindow(Adw.ApplicationWindow):
                   _('To add another device, open this guide again. To remove one, open the address above with "admin" at its end, on the first device. If you lose a device, do that at once.'))
         self.note(_("If it stops working"), _("The gateway can look for the cause and say what to do. It only looks and changes nothing."))
         self.box.append(self.trouble_button(self.show_done))
-
-    def qr(self, rows):
-        """The code, dark on white in any color scheme, with the margin that readers need."""
-        n = len(rows) + 8
-        area = Gtk.DrawingArea(content_width=260, content_height=260, halign=Gtk.Align.CENTER)
-        area.update_property([Gtk.AccessibleProperty.LABEL], [_("QR code for registration")])
-
-        def draw(_area, cr, width, height):
-            size = max(1, min(width, height) // n)  # whole pixels, so that no gaps are drawn
-            left, top = (width - size * n) // 2, (height - size * n) // 2
-            cr.set_source_rgb(1, 1, 1)
-            cr.rectangle(left, top, size * n, size * n)
-            cr.fill()
-            cr.set_source_rgb(0, 0, 0)
-            for y, row in enumerate(rows):
-                for x, dark in enumerate(row):
-                    if dark == "1":
-                        cr.rectangle(left + (x + 4) * size, top + (y + 4) * size, size, size)
-            cr.fill()
-        area.set_draw_func(draw)
-        return area
 
     # ---- Other ----
 

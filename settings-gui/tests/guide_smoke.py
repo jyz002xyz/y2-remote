@@ -17,7 +17,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Graphene, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk  # noqa: E402
 
 import test_guide  # noqa: E402
 from y2remote_settings import guide, guide_app, i18n, protocol  # noqa: E402
@@ -75,15 +75,42 @@ def wait_for(text):
     check(True, text)
     if shots:
         wait_for.n += 1
-        p = Gtk.WidgetPaintable(widget=win)
-        s = Gtk.Snapshot()
-        w, h = win.get_width(), win.get_height()
-        p.snapshot(s, w, h)
-        tex = win.get_native().get_renderer().render_texture(s.to_node(), Graphene.Rect().init(0, 0, w, h))
-        tex.save_to_png(os.path.join(shots, f"{want_lang or 'en'}-{wait_for.n}.png"))
+        picture().save_to_png(os.path.join(shots, f"{want_lang or 'en'}-{wait_for.n}.png"))
 
 
 wait_for.n = 0
+
+
+def picture(part=None):
+    """The window as it is on the screen, or a part of it."""
+    w, h = win.get_width(), win.get_height()
+    node, end = None, GLib.get_monotonic_time() + 10_000_000
+    while node is None and GLib.get_monotonic_time() < end:  # broadway draws only now and then while nobody looks
+        GLib.MainContext.default().iteration(False)
+        s = Gtk.Snapshot()
+        Gtk.WidgetPaintable(widget=win).snapshot(s, w, h)
+        node = s.to_node()
+        GLib.usleep(5000)
+    area = Graphene.Rect().init(0, 0, w, h)
+    if part:
+        at = part.compute_bounds(win)[1]
+        area = Graphene.Rect().init(round(at.origin.x), round(at.origin.y), part.get_width(), part.get_height())
+    return win.get_native().get_renderer().render_texture(node, area)
+
+
+def drawn_code(widget, n):
+    """The QR code as it is on the screen: rows of 0 (light) and 1 (dark), n of them, without the margin."""
+    tex = picture(widget)
+    data, stride = Gdk.TextureDownloader.new(tex).download_bytes()
+    data, w, h = data.get_data(), tex.get_width(), tex.get_height()
+    size = min(w, h) // (n + 8)
+    left, top = (w - size * (n + 8)) // 2, (h - size * (n + 8)) // 2
+
+    def dark(x, y):  # the pixel in the middle of a square, and the opposite corners
+        return {data[(top + y * size + d) * stride + (left + x * size + d) * 4] < 128 for d in (0, size // 2, size - 1)}
+    out = ["".join({(True,): "1", (False,): "0"}.get(tuple(dark(x, y)), "?") for x in range(n + 8)) for y in range(n + 8)]
+    check(all(set(r) == {"0"} for r in out[:4] + out[-4:]) and all(r[:4] == r[-4:] == "0000" for r in out), "the margin of the code is light")
+    return [r[4:-4] for r in out[4:-4]]
 
 
 def drive():
@@ -135,6 +162,7 @@ def drive():
     win.next.emit("clicked")
     wait_for(_("Scan this with your device"))
     check(fake.files() == written, "trying again works, and the answers are not needed any more")
+    check(drawn_code(win.code_area, len(qr)) == qr, "the code is drawn")
     clipboard = win.get_clipboard()
     win.copy("https://x/enroll#token=x", secret=True)
     check(clipboard.get_content() is not None, "the address is copied")
