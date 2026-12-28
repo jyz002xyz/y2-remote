@@ -356,3 +356,21 @@ jobs:
       - name: Install, update and remove it
         shell: pwsh
         run: ./packaging/windows/test-msi.ps1 -Msi dist/y2-remote_0.0.1-ci_amd64.msi -Update dist/y2-remote_0.0.2-ci_amd64.msi -Disposable
+      # For checks by hand on a real Windows desktop. Not a release: unsigned, and gone after a week
+      - name: Record the SHA-256 of the test installers
+        run: |
+          cd dist
+          echo "commit $GITHUB_SHA" >| TEST-ONLY-UNSIGNED.txt
+          sha256sum y2-remote_0.0.1-ci_amd64.msi y2-remote_0.0.2-ci_amd64.msi >> TEST-ONLY-UNSIGNED.txt
+          cat TEST-ONLY-UNSIGNED.txt
+      - name: Upload the test installers
+        if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-only-unsigned-windows-installer
+          path: |
+            dist/y2-remote_0.0.1-ci_amd64.msi
+            dist/y2-remote_0.0.2-ci_amd64.msi
+            dist/TEST-ONLY-UNSIGNED.txt
+          if-no-files-found: error
+          retention-days: 7

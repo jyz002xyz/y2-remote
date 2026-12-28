@@ -97,6 +97,9 @@ The shortest way to operate the desktop you normally use from a phone or another
 **The HTTPS certificate makes this machine's name and your tailnet's name public**: every certificate is recorded in a public log (Certificate Transparency), and an entry cannot be removed.
 If the name says something you do not want others to read, rename the machine in Tailscale before you start, or [choose another certificate](#choosing-a-certificate).
 
+**If other people have accounts on this machine too, do not use the setup below as it is.** Use the [direct TLS setup](docs/CONFIGURATION.md#direct-tls-setup-tls-terminated-by-the-gateway),
+with a certificate of your own: its settings replace those in step 1, step 4 is left out, and the address you open ends in `:8443`.
+
 Run everything as your own user, not as root. Replace `host1.tailnet-example.ts.net` with this machine's name, shown by `tailscale status --peers=false --json | grep DNSName` (without the final dot).
 
 1. Create the configuration file. The gateway refuses a file that others can write to, so make it private

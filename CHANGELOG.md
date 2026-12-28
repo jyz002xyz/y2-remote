@@ -6,38 +6,17 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 ## Unreleased
 
-- The gateway can listen on your own WireGuard (or TUN) VPN instead of Tailscale: `listen = network:8443` with `allow-network`.
-  It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
-- It can also listen on your own LAN, only while it recognizes that network. Every device in the LAN then reaches the login page: read
-  [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) first. Linux only
 - `also-listen = network` listens on Tailscale and on your LAN or VPN at the same time, so that a device at home connects without Tailscale
   ([Over the LAN at home](docs/CONFIGURATION.md#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only
-- `y2-remote-gateway networks` prints the settings for the networks the host is connected to, and `y2-remote-gateway doctor` looks for
-  what keeps devices from connecting and says what to do
 - `helper-trust = low` is for a host that may be taken over, such as a virtual machine used to open untrusted files: nothing copied
   there reaches your device's clipboard without a tap ([Configuration](docs/CONFIGURATION.md))
 - "Gestures…" in the Settings tab chooses what a long press, a three-finger tap and four-finger swipes do, and the speed and direction
   of scrolling. The choices are kept for your passkey, so your other browsers get them too ([Client](docs/SETTINGS.md#8-client))
-- "Learn words": the words learned so far are forgotten once, because older versions learned them by looser rules. "Forget learned
-  words" and the switch now also apply to other tabs of the same browser, and a word next to a punctuation mark without a space is
-  not learned
-- Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
-- Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
-  lost before, mostly noticed in Chrome and Chromium
-- Text committed into a password field of an application is now typed as keys, as documented, and is refused if it cannot be typed.
-  Password fields were not recognized before; what is still not covered is in
-  [When the scene cannot be determined](docs/SECURE-INPUT.md#when-the-scene-cannot-be-determined)
 - Text from an input method no longer goes through the clipboard for a whole connection now and then, because switching to the direct
   method had failed once at the start
 - When IBus is restarted on the host, text from an input method arrives again a few seconds later. You had to reconnect before
-- Headless sessions: the first letter you type after connecting now arrives. It was usually lost before
-- Sharing could go on when a device connected again right after the stop button was pressed on the host. It now stays stopped until
-  "Reconnect" is pressed
-- Keeping new settings after the gateway got halfway through reverting them really keeps them
-- The audit log names the sources with the most failures also when their lines are left out
 - What you typed or clicked while the connection was interrupted for more than about 5 seconds no longer reaches the host late, when the
   connection is back. The page says that it was not sent
-- Documentation: do not make devices trust a self-signed certificate
 - Documentation: the .deb also works on Debian 13, and how to use the optional sandbox drop-ins with the package's configuration files
 - Windows 11 (x64) hosts: a trial version, through Tailscale only. The installer is not signed: read
   [docs/WINDOWS.md](docs/WINDOWS.md) before opening it
@@ -52,6 +31,36 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - Windows: the event log, which other users of the computer can read, no longer shows when the screen was locked or a UAC prompt was open
 - Windows: the services and helpers run with more of the restrictions that Windows offers, and another account can no longer take the
   name of the secure helper's pipe
+
+## 0.1.0-rc.3
+
+The third pre-release. The limitations of 0.1.0-rc.1 still apply, except that Tailscale is no longer the only way to connect. To
+update, install the new .deb the same way and restart the services as your own user ([Updating](docs/CONFIGURATION.md#updating)).
+Settings and passkeys are kept, and nothing changes in where the gateway listens unless you set `allow-network`.
+
+- The gateway can listen on your own WireGuard (or TUN) VPN instead of Tailscale: `listen = network:8443` with `allow-network`.
+  It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
+- It can also listen on your own LAN, only while it recognizes that network. Every device in the LAN then reaches the login page: read
+  [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) first. Linux only
+- `y2-remote-gateway networks` prints the settings for the networks the host is connected to, and `y2-remote-gateway doctor` looks for
+  what keeps devices from connecting and says what to do
+- "Learn words": the words learned so far are forgotten once, because older versions learned them by looser rules. "Forget learned
+  words" and the switch now also apply to other tabs of the same browser, and a word next to a punctuation mark without a space is
+  not learned
+- Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
+- Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
+  lost before, mostly noticed in Chrome and Chromium
+- Text committed into a password field of an application is now typed as keys, as documented, and is refused if it cannot be typed.
+  Password fields were not recognized before; what is still not covered is in
+  [When the scene cannot be determined](docs/SECURE-INPUT.md#when-the-scene-cannot-be-determined)
+- Headless sessions: the first letter you type after connecting now arrives. It was usually lost before
+- Sharing could go on when a device connected again right after the stop button was pressed on the host. It now stays stopped until
+  "Reconnect" is pressed
+- Keeping new settings after the gateway got halfway through reverting them really keeps them
+- The audit log names the sources with the most failures also when their lines are left out
+- Documentation: do not make devices trust a self-signed certificate
+- Not tried on real hardware yet: that the gateway recognizes the network again after the computer slept. It was tried in virtual
+  machines only
 
 ## 0.1.0-rc.2
 
