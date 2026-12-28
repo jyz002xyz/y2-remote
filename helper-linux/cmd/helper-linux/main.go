@@ -89,9 +89,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError) // a mistake in the arguments goes through fail, too
 	sock := flag.String("socket", defSock, "IPC socket to listen on")
 	fail := func(code int) {
-		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, *sock)
+		s := *sock
+		if v, ok := conffile.Explicit(os.Args[1:], "socket"); ok { // the arguments may not have been parsed yet
+			s = v
+		}
+		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, s)
 		os.Exit(code)
 	}
 	capture := flag.String("capture", mutter.CaptureAuto, "screen capture method: auto (virtual monitor if there is no physical monitor, i.e. in a headless session; otherwise the physical monitor) / monitor / virtual")
@@ -115,7 +120,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
 		fail(2)
 	}
-	flag.Parse()
+	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	} else if err != nil {
+		fail(2)
+	}
 
 	level := slog.LevelInfo
 	if *debug {

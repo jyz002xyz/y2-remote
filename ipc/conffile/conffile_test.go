@@ -58,6 +58,9 @@ func TestExplicitPath(t *testing.T) {
 			t.Errorf("%v: %q %v", c.args, got, ok)
 		}
 	}
+	if got, ok := Explicit([]string{"-nonsense", "-config", "/a", "--socket=/s"}, "socket"); got != "/s" || !ok {
+		t.Errorf("another flag after a mistake: %q %v", got, ok)
+	}
 }
 
 func TestLoadAndOverride(t *testing.T) {

@@ -70,7 +70,11 @@ func userConfigDir() (string, error) {
 }
 
 // ExplicitPath returns the value of -config (--config, -config=...) if args contain it.
-func ExplicitPath(args []string) (string, bool) {
+func ExplicitPath(args []string) (string, bool) { return Explicit(args, FlagName) }
+
+// Explicit returns the value of the given flag if args contain it. Unlike flag parsing it does not stop at a mistake in
+// another argument.
+func Explicit(args []string, flagName string) (string, bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -80,10 +84,10 @@ func ExplicitPath(args []string) (string, bool) {
 		if len(a)-len(name) == 0 || len(a)-len(name) > 2 {
 			continue
 		}
-		if v, ok := strings.CutPrefix(name, FlagName+"="); ok {
+		if v, ok := strings.CutPrefix(name, flagName+"="); ok {
 			return v, true
 		}
-		if name == FlagName && i+1 < len(args) {
+		if name == flagName && i+1 < len(args) {
 			return args[i+1], true
 		}
 	}

@@ -348,6 +348,9 @@ func TestLockInstead(t *testing.T) {
 	if lockInstead(log, d, sock); d.count() != 0 {
 		t.Error("locked under a helper that is running")
 	}
+	if lockInstead(log, d, sock+"2"); d.count() != 0 {
+		t.Error("a helper on another socket in the same directory locked for this one")
+	}
 	l.Close()
 	if lockInstead(log, d, sock); d.count() != 1 {
 		t.Errorf("%d locks", d.count())
