@@ -1,5 +1,6 @@
 """Tests for the setup guide without its window (guide.py). Commands are replaced; files are in a temporary directory."""
 
+import fcntl
 import json
 import os
 import stat
@@ -173,8 +174,14 @@ class GuideTest(unittest.TestCase):
                 self.assertIsNone(self.g.saved())
                 self.assertFalse(self.g.resume(nets))
         self.g.save()
-        with mock.patch.object(protocol, "call", return_value={"status": {}}):
+        with mock.patch.object(protocol, "call", return_value={"status": {"network": LINE}}):
             self.g.start()
+            self.answers["gateway enroll"] = (1, "", "no answer")
+            with self.assertRaises(GuideError):
+                self.g.enroll()
+            self.g.start()  # trying again: the answers are still known
+            self.answers["gateway enroll"] = (0, "{}", "")
+            self.g.enroll()
         self.assertEqual(self.files(), [])  # the setup is done
         self.g.forget()  # nothing to remove: no error
 
@@ -245,21 +252,140 @@ class GuideTest(unittest.TestCase):
         with self.assertRaisesRegex(GuideError, "no such unit"):
             self.g.start()
 
+    def test_unconfirmed_change(self):
+        """A change that waits to be confirmed would undo what the guide writes, so it has to be settled first."""
+        self.g.name = NAME
+        plan = self.g.plan()
+        self.put(self.g.pending, json.dumps({"file": self.g.conf, "phase": "trial"}))
+        self.assertEqual([c.run for c in self.failed()], [["y2-remotectl recover"]])
+        with self.assertRaises(GuideError):
+            self.g.write(plan)
+        self.assertEqual(self.files(), ["s/y2-remote/settings-pending.json"])
+        for other in (json.dumps({"file": "/elsewhere/gateway.conf"}), "{", "[]", "{}"):  # the gateway ignores these
+            self.put(self.g.pending, other)
+            self.assertEqual(self.failed(), [])
+        self.g.write(plan)
+
+    def test_started_with_other_settings(self):
+        """The gateway must run with what was shown; otherwise it is stopped, and no code is made."""
+        self.g.network, self.g.name = Network("wifi", line=LINE), "host1.example.net"
+        good = {k: {"key": k, "value": v, "source": "file"} for k, v in self.g.values() if k != "allow-network"}
+        good["ice-ip"] = {"key": "ice-ip", "value": "", "source": "default"}
+        good["allow-host"]["value"] = "other.example.net,host1.example.net"  # with the one in /etc
+
+        def start(items=good, **status):
+            with mock.patch.object(protocol, "call", return_value={"items": list(items.values()), "status": {"network": LINE, **status}}):
+                self.g.start()
+        start()
+        for name, items, status in (
+                ("listen", {**good, "listen": {"key": "listen", "value": "127.0.0.1:8443", "source": "default"}}, {}),
+                ("rp-id", {**good, "rp-id": {"key": "rp-id", "value": "old.example.net", "source": "file"}}, {}),
+                ("allow-host", {**good, "allow-host": {"key": "allow-host", "value": "xhost1.example.net", "source": "file"}}, {}),
+                ("ice-ip", {**good, "ice-ip": {"key": "ice-ip", "value": "192.0.2.1", "source": "admin"}}, {}),
+                ("allow-network", good, {"network": "10.0.0.0/8 if:eth0"}),
+                ("also-listen", good, {"tailnet_state": "up"})):
+            with self.subTest(name):
+                self.g.save()
+                with self.assertRaisesRegex(GuideError, f": {name}$"):
+                    start(items, **status)
+                self.assertEqual(self.calls[-1], ["systemctl", "--user", "disable", "--now", *guide.SERVICES])
+                self.assertTrue(os.path.exists(self.g.answers))
+
+    def test_funnel(self):
+        """Funnel is found wherever Tailscale keeps it, and nothing that cannot be understood counts as good."""
+        at, web = NAME + ":8443", {NAME + ":8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8443"}}}}
+        off = ["sudo tailscale funnel --https=8443 off"]
+        for name, more, want in (
+                ("another port", {"Web": {**GOOD_SERVE["Web"], **web}, "AllowFunnel": {at: True}}, off),
+                ("in a terminal", {"Foreground": {"id1": {"Web": web, "AllowFunnel": {at: True}}}}, off),
+                ("plain TCP", {"AllowFunnel": {NAME + ":10000": True}}, ["sudo tailscale funnel --https=10000 off"]),
+                ("strange port", {"Web": {**GOOD_SERVE["Web"], NAME + ":1;id": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}},
+                                  "AllowFunnel": {NAME + ":1;id": True}}, []),
+                ("strange value", {"AllowFunnel": [at]}, [])):
+            with self.subTest(name):
+                self.answers["tailscale serve"] = (0, json.dumps({**GOOD_SERVE, **more}), "")
+                self.assertEqual([c.run for c in self.failed()], [want])
+        page = {NAME + ":10000": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}
+        unrelated = {**GOOD_SERVE, "Web": {**GOOD_SERVE["Web"], **page}, "AllowFunnel": {NAME + ":10000": True, NAME + ":443": False}}
+        self.answers["tailscale serve"] = (0, json.dumps(unrelated), "")
+        self.assertEqual(self.failed(), [])
+        for strange in ("[]", "3", "null", '{"Web": 1}', '{"Web": {"%s:443": []}}' % NAME, ""):
+            with self.subTest(strange):
+                self.answers["tailscale serve"] = (0, strange, "")
+                self.assertEqual(len(self.failed()), 1)
+
+    def test_funnel_turned_on_later(self):
+        self.g.name = NAME
+        plan = self.g.plan()
+        self.answers["tailscale serve"] = (0, json.dumps({**GOOD_SERVE, "AllowFunnel": {NAME + ":443": True}}), "")
+        with self.assertRaises(GuideError):
+            self.g.write(plan)
+        self.assertEqual(self.files(), [])
+        with mock.patch.object(protocol, "call", return_value={"status": {}}), self.assertRaises(GuideError):
+            self.g.enroll()
+        self.assertFalse(any("enroll" in c for c in self.calls))
+        self.g.network = Network("wifi", line=LINE)  # nothing of Tailscale is needed
+        self.g.write(plan)
+
+    def test_running(self):
+        """The lock of the gateway counts too: its admin socket may be somewhere else."""
+        self.g.name = NAME
+        plan = self.g.plan()
+        self.put(self.g.lock, "")
+        self.assertFalse(self.g.running())
+        with open(self.g.lock, "rb") as f:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            self.assertTrue(self.g.running())
+            with self.assertRaises(GuideError):
+                self.g.write(plan)
+        self.assertFalse(self.g.running())
+
+    def test_hidden_text(self):
+        """Lines end where the gateway ends them, and a file that a window cannot show in full is not changed."""
+        self.assertEqual(merge_conf("web = /x\r\nrp-id = a.b\r\n", [("rp-id", "n.e")]), "web = /x\n\nrp-id = n.e\n")
+        self.assertEqual(merge_conf("# a\u2028rp-id = b\n", [("rp-id", "n.e")]), "# a\u2028rp-id = b\n\nrp-id = n.e\n")
+        self.g.name = NAME
+        self.put(self.g.conf, "# caf\u00e9 \u65e5\u672c\tx\nidle-timeout = 10m\n")
+        self.g.plan()
+        for c in "\x0b\x0c\r\x1c\x85\u2028\u2029\u202e\u200b\x00":
+            with self.subTest(repr(c)):
+                with open(self.g.conf, "w", encoding="utf-8", newline="") as f:
+                    f.write(f"# a{c}rp-id = b\n")
+                with self.assertRaises(GuideError):
+                    self.g.plan()
+
+    def test_copies_are_kept(self):
+        self.g.name = NAME
+        with mock.patch.object(guide.time, "strftime", return_value=".now"):
+            for n in range(3):
+                self.put(self.g.conf, f"# {n}\n")
+                self.g.write(self.g.plan())
+        kept = [guide.read_file(self.g.conf + s) for s in (".now.old", ".now-2.old", ".now-3.old")]
+        self.assertEqual(kept, ["# 0\n", "# 1\n", "# 2\n"])
+
+    def test_doctor_did_not_finish(self):
+        for answer in ((2, json.dumps({"findings": [{"state": "ok", "text": "fine"}]}), "stopped"), (0, '{"findings": []}', "stopped")):
+            self.answers["gateway doctor"] = answer
+            self.put(self.g.conf, "")
+            self.assertEqual([c.hints for c in self.failed()], [["stopped"]])
+            self.assertEqual([(c.state, c.hints) for c in self.g.trouble()], [("fail", ["stopped"])])
+
     def test_devices(self):
-        store = os.path.join(self.g.credentials, NAME + ".json")
-        self.answers["gateway enroll"] = (0, json.dumps({"urls": ["https://x/enroll#token=t"], "expires": 1, "qr": ["1"]}), "")
-        reply = {"items": [{"key": "rp-id", "value": NAME}], "status": {"clients": 0}}
-        with mock.patch.object(protocol, "call", return_value=reply):
+        self.answers["gateway enroll"] = (0, json.dumps({"urls": ["https://x/enroll#token=t"], "expires": 4e9, "qr": ["1"]}), "")
+        status = {"clients": 0, "passkeys": 0}
+        with mock.patch.object(protocol, "call", return_value={"status": status}):
             e = self.g.enroll()
-            self.assertIn("--admin", self.calls[-1])  # the first one
+            self.assertIn("--first", self.calls[-1])  # the gateway decides whether it is the first one
+            self.assertNotIn("--admin", self.calls[-1])
             self.assertEqual(self.g.progress(e), "waiting")
-            self.put(store, json.dumps({"credentials": [{}]}))
-            self.assertEqual(self.g.progress(e), "registered")
-            reply["status"]["clients"] = 1
+            self.assertEqual(self.g.progress({**e, "expires": 1}), "expired")
+            status["passkeys"] = 1
+            self.assertEqual(self.g.progress({**e, "expires": 1}), "registered")
+            status["clients"] = 1
             self.assertEqual(self.g.progress(e), "connected")
             e = self.g.enroll()
-            self.assertNotIn("--admin", self.calls[-1])
             self.assertEqual(self.g.progress(e), "waiting")  # another device that is connected does not count
+        self.put(os.path.join(self.g.credentials, NAME + ".json"), json.dumps({"credentials": [{}]}))
         self.g.name = "other.example.net"
         self.assertEqual(self.g.other_passkeys(), [NAME])
         self.g.name = NAME

@@ -67,7 +67,9 @@ class GuideWindow(Adw.ApplicationWindow):
         self.toasts = Adw.ToastOverlay()
         self.toasts.set_child(view)
         self.set_content(self.toasts)
-        self.connect("close-request", lambda *_a: self.stop_poll())
+        self.writing = False  # the settings are being written and started: no way back until that is done
+        self.address_copied = False  # the clipboard holds the address for registration
+        self.connect("close-request", lambda *_a: self.writing or self.leave_code())
         self.go_back = lambda: None
         self.show_start()
 
@@ -75,7 +77,7 @@ class GuideWindow(Adw.ApplicationWindow):
 
     def page(self, title, text="", back=None, next_label=None, on_next=None, ready=True, hint="", step=0):
         """Start a page and return its box. step: which of STEPS it is, from 1 (0: none of them)."""
-        self.stop_poll()
+        self.leave_code()
         self.busy += 1
         self.radios = []  # the choices on the page, in their order
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=18, margin_bottom=24,
@@ -160,8 +162,9 @@ class GuideWindow(Adw.ApplicationWindow):
         self.go_back = back
         self.work(_("Checking…"), self.guide.trouble, done)
 
-    def copy(self, text):
+    def copy(self, text, secret=False):
         Gdk.Display.get_default().get_clipboard().set(text)
+        self.address_copied = secret
         self.toasts.add_toast(Adw.Toast(title=_("Copied"), timeout=2))
 
     def choices(self, options, selected, on_change):
@@ -175,25 +178,31 @@ class GuideWindow(Adw.ApplicationWindow):
                 radio.set_group(first)
             radio.connect("toggled", lambda r, n=i: r.get_active() and on_change(n))
             self.radios.append(radio)
-            row = Adw.ActionRow(title=title, subtitle=text, use_markup=False, sensitive=usable, activatable_widget=radio)
+            row = Adw.ActionRow(use_markup=False, title=title, subtitle=text, sensitive=usable, activatable_widget=radio)
             row.add_prefix(radio)
             group.add(row)
         self.box.append(group)
 
-    def work(self, text, job, done):
-        """Run job in a thread behind a spinner page, then done(result). Errors get a page of their own."""
+    def work(self, text, job, done, stay=False):
+        """Run job in a thread behind a spinner page, then done(result). Errors get a page of their own.
+
+        With stay, the page and the window cannot be left meanwhile (for a job that changes something)."""
         back = self.go_back
-        self.page(text, back=back)
+        self.page(text, back=None if stay else back)
+        self.go_back = back
         self.box.append(Gtk.Spinner(spinning=True, width_request=32, height_request=32))
+        self.writing = stay
         turn = self.busy
 
         def finish(result, error):
+            if stay:
+                self.writing = False
             if turn != self.busy:
                 return GLib.SOURCE_REMOVE  # the page was left meanwhile
             if error is None:
                 done(result)
             else:
-                self.failed(str(error), back, lambda: self.work(text, job, done))
+                self.failed(str(error), back, lambda: self.work(text, job, done, stay))
             return GLib.SOURCE_REMOVE
 
         def body():
@@ -287,7 +296,11 @@ class GuideWindow(Adw.ApplicationWindow):
         else:
             self.note(_("Every device on this network can reach the login page"),
                       _("Only devices with a registered passkey get in. Still, do not use a network that guests or people you do not trust also use."))
-            entry = Adw.EntryRow(title=_("Name of this computer in your domain (such as host1.example.net)"), text=g.name or g.guess_name())
+            try:
+                name = g.name or g.guess_name()
+            except GuideError:
+                name = ""  # the settings file cannot be read: the preparation page says so
+            entry = Adw.EntryRow(title=_("Name of this computer in your domain (such as host1.example.net)"), text=name)
             g.name = entry.get_text().strip().lower()
 
             def changed(row):
@@ -385,12 +398,13 @@ class GuideWindow(Adw.ApplicationWindow):
 
     def write(self):
         def job():
-            self.guide.write(self.plan)
-            self.plan = []  # "Try Again" only starts and registers
+            if self.plan is not None:
+                self.guide.write(self.plan)
+                self.plan = None  # "Try Again" only starts and registers
             self.guide.start()
             return self.guide.enroll()
         self.go_back = self.look
-        self.work(_("Starting…"), job, self.show_code)
+        self.work(_("Starting…"), job, self.show_code, stay=True)
 
     # ---- 6. Device ----
 
@@ -404,7 +418,8 @@ class GuideWindow(Adw.ApplicationWindow):
         self.page(_("Scan this with your device"),
                   _("Use the camera of the device that you want to connect from. It must be in the same network as you chose (for Tailscale: Tailscale is on). It then asks you to make a passkey."),
                   back=self.look, next_label=_("New Code"), on_next=self.enroll, step=6)
-        self.box.append(self.qr(enrolled["qr"]))
+        self.code_area = self.qr(enrolled["qr"])
+        self.box.append(self.code_area)
         self.state = label(_("Waiting for the device"), "heading", accessible_role=Gtk.AccessibleRole.STATUS)
         self.box.append(self.state)
         self.box.append(label(_("It works once, for ten minutes. Whoever scans it can register, so do not show it to anyone else."), "dim-label"))
@@ -412,7 +427,7 @@ class GuideWindow(Adw.ApplicationWindow):
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
         inner.append(label(_("The first time, the page may take a minute to open.")))
         inner.append(label(_("You can also copy the address to the device. It is as secret as the code.")))
-        inner.append(button(_("Copy the Address"), lambda: self.copy(url), halign=Gtk.Align.START))
+        inner.append(button(_("Copy the Address"), lambda: self.copy(url, secret=True), halign=Gtk.Align.START))
         inner.append(self.trouble_button(lambda: self.show_code(enrolled)))
         more.set_child(inner)
         self.box.append(more)
@@ -424,6 +439,10 @@ class GuideWindow(Adw.ApplicationWindow):
         except (protocol.GatewayError, OSError, ValueError):
             return GLib.SOURCE_CONTINUE
         if state == "waiting":
+            return GLib.SOURCE_CONTINUE
+        self.code_area.set_visible(False)  # it cannot be used any more
+        if state == "expired":
+            self.state.set_label(_('This code is too old. Press "New Code".'))
             return GLib.SOURCE_CONTINUE
         if state == "registered":
             self.state.set_label(_("The passkey is registered. Now log in on the device."))
@@ -464,6 +483,14 @@ class GuideWindow(Adw.ApplicationWindow):
         return area
 
     # ---- Other ----
+
+    def leave_code(self):
+        """Stop waiting for the device, and take the address for registration out of the clipboard if it is still there."""
+        self.stop_poll()
+        clipboard = Gdk.Display.get_default().get_clipboard()
+        if self.address_copied and clipboard.is_local():
+            clipboard.set_content(None)
+        self.address_copied = False
 
     def stop_poll(self):
         if self.poll:

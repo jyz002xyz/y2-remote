@@ -18,7 +18,7 @@ import (
 func fakeGateway(t *testing.T, h admin.HandlerFunc) (string, *[]admin.Request) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "rt", "admin.sock")
-	srv, err := admin.Listen(path, func(bool, string) (admin.Response, error) { return admin.Response{}, nil }, slog.New(slog.DiscardHandler))
+	srv, err := admin.Listen(path, func(bool, bool, string) (admin.Response, error) { return admin.Response{}, nil }, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

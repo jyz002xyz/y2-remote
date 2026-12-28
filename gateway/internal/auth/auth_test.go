@@ -221,6 +221,42 @@ func TestStoreSignCountRegression(t *testing.T) {
 
 // ---- Enrollment tokens ----
 
+// A token for the first passkey makes an administrator only if there is none when the enrollment completes, and only
+// the newest one of this kind is valid
+func TestEnrollFirst(t *testing.T) {
+	s := testService(t, []string{"http://localhost:8443"})
+	old, e, err := s.IssueEnroll(false, true, "")
+	if err != nil || !e.Admin {
+		t.Fatalf("the first one: %+v, %v", e, err)
+	}
+	other, _, _ := s.IssueEnroll(false, false, "")
+	tok, _, _ := s.IssueEnroll(false, true, "")
+	if _, ok := s.Tokens.Lookup(old); ok {
+		t.Fatal("the earlier token is still valid")
+	}
+	for _, v := range []string{other, tok} {
+		if _, ok := s.Tokens.Lookup(v); !ok {
+			t.Fatal("a token that should be valid is not")
+		}
+	}
+	first, _ := s.Tokens.Consume(tok)
+	if first.Admin || !first.First {
+		t.Fatalf("the token decides already: %+v", first)
+	}
+	for i, want := range []bool{true, false} { // both were issued before any passkey was registered
+		admin, err := s.Store.add(Record{Credential: webauthn.Credential{ID: []byte{byte(i)}}}, true)
+		if err != nil || admin != want || s.Store.Records()[i].Admin != want {
+			t.Fatalf("passkey %d: admin %v, %v", i, admin, err)
+		}
+	}
+	if _, e, _ = s.IssueEnroll(false, true, ""); e.Admin || s.makesAdmin(first) {
+		t.Fatal("an administrator although there are passkeys")
+	}
+	if _, _, err = s.IssueEnroll(true, true, ""); err == nil {
+		t.Fatal("admin and first together")
+	}
+}
+
 func TestTokensOneTimeAndExpiry(t *testing.T) {
 	tk := NewTokens()
 	now := time.Unix(1_000_000, 0)

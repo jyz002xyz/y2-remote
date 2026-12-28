@@ -4,7 +4,7 @@
 // Usage:
 //
 //	gateway [flags]                           start the gateway
-//	gateway enroll [--admin] [--label NAME]   ask the running gateway to issue an enrollment token
+//	gateway enroll [--admin | --first] [--label NAME]   ask the running gateway to issue an enrollment token
 //	gateway check-idle [-idle-timeout DUR]    check the idle disconnect timing
 //	gateway check-config [flags]              print the settings that would take effect, and check them
 //	gateway service-layout                    Windows: create (as an elevated administrator) or check the service layout
@@ -752,11 +752,12 @@ func runEnroll(args []string) int {
 	_, defAdmin := defaultPaths()
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
 	isAdmin := fs.Bool("admin", false, "issue a token that enrolls an administrator (can list and delete credentials)")
+	first := fs.Bool("first", false, "issue a token that enrolls an administrator only if no passkey is registered yet; an earlier token issued with --first is no longer valid")
 	label := fs.String("label", "", "label for the passkey to enroll (e.g. phone, security-key)")
 	adminSock := fs.String("admin-socket", defAdmin, "the gateway's admin socket")
 	asJSON := fs.Bool("json", false, "print the URLs and a QR code of the first one for programs")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway enroll [--admin] [--label NAME] [--json]")
+		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway enroll [--admin | --first] [--label NAME] [--json]")
 		fmt.Fprintln(fs.Output(), "Asks the running gateway to issue a single-use enrollment token valid for 10 minutes, and prints the enrollment URL.")
 		fs.PrintDefaults()
 	}
@@ -765,7 +766,7 @@ func runEnroll(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	r, err := admin.Enroll(*adminSock, *isAdmin, *label)
+	r, err := admin.Enroll(*adminSock, *isAdmin, *first, *label)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cannot issue an enrollment token:", err)
 		return 1

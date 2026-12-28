@@ -877,7 +877,7 @@ func (m *Manager) Status() admin.Status {
 	}
 	if m.info != nil {
 		i := m.info.Info()
-		st.URLs, st.Clients, st.Helper, st.Sound = i.URLs, i.Clients, i.Helper, i.Sound
+		st.URLs, st.Clients, st.Passkeys, st.Helper, st.Sound = i.URLs, i.Clients, i.Passkeys, i.Helper, i.Sound
 		st.Network, st.NetworkState, st.TailnetState = i.Network, i.NetworkState, i.TailnetState
 	}
 	return st

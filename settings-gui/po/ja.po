@@ -253,8 +253,38 @@ msgstr "このパソコンを、自分の Tailscale のネットワークにつ�
 msgid "Tailscale answers on port 443, for your own devices only, and passes them on to the gateway."
 msgstr "Tailscale が 443 番のポートで自分の端末からの接続だけを受け、ゲートウェイに渡します。"
 
-msgid "What Tailscale publishes on port 443 is no longer reachable, neither from the internet nor from your own network."
-msgstr "Tailscale が 443 番のポートで公開しているものに、インターネットからも自分のネットワークからもつながらなくなります。"
+msgid "What Tailscale publishes on this port is no longer reachable, neither from the internet nor from your own network."
+msgstr "Tailscale がこのポートで公開しているものに、インターネットからも自分のネットワークからもつながらなくなります。"
+
+msgid "If it runs in a terminal, stop it there with Ctrl+C."
+msgstr "端末で動かしている場合は、その端末で Ctrl+C を押して止めてください。"
+
+msgid "Tailscale makes the gateway public on the internet (Funnel). Turn that off first."
+msgstr "Tailscale がゲートウェイをインターネットに公開しています（Funnel）。先に止めてください。"
+
+msgid "Tailscale publishes something else on the internet (Funnel)"
+msgstr "Tailscale が、ほかのものをインターネットに公開しています（Funnel）"
+
+msgid "It does not lead to y2-remote."
+msgstr "y2-remote にはつながっていません。"
+
+msgid "A change made in the settings window or with y2-remotectl was not confirmed"
+msgstr "設定の画面か y2-remotectl で行った変更が、確かめ待ちのまま残っています"
+
+msgid "The gateway would take it back when it starts, and with it what this guide writes. This command takes it back now."
+msgstr "このままでは、ゲートウェイが始まるときにその変更を取り消し、この案内が書いた設定も元に戻します。次のコマンドで、先に取り消してください。"
+
+msgid "{path} contains characters that cannot be shown. Remove them in an editor first."
+msgstr "{path} に、表示できない文字が入っています。先にエディターで取り除いてください。"
+
+msgid "Tailscale has changed since the last check: {text}"
+msgstr "調べた後に、Tailscale の状態が変わりました：{text}"
+
+msgid "The gateway started with other settings than the ones shown, so it was stopped again. What differs: {keys}"
+msgstr "ゲートウェイが、お見せしたものと違う設定で始まったので、止めました。違う項目：{keys}"
+
+msgid "This code is too old. Press \"New Code\"."
+msgstr "この符号は期限が切れました。「新しい符号」を押してください。"
 
 msgid "publish it again the way you did before"
 msgstr "前と同じ方法で、もう一度公開します"

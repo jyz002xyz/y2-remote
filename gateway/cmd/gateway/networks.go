@@ -51,7 +51,7 @@ type listed struct {
 func (r *report) list(cs []lannet.Candidate) []listed {
 	out := []listed{}
 	for _, c := range cs {
-		l := listed{Kind: "wired", Interface: c.Interface, Address: c.Address.String()}
+		l := listed{Kind: "wired", Interface: strings.Trim(printable(c.Interface), "\""), Address: c.Address.String()}
 		switch c.Kind {
 		case lannet.KindWifi:
 			l.Kind = "wifi"

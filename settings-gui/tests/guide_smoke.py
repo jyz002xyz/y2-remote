@@ -27,13 +27,14 @@ want_lang = sys.argv[1] if len(sys.argv) > 1 else None
 shots = os.environ.get("Y2_GUIDE_SHOTS")
 fake = test_guide.GuideTest()
 tmp = tempfile.TemporaryDirectory()
-fake_status = {"on": False, "clients": 0}
+fake_status = {"on": False, "clients": 0, "passkeys": 0, "rp-id": "old.example.net"}
 
 
 def call(request, path=None, timeout=5.0):
     if not fake_status["on"]:
         raise protocol.Unavailable("not running")
-    return {"items": [{"key": "rp-id", "value": test_guide.NAME}], "status": {"clients": fake_status["clients"]}}
+    return {"items": [{"key": "rp-id", "value": fake_status["rp-id"], "source": "file"}],
+            "status": {k: fake_status[k] for k in ("clients", "passkeys")}}
 
 
 def run(argv, env=None, timeout=20):
@@ -124,11 +125,26 @@ def drive():
     wait_for(_("Ready to start with this"))
     check(all(w.text.rstrip("\n") in texts(win.box) for w in win.plan) and len(win.plan) == 2, "the files are shown in full")
     check(fake.files() == answers, "still nothing was written")
+    written = ["c/systemd/user/y2-remote-helper.service.d/seat0.conf", "c/y2-remote/gateway.conf"]
+    win.next.emit("clicked")
+    win.close()
+    check(not win.back.get_visible() and win.get_visible(), "it cannot be left while it writes")
+    wait_for(_("This did not work"))  # the gateway does not run with what was shown
+    check(not fake_status["on"] and fake.files() == written + answers, "it was stopped again")
+    fake_status["rp-id"] = test_guide.NAME
     win.next.emit("clicked")
     wait_for(_("Scan this with your device"))
-    check(fake.files() == ["c/systemd/user/y2-remote-helper.service.d/seat0.conf", "c/y2-remote/gateway.conf"],
-          "the files are written, and the answers are not needed any more")
-    fake.put(os.path.join(win.guide.credentials, test_guide.NAME + ".json"), '{"credentials": [{}]}')
+    check(fake.files() == written, "trying again works, and the answers are not needed any more")
+    clipboard = win.get_clipboard()
+    win.copy("https://x/enroll#token=x", secret=True)
+    check(clipboard.get_content() is not None, "the address is copied")
+    win.enrolled["expires"] = 0
+    wait_for(_('This code is too old. Press "New Code".'))
+    check(not win.code_area.get_visible(), "the old code is not shown")
+    win.next.emit("clicked")
+    wait_for(_("Scan this with your device"))
+    check(clipboard.get_content() is None, "the address is taken out of the clipboard")
+    fake_status["passkeys"] = 1
     wait_for(_("The passkey is registered. Now log in on the device."))
     fake_status["clients"] = 1
     wait_for(_("Connected"))
@@ -180,7 +196,7 @@ fake.dir = tmp.name
 qr = ["1" * 25, "10" * 12 + "1"] * 12 + ["1" * 25]
 if os.environ.get("Y2_GUIDE_QR"):  # rows of a real code, for a picture that can be scanned
     qr = os.environ["Y2_GUIDE_QR"].split(",")
-fake.answers["gateway enroll"] = (0, test_guide.json.dumps({"urls": [f"https://{test_guide.NAME}/enroll#token=x"], "expires": 0, "qr": qr}), "")
+fake.answers["gateway enroll"] = (0, test_guide.json.dumps({"urls": [f"https://{test_guide.NAME}/enroll#token=x"], "expires": 4e9, "qr": qr}), "")
 protocol.call = call
 Adw.init()
 a = Adw.Application(application_id="io.github.jyz002xyz.Y2RemoteGuideTest", flags=Gio.ApplicationFlags.NON_UNIQUE)

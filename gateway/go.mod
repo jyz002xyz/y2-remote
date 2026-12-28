@@ -15,6 +15,7 @@ require (
 	github.com/pion/rtp v1.10.6
 	github.com/pion/webrtc/v4 v4.2.30
 	golang.org/x/sys v0.51.0
+	rsc.io/qr v0.2.0
 )
 
 require (
@@ -42,7 +43,6 @@ require (
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
-	rsc.io/qr v0.2.0 // indirect
 )
 
 replace github.com/jyz002xyz/y2-remote/ipc => ../ipc
