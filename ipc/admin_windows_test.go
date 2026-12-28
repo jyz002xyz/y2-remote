@@ -190,8 +190,11 @@ func TestServiceAdminPipe(t *testing.T) {
 		}
 	}
 
+	// Asked of the token itself: the default owner does not tell, it can be the user also for an elevated administrator
+	// (the CI runners). TestServiceAdminNeedsElevation has the client without elevation in either case
+	elevated := windows.GetCurrentProcessToken().IsElevated()
 	owner, _ := winacl.DefaultOwner()
-	elevated := winacl.IsSystemOrAdministrators(owner)
+	t.Logf("elevated=%v default owner=%v", elevated, owner)
 	type result struct {
 		err error
 	}

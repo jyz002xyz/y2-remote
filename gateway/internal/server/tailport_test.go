@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -94,8 +95,24 @@ type bothTest struct {
 
 const tailTest, lanTest = "127.0.0.2", "127.0.0.3"
 
+// needLoopbacks skips the test on macOS, where only 127.0.0.1 of the loopback network is configured (also-listen is refused
+// there anyway). Everywhere else a missing address is a failure, so that these tests cannot disappear unnoticed.
+func needLoopbacks(t *testing.T) {
+	t.Helper()
+	l, err := net.Listen("tcp4", tailTest+":0")
+	if err == nil {
+		_ = l.Close()
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS has no second loopback address:", err)
+	}
+	t.Fatal(err)
+}
+
 func newBothTest(t *testing.T) *bothTest {
 	t.Helper()
+	needLoopbacks(t)
 	s := newTestServer(t, bothConfig())
 	s.log = slog.New(slog.DiscardHandler)
 	b := &bothTest{Server: s, stopped: make(chan struct{}), log: filepath.Join(t.TempDir(), "audit.log")}
