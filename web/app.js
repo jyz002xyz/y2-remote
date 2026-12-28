@@ -2731,6 +2731,7 @@
   let keyPage = 0;
   let keyrowSig = '';
   const modButtons = new Map(); // modifier id -> button
+  const padButtons = new Map(); // of the own keyboard: key id -> button element. Up here: showModStates runs while the page is loading
 
   function sendSoft(evs, src) {
     for (const e of evs) sendKey(e.code, e.down, e.mods, src);
@@ -2912,7 +2913,6 @@
   let padRows = null;        // Y2SoftKeys.padKeys
   let padSig = '';
   let padFit = '';           // the size the labels were fitted to (fitPadLabels)
-  const padButtons = new Map(); // key id -> button element
   const padTouches = new Map(); // pointer id -> 'kbd' | 'pad' (a keyboard finger becomes 'pad' in a G2 gesture)
 
   try { nbOn = localStorage.getItem(NB_KEY) === '1'; } catch (_) { /* private mode */ }
