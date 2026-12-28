@@ -140,7 +140,9 @@ test('sliding from a held key drags; lifted without a slide it is the key', () =
   p.down(1, keyA, 0, 0); advance(SK.LONG_MS); p.up(1, 0, 0);
   assert.deepEqual(out, ['hold k-KeyA', 'key k-KeyA']);
   out.length = 0; advance(1000);
-  p.down(1, keyA, 0, 0); advance(SK.LONG_MS); p.move(1, 20, 0);
+  p.down(1, keyA, 0, 0); advance(SK.LONG_MS); p.move(1, 27, 0);
+  assert.deepEqual(out, ['hold k-KeyA']); // it may only tremble
+  p.move(1, 28, 0);
   assert.deepEqual(out, ['hold k-KeyA', 'gesture 1 slid drag']);
   out.length = 0; advance(1000);
   p.down(1, keyA, 0, 0); advance(SK.LONG_MS - 1); p.move(1, 20, 0); advance(1000);
@@ -192,7 +194,9 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
   let t = 0;
   const a = T.createAfterSlide({ now: () => t });
   assert.equal(a.takes(0, 0), false);
-  a.lifted('slide', 0, 0);
+  a.lifted('slide', 0, 0, T.SLIDE_CLICK_PX - 1); // a finger that slipped while typing
+  assert.equal(a.takes(0, 0), false);
+  a.lifted('slide', 0, 0, T.SLIDE_CLICK_PX);
   t = T.AFTER_SLIDE_MS;
   assert.equal(a.takes(300, 300), true);
   t++;
@@ -204,7 +208,7 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
   t += T.DOUBLE_TAP_MS + 1;
   assert.equal(a.takes(100, 100), false);
   for (const end of [() => a.lifted('', 0, 0), () => a.end()]) {
-    a.lifted('slide', 0, 0);
+    a.lifted('slide', 0, 0, Infinity);
     end();
     assert.equal(a.takes(0, 0), false);
   }

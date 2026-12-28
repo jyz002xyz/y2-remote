@@ -2,8 +2,10 @@ package ibus
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -157,6 +159,26 @@ func TestLookField(t *testing.T) {
 		r.want("into an ordinary field", true)
 		if logs.Len() != 0 || reverted != 0 {
 			t.Errorf("reported %d times, logged:\n%s", reverted, &logs)
+		}
+
+		// An input method may have been chosen at the host: that is said, as before committed text
+		shell("mozc-jp")
+		cm.LookField()
+		if a.engine != EngineName || reverted != 1 || strings.Count(logs.String(), "mozc-jp") != 1 {
+			t.Errorf("engine %q, reported %d times, logged:\n%s", a.engine, reverted, &logs)
+		}
+
+		// ibus-daemon does not answer: the next clicks do not wait for it
+		a.err = context.DeadlineExceeded
+		cm.LookField()
+		asked2 := a.asked
+		if cm.LookField(); a.asked != asked2 {
+			t.Error("asked again at once")
+		}
+		a.err = nil
+		time.Sleep(noAnswerPause + time.Second)
+		if cm.LookField(); a.asked == asked2 {
+			t.Error("not asked any more")
 		}
 	})
 }

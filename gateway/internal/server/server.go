@@ -851,7 +851,7 @@ var (
 )
 
 // The practice page is index.html with practice.js before app.js: the same page, with a computer that exists only in the
-// browser. It does not use the host (no /ws)
+// browser. It does not use the host (no /ws): app.js sees the script tag and does not connect if practice.js did not run
 const (
 	appScript      = `<script src="/app.js"></script>`
 	practiceScript = `<script src="/practice.js"></script>`
@@ -884,7 +884,8 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		b, err := os.ReadFile(filepath.Join(s.cfg.WebDir, "index.html"))
-		if err != nil || bytes.Count(b, []byte(appScript)) != 1 {
+		_, serr := os.Stat(filepath.Join(s.cfg.WebDir, "practice.js"))
+		if err != nil || serr != nil || bytes.Count(b, []byte(appScript)) != 1 {
 			http.NotFound(w, r)
 			return
 		}

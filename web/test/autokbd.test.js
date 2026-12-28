@@ -12,12 +12,13 @@ function rig(on = true) {
     show: () => { if (r.room === false) return false; r.open = true; r.did.push('show'); return true; },
     hide: () => { r.open = false; r.did.push('hide'); },
     isOpen: () => r.open,
+    busy: () => !!r.busy,
     now: () => t,
     setTimer: (fn, ms) => { due = { fn, at: t + ms }; return 1; },
     clearTimer: () => { due = null; },
   });
   r.wait = (ms) => { t += ms; if (due && due.at <= t) { const f = due.fn; due = null; f(); } };
-  r.tapField = () => { r.a.tap(); r.wait(150); r.a.field(true); };
+  r.tapField = () => { r.a.tap(); r.wait(150); r.a.field(true); r.wait(A.AGAIN_MS - 150); };
   r.a.enable(on);
   return r;
 }
@@ -116,6 +117,25 @@ test('it does not close under the fingers, and where it had no room there is not
   const s = rig();
   s.room = false;
   s.tapField(); s.a.field(false); s.wait(5000);
+  assert.deepEqual(s.did, []);
+});
+
+test('nothing moves while a second tap can still come or a finger is down', () => {
+  const r = rig();
+  r.a.tap(); r.wait(150); r.a.field(true); r.wait(A.AGAIN_MS - 151);
+  assert.deepEqual(r.did, []);
+  r.busy = true; // the second touch, which drags to select
+  r.wait(1); r.wait(2000);
+  assert.deepEqual(r.did, []);
+  r.busy = false; r.wait(A.BUSY_MS);
+  assert.deepEqual(r.did, ['show']);
+  r.a.field(false);
+  r.busy = true; r.wait(A.HIDE_MS); r.wait(2000);
+  assert.deepEqual(r.did, ['show']);
+  r.busy = false; r.wait(A.BUSY_MS);
+  assert.deepEqual(r.did, ['show', 'hide']);
+  const s = rig(); // the field lost the focus meanwhile
+  s.a.tap(); s.a.field(true); s.wait(100); s.a.field(false); s.wait(5000);
   assert.deepEqual(s.did, []);
 });
 

@@ -20,6 +20,8 @@
     'Input blocked': '入力が届きません',
     'This page could not load all of its files (missing: {missing}). The gateway is probably older than this web page: rebuild the gateway and restart it.':
       'このページのファイルの一部を読み込めませんでした（足りないもの：{missing}）。ゲートウェイがこの web ページより古いと思われます。ゲートウェイを作り直して再起動してください。',
+    'Practice could not start. Nothing was connected. Load the page again.':
+      '操作の練習を始められませんでした。どこにもつないでいません。ページを読み込み直してください。',
     'HUD sections': 'HUD の項目',
     'Status': '状態',
     'Transfer': '転送',

@@ -966,7 +966,12 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 		var m ipc.Message
 		select {
 		case <-fieldLook:
-			h.lookField(cp)
+			cp.fieldLook = nil
+			select {
+			case <-closedOutside: // no longer ours: the next round ends it
+			default:
+				h.lookField(cp)
+			}
 			continue
 		case m = <-msgs:
 			// select takes either one when both are ready: what waited behind the stop must not be put into the host any

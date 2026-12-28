@@ -250,6 +250,12 @@ func TestWatchField(t *testing.T) {
 	if e.logs.Len() != 0 {
 		t.Errorf("logged:\n%s", e.logs)
 	}
+	watch(e.cp, true)
+	e.cp.cancel, e.cp.encDone, e.cp.ibusOn = func() {}, make(chan struct{}), false
+	close(e.cp.encDone)
+	if e.h.stopCapture(e.cp, endedByHelper, "test", false); reg.fn != nil {
+		t.Error("still watched after screen sharing")
+	}
 }
 
 // Text for a password field for which GNOME Shell selected a keyboard layout is typed as keys, with both methods, and

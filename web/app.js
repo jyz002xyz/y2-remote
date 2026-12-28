@@ -8,10 +8,15 @@
   // and stop. Kept in the order of index.html
   const missing = ['Y2I18n', 'Y2Session', 'Y2KeyChars', 'Y2KeyInput', 'Y2SoftKeys', 'Y2Layout', 'Y2Clipboard', 'Y2Touch',
     'Y2Cursor', 'Y2Sdp'].filter((k) => !window[k]);
-  if (missing.length > 0) {
+  // On the practice page (its script tag is there) nothing may reach the host: without practice.js, do not connect
+  const noPractice = !window.Y2Practice && document.querySelector('script[src$="/practice.js"]') !== null;
+  if (missing.length > 0 || noPractice) {
     const ti = window.Y2I18n || { msg: (key, vars) => ({ key, vars }), text: (m) => m.key.replace('{missing}', m.vars.missing) };
-    const m = ti.text(ti.msg('This page could not load all of its files (missing: {missing}). The gateway is probably older than this web page: rebuild the gateway and restart it.', { missing: missing.join(', ') }));
-    console.error(`y2-remote: missing parts of the web page (${missing.join(', ')}): the gateway is probably older than the web page`);
+    const m = ti.text(missing.length > 0
+      ? ti.msg('This page could not load all of its files (missing: {missing}). The gateway is probably older than this web page: rebuild the gateway and restart it.', { missing: missing.join(', ') })
+      : ti.msg('Practice could not start. Nothing was connected. Load the page again.', {}));
+    if (missing.length > 0) console.error(`y2-remote: missing parts of the web page (${missing.join(', ')}): the gateway is probably older than the web page`);
+    else console.error('y2-remote: practice.js did not run to its end; not connecting');
     const box = document.createElement('div');
     box.id = 'parts-missing';
     box.setAttribute('role', 'alert');
@@ -2957,6 +2962,7 @@
     },
     hide: () => { if (nbOn) setOwnKeyboard(false, true); },
     isOpen: () => !!nbActive || document.activeElement === sink,
+    busy: () => ptr.b !== 0 || touchRec.count > 0 || padTouches.size > 0,
   });
   let autoAsked = false; // the last watch_field on this connection
   autoAsk = (fresh) => { // fresh: a new connection, which was not asked yet
@@ -3064,6 +3070,11 @@
   });
   // On the 12 keys a slide is a flick, so there it is Space held as well
   function keysFace() { return nbFace === 'words' || (jaHook && jaHook.padMode() === 'flick') ? 'space' : 'slide'; }
+  // The keys only type where a finger that slips would do harm: in a password field and on a lock screen (a key missing),
+  // in the key input field, and with a modifier on (a click with Shift or Ctrl). The trackpad below them stays
+  function keysOnlyType() {
+    return typeof scene === 'string' && scene !== 'normal' || document.activeElement === kf.input || !!softMods && softMods.active();
+  }
   // The keys are pale while a touch on them goes to the trackpad
   let spaceHeld = false;
   let paleTimer = null;
@@ -3443,7 +3454,8 @@
     }
   }
   const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
-    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key), face: keysFace });
+    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key),
+    face: () => { const f = keysFace(); return f === 'slide' && keysOnlyType() ? 'apart' : f; } });
 
   // ---- Word suggestions (E1, 2026-12-22; web/suggest.js) ----
   // The strip between the HUD bar and the keyboard shows up to three words for the word typed on the own keyboard;
@@ -4188,12 +4200,13 @@
   const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref });
   padReset = () => { padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); showPale(); };
   // liftSlid lifts a finger that touched the keys and is on the trackpad, and says what the next touch on them is
-  function liftSlid(id, x, y) {
+  // (far: how far it got from where it touched)
+  function liftSlid(id, x, y, far) {
     slidIds.delete(id);
     const moved = trackpad.mode === 'one';
     padClicked = false;
     trackpad.up(id);
-    if (trackpad.size() === 0) afterSlide.lifted(padClicked ? 'click' : moved ? 'slide' : '', x, y);
+    if (trackpad.size() === 0) afterSlide.lifted(padClicked ? 'click' : moved ? 'slide' : '', x, y, far);
     showPale();
   }
 
@@ -4458,7 +4471,8 @@
   showShortcuts();
 
   // ---- fingers on the bottom part ----
-  const padPoints = new Map(); // pointer id -> { x, y } (the latest position, for a G2 hand-over)
+  // pointer id -> { x, y (the latest position, for a G2 hand-over), x0, y0 (where it touched), far (the farthest from there) }
+  const padPoints = new Map();
   function padKeyAt(ev) {
     const t = ev.target && ev.target.closest ? ev.target : null;
     const gap = t && t.closest('#nb-kbd .gap'); // beside A and L of the big keys: theirs
@@ -4469,20 +4483,22 @@
     ev.preventDefault(); // keep the focus where it is, no selection, no page gestures
     ev.stopPropagation();
     if (sugEl.contains(ev.target)) return; // the suggestion strip: its buttons take the tap (click), not the trackpad
-    padPoints.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    const point = { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, far: 0 };
+    padPoints.set(ev.pointerId, point);
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
     // A mouse has its own pointer: on the keys it only types. Beside a finger that slides on them, another one scrolls
     // with it, and shortly after a slide a tap clicks
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
-    const slid = onKeys && !mouse && (slidIds.size > 0 || afterSlide.takes(ev.clientX, ev.clientY));
+    const slid = onKeys && !mouse && (slidIds.size > 0 || !keysOnlyType() && afterSlide.takes(ev.clientX, ev.clientY));
     if (onKeys && !slid) {
       afterSlide.end();
       showPale();
       padTouches.set(ev.pointerId, 'kbd');
       keyPad.down(ev.pointerId, padKeyAt(ev), ev.clientX, ev.clientY, mouse);
     } else {
-      if (slid) { slidIds.add(ev.pointerId); showPale(); }
+      // (however short its slide is: this finger did not come to type)
+      if (slid) { point.far = Infinity; slidIds.add(ev.pointerId); showPale(); }
       padTouches.set(ev.pointerId, 'pad');
       trackpad.down(ev.pointerId, ev.clientX, ev.clientY);
     }
@@ -4493,12 +4509,14 @@
     ev.preventDefault();
     p.x = ev.clientX;
     p.y = ev.clientY;
+    p.far = Math.max(p.far, Math.hypot(p.x - p.x0, p.y - p.y0));
     if (padTouches.get(ev.pointerId) === 'pad') trackpad.move(ev.pointerId, ev.clientX, ev.clientY);
     else keyPad.move(ev.pointerId, ev.clientX, ev.clientY); // a flick key's direction (J2)
   });
   for (const type of ['pointerup', 'pointercancel']) {
     nbEl.addEventListener(type, (ev) => {
       const where = padTouches.get(ev.pointerId);
+      const p = padPoints.get(ev.pointerId);
       padTouches.delete(ev.pointerId);
       padPoints.delete(ev.pointerId);
       const slid = slidIds.has(ev.pointerId);
@@ -4513,7 +4531,7 @@
         slidIds.delete(ev.pointerId);
         showPale();
       } else if (slid) {
-        liftSlid(ev.pointerId, ev.clientX, ev.clientY);
+        liftSlid(ev.pointerId, ev.clientX, ev.clientY, p ? p.far : 0);
       } else {
         trackpad.up(ev.pointerId);
       }

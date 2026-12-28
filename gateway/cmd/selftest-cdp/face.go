@@ -270,6 +270,58 @@ func faceSlide(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := expect(ctx, lines, []check{{"[face] a tap on T is still a key", keyEcho("KeyT", "down", "")}}); err != nil {
 		return err
 	}
+
+	// A finger that slipped (30 px): the next tap types
+	time.Sleep(later)
+	drainLines(ctx, lines, 100*time.Millisecond)
+	if err := padSlide(ctx, cdp, 1, tx, ty, 30, 0); err != nil {
+		return err
+	}
+	if err := pale(false); err != nil {
+		return err
+	}
+	if err := tapPadKey(ctx, cdp, "k-KeyT"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] a short slide moved the pointer", motionEcho}, {"[face] a tap on T right after it is a key", keyEcho("KeyT", "down", "")}}); err != nil {
+		return err
+	}
+	// With a modifier on and in a password field, the keys only type
+	time.Sleep(later)
+	if err := tapPadKey(ctx, cdp, "m-ctrl"); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 100*time.Millisecond)
+	if err := padSlide(ctx, cdp, 1, tx, ty, 60, 20); err != nil {
+		return err
+	}
+	if err := pale(false); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] with Ctrl on, a slide from T is Ctrl+T", keyEcho("KeyT", "down", "ctrl")}}); err != nil {
+		return err
+	}
+	time.Sleep(later)
+	scene := func(s string) error {
+		_, err := evaluate(ctx, cdp, fmt.Sprintf(`window.__y2SelftestControl({type: 'input_scene', scene: %q}), 'ok'`, s))
+		return err
+	}
+	if err := scene("password"); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 100*time.Millisecond)
+	if err := padSlide(ctx, cdp, 1, tx, ty, 60, 20); err != nil {
+		return err
+	}
+	if err := pale(false); err != nil {
+		return err
+	}
+	if err := scene("normal"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] in a password field, a slide from T is the key", keyEcho("KeyT", "down", "")}}); err != nil {
+		return err
+	}
 	g, err := notebookGeom(ctx, cdp, "")
 	if err != nil {
 		return err

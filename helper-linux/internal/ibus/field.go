@@ -1,6 +1,10 @@
 package ibus
 
-import "time"
+import (
+	"context"
+	"errors"
+	"time"
+)
 
 // Whether a text field has the focus (WatchField). Two things that ibus-daemon and GNOME Shell do stand in the way
 // (measured 2026-12-28, IBus 1.5.34, GNOME 50):
@@ -91,7 +95,8 @@ func (b *Bus) engineSelected(name string) {
 
 // LookField brings the state that WatchField reports up to date if another engine was selected from outside: it selects
 // y2-remote-commit again, and in a password field then the other one, as ToPassword does. To be called a moment after a
-// click or a key that can have moved the focus. Like there, nothing is logged.
+// click or a key that can have moved the focus. Like there, a password field leaves nothing in the log. Outside of one, it
+// is reported as usual if the engine was not a plain keyboard layout: someone at the host may have chosen it.
 func (c *Committer) LookField() {
 	if time.Now().Before(c.pauseUntil) {
 		return
@@ -102,16 +107,30 @@ func (c *Committer) LookField() {
 	}
 	pb.BeginLook()
 	defer pb.EndLook()
-	if re, err := c.Switcher.Reassert(); err != nil || !re {
+	re, err := c.Switcher.Reassert()
+	if errors.Is(err, context.DeadlineExceeded) {
+		c.pauseUntil = time.Now().Add(noAnswerPause) // or every click would wait for it
+	}
+	if err != nil || !re {
+		return
+	}
+	c.Bus.WaitFocus(c.FocusWait)
+	if pb.AwaitPassword(fieldWait) {
+		pb.SettlePassword()
+	}
+	if !pb.Password() {
+		if c.Switcher.replacedLayout() {
+			c.Switcher.changedOutside()
+			return
+		}
+		c.Switcher.logBack()
+		if c.OnReassert != nil {
+			c.OnReassert()
+		}
 		return
 	}
 	c.Switcher.changedOutside() // neither this nor Yield is to be logged
-	c.Bus.WaitFocus(c.FocusWait)
-	if !pb.AwaitPassword(fieldWait) {
-		return
-	}
-	pb.SettlePassword()
-	if pb.Password() && c.Switcher.Yield() {
+	if c.Switcher.Yield() {
 		time.Sleep(yieldWait)
 	}
 }

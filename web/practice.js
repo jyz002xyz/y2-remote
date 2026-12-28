@@ -1,7 +1,8 @@
 // Practice (/practice, docs/SETTINGS.md "Practice"): the page as it is, with a computer that exists only in this file. The
 // gateway serves index.html with this script before app.js; it takes the place of the WebSocket and of WebRTC, so nothing
-// reaches the host, and the connection of another device stays as it is. app.js does not know about it: fingers,
-// keyboards and settings work the way they do with a computer, because it is the same code.
+// reaches the host, and the connection of another device stays as it is. app.js only checks that this script ran to its
+// end, or else it stops instead of connecting to the host. Fingers, keyboards and settings work the way they do with a
+// computer, because it is the same code.
 //
 // The computer is drawn into a canvas, whose stream is the video. It shows one exercise at a time (STEPS) and only
 // knows what a helper would get: positions, buttons, the wheel, keys and text.
@@ -169,7 +170,8 @@
     const s = w.state;
     const rect = (r, fill, line, radius = 14) => {
       g.beginPath();
-      g.roundRect(r.x, r.y, r.w, r.h, radius);
+      if (g.roundRect) g.roundRect(r.x, r.y, r.w, r.h, radius);
+      else g.rect(r.x, r.y, r.w, r.h); // older browsers
       if (fill) { g.fillStyle = fill; g.fill(); }
       if (line) { g.strokeStyle = line; g.lineWidth = 4; g.stroke(); }
     };
@@ -291,14 +293,6 @@
     leave: () => location.assign('/'),
     refused: () => toPage('control', { type: 'text_undelivered' }),
   });
-  let drawn = 0;
-  (function draw(ts) {
-    // At rest a few pictures a second, so that the page sees that the video goes on
-    const ripple = world.state.click && performance.now() - world.state.click.at < 550;
-    if (dirty || ripple || ts - drawn > 200) { dirty = false; drawn = ts; paint(g, world, client); frames++; }
-    requestAnimationFrame(draw);
-  })(0);
-
   class Channel extends EventTarget {
     constructor(label) { super(); this.label = label; this.readyState = 'connecting'; this.bufferedAmount = 0; }
     fire(type, init) {
@@ -391,8 +385,18 @@
 
   // What is typed for practice is not worth learning
   const NOT_KEPT = ['y2-remote.suggest.words2', 'y2-remote.ja-words'];
-  const setItem = Storage.prototype.setItem;
+  const { setItem, removeItem } = Storage.prototype;
   Storage.prototype.setItem = function (k, v) { if (!NOT_KEPT.includes(k)) setItem.call(this, k, v); };
+  Storage.prototype.removeItem = function (k) { if (!NOT_KEPT.includes(k)) removeItem.call(this, k); };
 
-  root.Y2Practice = { world }; // for the self-test
+  let drawn = 0;
+  (function draw(ts) {
+    // At rest a few pictures a second, so that the page sees that the video goes on
+    const ripple = world.state.click && performance.now() - world.state.click.at < 550;
+    if (dirty || ripple || ts - drawn > 200) { dirty = false; drawn = ts; paint(g, world, client); frames++; }
+    requestAnimationFrame(draw);
+  })(0);
+
+  // The last line: app.js connects only if this is here, so nothing above may be missing
+  root.Y2Practice = { world };
 })(typeof window !== 'undefined' ? window : globalThis);

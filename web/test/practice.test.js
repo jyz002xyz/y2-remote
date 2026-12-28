@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { W, H, STEPS, charOf, createWorld } = require('../practice.js');
 
 function world(layout = 'us') {
@@ -129,6 +130,64 @@ test('nonsense in a position is ignored', () => {
   w.motion({ x: NaN, y: 0.5 });
   w.input({ t: 'button', b: 0 });
   assert.deepEqual([w.state.x, w.state.y], [W / 2, H / 2]);
+});
+
+// A page in which practice.js and app.js run as scripts. has: what the canvas can draw, broken: practice.js did not load
+function page({ roundRect = true, broken = false } = {}) {
+  const used = [];
+  const any = new Proxy({}, { get: (_, k) => (k === 'measureText' ? () => ({ width: 1 }) : k === 'roundRect' && !roundRect ? undefined : () => {}), set: () => true });
+  const boxes = [];
+  class Real { constructor() { used.push('connected'); } }
+  class Storage { setItem(k) { used.push('set ' + k); } removeItem(k) { used.push('remove ' + k); } }
+  const w = {
+    WebSocket: Real, RTCPeerConnection: Real, Storage, EventTarget, Event, URL, performance, setTimeout, clearTimeout,
+    console: { error: (m) => used.push(m) },
+    fetch: async (u) => { used.push('fetch ' + u); },
+    requestAnimationFrame: () => {},
+    matchMedia: () => ({ matches: true }),
+    location: { protocol: 'https:', assign() {} },
+    document: {
+      createElement: () => ({ getContext: () => any, setAttribute() {} }),
+      querySelector: (s) => (s === 'script[src$="/practice.js"]' ? {} : null),
+      body: { appendChild: (b) => boxes.push(b.textContent) },
+    },
+    Y2I18n: { t: (k) => k, msg: (key, vars) => ({ key, vars }), text: (m) => m.key },
+    Y2KeyChars: { SYMBOLS: {} }, Y2KeyInput: { hostLayout: () => 'us' },
+  };
+  for (const k of ['Y2Session', 'Y2SoftKeys', 'Y2Layout', 'Y2Clipboard', 'Y2Touch', 'Y2Cursor', 'Y2Sdp']) w[k] = {};
+  w.window = w;
+  vm.createContext(w);
+  const run = (f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), w);
+  if (!broken) run('practice.js');
+  return { w, used, boxes, run, Real };
+}
+
+test('practice takes the place of the connection, also where the canvas cannot draw round corners', () => {
+  for (const roundRect of [true, false]) {
+    const { w, used, Real } = page({ roundRect });
+    assert.ok(w.Y2Practice, String(roundRect));
+    assert.notEqual(w.WebSocket, Real);
+    assert.notEqual(w.RTCPeerConnection, Real);
+    const s = new w.Storage();
+    for (const k of ['y2-remote.ja-words', 'other']) { s.setItem(k, ''); s.removeItem(k); }
+    assert.deepEqual(used, ['set other', 'remove other'], 'the words that were learned stay as they are');
+  }
+});
+
+test('without practice.js the practice page does not connect to the computer', () => {
+  const { used, boxes, run } = page({ broken: true });
+  run('app.js');
+  assert.deepEqual(boxes, ['Practice could not start. Nothing was connected. Load the page again.']);
+  assert.ok(!used.includes('connected') && !used.some((u) => u.startsWith('fetch')), used.join('; '));
+});
+
+test('the page connects only in the places that practice takes', () => {
+  const dir = path.join(__dirname, '..');
+  const at = (re) => fs.readdirSync(dir).filter((f) => f.endsWith('.js') && f !== 'practice.js')
+    .flatMap((f) => (fs.readFileSync(path.join(dir, f), 'utf8').match(re) || []).map(() => f));
+  assert.deepEqual(at(/new (?:window\.)?WebSocket\b/g), ['app.js']);
+  assert.deepEqual(at(/new (?:window\.)?RTCPeerConnection\b/g), ['app.js']);
+  assert.deepEqual(at(/\b(?:sendBeacon|EventSource|XMLHttpRequest|WebTransport)\b/g), []);
 });
 
 test('the words learned by the page have the names that practice leaves alone', () => {

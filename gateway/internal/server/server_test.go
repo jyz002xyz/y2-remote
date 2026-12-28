@@ -364,8 +364,11 @@ func TestPracticePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	index := filepath.Join(s.cfg.WebDir, "index.html")
-	if err := os.WriteFile(index, page, 0o644); err != nil {
-		t.Fatal(err)
+	script := filepath.Join(s.cfg.WebDir, "practice.js")
+	for f, b := range map[string][]byte{index: page, script: nil} {
+		if err := os.WriteFile(f, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h, c := s.Handler(), login(t, s)
 	const host = "localhost:8443"
@@ -387,7 +390,16 @@ func TestPracticePage(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" || rec.Header().Get("Clear-Site-Data") == "" {
 		t.Errorf("headers: %v", rec.Header())
 	}
-	// Without the place for the script, it would connect to the host
+	// Without the script or the place for it, it would connect to the host
+	if err := os.Remove(script); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(h, host, "/practice", c); rec.Code != http.StatusNotFound {
+		t.Errorf("without practice.js: %d", rec.Code)
+	}
+	if err := os.WriteFile(script, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(index, []byte("other"), 0o644); err != nil {
 		t.Fatal(err)
 	}

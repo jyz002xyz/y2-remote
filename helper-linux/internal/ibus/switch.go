@@ -156,6 +156,14 @@ func (s *Switcher) Yield() bool {
 	return s.on && strings.HasPrefix(s.outside, "xkb:") && s.API.SetGlobalEngine(s.outside) == nil
 }
 
+// replacedLayout reports whether the engine that Reassert last replaced is a plain keyboard layout, as GNOME Shell selects
+// for password fields.
+func (s *Switcher) replacedLayout() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.HasPrefix(s.outside, "xkb:")
+}
+
 // Restore switches back to the engine from before switching and removes the record. Returns the name of the engine
 // restored ("" if nothing was restored). Does nothing if not switched. May be called any number of times.
 func (s *Switcher) Restore() (string, error) {

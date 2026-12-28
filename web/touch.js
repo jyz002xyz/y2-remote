@@ -505,15 +505,17 @@
   // createAfterSlide says whether a touch on a key of the own keyboard is meant for the trackpad (2026-12-28). A finger
   // that slid on the keys moved the pointer, and what often follows is a click: for AFTER_SLIDE_MS a touch goes to the
   // trackpad. After a click only a touch at the same place does, for a double click. After anything else (scrolling,
-  // dragging) the keys are keys again at once.
-  const AFTER_SLIDE_MS = 700;
+  // dragging) the keys are keys again at once, and so they are after a way shorter than SLIDE_CLICK_PX: that may have been
+  // a finger that slipped while typing, and the next key must not click.
+  const AFTER_SLIDE_MS = 700, SLIDE_CLICK_PX = 40;
   function createAfterSlide(opts) {
     const now = (opts && opts.now) || (() => Date.now());
     let until = -Infinity, at = null;
     return {
-      // lifted: the last finger lifted. what: 'slide' (one finger moved the pointer), 'click' (at x, y) or anything else
-      lifted(what, x, y) {
-        until = what === 'slide' ? now() + AFTER_SLIDE_MS : what === 'click' ? now() + DOUBLE_TAP_MS : -Infinity;
+      // lifted: the last finger lifted. what: 'slide' (one finger moved the pointer; far: how far it got from where it
+      // touched), 'click' (at x, y) or anything else
+      lifted(what, x, y, far) {
+        until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + AFTER_SLIDE_MS : what === 'click' ? now() + DOUBLE_TAP_MS : -Infinity;
         at = what === 'click' ? { x, y } : null;
       },
       takes: (x, y) => now() <= until && (!at || Math.hypot(x - at.x, y - at.y) <= DOUBLE_TAP_SLOP * 2),
@@ -522,7 +524,7 @@
     };
   }
 
-  const api = { createRecognizer, createTrackpad, createAfterSlide, AFTER_SLIDE_MS, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
+  const api = { createRecognizer, createTrackpad, createAfterSlide, AFTER_SLIDE_MS, SLIDE_CLICK_PX, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
     PINCH_RATIO, SCROLL_SLOP, SWIPE_DIST, GESTURE_CHOICES, cleanPrefs, prefValue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Touch = api;

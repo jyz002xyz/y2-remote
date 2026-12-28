@@ -131,7 +131,13 @@
       const extra = codes.slice(0, -1).filter((c) => !held.has(c));
       const out = [...once, ...extra].map((c) => ev(c, true));
       const last = codes[codes.length - 1];
-      out.push(ev(last, true), ev(last, false));
+      const locked = [...byId.values()].find((m) => m.code === last && m.state === 'locked');
+      if (locked) { // as in alone: it is down already
+        locked.state = 'off';
+        out.push(ev(last, false));
+      } else {
+        out.push(ev(last, true), ev(last, false));
+      }
       for (const c of [...once, ...extra].reverse()) out.push(ev(c, false));
       consume();
       return out;
@@ -391,7 +397,7 @@
   //            ({ t: 'slide', dx, dy }), any other finger is handed over ('gesture')
   //   'slide'  a finger that slides off its key is handed over ('gesture' with slid), and its key is not sent. Right after
   //            another key, and in its first moment, it has to go further: that is typing, and the finger slipped. Held LONG_MS before
-  //            ({ t: 'hold', key }), it drags ('gesture' with drag too). A modifier under another finger does nothing then
+  //            ({ t: 'hold', key }), it drags after the longer way ('gesture' with drag too). A modifier under another finger does nothing then
   //            (it is neither sent alone nor on for the next key)
   // A finger that went down with fixed (a mouse on the keys) never slides.
   const HOLD_SLOP = 6, SLIDE_PX = 16, TYPING_SLIDE_PX = 28; // CSS px
@@ -492,7 +498,7 @@
       if (p && !p.done && !p.repeated && slides(p)) {
         const far = Math.hypot(x - p.x0, y - p.y0);
         const typing = p.t - typed < TYPING_MS || now() - p.t < SLIDE_MIN_MS;
-        if (far < (typing ? TYPING_SLIDE_PX : SLIDE_PX)) return;
+        if (far < (typing || p.held ? TYPING_SLIDE_PX : SLIDE_PX)) return;
         stop(p);
         touches.delete(id);
         for (const q of touches.values()) if (q.key && q.key.kind === 'mod') { stop(q); q.done = true; }

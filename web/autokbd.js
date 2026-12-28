@@ -5,7 +5,8 @@
 // It should not get in the way, so:
 //   - it opens only soon after a tap or a click of this person, not when a window takes the focus by itself
 //   - a tap while a field has the focus already opens it too, if the field still has it a moment later (STAY_MS)
-//   - it closes only what it opened itself,and only when no field got the focus for a moment (HIDE_MS)
+//   - it closes only what it opened itself, and only when no field got the focus for a moment (HIDE_MS)
+//   - it does neither while a finger is down or while a second tap can still come, which would land somewhere else
 //   - closed by hand, it stays closed until another field gets the focus
 //   - a physical keyboard in use closes it and keeps it closed, until the keyboard is opened by hand
 //
@@ -18,9 +19,13 @@
   const STAY_MS = 800; // the host needs up to about 0.6 seconds to say that a password field lost the focus
   const TYPED_MS = 2000; // not closed under the fingers: this long after the last key on it
 
-  // create({ show, hide, isOpen, now, setTimer, clearTimer }): show() the own keyboard (false: no room for it) and
-  // hide() it; isOpen(): this or the device's keyboard is open
+  const AGAIN_MS = 350; // the second tap of a double tap still lands on the picture as it was (touch.js DOUBLE_TAP_MS)
+  const BUSY_MS = 50;
+
+  // create({ show, hide, isOpen, busy, now, setTimer, clearTimer }): show() the own keyboard (false: no room for it) and
+  // hide() it; isOpen(): this or the device's keyboard is open; busy(): a finger is down or a button is held
   function create(o) {
+    const busy = o.busy || (() => false);
     const now = o.now || (() => Date.now());
     const setTimer = o.setTimer || ((fn, ms) => setTimeout(fn, ms));
     const clearTimer = o.clearTimer || ((id) => clearTimeout(id));
@@ -39,10 +44,16 @@
         timer = null;
         const more = typed + TYPED_MS - now();
         if (more > 0) leave(more);
+        else if (busy()) leave(BUSY_MS);
         else { mine = false; o.hide(); }
       }, ms);
     }
-    function open() { if (!closed && !physical && !o.isOpen()) mine = o.show() !== false; }
+    function open() {
+      if (closed || physical || o.isOpen()) return;
+      const more = tapped + AGAIN_MS - now();
+      if (more > 0 || busy()) timer = setTimer(() => { timer = null; open(); }, Math.max(more, BUSY_MS));
+      else mine = o.show() !== false;
+    }
     function stop() { if (timer !== null) { clearTimer(timer); timer = null; } }
     function forget() { stop(); field = mine = closed = physical = false; tapped = -Infinity; }
 
@@ -84,7 +95,7 @@
     };
   }
 
-  const api = { create, ASK_MS, HIDE_MS, STAY_MS };
+  const api = { create, ASK_MS, HIDE_MS, STAY_MS, AGAIN_MS, BUSY_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2AutoKbd = api;
 })(typeof window !== 'undefined' ? window : this);
