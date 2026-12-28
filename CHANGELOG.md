@@ -4,7 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
-## Unreleased
+## 0.1.0-rc.3
+
+The third pre-release. The limitations of 0.1.0-rc.1 still apply, except that Tailscale is no longer the only way to connect. To
+update, install the new .deb the same way and restart the services as your own user ([Updating](docs/CONFIGURATION.md#updating)).
+Settings and passkeys are kept, and nothing changes in where the gateway listens unless you set `allow-network`.
 
 - The gateway can listen on your own WireGuard (or TUN) VPN instead of Tailscale: `listen = network:8443` with `allow-network`.
   It listens only while the VPN is up ([Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard)). Linux only
@@ -27,6 +31,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - Keeping new settings after the gateway got halfway through reverting them really keeps them
 - The audit log names the sources with the most failures also when their lines are left out
 - Documentation: do not make devices trust a self-signed certificate
+- Not tried on real hardware yet: that the gateway recognizes the network again after the computer slept. It was tried in virtual
+  machines only
 
 ## 0.1.0-rc.2
 
