@@ -66,7 +66,8 @@ func (h *Host) launch(pty bool) []string {
 	if h.Launch != nil {
 		return h.Launch(pty)
 	}
-	a := []string{"systemd-run", "--user", "--quiet", "--collect", "--working-directory=~", "--setenv=SHELL=" + h.Shell,
+	// It starts in the home directory: the default of units of the user's service manager
+	a := []string{"systemd-run", "--user", "--quiet", "--collect", "--setenv=SHELL=" + h.Shell,
 		"--description=y2-remote terminal"}
 	if pty {
 		return append(a, "--pty", "--wait", "--")

@@ -281,7 +281,9 @@ func runTerminalTouch(p terminalPage, steps func(...func() error) error) error {
 		func() error { return p.pad("a", "Enter") },
 		// A shell with a line editor prints abc. The plain ones (dash) take the two arrows into the line; printed again
 		// they go back over "bc", and the a replaces the b
-		func() error { return p.wait("a slide on the keys moves the cursor and types nothing", row(`^(abc|ac)\s*$`)) },
+		func() error {
+			return p.wait("a slide on the keys moves the cursor and types nothing", row(`^(abc|ac)\s*$`))
+		},
 		func() error { return p.pad("s", "e", "q", "Space", "123", "2", "0", "0", "Enter") },
 		func() error { return p.wait("more output than there is room for", row(`^200`)) },
 		func() error { return p.shot("phone") },

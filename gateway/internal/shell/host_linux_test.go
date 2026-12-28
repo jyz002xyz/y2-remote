@@ -250,6 +250,9 @@ func TestLaunch(t *testing.T) {
 	if a[0] != "systemd-run" || !slices.Contains(a, "--user") || !slices.Contains(a, "--unit="+TerminalUnit) || a[len(a)-1] != "--" {
 		t.Errorf("%q", a)
 	}
+	if slices.ContainsFunc(a, func(s string) bool { return strings.Contains(s, "~") }) { // systemd-run does not know it
+		t.Errorf("%q", a)
+	}
 	if a = h.launch(true); !slices.Contains(a, "--pty") || !slices.Contains(a, "--wait") || a[len(a)-1] != "--" {
 		t.Errorf("%q", a)
 	}
