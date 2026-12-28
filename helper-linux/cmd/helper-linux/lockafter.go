@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -79,25 +80,53 @@ func (h *helper) lockOwed() {
 }
 
 // lockInstead is for a helper that cannot start: no device will come back, so a lock that is due is not put off. The
-// mode is that of the helper that left the note, as the configuration may be what is wrong.
-func lockInstead(log *slog.Logger, d desk, sock string) {
-	mode, left, ok := readNote(lockNote(sock))
-	if !ok {
-		return
-	}
-	if c, err := net.DialTimeout("unix", sock, 500*time.Millisecond); err == nil {
-		c.Close()
-		return // the note is that of another helper, which is running
-	}
-	h := &helper{log: log, after: afterUse{mode: mode, desk: d, note: lockNote(sock)}}
-	if !h.lockNow(left) {
-		h.dropNote()
+// mode is that of the helper that left the note, as the configuration may be what is wrong. For the same reason it is not
+// certain which socket this helper was to have: every note next to one of socks counts whose helper is not running.
+func lockInstead(log *slog.Logger, d desk, socks ...string) {
+	seen := map[string]bool{}
+	for _, s := range socks {
+		dir := filepath.Dir(s)
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		files, _ := os.ReadDir(dir) // no directory: no note
+		for _, f := range files {
+			if sock, ok := strings.CutSuffix(f.Name(), lockNoteSuffix); ok {
+				lockFor(log, d, filepath.Join(dir, sock))
+			}
+		}
 	}
 }
 
+// lockFor does the lock that the helper on sock left to the next one, unless that one is running.
+func lockFor(log *slog.Logger, d desk, sock string) {
+	for try := 1; ; try++ {
+		mode, left, ok := readNote(lockNote(sock))
+		if !ok {
+			return
+		}
+		if c, err := net.DialTimeout("unix", sock, 500*time.Millisecond); err == nil {
+			c.Close()
+			return
+		}
+		h := &helper{log: log, after: afterUse{mode: mode, desk: d, note: lockNote(sock)}}
+		if !h.lockNow(left) {
+			h.dropNote()
+			return
+		}
+		if try == lockTries {
+			return // the note stays
+		}
+		time.Sleep(lockRetry)
+	}
+}
+
+const lockNoteSuffix = ".lock-due"
+
 // lockNote is the note of the helper that listens on sock: one on another socket has its own, or a second helper that
 // cannot start would lock under the first.
-func lockNote(sock string) string { return sock + ".lock-due" }
+func lockNote(sock string) string { return sock + lockNoteSuffix }
 
 // readNote reads what keepNote wrote. The time is now if a device was connected until the end.
 func readNote(path string) (mode string, left time.Time, ok bool) {

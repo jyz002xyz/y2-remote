@@ -364,6 +364,23 @@ func TestLockInstead(t *testing.T) {
 	if lockInstead(log, d, sock); d.count() != 1 {
 		t.Error("locked out although the mode is headless")
 	}
+
+	// The socket is only known from settings that could not be read: the note is found in the directory
+	h.after.mode = lockAny
+	h.keepNote(time.Time{})
+	d.lock.set(scene.Unlocked)
+	if lockInstead(log, d, filepath.Join(t.TempDir(), "s"), sock+"-default"); d.count() != 2 {
+		t.Errorf("%d locks with another name for the socket", d.count())
+	}
+	// systemd does not start it again: it tries more than once itself, and then leaves the note
+	h.keepNote(time.Time{})
+	bad := &fakeDesk{seated: true, idle: time.Hour, ignored: true, lock: &fakeLock{l: scene.Unlocked}}
+	if lockInstead(log, bad, sock); bad.count() != lockTries {
+		t.Errorf("%d tries", bad.count())
+	}
+	if _, _, ok := readNote(lockNote(sock)); !ok {
+		t.Error("not locked, and the note is gone")
+	}
 }
 
 // Stopped on the host at the same moment as by the last device, or as the gateway went away: locked all the same
