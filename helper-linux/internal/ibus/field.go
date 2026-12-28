@@ -96,7 +96,9 @@ func (b *Bus) engineSelected(name string) {
 // LookField brings the state that WatchField reports up to date if another engine was selected from outside: it selects
 // y2-remote-commit again, and in a password field then the other one, as ToPassword does. To be called a moment after a
 // click or a key that can have moved the focus. Like there, a password field leaves nothing in the log. Outside of one, it
-// is reported as usual if the engine was not a plain keyboard layout: someone at the host may have chosen it.
+// is reported as usual if the engine was not a plain keyboard layout: someone at the host may have chosen it. Not so if the
+// last look saw a password field: leaving one, GNOME Shell selects the user's input method by itself, and a line in the log
+// would tell when that was.
 func (c *Committer) LookField() {
 	if time.Now().Before(c.pauseUntil) {
 		return
@@ -111,7 +113,12 @@ func (c *Committer) LookField() {
 	if errors.Is(err, context.DeadlineExceeded) {
 		c.pauseUntil = time.Now().Add(noAnswerPause) // or every click would wait for it
 	}
-	if err != nil || !re {
+	if err != nil {
+		return
+	}
+	left := c.sawPassword
+	c.sawPassword = false
+	if !re {
 		return
 	}
 	c.Bus.WaitFocus(c.FocusWait)
@@ -119,7 +126,7 @@ func (c *Committer) LookField() {
 		pb.SettlePassword()
 	}
 	if !pb.Password() {
-		if c.Switcher.replacedLayout() {
+		if left || c.Switcher.replacedLayout() {
 			c.Switcher.changedOutside()
 			return
 		}
@@ -129,6 +136,7 @@ func (c *Committer) LookField() {
 		}
 		return
 	}
+	c.sawPassword = true
 	c.Switcher.changedOutside() // neither this nor Yield is to be logged
 	if c.Switcher.Yield() {
 		time.Sleep(yieldWait)

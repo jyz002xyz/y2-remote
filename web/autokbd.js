@@ -42,7 +42,7 @@
     function leave(ms) {
       timer = setTimer(() => {
         timer = null;
-        const more = typed + TYPED_MS - now();
+        const more = Math.max(typed + TYPED_MS, tapped + AGAIN_MS) - now();
         if (more > 0) leave(more);
         else if (busy()) leave(BUSY_MS);
         else { mine = false; o.hide(); }

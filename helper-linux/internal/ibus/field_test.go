@@ -161,6 +161,21 @@ func TestLookField(t *testing.T) {
 			t.Errorf("reported %d times, logged:\n%s", reverted, &logs)
 		}
 
+		// Out of a password field, GNOME Shell selects the user's input method: the log does not tell when
+		shell("xkb:us::eng")
+		time.Sleep(passwordHold)
+		a.purposes, a.fake = []purposeAt{{20 * time.Millisecond, PurposePassword}}, false
+		cm.LookField()
+		if a.engine != "xkb:us::eng" {
+			t.Errorf("engine %q in the second password field", a.engine)
+		}
+		a.purposes, a.fake = []purposeAt{{0, 0}}, true
+		shell("mozc-jp")
+		cm.LookField()
+		if a.engine != EngineName || logs.Len() != 0 || reverted != 0 {
+			t.Errorf("out of a password field: engine %q, reported %d times, logged:\n%s", a.engine, reverted, &logs)
+		}
+
 		// An input method may have been chosen at the host: that is said, as before committed text
 		shell("mozc-jp")
 		cm.LookField()

@@ -265,7 +265,8 @@ type Committer struct {
 	// Reconnect connects again after ibus-daemon was restarted (may be nil).
 	Reconnect func() (Registered, *Switcher, error)
 
-	pauseUntil time.Time // see noAnswerPause
+	pauseUntil  time.Time // see noAnswerPause
+	sawPassword bool      // the last LookField saw a password field
 }
 
 // ErrPasswordField means that a password field got the focus just before the text was delivered: nothing was entered.

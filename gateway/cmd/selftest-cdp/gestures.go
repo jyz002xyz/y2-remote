@@ -158,6 +158,37 @@ func runGestureUse(ctx context.Context, cdp *client, lines <-chan string) error 
 	if err := expectNone(ctx, lines, "[gestures] four fingers up sends nothing", regexp.MustCompile(`^SELFTEST sent input`), 300*time.Millisecond); err != nil {
 		return err
 	}
+	// The overview is Super alone: with Super locked it is released, and the keyboard shows that
+	if err := setGesture(ctx, cdp, lines, "swipe_up", "overview"); err != nil {
+		return err
+	}
+	for range 2 {
+		if err := tapPadKey(ctx, cdp, "m-meta"); err != nil {
+			return err
+		}
+	}
+	super := func(want string) error {
+		got, err := evaluate(ctx, cdp, `document.querySelector('#nb-kbd button[data-id=m-meta]').dataset.state`)
+		if err == nil && got != want {
+			err = fmt.Errorf("[gestures] Super is shown as %q, not %q", got, want)
+		}
+		return err
+	}
+	if err := super("locked"); err != nil {
+		return err
+	}
+	if err := padSlide(ctx, cdp, 4, x, y+25, 0, -50); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[gestures] four fingers up with Super locked: released", keyEcho("MetaLeft", "up", "")}}); err != nil {
+		return err
+	}
+	if err := super("off"); err != nil {
+		return err
+	}
+	if err := setGesture(ctx, cdp, lines, "swipe_up", "none"); err != nil {
+		return err
+	}
 	// moved returns how far the pointer goes to the right when a finger slides there (from the same place each time)
 	moved := func() (float64, error) {
 		for range 8 { // to the left edge

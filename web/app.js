@@ -2737,12 +2737,14 @@
     if (selftest && evs.length) console.log('SELFTEST keyrow sent ' + evs.map((e) => `${e.code}:${e.down ? 'down' : 'up'}`).join(' '));
   }
 
+  // Shows what is on, in the key row and on the own keyboard. To be called after everything that can change a modifier
   function showModStates() {
     for (const [id, b] of modButtons) {
       const st = softMods ? softMods.state(id) : 'off';
       b.dataset.state = st;
       b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
     }
+    showPadMods();
   }
 
   function buildKeyrow() {
@@ -4244,7 +4246,7 @@
     if (selftest) console.log('SELFTEST gesture ' + action);
     if (GEST_SWIPE[action]) {
       const codes = window.Y2SoftKeys.swipeKeys(hostPlatform, GEST_SWIPE[action]);
-      if (codes && softMods) sendSoft(softMods.combo(codes), 'notebook');
+      if (codes && softMods) { sendSoft(softMods.combo(codes), 'notebook'); showModStates(); }
       return;
     }
     switch (action) {

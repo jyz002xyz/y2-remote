@@ -134,6 +134,13 @@ test('nothing moves while a second tap can still come or a finger is down', () =
   assert.deepEqual(r.did, ['show']);
   r.busy = false; r.wait(A.BUSY_MS);
   assert.deepEqual(r.did, ['show', 'hide']);
+  const c = rig(); // a tap just before it would close
+  c.tapField(); c.wait(1000);
+  assert.deepEqual(c.did, ['show']);
+  c.a.field(false); c.wait(A.HIDE_MS - 100); c.a.tap(); c.wait(A.AGAIN_MS - 1);
+  assert.deepEqual(c.did, ['show']);
+  c.wait(1);
+  assert.deepEqual(c.did, ['show', 'hide']);
   const s = rig(); // the field lost the focus meanwhile
   s.a.tap(); s.a.field(true); s.wait(100); s.a.field(false); s.wait(5000);
   assert.deepEqual(s.did, []);
