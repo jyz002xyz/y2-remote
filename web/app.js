@@ -1927,6 +1927,7 @@
   let diagEvents = [];
   let diagLast = null;
   function diagRecord(ev) {
+    if (terminal) { diagLast = null; return; } // passwords are typed there, and it is not the input of the screen
     const target = ev.target === sink ? 'sink' : ev.target === kf.input ? 'keyfield' : 'other';
     const secure = typeof scene === 'string' && scene !== 'normal';
     const r = { at: Math.round(performance.now()), type: ev.type, target, secure };

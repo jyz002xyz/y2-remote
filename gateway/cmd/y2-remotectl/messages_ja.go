@@ -60,8 +60,9 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"not allowed": "不許可",
 	"No passkey is called %q (see: y2-remotectl shell status).":                                                  "%q という名前のパスキーはありません（一覧: y2-remotectl shell status）。",
 	"More than one passkey is called %q. Give the beginning of its ID instead (see: y2-remotectl shell status).": "%q という名前のパスキーが複数あります。代わりに ID の先頭を指定してください（一覧: y2-remotectl shell status）。",
-	"The passkey %q may now open a terminal. Whoever uses it can do on this computer everything that you can.":   "パスキー %q で端末を開けるようになりました。これを使う人は、このパソコンで、あなたにできることをすべてできます。",
-	"The passkey %q may not open terminals any more. One that it has open is disconnected.":                      "パスキー %q では端末を開けなくなりました。開いている端末は切れます。",
+	"Passkey %.12s, enrolled on %s": "パスキー %.12s（登録: %s）",
+	"The passkey %q may now open a terminal. Whoever uses it can do on this computer everything that you can.": "パスキー %q で端末を開けるようになりました。これを使う人は、このパソコンで、あなたにできることをすべてできます。",
+	"The passkey %q may not open terminals any more. One that it has open is disconnected.":                    "パスキー %q では端末を開けなくなりました。開いている端末は切れます。",
 
 	// connection
 	"You may not manage the gateway. On Windows, run this from a terminal opened as administrator.": "ゲートウェイを管理する権限がありません。Windows では、管理者として開いたターミナルから実行してください。",

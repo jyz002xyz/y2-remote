@@ -203,7 +203,9 @@ func (t *terminal) open(q termRequest) {
 		return
 	}
 	if c == nil {
-		t.refuse(shell.ErrVerify)
+		// Without a challenge there is nothing to refuse. It is not written to the audit log: unlike begin, this is not
+		// limited, and a page could push the older entries out
+		t.reply(termReply{Type: "error", Code: shell.ErrVerify})
 		return
 	}
 	r, err := c.Ask(shell.Request{Cmd: "open", Assertion: q.Assertion, Size: q.Size})

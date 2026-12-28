@@ -2,6 +2,7 @@ package shell
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // testHost starts shells directly, not through the user's service manager.
@@ -258,6 +261,159 @@ func TestLaunch(t *testing.T) {
 	}
 }
 
+// screenSaver answers like the lock screen of a desktop
+type screenSaver struct{ on bool }
+
+func (s screenSaver) GetActive() (bool, *dbus.Error) { return s.on, nil }
+
+// login1 answers like logind, about one session
+type login1 struct{ props map[string]dbus.Variant }
+
+const session1 = "/org/freedesktop/login1/session/_31"
+
+type login1Session struct {
+	ID   string
+	UID  uint32
+	User string
+	Seat string
+	Path dbus.ObjectPath
+}
+
+func (login1) ListSessions() ([]login1Session, *dbus.Error) {
+	return []login1Session{{"1", 1000, "me", "seat0", session1}}, nil
+}
+
+func (l login1) GetAll(string) (map[string]dbus.Variant, *dbus.Error) { return l.props, nil }
+
+// A session whose lock state cannot be read counts as locked; one that is closing does not count
+func TestLoginSessions(t *testing.T) {
+	connect := testBus(t)
+	d := connect()
+	v := dbus.MakeVariant
+	for name, c := range map[string]struct {
+		props map[string]dbus.Variant
+		want  []loginSession
+	}{
+		"unlocked":     {map[string]dbus.Variant{"Type": v("wayland"), "LockedHint": v(false)}, []loginSession{{1000, "wayland", false}}},
+		"locked":       {map[string]dbus.Variant{"Type": v("wayland"), "LockedHint": v(true)}, []loginSession{{1000, "wayland", true}}},
+		"not told":     {map[string]dbus.Variant{"Type": v("x11")}, []loginSession{{1000, "x11", true}}},
+		"another type": {map[string]dbus.Variant{"Type": v("x11"), "LockedHint": v("no")}, []loginSession{{1000, "x11", true}}},
+		"closing":      {map[string]dbus.Variant{"Type": v("x11"), "LockedHint": v(false), "State": v("closing")}, nil},
+	} {
+		s := connect()
+		l := login1{c.props}
+		if err := s.Export(l, "/org/freedesktop/login1", ldName+".Manager"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Export(l, session1, "org.freedesktop.DBus.Properties"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RequestName(ldName, dbus.NameFlagDoNotQueue); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := loginSessions(t.Context(), d); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+		_, _ = s.ReleaseName(ldName)
+	}
+}
+
+func TestFrameLimit(t *testing.T) {
+	head := func(n uint32) []byte { return binary.BigEndian.AppendUint32([]byte{'D'}, n) }
+	if _, _, err := readFrame(bytes.NewReader(append(head(maxFrame+1), make([]byte, maxFrame+1)...))); err == nil {
+		t.Error("a frame that is too large was read")
+	}
+	if _, p, err := readFrame(bytes.NewReader(append(head(maxFrame), make([]byte, maxFrame)...))); err != nil || len(p) != maxFrame {
+		t.Errorf("%d %v", len(p), err)
+	}
+}
+
+// The terminal is not taken for one inside the tmux of whoever started the service, and nobody else gets at its socket
+func TestOwnTmux(t *testing.T) {
+	h := testHost(t, true)
+	t.Setenv("TMUX", "/tmp/other,1,0")
+	t.Setenv("TMUX_PANE", "%7")
+	for _, e := range environ() {
+		if strings.HasPrefix(e, "TMUX") {
+			t.Error(e)
+		}
+	}
+	if err := os.Mkdir(h.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start(t, h, false)
+	if fi, err := os.Stat(h.Dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("others can get at the directory: %v %v", fi, err)
+	}
+}
+
+// testBus starts a bus of our own. The real ones are never used.
+func testBus(t *testing.T) func() *dbus.Conn {
+	t.Helper()
+	bin, err := exec.LookPath("dbus-daemon")
+	if err != nil {
+		t.Skip("dbus-daemon is not installed")
+	}
+	dir := t.TempDir()
+	addr, conf := "unix:path="+filepath.Join(dir, "bus"), filepath.Join(dir, "bus.conf")
+	if err := os.WriteFile(conf, []byte(`<busconfig><type>custom</type><listen>`+addr+`</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*"/><allow own="*"/><allow receive_sender="*"/></policy></busconfig>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	daemon := exec.Command(bin, "--nofork", "--config-file="+conf)
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = daemon.Process.Kill(); _ = daemon.Wait() })
+	return func() *dbus.Conn {
+		for i := 0; ; i++ {
+			c, err := dbus.Connect(addr)
+			if err == nil {
+				t.Cleanup(func() { _ = c.Close() })
+				return c
+			}
+			if i > 200 {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+// Which service is asked whether the screen is locked
+func TestSaver(t *testing.T) {
+	connect := testBus(t)
+	d := &Desktop{sess: connect()}
+	own := func(name, path string, answer any) *dbus.Conn {
+		c := connect()
+		if answer != nil {
+			if err := c.Export(answer, dbus.ObjectPath(path), name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r, err := c.RequestName(name, dbus.NameFlagDoNotQueue); err != nil || r != dbus.RequestNameReplyPrimaryOwner {
+			t.Fatal(r, err)
+		}
+		return c
+	}
+	want := func(what string, sv saver) {
+		t.Helper()
+		if got := d.saver(t.Context()); got != sv {
+			t.Errorf("%s: %v, want %v", what, got, sv)
+		}
+	}
+	const gnome, free = "org.gnome.ScreenSaver", "org.freedesktop.ScreenSaver"
+	want("nobody is there", saverAbsent)
+	kde := own(free, "/org/freedesktop/ScreenSaver", screenSaver{true})
+	want("KDE, locked", saverOn)
+	g := own(gnome, "/org/gnome/ScreenSaver", screenSaver{false})
+	want("GNOME comes first", saverOff)
+	_, _ = g.ReleaseName(gnome)
+	_, _ = kde.ReleaseName(free)
+	own(free, "/org/freedesktop/ScreenSaver", nil)
+	want("it is there, but does not answer", saverUnknown)
+}
+
 func TestLockState(t *testing.T) {
 	me, them := uint32(1000), uint32(120)
 	wayland := func(uid uint32, locked bool) loginSession { return loginSession{uid, "wayland", locked} }
@@ -274,7 +430,8 @@ func TestLockState(t *testing.T) {
 		"only the desktop says so":      {[]loginSession{wayland(me, false)}, saverOn, LockOn},
 		"one of two is locked":          {[]loginSession{wayland(me, false), {me, "x11", true}}, saverOff, LockOn},
 		"desktop does not answer":       {[]loginSession{wayland(me, false)}, saverUnknown, LockUnknown},
-		"not GNOME":                     {[]loginSession{{me, "x11", false}}, saverAbsent, LockOff},
+		"a desktop that does not tell":  {[]loginSession{{me, "x11", false}}, saverAbsent, LockUnknown},
+		"it does not tell, logind does": {[]loginSession{{me, "x11", true}}, saverAbsent, LockOn},
 		"login screen":                  {[]loginSession{wayland(them, false)}, saverAbsent, LockOn},
 		"login screen, and me over SSH": {[]loginSession{wayland(them, false), {me, "tty", false}}, saverAbsent, LockOn},
 		"locked terminal is no desktop": {[]loginSession{{me, "tty", true}}, saverAbsent, LockNoDesktop},

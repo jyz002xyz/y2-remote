@@ -2,9 +2,12 @@ package grants
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,9 +26,32 @@ type File struct {
 	Passkeys map[string]Passkey `json:"passkeys"` // by credential ID (base64url)
 }
 
-// Passkey is the entry of one passkey.
+// Passkey is the entry of one passkey. Key is the fingerprint of its public key: the ID alone is chosen by the device
+// that enrolls, so another passkey may come with the ID of one that was deleted.
 type Passkey struct {
-	Grants Set `json:"grants"`
+	Key    string `json:"key"`
+	Grants Set    `json:"grants"`
+}
+
+// Fingerprint returns the fingerprint of a public key as the credential file has it.
+func Fingerprint(publicKey []byte) string {
+	h := sha256.Sum256(publicKey)
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+// Has reports whether the passkey with this ID and this public key has the grant.
+func (f *File) Has(id string, publicKey []byte, grant string) bool {
+	p, there := f.Passkeys[id]
+	return there && len(publicKey) > 0 && p.Key == Fingerprint(publicKey) && p.Grants.Has(grant)
+}
+
+// Keep drops the entries of passkeys that are not there any more, or that are others now. keys has the public keys of
+// the passkeys by ID. The next Set writes the result.
+func (f *File) Keep(keys map[string][]byte) {
+	maps.DeleteFunc(f.Passkeys, func(id string, p Passkey) bool {
+		k, there := keys[id]
+		return !there || p.Key != Fingerprint(k)
+	})
 }
 
 const fileVersion = 1
@@ -62,18 +88,22 @@ func Load(credDir, rpID string) (File, error) {
 }
 
 // Set gives the grant to the passkey, or takes it away, and writes the file.
-func (f *File) Set(credDir, id, grant string, on bool) error {
+func (f *File) Set(credDir, id string, publicKey []byte, grant string, on bool) error {
 	if err := Check(Set{grant}); err != nil {
 		return err
 	}
-	g := slices.DeleteFunc(slices.Clone(f.Passkeys[id].Grants), func(n string) bool { return n == grant })
+	key := Fingerprint(publicKey)
+	var g Set
+	if p := f.Passkeys[id]; p.Key == key { // what another passkey with this ID had does not count
+		g = slices.DeleteFunc(slices.Clone(p.Grants), func(n string) bool { return n == grant })
+	}
 	if on {
 		g = append(g, grant)
 	}
 	if len(g) == 0 {
 		delete(f.Passkeys, id)
 	} else {
-		f.Passkeys[id] = Passkey{Grants: g}
+		f.Passkeys[id] = Passkey{Key: key, Grants: g}
 	}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {

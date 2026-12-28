@@ -14,6 +14,8 @@ A terminal is more powerful than the screen. Whoever opens one can do **everythi
 - A passkey that may use the screen may not open a terminal. You allow each passkey, on the host.
 - Every time a terminal is opened, the device asks for the passkey (face, fingerprint or PIN) again.
 - While the desktop is locked, or nobody is logged in to it, no terminal can be opened, and an open one is disconnected. You can change that with `shell-when-locked = true`. A computer without a desktop has no lock, so this does not apply there.
+- Whether the desktop is locked can be told on GNOME and KDE Plasma. On a desktop where nothing answers that question (for example Sway with swaylock), terminals are refused as if it were locked, until you set `shell-when-locked = true`.
+- The permission belongs to one passkey. If the passkey is deleted, the permission is gone too, also for a new passkey that comes with the same ID.
 
 ## Switching it on
 
@@ -24,6 +26,8 @@ A terminal is more powerful than the screen. Whoever opens one can do **everythi
 Install `tmux` if a terminal is to go on when the device disconnects. Without it, a terminal ends with the connection.
 
 After changing `listen`, `rp-id`, `allow-host` or `tls-cert`, also restart `y2-remote-shell.service`: it reads them at its start, and refuses the passkeys of an address that it does not know.
+
+`y2-remotectl shell` needs the running service. After an update, a terminal that goes on in tmux keeps the older settings of y2-remote for tmux until you end it.
 
 | Command | What it does |
 |---|---|
@@ -48,7 +52,7 @@ Press "Terminal" in the bar over the picture, then "Use the passkey". The termin
 | ⤢ | hides the bar, for more lines |
 | … | a light background, and where the keyboard is |
 
-With a mouse and a keyboard, the terminal works like others: drag to select, Ctrl+Shift+C copies, Ctrl+Shift+V pastes. While the terminal is open, no key goes to the screen of the host.
+With a mouse and a keyboard, the terminal works like others: drag to select, Ctrl+Shift+C copies, Ctrl+Shift+V pastes. While the terminal is open, no key goes to the screen of the host, and files dropped on it go nowhere. When it ends, what was printed is removed from the page.
 
 Text of several lines, and text with invisible control characters, is shown before it is pasted; the control characters are taken out.
 
@@ -57,7 +61,7 @@ Text of several lines, and text with invisible control characters, is shown befo
 - **A process of its own.** `y2-remote-shell.service` opens the terminals. It does not listen on the network; the gateway talks to it through a socket that only your user can open.
 - **It decides by itself.** The service makes the challenge for the passkey, checks the answer (signature, address of the page, user verification), and looks up the permission and the lock. A challenge is valid for 60 seconds and for one try. So a gap in the login of the gateway is not enough to open a terminal.
 - **The shell** is started by systemd as a separate unit, `y2-remote-terminal.service`. The restrictions of the service do not apply to it, so `sudo` works. It is kept in a tmux with settings and a socket of its own; your `~/.tmux.conf` is neither read nor changed. All devices share one terminal.
-- **While a terminal is open**, the desktop shows a notification with a button to disconnect it.
+- **While a terminal is open**, the desktop shows a notification with a button to disconnect it, if it shows notifications.
 - **Stopping the screen sharing** on the host also disconnects the terminals.
 - **What programs print** passes through tmux, which does not let them write to the clipboard of the device or set its title.
 - **The audit log** has `shell_opened`, `shell_resumed`, `shell_closed` and `shell_refused`, with the time, the session and the reason. What you type and what is printed is not recorded. The history of your shell (such as `~/.bash_history`) is kept as always.
@@ -69,7 +73,7 @@ Text of several lines, and text with invisible control characters, is shown befo
 - The keyboard of the phone itself (and its dictation and other languages) cannot be used in the terminal; it has a keyboard of its own.
 - With tmux, only what is in view can be selected at once.
 - If the process of the gateway itself were taken over, it could show you a login and use your answer to open a terminal, or join one that is open. It runs as your user, so it could also do most of what you can without a terminal.
-- Other programs that run as your user can take away the notification and change the permissions.
+- Other programs that run as your user can take away the notification and change the permissions. So can a device that uses the screen while it is not locked: it can run `y2-remotectl` there. The separate permission protects a locked computer, and one without a desktop.
 
 ## A server without a desktop
 

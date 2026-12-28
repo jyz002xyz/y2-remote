@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/auth"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/grants"
@@ -48,6 +49,9 @@ type shellPasskey struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
 	Allowed bool   `json:"allowed"`
+
+	key     []byte
+	created time.Time
 }
 
 func (c *cli) shellPasskeys(r shell.Reply) ([]shellPasskey, grants.File, error) {
@@ -59,10 +63,13 @@ func (c *cli) shellPasskeys(r shell.Reply) ([]shellPasskey, grants.File, error) 
 	if err != nil {
 		return nil, g, err
 	}
-	out := []shellPasskey{}
+	out, keys := []shellPasskey{}, map[string][]byte{}
 	for _, rec := range st.Records {
-		out = append(out, shellPasskey{rec.ID(), rec.Label, g.Passkeys[rec.ID()].Grants.Has(grants.Shell)})
+		id, k := rec.ID(), rec.Credential.PublicKey
+		out = append(out, shellPasskey{id, rec.Label, g.Has(id, k, grants.Shell), k, rec.CreatedAt})
+		keys[id] = k
 	}
+	g.Keep(keys)
 	return out, g, nil
 }
 
@@ -127,11 +134,13 @@ func (c *cli) shellGrant(name string, on bool) int {
 		return exitFail
 	}
 	k := found[0]
-	if err := g.Set(r.CredDir, k.ID, grants.Shell, on); err != nil {
+	if err := g.Set(r.CredDir, k.ID, k.key, grants.Shell, on); err != nil {
 		fmt.Fprintln(c.errOut, "y2-remotectl:", err)
 		return exitFail
 	}
 	if on {
+		// Names can be changed on the admin page, from another device
+		fmt.Fprintln(c.out, c.trf("Passkey %.12s, enrolled on %s", k.ID, k.created.Local().Format("2006-01-02 15:04")))
 		fmt.Fprintln(c.out, c.trf("The passkey %q may now open a terminal. Whoever uses it can do on this computer everything that you can.", k.Label))
 	} else {
 		fmt.Fprintln(c.out, c.trf("The passkey %q may not open terminals any more. One that it has open is disconnected.", k.Label))

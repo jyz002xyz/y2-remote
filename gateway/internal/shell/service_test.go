@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ type bench struct {
 	lock  atomic.Int32 // shell.LockState
 	shown chan int     // what was shown on the desktop
 	mine  *shelltest.Passkey
+	stop  func()
 }
 
 func newBench(t *testing.T, whenLocked bool) *bench {
@@ -63,7 +65,7 @@ func newBench(t *testing.T, whenLocked bool) *bench {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- b.svc.Serve(ctx, l) }()
-	t.Cleanup(func() {
+	b.stop = sync.OnceFunc(func() {
 		cancel()
 		select {
 		case err := <-done:
@@ -75,6 +77,7 @@ func newBench(t *testing.T, whenLocked bool) *bench {
 		}
 		_ = os.RemoveAll(dir)
 	})
+	t.Cleanup(b.stop)
 	return b
 }
 
@@ -82,7 +85,7 @@ func (b *bench) allow(p *shelltest.Passkey, on bool) {
 	b.t.Helper()
 	f, err := grants.Load(b.creds, rpID)
 	if err == nil {
-		err = f.Set(b.creds, p.EncodedID(), grants.Shell, on)
+		err = f.Set(b.creds, p.EncodedID(), p.Public, grants.Shell, on)
 	}
 	if err != nil {
 		b.t.Fatal(err)
@@ -222,6 +225,39 @@ func TestGrantOfDeletedPasskey(t *testing.T) {
 	}
 	if r := b.ask(c, shell.Request{Cmd: "begin", Passkey: b.mine.EncodedID()}); r.Error != shell.ErrNotAllowed {
 		t.Errorf("deleted: %+v", r)
+	}
+
+	// Another passkey that comes with the ID of the deleted one does not get its grant
+	rec, _ := b.store.Get(shelltest.NewPasskey(t, b.store, rpID, origin, "other").ID)
+	rec.Credential.ID = b.mine.ID
+	if err := b.store.Add(rec); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.ask(c, shell.Request{Cmd: "begin", Passkey: b.mine.EncodedID()}); r.Error != shell.ErrNotAllowed {
+		t.Errorf("another passkey with the same ID: %+v", r)
+	}
+}
+
+// A passkey that is waited for does not hold up the end of the service
+func TestStopsWhileAsking(t *testing.T) {
+	b := newBench(t, false)
+	c := b.dial()
+	b.begin(c, b.mine)
+	start := time.Now()
+	b.stop()
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("it took %v", d)
+	}
+}
+
+// More connections than the service takes are closed at once
+func TestTooManyConnections(t *testing.T) {
+	b := newBench(t, false)
+	for range 16 {
+		b.ask(b.dial(), shell.Request{Cmd: "status"})
+	}
+	if r, err := b.dial().Ask(shell.Request{Cmd: "status"}); err == nil {
+		t.Errorf("answered: %+v", r)
 	}
 }
 

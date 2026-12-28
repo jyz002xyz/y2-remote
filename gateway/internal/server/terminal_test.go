@@ -58,7 +58,7 @@ func startTermGateway(t *testing.T, on bool) *termGateway {
 	g.key = shelltest.NewPasskey(t, store, "localhost", g.origin, "phone")
 	f, err := grants.Load(creds, "localhost")
 	if err == nil {
-		err = f.Set(creds, g.key.EncodedID(), grants.Shell, true)
+		err = f.Set(creds, g.key.EncodedID(), g.key.Public, grants.Shell, true)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -307,13 +307,24 @@ func TestTerminal(t *testing.T) {
 
 	// Sharing stopped on the host: whoever pressed it wants nobody in
 	c.open()
-	g.setStopped(ipc.CaptureClosedExternal)
-	g.closeTerminals(termStopped)
+	g.onHelperControl(&ipc.Control{Kind: ipc.CtrlCaptureClosed, Reason: ipc.CaptureClosedExternal})
 	if r := c.next(); r.Type != "ended" || r.Code != termStopped {
 		t.Fatalf("%+v", r)
 	}
 	c.send(map[string]any{"type": "begin"})
 	if r := c.next(); r.Type != "error" || r.Code != termStopped {
+		t.Fatalf("%+v", r)
+	}
+	g.setStopped("")
+
+	// Stopped just when it is opened, and closeTerminals did not see it yet: it is closed at once
+	c.send(map[string]any{"type": "begin"})
+	r := c.next()
+	g.setStopped(ipc.CaptureClosedExternal)
+	c.send(map[string]any{"type": "open", "assertion": g.key.Answer(t, r.Options), "cols": 80, "rows": 24})
+	for r = c.next(); r.Type == "opened"; r = c.next() {
+	}
+	if r.Code != termStopped {
 		t.Fatalf("%+v", r)
 	}
 	g.setStopped("")
@@ -367,9 +378,14 @@ func TestTerminalNeedsAnswer(t *testing.T) {
 	t.Parallel()
 	g := startTermGateway(t, true)
 	c := g.connect()
-	c.send(map[string]any{"type": "open", "assertion": map[string]any{}, "cols": 80, "rows": 24})
-	if r := c.next(); r.Type != "error" || r.Code != shell.ErrVerify {
-		t.Fatalf("%+v", r)
+	for range 50 {
+		c.send(map[string]any{"type": "open", "assertion": map[string]any{}, "cols": 80, "rows": 24})
+		if r := c.next(); r.Type != "error" || r.Code != shell.ErrVerify {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if strings.Contains(g.audit(), "shell_refused") {
+		t.Error("a page can fill the audit log")
 	}
 	c.send(map[string]any{"type": "begin"})
 	r := c.next()

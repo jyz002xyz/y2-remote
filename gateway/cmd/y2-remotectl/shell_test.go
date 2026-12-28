@@ -89,7 +89,7 @@ func TestShellCommands(t *testing.T) {
 			t.Errorf("allow %q: %d %s", bad, code, out)
 		}
 	}
-	if code, out := run("allow", "phone"); code != exitOK || !strings.Contains(out, "everything that you can") {
+	if code, out := run("allow", "phone"); code != exitOK || !strings.Contains(out, "everything that you can") || !strings.Contains(out, "Passkey "+phone.EncodedID()[:12]+", enrolled on 20") {
 		t.Errorf("%d %s", code, out)
 	}
 	if code, out := run("allow", b.EncodedID()[:12]); code != exitOK {
@@ -101,8 +101,19 @@ func TestShellCommands(t *testing.T) {
 	if fi, err := os.Stat(grants.Path(creds, rpID)); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("%v %v", fi, err)
 	}
+	// The entries of passkeys that are gone go away with the next change
+	f, err := grants.Load(creds, rpID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set(creds, "gone", []byte("its key"), grants.Shell, true); err != nil {
+		t.Fatal(err)
+	}
 	if code, _ := run("deny", "phone"); code != exitOK || len(allowed()) != 1 {
 		t.Error("deny")
+	}
+	if f, err = grants.Load(creds, rpID); err != nil || len(f.Passkeys) != 1 {
+		t.Errorf("%+v %v", f, err)
 	}
 	if code, _ := run("close"); code != exitOK {
 		t.Error("close")

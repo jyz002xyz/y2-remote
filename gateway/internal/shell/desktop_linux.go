@@ -22,7 +22,7 @@ func (s loginSession) graphical() bool { return s.typ == "wayland" || s.typ == "
 type saver int
 
 const (
-	saverAbsent  saver = iota // no such service (not GNOME, or no desktop)
+	saverAbsent  saver = iota // no such service (no desktop, or one that does not tell)
 	saverUnknown              // it does not answer
 	saverOff
 	saverOn
@@ -44,10 +44,11 @@ func lockState(uid uint32, all []loginSession, sv saver) LockState {
 	switch {
 	case locked:
 		return LockOn
-	case sv == saverUnknown:
-		return LockUnknown
-	case mine || sv == saverOff:
+	case sv == saverOff:
 		return LockOff
+	case sv == saverUnknown, mine:
+		// A desktop where nobody answers may be locked by a program that does not tell logind (swaylock, i3lock)
+		return LockUnknown
 	case others:
 		// The login screen, or somebody else: the machine has a desktop, and the owner is not logged in to it
 		return LockOn
@@ -77,9 +78,15 @@ func NewDesktop(text func(open int) (summary, body, button string)) *Desktop {
 
 const (
 	ldName = "org.freedesktop.login1"
-	ssName = "org.gnome.ScreenSaver"
 	noName = "org.freedesktop.Notifications"
 )
+
+// savers are the services that tell whether the screen is locked. The first one that is there counts: GNOME also has
+// the second name, but does not answer this question there; KDE has only the second.
+var savers = []struct{ name, path string }{
+	{"org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"},
+	{"org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"},
+}
 
 func (d *Desktop) system() (*dbus.Conn, error) {
 	d.mu.Lock()
@@ -160,21 +167,23 @@ func (d *Desktop) saver(ctx context.Context) saver {
 	if err != nil {
 		return saverAbsent // no session bus, no desktop; logind decides
 	}
-	var has bool
-	if err := c.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, ssName).Store(&has); err != nil {
-		return saverUnknown
+	for _, v := range savers {
+		var has, on bool
+		if err := c.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, v.name).Store(&has); err != nil {
+			return saverUnknown
+		}
+		if !has {
+			continue
+		}
+		if err := c.Object(v.name, dbus.ObjectPath(v.path)).CallWithContext(ctx, v.name+".GetActive", dbus.FlagNoAutoStart).Store(&on); err != nil {
+			return saverUnknown
+		}
+		if on {
+			return saverOn
+		}
+		return saverOff
 	}
-	if !has {
-		return saverAbsent
-	}
-	var on bool
-	if err := c.Object(ssName, "/org/gnome/ScreenSaver").CallWithContext(ctx, ssName+".GetActive", dbus.FlagNoAutoStart).Store(&on); err != nil {
-		return saverUnknown
-	}
-	if on {
-		return saverOn
-	}
-	return saverOff
+	return saverAbsent
 }
 
 // Show shows a notification while terminals are open, and takes it away afterwards. It returns at once.

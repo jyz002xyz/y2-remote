@@ -3,6 +3,7 @@ package grants
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -27,23 +28,41 @@ func TestFile(t *testing.T) {
 	if err != nil || len(f.Passkeys) != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
-	f.Passkeys["b"] = Passkey{Grants: Set{"from-a-newer-version"}}
-	if err := f.Set(dir, "a", Shell, true); err != nil {
+	ka, kb := []byte("key of a"), []byte("key of b")
+	f.Passkeys["b"] = Passkey{Key: Fingerprint(kb), Grants: Set{"from-a-newer-version"}}
+	if err := f.Set(dir, "a", ka, Shell, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Set(dir, "b", Shell, true); err != nil {
+	if err := f.Set(dir, "b", kb, Shell, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Set(dir, "a", "root", true); err == nil {
+	if err := f.Set(dir, "a", ka, "root", true); err == nil {
 		t.Error("a grant that does not exist was given")
 	}
-	if f, err = Load(dir, "example.net"); err != nil || !f.Passkeys["a"].Grants.Has(Shell) {
+	if f, err = Load(dir, "example.net"); err != nil || !f.Has("a", ka, Shell) {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if err := f.Set(dir, "a", Shell, false); err != nil {
+
+	// The grant is that of the key, not of whoever has the ID
+	if f.Has("a", kb, Shell) || f.Has("a", nil, Shell) || f.Has("c", ka, Shell) || f.Has("b", kb, "from-a-newer-version") {
+		t.Error("the grant of another passkey, or an unknown one, counts")
+	}
+	o := File{RPID: "other", Passkeys: map[string]Passkey{"a": f.Passkeys["a"], "b": f.Passkeys["b"], "c": f.Passkeys["b"], "old": {Grants: Set{Shell}}}}
+	if o.Has("old", nil, Shell) {
+		t.Error("an entry without a key counts")
+	}
+	o.Keep(map[string][]byte{"a": ka, "b": ka, "old": ka})
+	if len(o.Passkeys) != 1 || !o.Has("a", ka, Shell) {
+		t.Errorf("kept: %+v", o.Passkeys)
+	}
+	if err := o.Set(dir, "a", kb, Screen, true); err != nil || o.Has("a", kb, Shell) || !o.Has("a", kb, Screen) {
+		t.Errorf("a new passkey took over the grants of the old one: %+v %v", o.Passkeys, err)
+	}
+
+	if err := f.Set(dir, "a", ka, Shell, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Set(dir, "b", Shell, false); err != nil {
+	if err := f.Set(dir, "b", kb, Shell, false); err != nil {
 		t.Fatal(err)
 	}
 	f, err = Load(dir, "example.net")
@@ -66,5 +85,14 @@ func TestFile(t *testing.T) {
 		if _, err := Load(dir, "example.org"); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+	if err := os.Remove(Path(dir, "example.org")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(Path(dir, "example.net"), Path(dir, "example.org")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := Load(dir, "example.org"); err == nil || !strings.Contains(err.Error(), "regular") {
+		t.Errorf("a link was followed: %v", err)
 	}
 }

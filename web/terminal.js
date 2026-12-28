@@ -301,6 +301,10 @@
       kbd.reset();
       dropSelection();
       frozen = []; frozenSize = 0;
+      // What was printed last does not stay on the device for whoever has it next. Output that waits to be drawn comes
+      // before the second one
+      term.reset();
+      term.write('', () => { if (state === 'ended' && !closed) { term.reset(); redraw(); } });
       sheet(t('No terminal'), (b) => b.append(el('p', '', why)), [[t('Open it again'), () => { atOnce = true; begin(); }, 'main'], [t('Back to the screen'), close, '']]);
       redraw();
     }
@@ -328,6 +332,7 @@
       watch.disconnect();
       window.removeEventListener('resize', onResize);
       for (const n of GUARDED) window.removeEventListener(n, guard, true);
+      for (const n of DROPS) window.removeEventListener(n, noDrop, true);
       term.dispose();
       strict.dispose();
       root.remove();
@@ -355,6 +360,14 @@
       if (e.cancelable && !(e.metaKey || e.ctrlKey)) e.preventDefault();
     }
     for (const n of GUARDED) window.addEventListener(n, guard, true);
+    // Files dropped here would go to the clipboard of the screen's host, behind the terminal
+    const DROPS = ['dragenter', 'dragover', 'drop'];
+    function noDrop(e) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+    }
+    for (const n of DROPS) window.addEventListener(n, noDrop, true);
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true;
       kbd.commit();

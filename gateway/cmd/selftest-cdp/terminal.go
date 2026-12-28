@@ -201,6 +201,12 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error {
 			return p.wait("an interruption is told", termCard+` && /interrupted/.test(`+termCard+`.innerText)`)
 		},
+		func() error { return p.wait("nothing that was printed stays in the page", `!`+row(`\S`)) },
+		func() error { // files dropped on it go nowhere (and not to the clipboard of the screen's host)
+			return p.wait("files dropped on the terminal are not taken", `(() => { let seen = 0; const see = () => { seen++; };
+			  document.addEventListener('drop', see, true); const e = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() });
+			  document.querySelector('#term .view').dispatchEvent(e); document.removeEventListener('drop', see, true); return e.defaultPrevented && seen === 0; })()`)
+		},
 		func() error {
 			return expect(ctx, lines, []check{{"[terminal] connected again", regexp.MustCompile(`^SELFTEST channel open control$`)}})
 		},
@@ -211,6 +217,12 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error { return p.click(`document.querySelector('#term .bar button')`) },
 		func() error {
 			return p.wait("back to the screen, nothing is left of it", `!document.getElementById('term') && ![...document.body.children].some((e) => e.inert) && document.adoptedStyleSheets.length === 0`)
+		},
+		func() error { // passwords are typed in terminals: not even how many keys it were is kept
+			return p.wait("nothing typed in it is in the input diagnostics", `(() => { const real = window.fetch; let body = null;
+			  window.fetch = (u, o) => { if (u === '/api/diag') { body = JSON.parse(o.body); return Promise.reject(new Error('test')); } return real(u, o); };
+			  document.getElementById('diag-save').click(); window.fetch = real;
+			  return body && Array.isArray(body.events) && body.events.every((e) => !/^Key/.test(e.code || '') && e.key !== 'Enter'); })()`)
 		},
 	)
 	if err != nil {

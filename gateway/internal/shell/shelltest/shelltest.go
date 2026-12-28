@@ -25,6 +25,7 @@ import (
 type Passkey struct {
 	ID         []byte
 	Key        *ecdsa.PrivateKey
+	Public     []byte // as the store has it
 	RPID       string
 	Origin     string
 	UserHandle []byte
@@ -46,7 +47,7 @@ func NewPasskey(t testing.TB, st *auth.Store, rpID, origin, name string) *Passke
 	cose = append(cose, point[1:33]...)
 	cose = append(cose, 0x22, 0x58, 0x20)
 	cose = append(cose, point[33:]...)
-	p := &Passkey{ID: []byte("credential " + name), Key: k, RPID: rpID, Origin: origin, UserHandle: st.UserID(), Flags: 0x05}
+	p := &Passkey{ID: []byte("credential " + name), Key: k, Public: cose, RPID: rpID, Origin: origin, UserHandle: st.UserID(), Flags: 0x05}
 	if err := st.Add(auth.Record{Credential: webauthn.Credential{ID: p.ID, PublicKey: cose}, Label: name, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

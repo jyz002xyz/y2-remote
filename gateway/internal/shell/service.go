@@ -167,7 +167,7 @@ func (s *Service) allowed(passkey string) (owner, bool, error) {
 		return owner{}, false, err
 	}
 	for _, r := range f.Records {
-		if r.ID() == passkey && g.Passkeys[passkey].Grants.Has(grants.Shell) {
+		if r.ID() == passkey && g.Has(passkey, r.Credential.PublicKey, grants.Shell) {
 			return owner{f.UserID, r.Credential}, true, nil
 		}
 	}
@@ -184,6 +184,8 @@ func (s *Service) locked(ctx context.Context) bool {
 	switch s.cfg.Lock(ctx) {
 	case LockOff, LockNoDesktop:
 		return false
+	case LockUnknown:
+		s.cfg.Log.Warn("cannot tell whether the desktop is locked; treating it as locked", "setting", "shell-when-locked")
 	}
 	return true
 }
@@ -191,6 +193,8 @@ func (s *Service) locked(ctx context.Context) bool {
 // handle answers the requests of one connection. A challenge belongs to the connection it was made on, is good for one
 // try, and is gone with the connection.
 func (s *Service) handle(ctx context.Context, c net.Conn) {
+	stopping := context.AfterFunc(ctx, func() { _ = c.Close() }) // run closes it by itself, after saying why
+	defer stopping()
 	var pending *webauthn.SessionData
 	var passkey string
 	for {
@@ -225,6 +229,9 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 			if code := s.check(ctx, passkey, data, q); code != "" {
 				err = writeJSON(c, frameReply, Reply{Error: code})
 				break
+			}
+			if !stopping() {
+				return // the service is stopping
 			}
 			_ = c.SetDeadline(time.Time{})
 			s.run(ctx, c, passkey, q.Size)
