@@ -2,123 +2,123 @@
 
 [English](README.md)
 
-y2-remote は、Linux の GNOME（Wayland）デスクトップを、別の端末のブラウザから操作するためのリモートデスクトップです。
+y2-remote は、Linux の GNOME（Wayland）デスクトップを、別のデバイスの Web ブラウザから操作するためのリモートデスクトップです。
 
-この文書では、操作される側のパソコンを「ホスト」、操作する側のスマートフォンやパソコンを「端末」と呼びます。
+このドキュメントでは、操作されるコンピューターを「ホスト」、操作に使うスマートフォンやコンピューターを「デバイス」（画面では「端末」と表示）と呼びます。
 
-- 端末に専用のアプリは要りません。Chrome、Firefox、iPhone・iPad の Safari で使えます
-- ログインはパスキーだけです。パスワードはありません
-- 日本語は、端末の IME やソフトウェアキーボードで変換してから、確定した文字をホストの IBus に渡します
-- 映像は WebRTC（H.264）、操作は WebRTC の DataChannel で送ります。VA-API が使えるホストでは、ハードウェアでエンコードします
-- ホストのカーソルは端末の側で描くので、遅れを感じにくくなっています。タッチ操作、拡大、操作用のパネル（HUD）もあります
-- 画面を取り込み、入力を送る権限を持つのは「ヘルパー」だけです。ネットワークにつながる「ゲートウェイ」は、その権限を持ちません
-- GDM のヘッドレスセッション（画面のないセッション）でも動きます。操作の様子は、ホストの前の画面には映りません（任意）
-- 操作のない接続は、自動で切れます（既定は 30 分）
+- デバイスに専用のアプリは必要ありません。Chrome、Firefox、iPhone・iPad の Safari で使用できます
+- ログイン方法はパスキー（WebAuthn）のみです。パスワードによるログインはありません
+- 日本語などの文字は、デバイスの IME やソフトウェアキーボードで変換し、確定した文字列をホストの IBus 経由で入力します
+- 映像は WebRTC（H.264）、操作は WebRTC の DataChannel で送信します。VA-API を使用できるホストでは、ハードウェアでエンコードします
+- ホストのカーソルをデバイス側で描画するため、操作の遅延を感じにくくなっています。タッチ操作、拡大表示、操作パネル（HUD）にも対応しています
+- 画面の取得と入力の権限を持つのは「ヘルパー」だけです。ネットワークからの接続を受け付ける「ゲートウェイ」は、これらの権限を持ちません
+- GDM のヘッドレスセッションでも動作します。ヘッドレスセッションでは、操作の内容がホストの画面に表示されません（任意）
+- 操作のない状態が続くと、自動的に切断されます（既定では 30 分）
 
-ホストの持ち主 1 人が、閉じたネットワークの中で使うことを前提にしています。
+ホストの所有者 1 人が、閉じたネットワークの中で使用することを想定しています。
 
-## 端末からホストへのつながり方
+## デバイスからホストへの接続方法
 
-y2-remote が受け持つのはリモートデスクトップだけです。端末をホストまでつなぐことは、Tailscale のような専用のソフトウェアや、自分のネットワークに任せています。
-何も設定しなければ、ゲートウェイが待ち受けるのは、ホスト自身（ループバック）か、ホストの Tailscale のアドレスだけです。
+y2-remote が提供するのは、リモートデスクトップの機能だけです。デバイスからホストまでのネットワーク接続には、Tailscale などの専用のソフトウェアか、自分のネットワークを使用します。
+既定の設定では、ゲートウェイが接続を待ち受けるのは、ホスト自身（ループバック）か、ホストの Tailscale のアドレスだけです。
 
-使い方は 2 つあります。**迷ったら Tailscale を選んでください。**
+接続方法は 2 つあります。**どちらを選べばよいか分からない場合は、Tailscale を使用してください。**
 
-| | Tailscale を通す（標準） | 自分のネットワークで使う |
+| | Tailscale を使用する（標準） | 自分のネットワークを使用する |
 |---|---|---|
-| 向いている人 | ほとんどの人。外出先からも使える | Tailscale を使いたくない人。家の LAN の中で使うか、自分で動かす WireGuard の VPN で外から使う |
-| 証明書 | Tailscale が用意してくれる | [自分で用意する](#証明書の選び方) |
-| ログインの画面まで届く端末 | 自分の tailnet の端末 | **そのネットワークのすべての端末** |
-| 設定のしかた | このあとの手順 | [自分の VPN で使う](docs/CONFIGURATION.ja.md#自分の-vpn-で使うwireguard)、[自分の LAN で使う](docs/CONFIGURATION.ja.md#自分の-lan-で使うwi-fi有線)（Linux だけ） |
+| 適している人 | ほとんどの人。外出先からも接続できます | Tailscale を使用したくない人。自宅の LAN の中で使用するか、自分で運用する WireGuard の VPN を使って外から接続します |
+| 証明書 | Tailscale の証明書を使用できます | [自分で用意します](#証明書の選び方) |
+| ログイン画面にアクセスできるデバイス | 自分の tailnet のデバイス | **そのネットワークのすべてのデバイス** |
+| 設定方法 | このドキュメントの手順 | [自分の VPN で使う](docs/CONFIGURATION.ja.md#自分の-vpn-で使うwireguard)、[自分の LAN で使う](docs/CONFIGURATION.ja.md#自分の-lan-で使うwi-fi有線)（Linux のみ） |
 
-## 表示の言語
+## 表示言語
 
-ブラウザの画面、設定のアプリ、`y2-remotectl` は、ブラウザやシステムの言語が日本語なら日本語で、それ以外なら英語で表示します。
-ブラウザの画面の言語は、HUD の「設定」タブで変えられます（[docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)）。ログと監査ログは、いつも英語です。
+ブラウザの画面、設定アプリ、`y2-remotectl` は、ブラウザやシステムの言語が日本語の場合は日本語で、それ以外の場合は英語で表示されます。
+ブラウザの画面の言語は、HUD の「設定」タブで変更できます（[docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)）。ログと監査ログは、常に英語です。
 
 ## セキュリティ上の注意
 
-- **公開のインターネットに出さないでください。** Tailscale の tailnet（自分の端末だけのネットワーク）のような、閉じたネットワークの中で使います
-- 外からの接続を防いでいるのは、パスキー（WebAuthn）と TLS です。パスワードでのログインはなく、ループバック以外で待ち受けるときは TLS が必須です
-- **ホストで自分と同じユーザーとして動くプログラムは、画面を見ることも、入力を送ることもできます。** ヘルパーのソケットを使えるのはそのユーザーだけですが、
-  同じユーザーのプログラムどうしは区別しません。信頼できないプログラムを、そのユーザーで動かさないでください
-- 端末をなくす、ホストの名前が公開される、tailnet に入られるなど、起こりうることと備え方：[使うときのリスクと、できること](SECURITY.ja.md#使うときのリスクとできること)
-- 想定している攻撃と、弱点を見つけたときの知らせ方：[SECURITY.ja.md](SECURITY.ja.md)
+- **インターネットに公開しないでください。** Tailscale の tailnet など、閉じたネットワークの中で使用してください
+- 外部からの不正な接続は、パスキー（WebAuthn）と TLS によって防いでいます。パスワードによるログインはありません。ループバック以外のアドレスで待ち受ける場合は、TLS が必須です
+- **ホスト上で同じユーザーとして動作するプログラムは、画面の内容を取得することも、入力を送信することもできます。** ヘルパーのソケットにアクセスできるのはそのユーザーだけですが、
+  同じユーザーのプログラムどうしは区別されません。信頼できないプログラムを、同じユーザーで実行しないでください
+- デバイスの紛失、ホスト名の公開、tailnet への侵入など、起こりうる問題とその対策：[使用時のリスクと対策](SECURITY.ja.md#使用時のリスクと対策)
+- 想定している脅威と、脆弱性の報告方法：[SECURITY.ja.md](SECURITY.ja.md)
 
-## 対応する環境
+## 対応環境
 
-| | 状態 |
+| | 状況 |
 |---|---|
-| Ubuntu 26.04 LTS（GNOME 50、GDM 50、PipeWire 1.6、GStreamer 1.28） | **対応**。開発と確認に使っている環境です。.deb を配布しています |
-| Debian 13（GNOME 48、GDM 48、PipeWire 1.4、GStreamer 1.26） | 同じ .deb が入り、動きます（1 台の仮想マシンで、x264 の映像、入力、文字を確認）。GDM 48 にはヘッドレスセッションがないので、共有できるのは普段のデスクトップだけです。Chromium では、日本語などの確定した文字列がときどき届きませんでした。クリップボードで貼り付ける方式なら届きます（「入力」タブで切り替え） |
-| Fedora の現行版（GNOME） | **未確認**。パッケージは配布していません。`make rpm` で .rpm を作れますが、動作は誰も確かめていません。Fedora の公式リポジトリには H.264 のエンコーダがないので、RPM Fusion の `gstreamer1-plugin-x264` か、H.264 のエンコードに対応した VA-API のドライバが要ります |
-| GNOME（Wayland）を使うほかのディストリビューション | 未確認。ソースから作れば動く見込みです。Mutter の ScreenCast / RemoteDesktop の API、PipeWire、GStreamer を使います |
-| ヘッドレスセッション | GDM の `gnome-headless-session@.service` が要ります（GDM 50 で確認）。このユニットがない GDM では使えませんが、普段のデスクトップは共有できます |
-| GNOME 以外（KDE Plasma、wlroots 系など）、X11 のセッション | **対応しません**。Mutter の API を直接使っているためです |
-| macOS のホスト | 1 台の Mac（macOS 27.3）で動作を確認しました。署名したパッケージはまだありません |
-| Windows のホスト | Windows 11（x64）の試用版。Tailscale だけで使えます。インストーラーに署名はありません。先に [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md) を読んでください |
-| 端末 | パソコンの Chrome・Edge・Firefox と、iPhone・iPad の Safari。パスキーを使えることが条件です |
+| Ubuntu 26.04 LTS（GNOME 50、GDM 50、PipeWire 1.6、GStreamer 1.28） | **対応**。開発とテストに使用している環境です。.deb パッケージを提供しています |
+| Debian 13（GNOME 48、GDM 48、PipeWire 1.4、GStreamer 1.26） | 同じ .deb パッケージをインストールして使用できます（1 台の仮想マシンで、x264 の映像、入力、文字を確認しました）。GDM 48 はヘッドレスセッションに対応していないため、共有できるのは普段使用しているデスクトップだけです。Chromium では、日本語などの確定した文字列が入力されないことがありました。クリップボードを使って貼り付ける方式では、毎回入力できました（「入力」タブの「文字」で切り替えられます） |
+| 現行の Fedora（GNOME） | **未確認**。パッケージは提供していません。`make rpm` でソースコードから .rpm パッケージを作成できますが、動作は確認されていません。Fedora の公式リポジトリには H.264 のエンコーダーがないため、RPM Fusion の `gstreamer1-plugin-x264` か、H.264 のエンコードに対応した VA-API ドライバーが必要です |
+| GNOME（Wayland）を使用するほかのディストリビューション | 未確認。ソースコードからビルドすれば動作する見込みです。Mutter の ScreenCast / RemoteDesktop API、PipeWire、GStreamer を使用します |
+| ヘッドレスセッション | GDM の `gnome-headless-session@.service` が必要です（GDM 50 で確認）。このユニットがない GDM では使用できませんが、普段使用しているデスクトップは共有できます |
+| GNOME 以外のデスクトップ（KDE Plasma、wlroots 系など）、X11 のセッション | **非対応**。Mutter の API を直接使用しているためです |
+| macOS のホスト | 1 台の Mac（macOS 27.3）で動作を確認しました。署名付きのパッケージは、まだ提供していません |
+| Windows のホスト | Windows 11（x64）の試用版があります。Tailscale 経由の接続にのみ対応しています。インストーラーには署名がありません。使用する前に [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md) をお読みください |
+| デバイス | コンピューターの Chrome・Edge・Firefox、iPhone・iPad の Safari。パスキーに対応している必要があります |
 
-## 導入（パッケージ）
+## インストール（パッケージ）
 
-[Releases](https://github.com/jyz002xyz/y2-remote/releases) から、Ubuntu 26.04 用の .deb と `SHA256SUMS` をダウンロードします。
-次のコマンドで確かめてから、インストールします。`<版>` は、ダウンロードした版の番号に置き換えてください。
+[Releases](https://github.com/jyz002xyz/y2-remote/releases) から、Ubuntu 26.04 用の .deb パッケージと `SHA256SUMS` をダウンロードします。
+次のコマンドでファイルを検証してから、インストールします。`<version>` は、ダウンロードしたバージョンの番号に置き換えてください。
 
 ```sh
-# ファイルが最後までダウンロードできているか
+# ファイルを最後までダウンロードできたことを確認する
 sha256sum --check --ignore-missing SHA256SUMS
-# このリポジトリのリリース用の workflow が作ったファイルか（偽物にすり替えられていれば、ここで分かる）
-gh attestation verify y2-remote_<版>_amd64.deb --repo jyz002xyz/y2-remote \
-  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml --source-ref refs/tags/v<版>
-sudo apt install ./y2-remote_<版>_amd64.deb
+# このリポジトリのリリース用ワークフローでビルドされたファイルであることを検証する（すり替えられたファイルは、ここで検出される）
+gh attestation verify y2-remote_<version>_amd64.deb --repo jyz002xyz/y2-remote \
+  --signer-workflow jyz002xyz/y2-remote/.github/workflows/release.yml --source-ref refs/tags/v<version>
+sudo apt install ./y2-remote_<version>_amd64.deb
 ```
 
-`gh` は GitHub のコマンドです。Ubuntu 26.04 に付属の版（2.46）は古く、この確認ができません。
-[GitHub の案内](https://github.com/cli/cli/blob/trunk/docs/install_linux.md)に沿って新しい版を入れ、先に `gh auth login` を実行してください。
+`gh` は、GitHub のコマンドラインツールです。Ubuntu 26.04 に付属するバージョン（2.46）は古く、この検証に対応していません。
+[GitHub のドキュメント](https://github.com/cli/cli/blob/trunk/docs/install_linux.md)に従って新しいバージョンをインストールし、先に `gh auth login` を実行してください。
 
-インストールされるもの：
+次のものがインストールされます。
 
 - `/usr/bin/y2-remote-gateway`（ゲートウェイ）と `/usr/libexec/y2-remote/`（helper-linux と y2-capture）
 - ユーザーユニット `/usr/lib/systemd/user/y2-remote-{gateway,helper}.service`。**自動では有効になりません**
-- 設定の見本 `/etc/y2-remote/gateway.conf` と `helper.conf`。すべての行がコメントです
-- システムグループ `y2-remote-tls` と、証明書の置き場所 `/etc/y2-remote/tls/`（0750）
-- システムの設定を変えるスクリプト `/usr/share/y2-remote/contrib/system/`。使うかどうかは任意で、**自動では実行されません**
+- 設定ファイルのサンプル `/etc/y2-remote/gateway.conf` と `helper.conf`。すべての行がコメントアウトされています
+- システムグループ `y2-remote-tls` と、証明書用のディレクトリ `/etc/y2-remote/tls/`（0750）
+- システムの設定を変更するスクリプト `/usr/share/y2-remote/contrib/system/`。使用は任意で、**自動では実行されません**
 
-新しい版に更新するときも、同じ手順で .deb を入れます。その後、自分のユーザーでサービスを再起動します。接続中の端末は切れます。
+新しいバージョンにアップデートする場合も、同じ手順で .deb パッケージをインストールします。その後、y2-remote を使用しているユーザーでサービスを再起動します。接続中のデバイスは切断されます。
 
 ```sh
 systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
 ```
 
-ファイルの置き場所と、削除の手順は、[docs/CONFIGURATION.ja.md の 7 章](docs/CONFIGURATION.ja.md#7-ファイルの場所更新削除)にあります。
+ファイルの場所とアンインストールの手順は、[docs/CONFIGURATION.ja.md の 7 章](docs/CONFIGURATION.ja.md#7-ファイルの場所アップデートアンインストール)に記載しています。
 
 ## 最初の手順
 
-普段使っているデスクトップを、スマートフォンや別のパソコンから操作できるようにする、いちばん短い手順です。
+普段使用しているデスクトップを、スマートフォンや別のコンピューターから操作できるようにするための、最も短い手順です。
 
-始める前に、次の用意をします。
+始める前に、次の準備をします。
 
-- ホストと端末の両方に Tailscale を入れ（[入れ方](https://tailscale.com/download)）、ログインしておきます
-- tailnet で、[MagicDNS と HTTPS の証明書](https://tailscale.com/kb/1153/enabling-https)を有効にします
-- ホストの名前を調べます。`tailscale status --peers=false --json | grep DNSName` で出る名前から、最後の点を除いたものです。
+- ホストとデバイスの両方に Tailscale をインストールし（[インストール方法](https://tailscale.com/download)）、ログインします
+- tailnet で、[MagicDNS と HTTPS 証明書](https://tailscale.com/kb/1153/enabling-https)を有効にします
+- ホストの名前を確認します。`tailscale status --peers=false --json | grep DNSName` を実行し、表示された名前から末尾のピリオドを除きます。
   以下の `host1.tailnet-example.ts.net` は、この名前に置き換えてください
 
-**HTTPS の証明書を取ると、ホストの名前と tailnet の名前が公開されます。** 発行された証明書は、誰でも見られる記録（Certificate Transparency）に載り、
-後から消せません。人に見られて困る名前なら、始める前に Tailscale で変えるか、[別の証明書](#証明書の選び方)を使ってください。
+**HTTPS 証明書を取得すると、ホストの名前と tailnet の名前が公開されます。** 発行された証明書は、誰でも閲覧できるログ（Certificate Transparency）に記録され、
+後から削除できません。公開したくない情報が名前に含まれている場合は、始める前に Tailscale で名前を変更するか、[別の証明書](#証明書の選び方)を使用してください。
 
-**ほかの人のアカウントもあるパソコンでは、下の構成をそのまま使わないでください。** 自分で用意した証明書で、[直接 TLS 構成](docs/CONFIGURATION.ja.md#直接-tls-構成ゲートウェイが-tls-を終端する)を使います。
-手順 1 の設定の中身をそちらのものに替え、手順 4 は行いません。開く番地の終わりには `:8443` が付きます。
+**ほかの人のアカウントもあるコンピューターでは、以下の構成をそのまま使用しないでください。** 自分で用意した証明書を使って、[直接 TLS 構成](docs/CONFIGURATION.ja.md#直接-tls-構成ゲートウェイが-tls-を終端する)にします。
+手順 1 では、直接 TLS 構成の設定を使用します。手順 4 は実行しません。ブラウザで開く URL には、末尾に `:8443` が付きます。
 
-コマンドは、root ではなく自分のユーザーで実行します。
+コマンドは、root ではなく、y2-remote を使用するユーザーで実行します。
 
-1. 設定ファイルを作ります。ほかの人が書き込めるファイルだとゲートウェイが起動しないので、自分だけが読み書きできるようにします
+1. 設定ファイルを作成します。ほかのユーザーが書き込める設定ファイルがあると、ゲートウェイは起動しません。自分だけが読み書きできるように、アクセス権を設定します
 
    ```sh
    mkdir -p ~/.config/y2-remote && touch ~/.config/y2-remote/gateway.conf
    chmod 0700 ~/.config/y2-remote && chmod 0600 ~/.config/y2-remote/gateway.conf
    ```
 
-   ファイルに、次の 3 行を書きます。
+   ファイルに、次の 3 行を記述します。
 
    ```ini
    ice-ip = tailscale
@@ -126,8 +126,8 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
    allow-host = host1.tailnet-example.ts.net
    ```
 
-2. どちらの画面を使うかを選びます。何もしないと、ヘルパーはヘッドレスセッションの中でしか動かず、映像が出ません
-   - **普段のデスクトップ**：操作の様子は、ホストの前の画面にも映ります。次のコマンドを実行します
+2. 共有する画面を選択します。この手順を省略すると、ヘルパーはヘッドレスセッションの中でしか動作せず、映像が表示されません
+   - **普段使用しているデスクトップ**：操作の内容は、ホストの画面にも表示されます。次のコマンドを実行します
 
      ```sh
      mkdir -p ~/.config/systemd/user/y2-remote-helper.service.d
@@ -135,19 +135,19 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
      systemctl --user daemon-reload
      ```
 
-     **ホストの画面がロックされている間は使えません。** GNOME が画面の共有を止めるので、映像は出ず、端末からロックを解除することもできません。
-     GNOME は、しばらく操作がないと自動でロックします（設定 → プライバシーとセキュリティ → 画面ロック）。
-     接続中にロックされたら、ホストの前でロックを解除してから、端末の HUD の「状態」で「再接続」を押してください。ページを読み込み直しても戻りません
+     **ホストの画面がロックされている間は使用できません。** GNOME が画面の共有を停止するため、映像は表示されず、デバイスからロックを解除することもできません。
+     GNOME は、操作のない状態が数分続くと、自動的に画面をロックします（設定 → プライバシーとセキュリティ → 画面ロック）。
+     接続中にロックされた場合は、ホストでロックを解除してから、デバイスの HUD の「状態」タブで「再接続」を押してください。ページを再読み込みしても、映像は表示されません
 
-   - **ヘッドレスセッション**：操作の様子はホストの前の画面に映らず、ロックも端末から解除できます。ホストから離れて使うなら、こちらを選びます。
-     上のコマンドは実行せず、[contrib/system/README.ja.md](contrib/system/README.ja.md) の手順に進んでください
+   - **ヘッドレスセッション**：操作の内容はホストの画面に表示されません。デバイスからロックを解除することもできます。ホストから離れた場所で使用する場合は、こちらを選択してください。
+     上のコマンドは実行せず、[contrib/system/README.ja.md](contrib/system/README.ja.md) の手順に進みます
 3. サービスを起動します
 
    ```sh
    systemctl --user enable --now y2-remote-gateway.service y2-remote-helper.service
    ```
 
-4. Tailscale で HTTPS を使えるようにします。届くのは tailnet の中だけです。`tailscale funnel` はインターネットに公開するので、使わないでください
+4. Tailscale で HTTPS を有効にします。アクセスできるのは tailnet の中からだけです。`tailscale funnel` はインターネットに公開する機能なので、使用しないでください
 
    ```sh
    sudo tailscale serve --bg --https=443 http://127.0.0.1:8443
@@ -159,98 +159,98 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
    y2-remote-gateway enroll --admin --label phone
    ```
 
-   表示された `https://…/enroll#token=…` を、登録したい端末のブラウザで開き、パスキーを作ります。この URL が使えるのは 1 回だけで、10 分で無効になります。
-   初めて開くときは、Tailscale が証明書を取るので、1 分ほどかかることがあります
-6. 次からは `https://host1.tailnet-example.ts.net/` を開いてログインします。管理者のパスキーなら、`/admin` で登録済みのパスキーを確かめたり、消したりできます
+   表示された `https://…/enroll#token=…` の URL を、登録するデバイスのブラウザで開き、パスキーを作成します。この URL は 1 回だけ使用でき、10 分で無効になります。
+   初めて開くときは、Tailscale が証明書を取得するため、ページが表示されるまでに 1 分ほどかかることがあります
+6. 次回からは、`https://host1.tailnet-example.ts.net/` を開いてログインします。管理者のパスキーでログインすると、`/admin` で登録済みのパスキーの確認と削除ができます
 
-うまく動かないときは、`journalctl --user -u y2-remote-gateway -u y2-remote-helper` でログを見てください。
-ログやコマンドの出力には、自分のネットワークの名前やアドレスが入っています。人に見せるときは、書き換えてください。
-ホストからログアウトしている間もゲートウェイを動かしたいときは、`loginctl enable-linger` を実行します。
+正常に動作しない場合は、`journalctl --user -u y2-remote-gateway -u y2-remote-helper` でログを確認してください。
+ログやコマンドの出力には、自分のネットワークの名前やアドレスが含まれています。ほかの人に見せる前に、別の値に置き換えてください。
+ホストからログアウトしている間もゲートウェイを動作させるには、`loginctl enable-linger` を実行します。
 
 ## 証明書の選び方
 
-ブラウザは、パスキーとクリップボードを HTTPS のページでしか使わせません。そのため、端末が信頼する証明書が要ります。
-Tailscale も通信を暗号化していますが、ブラウザからはそれが分からないので、代わりにはなりません。
-ただし `localhost` は例外で、ホスト自身のブラウザから使うだけなら証明書は要りません。
+ブラウザでは、パスキーとクリップボードを使用できるのは HTTPS のページだけです。そのため、デバイスが信頼する証明書が必要です。
+Tailscale も通信を暗号化していますが、ブラウザはそのことを認識できないため、証明書の代わりにはなりません。
+ただし、`localhost` は例外です。ホスト自身のブラウザからのみ使用する場合、証明書は必要ありません。
 
-| 方法 | 向いている人 | 端末ごとの設定 | 公開の記録に載る名前 |
+| 方法 | 適している人 | デバイスごとの設定 | 公開のログに記録される名前 |
 |---|---|---|---|
-| Tailscale の証明書（標準。上の手順で使うもの） | ほとんどの人 | 要らない | ホストの名前と tailnet の名前 |
-| 自分のドメインと、公開の認証局 | ドメインを持っている人 | 要らない | 証明書に書いた名前。ワイルドカード証明書（`*.rd.example.net`）ならドメインだけで、ホストの名前は載らない。ただし鍵が漏れると、そのドメインの下のどのホストにもなりすまされる |
-| 自前の認証局 | 名前を公開したくなく、自分で管理できる人 | **すべての端末で、信頼する設定が要る** | 載らない |
+| Tailscale の証明書（標準。上の手順で使用） | ほとんどの人 | 不要 | ホストの名前と tailnet の名前 |
+| 自分のドメインと公的な認証局 | ドメインを所有している人 | 不要 | 証明書に記載した名前。ワイルドカード証明書（`*.rd.example.net`）の場合はドメインだけで、ホストの名前は記録されません。ただし、秘密鍵が漏えいすると、そのドメインのすべてのホストになりすまされる可能性があります |
+| 自分で運用する認証局 | 名前を公開したくなく、自分で管理できる人 | **すべてのデバイスで、認証局を信頼する設定が必要** | なし |
 
-- 公開の記録に載った名前は消せません。ホストには、本名、会社名、用途が分かる名前を付けないでください
-- 証明書を変えても、つながる範囲は変わりません。つながる範囲は、どこで待ち受けるかで決まります（[端末からホストへのつながり方](#端末からホストへのつながり方)）
-- 下の 2 つを使うときに要る名前、ファイル、権限と、更新の反映のしかたは、[直接 TLS 構成](docs/CONFIGURATION.ja.md#直接-tls-構成ゲートウェイが-tls-を終端する)にあります
+- 公開のログに記録された名前は削除できません。ホストには、本名、会社名、用途が分かる名前を付けないでください
+- 証明書を変更しても、ゲートウェイにアクセスできる範囲は変わりません。アクセスできる範囲は、待ち受けるアドレスによって決まります（[デバイスからホストへの接続方法](#デバイスからホストへの接続方法)）
+- 表の下の 2 つの方法で必要な名前、ファイル、アクセス権と、証明書を更新したときの動作は、[直接 TLS 構成](docs/CONFIGURATION.ja.md#直接-tls-構成ゲートウェイが-tls-を終端する)に記載しています
 
 ### 自前の認証局を使うとき
 
-Linux の Chrome 159 で、登録、ログイン、映像、クリップボードの共有ができることを確かめました。**iPhone と iPad、ほかのブラウザでは未確認です。**
-認証局を信頼していない Chrome では、警告を押して先に進んでもパスキーを使えません。警告を無視して使うことはできない、と考えてください。
+Linux の Chrome 159 で、登録、ログイン、映像、クリップボードの共有が動作することを確認しました。**iPhone と iPad、ほかのブラウザでは確認していません。**
+認証局を信頼していない場合、Chrome の警告画面で先に進んでも、パスキーは使用できません。警告を無視して y2-remote を使用することはできません。
 
-- **認証局の鍵を持つ人は、その認証局を信頼する端末に対して、ほかのどのサイトにもなりすませます。** 鍵はホストに置かず、使わないときはネットワークから切り離して保管してください。
-  道具が対応していれば、認証局が発行できる名前も制限します（name constraints）
-- 同じ理由で、自己署名の証明書を端末に信頼させないでください。鍵をホストに置くしかなく、よくある作り方（`openssl req -x509` など）では、
+- **認証局の秘密鍵を入手した人は、その認証局を信頼するデバイスに対して、ほかのあらゆるサイトになりすますことができます。** 秘密鍵はホストに置かず、使用しないときはオフラインで保管してください。
+  使用するツールが対応している場合は、認証局が証明書を発行できる名前も制限してください（name constraints）
+- 同じ理由で、自己署名証明書をデバイスに信頼させないでください。自己署名証明書の秘密鍵は、ホストに置く必要があります。また、一般的な方法（`openssl req -x509` など）で作成すると、
   その証明書自体が認証局になります
-- 証明書の名前は、開く URL の名前と同じにします。RP ID（パスキーが結び付く名前）には、その名前か、その親のドメインを指定します。
-  RP ID を後で変えると、パスキーは登録し直しになります
-- 期限は自分で管理します。期限の切れた証明書では、ゲートウェイは起動しません
-- 証明書の作り方は、使う道具の文書を見てください（[OpenSSL](https://docs.openssl.org/)、[step-ca](https://smallstep.com/docs/step-ca/)、[mkcert](https://github.com/FiloSottile/mkcert) など）
+- 証明書の名前は、ブラウザで開く URL の名前と一致している必要があります。RP ID（パスキーが関連付けられる名前）には、その名前か、その親ドメインを指定します。
+  RP ID を後から変更すると、パスキーを登録し直す必要があります
+- 有効期限は自分で管理する必要があります。証明書の有効期限が切れていると、ゲートウェイは起動しません
+- 証明書の作成方法は、使用するツールのドキュメントを参照してください（[OpenSSL](https://docs.openssl.org/)、[step-ca](https://smallstep.com/docs/step-ca/)、[mkcert](https://github.com/FiloSottile/mkcert) など）
 
-## ほかの構成と設定
+## そのほかの構成と設定
 
-ホスト自身のブラウザから Tailscale なしで使う構成や、すべての設定項目は、[docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md) にあります。
+Tailscale を使わずにホスト自身のブラウザから使用する構成や、すべての設定項目は、[docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md) に記載しています。
 
-## ソースから作る
+## ソースコードからのビルド
 
-Go 1.26 以降が要ります。カーソルを端末の側で描く y2-capture を作るには、C の開発用パッケージも要ります。なくても、この機能以外は動きます。
+Go 1.26 以降が必要です。カーソルをデバイス側で描画する y2-capture をビルドするには、C の開発用パッケージも必要です。開発用パッケージがなくても、この機能以外は動作します。
 
 ```sh
 # Ubuntu 26.04
 sudo apt install golang-go gcc make pkg-config libpipewire-0.3-dev libspa-0.2-dev \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
   gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-bad gstreamer1.0-pipewire gstreamer1.0-plugins-ugly ibus
-make                    # bin/ に作る
-./scripts/run-dev.sh    # 模擬のヘルパーで試す（http://localhost:8443/）
+make                    # bin/ にビルドする
+./scripts/run-dev.sh    # 模擬ヘルパーで試す（http://localhost:8443/）
 ./scripts/install-user-units.sh   # ユーザーユニットとして常駐させる
-./scripts/check-deployed.sh       # ソースを更新した後、bin/ の作り直しが要るかを調べる（何も変えない）
+./scripts/check-deployed.sh       # ソースコードの更新後、bin/ の再ビルドが必要かを確認する（読み取りのみ）
 ```
 
-常駐のゲートウェイは、`web/` のファイルをそのまま配ります。ただし、配るのは自分が知っているファイルだけです。
-ソースを更新したら `check-deployed.sh` を実行し、作り直しが要ると出たら `install-user-units.sh` で作り直してください。
-ゲートウェイがページより古いと、ホストの画面の代わりに、そのことを伝える知らせが出ます。
+常駐するゲートウェイは、`web/` のファイルをそのまま配信します。ただし、配信するのは、ゲートウェイに登録されているファイルだけです。
+ソースコードを更新したら `check-deployed.sh` を実行し、再ビルドが必要と表示された場合は `install-user-units.sh` で再ビルドしてください。
+ゲートウェイが Web ページより古い場合は、ホストの画面の代わりに、そのことを知らせる通知が表示されます。
 
-試験：
+テスト：
 
 ```sh
-make test               # Go（-race）、web（node）、capture（サニタイザ、fuzz）、スクリプト
-make selftest           # ヘッドレス Chrome と模擬のヘルパーで通して試す（Chrome か Chromium と、ffmpeg が要る）
-./scripts/selftest-helper-linux.sh   # 本物の GNOME のセッションで helper-linux を試す（入力は送らない）
+make test               # Go（-race）、web（node）、capture（サニタイザー、ファジング）、スクリプト
+make selftest           # ヘッドレスの Chrome と模擬ヘルパーによるエンドツーエンドテスト（Chrome または Chromium と、ffmpeg が必要）
+./scripts/selftest-helper-linux.sh   # 実際の GNOME セッションで helper-linux をテストする（入力は送信しない）
 ```
 
-パッケージは `make deb VERSION=0.1.0` で作れます（[nfpm](https://nfpm.goreleaser.com/) が要ります）。リリースの .deb は、GitHub Actions が
-Ubuntu のコンテナの中で作ります（[release.yml](https://github.com/jyz002xyz/y2-remote/blob/main/.github/workflows/release.yml)）。
+パッケージは、`make deb VERSION=0.1.0` で作成できます（[nfpm](https://nfpm.goreleaser.com/) が必要です）。リリースの .deb パッケージは、GitHub Actions が
+Ubuntu のコンテナーの中でビルドします（[release.yml](https://github.com/jyz002xyz/y2-remote/blob/main/.github/workflows/release.yml)）。
 
-## 文書
+## ドキュメント
 
-使う人向け：
+ユーザー向け：
 
-- [docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md)：設定と使い方
-- [docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)：動かしたまま設定を変える方法（コマンドの `y2-remotectl` と、設定のアプリ `y2-remote-settings`）
-- [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux と macOS。Windows は文字と画像）
-- [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面やパスワード欄に、安全に入力する仕組み
-- [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md)：Windows のホスト（試用版）。インストーラーの確かめ方、設定、更新、削除
-- [contrib/system/README.ja.md](contrib/system/README.ja.md)：ヘッドレスセッションなど、システムの設定を変える手順（任意）
-- [SECURITY.ja.md](SECURITY.ja.md)：想定している攻撃、使うときのリスク、弱点の知らせ方
-- [CHANGELOG.ja.md](CHANGELOG.ja.md)：版ごとの変更と、分かっている制限
+- [docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md)：設定と使用方法
+- [docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)：動作中に設定を変更する方法（コマンドの `y2-remotectl` と、設定アプリの `y2-remote-settings`）
+- [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux と macOS。Windows は文字と画像のみ）
+- [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面やパスワード入力欄に、安全に入力する仕組み
+- [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md)：Windows のホスト（試用版）。インストーラーの検証、設定、アップデート、アンインストール
+- [contrib/system/README.ja.md](contrib/system/README.ja.md)：ヘッドレスセッションなど、システムの設定を変更する手順（任意）
+- [SECURITY.ja.md](SECURITY.ja.md)：想定している脅威、使用時のリスク、脆弱性の報告方法
+- [CHANGELOG.ja.md](CHANGELOG.ja.md)：バージョンごとの変更点と、既知の制限事項
 
-開発する人向け：
+開発者向け：
 
 - [docs/ARCHITECTURE.ja.md](docs/ARCHITECTURE.ja.md)：設計
 - [docs/IPC.ja.md](docs/IPC.ja.md)：ゲートウェイとヘルパーの間の通信（IPC）の仕様
-- macOS（作業中で、まだ使えません）と Windows：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決めたことと OS ごとの違い）、
+- macOS（開発中のため、まだ使用できません）と Windows：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決定事項と OS ごとの違い）、
   [docs/HELPER-MACOS.ja.md](docs/HELPER-MACOS.ja.md)、[docs/HELPER-WINDOWS.ja.md](docs/HELPER-WINDOWS.ja.md)
 
 ## ライセンス
 
-Apache License 2.0 です（[LICENSE](LICENSE)）。使っているソフトウェアのライセンスは、[NOTICE](NOTICE) と [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) にあります。
+Apache License 2.0（[LICENSE](LICENSE)）です。使用しているソフトウェアのライセンスは、[NOTICE](NOTICE) と [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) に記載しています。
