@@ -92,11 +92,11 @@ func main() {
 	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError) // a mistake in the arguments goes through fail, too
 	sock := flag.String("socket", defSock, "IPC socket to listen on")
 	fail := func(code int) {
-		s := *sock
+		socks := []string{*sock, defSock}
 		if v, ok := conffile.Explicit(os.Args[1:], "socket"); ok { // the arguments may not have been parsed yet
-			s = v
+			socks = append(socks, v)
 		}
-		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, s)
+		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, socks...)
 		os.Exit(code)
 	}
 	capture := flag.String("capture", mutter.CaptureAuto, "screen capture method: auto (virtual monitor if there is no physical monitor, i.e. in a headless session; otherwise the physical monitor) / monitor / virtual")
