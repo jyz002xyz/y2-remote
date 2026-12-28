@@ -190,10 +190,6 @@ func runInterruptWindows(ctx context.Context, cdp *client, lines <-chan string, 
 			}
 			pts = append(pts, [2]float64{x, y})
 		}
-		in.mock.mark()
-		if err := gesture(ctx, cdp, pts, 0, 0, 1, 1); err != nil {
-			return err
-		}
 		re := ""
 		for _, k := range c.keys {
 			re += `KEY ` + k + ` down.*\n(.*\n)*`
@@ -201,7 +197,7 @@ func runInterruptWindows(ctx context.Context, cdp *client, lines <-chan string, 
 		for i := len(c.keys) - 1; i >= 0; i-- {
 			re += `KEY ` + c.keys[i] + ` up.*\n(.*\n)*`
 		}
-		if err := in.mock.wait(ctx, re, 5*time.Second); err != nil {
+		if err := fingerTap(ctx, cdp, lines, in.mock, pts, re); err != nil {
 			return fmt.Errorf("[gestures] Windows, %s: %w", c.action, err)
 		}
 		if n := strings.Count(in.mock.since(), "KEY "); n != 2*len(c.keys) {
@@ -250,6 +246,43 @@ func runInterruptWindows(ctx context.Context, cdp *client, lines <-chan string, 
 		return err
 	}
 	return runInterruptTouch(ctx, cdp, lines, in)
+}
+
+// multiTapMax is MULTI_TAP_MS of web/touch.js: fingers that stay longer are no tap for the page.
+const multiTapMax = 400 * time.Millisecond
+
+// fingerTap taps with several fingers and waits until the helper got what re says. On a busy machine this program can take
+// too long between touching and lifting. Only then does it tap again: a tap that was fast enough has to work.
+func fingerTap(ctx context.Context, cdp *client, lines <-chan string, mock *mockLog, pts [][2]float64, re string) error {
+	for try := 1; ; try++ {
+		mock.mark()
+		start := time.Now()
+		if err := touchEvent(ctx, cdp, "touchStart", pts...); err != nil {
+			return err
+		}
+		time.Sleep(70 * time.Millisecond)
+		if err := touchEvent(ctx, cdp, "touchEnd"); err != nil {
+			return err
+		}
+		took := time.Since(start) // at least as long as the page sees it
+		err := mock.wait(ctx, re, 5*time.Second)
+		if err == nil {
+			return nil
+		}
+		for more := true; more; { // what the page said, which nothing has printed yet
+			select {
+			case l := <-lines:
+				fmt.Println(l)
+			default:
+				more = false
+			}
+		}
+		took = took.Round(time.Millisecond)
+		if took <= multiTapMax || try == 3 {
+			return fmt.Errorf("a tap of %v (try %d): %w", took, try, err)
+		}
+		fmt.Printf("  the fingers stayed for %v, too long for a tap: once more\n", took)
+	}
 }
 
 func soonLine(ctx context.Context, lines <-chan string, re string) error {
