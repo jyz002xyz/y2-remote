@@ -128,7 +128,8 @@ Example:
 - If the previous settings cannot be written back (for example because the disk is full), the gateway keeps running with the new ones
   and tries again. The browser, the settings app and `y2-remotectl status` say so, and the new settings can still be kept
 - If you edit the configuration file yourself while a change is pending, your file stays: the gateway does not write the previous contents
-  over it, and the change is no longer pending. A running gateway keeps the settings it has until you restart it. This is recorded in the log and in `last` (`edited`)
+  over it, and the change is no longer pending. A running gateway keeps the settings it has until you restart it. This is recorded in the log and in `last` (`edited`),
+  and the browser says so to admins
 - The last result (confirmed or reverted, and why) is kept in `settings-last.json` and shown in `last` of `status`
 
 ### How the gateway restarts

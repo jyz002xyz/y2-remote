@@ -13,6 +13,9 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+// lstat is replaced by a test, which cannot make files of other users.
+var lstat = syscall.Lstat
+
 // loginSession is what counts of a session of logind.
 type loginSession struct {
 	uid    uint32
@@ -138,11 +141,15 @@ func (d *Desktop) Lock(ctx context.Context) LockState {
 
 // displayServer reports whether a display server listens on one of these sockets. For logind, a desktop that was
 // started from a text console (startx, or a compositor with seatd) is a session of the type tty, like a login on a
-// server.
+// server. Sockets of other users do not count: anybody can put one in /tmp/.X11-unix. (An X server may run as root.)
 func displayServer(ctx context.Context, patterns ...string) bool {
 	for _, p := range patterns {
 		found, _ := filepath.Glob(p)
 		for _, f := range found {
+			var st syscall.Stat_t
+			if err := lstat(f, &st); err == nil && st.Uid != 0 && st.Uid != uint32(os.Getuid()) {
+				continue
+			}
 			var dial net.Dialer
 			c, err := dial.DialContext(ctx, "unix", f)
 			if err == nil {

@@ -3,12 +3,14 @@ package shell
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -436,6 +438,11 @@ func TestDisplayServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		want(name, true)
+		for uid, there := range map[uint32]bool{0: true, uint32(os.Getuid()) + 1: false} {
+			lstat = func(_ string, st *syscall.Stat_t) error { st.Uid = uid; return nil }
+			want(fmt.Sprintf("%s of the user %d", name, uid), there)
+		}
+		lstat = syscall.Lstat
 		l.SetUnlinkOnClose(false)
 		_ = l.Close()
 		want(name+", left over", false)

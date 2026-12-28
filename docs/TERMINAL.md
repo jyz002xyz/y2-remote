@@ -72,6 +72,9 @@ Text of several lines, and text with invisible control characters, is shown befo
 
 - The keyboard of the phone itself (and its dictation and other languages) cannot be used in the terminal; it has a keyboard of its own.
 - With tmux, only what is in view can be selected at once.
+- What you type while the connection is interrupted is not sent. The terminal says so.
+- GNOME also counts as locked while its screen is blank. Typing in the terminal is not activity for the desktop, so a terminal on a computer with a desktop closes when the screen goes blank. What runs in tmux goes on.
+- On a computer without a desktop, an X server that you started yourself (`Xvfb`, VNC) looks like a desktop that does not tell whether it is locked. While it runs, terminals are refused, unless you set `shell-when-locked = true`.
 - If the process of the gateway itself were taken over, it could show you a login and use your answer to open a terminal, or join one that is open. It runs as your user, so it could also do most of what you can without a terminal.
 - Other programs that run as your user can take away the notification and change the permissions. So can a device that uses the screen while it is not locked: it can run `y2-remotectl` there. The separate permission protects a locked computer, and one without a desktop.
 

@@ -149,6 +149,8 @@ type SettingsHooks interface {
 	TrialDeadline() (time.Time, bool)
 	// RevertFailed reports whether the previous settings could not be restored so far
 	RevertFailed() bool
+	// Edited reports whether a change goes on without having been confirmed, because the settings file was edited after it
+	Edited() bool
 	Confirm(by string) error
 	// RevertAndRestart reverts to the previous settings and restarts shortly afterwards (so the HTTP response can be sent)
 	RevertAndRestart(by string) error
@@ -231,6 +233,9 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 		res["two_networks"] = true // a device may move from one to the other while connected
 	}
 	if admin && s.cfg.Settings != nil {
+		if s.cfg.Settings.Edited() {
+			res["settings_edited"] = true
+		}
 		if d, ok := s.cfg.Settings.TrialDeadline(); ok {
 			res["settings_trial"] = map[string]any{
 				"deadline":     d.UTC().Format(time.RFC3339),

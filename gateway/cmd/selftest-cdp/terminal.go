@@ -197,6 +197,9 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 	err = steps(
 		func() error { return p.wait("a key brings the focus back, the ones after it are typed", row(`^focus`)) },
 		func() error { return p.keys("X=kept\r") },
+		func() error {
+			return js(`(() => { const R = window.RTCPeerConnection; window.RTCPeerConnection = function (...a) { return window.__pc = new R(...a); }; })(), 0`)
+		},
 		func() error { return p.click(`document.getElementById('reconnect')`) },
 		func() error {
 			return p.wait("an interruption is told", termCard+` && /interrupted/.test(`+termCard+`.innerText)`)
@@ -214,6 +217,19 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error { return p.wait("opened again with the passkey", termOpen) },
 		func() error { return p.keys("echo =$X=\r") },
 		func() error { return p.wait("it is the same terminal", row(`^=kept=`)) },
+		// A short interruption, after which the same connection goes on
+		func() error {
+			return js(`Object.defineProperty(__pc, 'connectionState', { configurable: true, value: 'disconnected' }), __pc.onconnectionstatechange(), 0`)
+		},
+		func() error { return p.keys("echo lo''st\r") },
+		func() error {
+			return p.wait("while the connection is interrupted, the terminal says that nothing is sent", `/not sent/.test(document.querySelector('#term .toast:not([hidden])').textContent)`)
+		},
+		func() error { return js(`delete __pc.connectionState, __pc.onconnectionstatechange(), 0`) },
+		func() error { return p.keys("echo ba''ck\r") },
+		func() error {
+			return p.wait("what was typed meanwhile does not arrive later", row(`^back`)+` && !`+row(`lost|lo''st`)+` && document.querySelector('#term .toast').hidden`)
+		},
 		func() error { return p.click(`document.querySelector('#term .bar button')`) },
 		func() error {
 			return p.wait("back to the screen, nothing is left of it", `!document.getElementById('term') && ![...document.body.children].some((e) => e.inert) && document.adoptedStyleSheets.length === 0`)
@@ -246,6 +262,9 @@ func runTerminalTouch(p terminalPage, steps func(...func() error) error) error {
 		}
 		return a[0], a[1], err
 	}
+	key := func(code, label string) string {
+		return `[...document.querySelectorAll('#term .kbd button')].find((b) => b._key.code === '` + code + `' || b._key.label === '` + label + `').getBoundingClientRect()`
+	}
 	drag := func(dy float64) error {
 		x, y, err := at(view)
 		if err != nil {
@@ -273,6 +292,34 @@ func runTerminalTouch(p terminalPage, steps func(...func() error) error) error {
 			return p.pad("x", "Ctrl", "c", "e", "c", "h", "o", "Space", "x", "Backspace", "o", "k", "Enter")
 		},
 		func() error { return p.wait("typing with it", row(`^ok`)) },
+		func() error { return p.pad("x") },
+		func() error { // Ctrl stays down while C is typed, as on a real keyboard
+			cx, cy, err := at(key("ControlLeft", "Ctrl"))
+			if err != nil {
+				return err
+			}
+			x, y, err := at(key("KeyC", "c"))
+			if err != nil {
+				return err
+			}
+			for _, s := range []struct {
+				typ string
+				pts map[int][2]float64
+			}{
+				{"touchStart", map[int][2]float64{1: {cx, cy}}}, {"touchStart", map[int][2]float64{1: {cx, cy}, 2: {x, y}}},
+				{"touchEnd", map[int][2]float64{2: {x, y}}}, {"touchEnd", map[int][2]float64{}}, // (with points, just those)
+			} {
+				if err := touches(p.ctx, p.cdp, s.typ, s.pts); err != nil {
+					return err
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			return nil
+		},
+		func() error { return p.pad("e", "c", "h", "o", "Space", "h", "i", "Enter") },
+		func() error {
+			return p.wait("Ctrl held while a key is typed counts for that key, and not for the next one", row(`^hi`))
+		},
 		func() error { return p.pad("e", "c", "h", "o", "Space", "b", "c") },
 		func() error { // from the G key two steps to the left
 			x, y, err := at(`[...document.querySelectorAll('#term .kbd button')].find((b) => b._key.label === 'g').getBoundingClientRect()`)
@@ -356,7 +403,31 @@ func runTerminalTouch(p terminalPage, steps func(...func() error) error) error {
 			}
 			return err
 		},
+		func() error { // closed while Enter is held and repeats
+			x, y, err := at(key("Enter", "Enter"))
+			if err != nil {
+				return err
+			}
+			if err := touchEvent(p.ctx, p.cdp, "touchStart", [2]float64{x, y}); err != nil {
+				return err
+			}
+			time.Sleep(700 * time.Millisecond)
+			_, err = evaluate(p.ctx, p.cdp, `(() => { const send = RTCDataChannel.prototype.send; window.__keys = 0;
+			  RTCDataChannel.prototype.send = function (d) { if (this.label === 'terminal' && typeof d !== 'string') __keys++; return send.call(this, d); }; })(), 0`)
+			return err
+		},
+		func() error { return p.wait("a held key repeats", `__keys > 2`) },
 		func() error { return p.click(`document.querySelector('#term .bar button')`) },
 		func() error { return p.wait("closed", `!document.getElementById('term')`) },
+		func() error {
+			if _, err := evaluate(p.ctx, p.cdp, `window.__keys = 0`); err != nil {
+				return err
+			}
+			time.Sleep(400 * time.Millisecond)
+			if err := touchEvent(p.ctx, p.cdp, "touchEnd"); err != nil {
+				return err
+			}
+			return p.wait("and stops when the terminal is closed", `__keys === 0`)
+		},
 	)
 }

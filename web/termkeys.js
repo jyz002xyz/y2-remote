@@ -223,7 +223,11 @@
     const { el, strip, guide } = opts;
     const doc = el.ownerDocument;
     const mods = S.createMods([{ id: 'ctrl', code: 'ControlLeft' }, { id: 'alt', code: 'AltLeft' }, { id: 'shift', code: 'ShiftLeft' }]);
-    const on = (m) => mods.state(m) !== 'off';
+    // Modifiers with a finger on them: they count for the keys typed meanwhile, as on a real keyboard, and then not for
+    // the next one. id -> whether a key was typed
+    const fingers = new Map();
+    let spent = null; // the modifier that was lifted last, if it was used that way
+    const on = (m) => mods.state(m) !== 'off' || fingers.has(m);
     let page = 'abc', ja = false, flick = false, buttons = new Map(), high = 5;
     let first = 0;    // the first candidate in view
     let slide = null; // where a page key was touched: { from, x, y }
@@ -319,6 +323,7 @@
       jp.commitAll(); // something else follows the text
       const s = bytesOf(k, { ctrl: on('ctrl'), alt: on('alt'), shift: on('shift') }, opts.app());
       mods.dropOnce();
+      for (const m of fingers.keys()) fingers.set(m, true);
       show();
       if (s) opts.send(s);
     }
@@ -363,6 +368,10 @@
           case 'press': {
             const b = buttons.get(k.id);
             if (b) b.classList.toggle('down', a.on);
+            if (k.kind === 'mod') {
+              spent = !a.on && fingers.get(k.mod) ? k.mod : null;
+              if (a.on) fingers.set(k.mod, false); else fingers.delete(k.mod);
+            }
             if (k.flick) { if (a.on) showGuide(k, 'c'); else guide.hidden = true; }
             // A page key changes the page where it is touched. Slid on to another key, it types that one and goes back
             if (k.kind === 'page' && a.on) { slide = { from: page, x: a.x, y: a.y }; setPage(k.page); }
@@ -378,7 +387,7 @@
               if (!s || Math.hypot(a.x - s.x, a.y - s.y) < SLIDE_PX) break;
               const at = keyAt(a.x, a.y);
               if (at && (at.letter || at.ch)) { type(at); setPage(s.from); }
-            } else if (k.kind === 'mod') { mods.tap(k.mod); show(); }
+            } else if (k.kind === 'mod') { if (spent !== k.mod) mods.tap(k.mod); spent = null; show(); }
             else if (k.kind === 'ja') setJa(!ja);
             else if (k.kind === 'layout') setFlick(!flick);
             else type(k, a.dir);
@@ -438,6 +447,8 @@
     });
     el.addEventListener('pointerup', (e) => { if (mine(e)) drop(); pad.up(e.pointerId, e.clientX, e.clientY); });
     el.addEventListener('pointercancel', (e) => { if (mine(e)) drop(); pad.cancel(e.pointerId); slide = null; });
+    // (after pointerup there is nothing left to cancel) Otherwise a key whose finger is lifted elsewhere would repeat for ever
+    el.addEventListener('lostpointercapture', (e) => { if (mine(e)) drop(); pad.cancel(e.pointerId); });
     el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 
     render();

@@ -212,13 +212,22 @@
     let challenge = null, until = 0, atOnce = false, prompting = null;
     const enc = new TextEncoder();
     function tell(m) { if (ch && ch.readyState === 'open') ch.send(JSON.stringify(m)); }
+    // While the connection is interrupted, what is typed would wait in the browser and reach the shell later, when the
+    // screen may show another question: it is dropped, and the page says so. As with the input of the screen (app.js)
+    let away = false;
+    function interrupted(on) {
+      away = on;
+      if (on && state === 'open') toast(t('No connection. What you type now is not sent.'), 60000);
+      else toastEl.hidden = true;
+    }
     function send(data) {
-      if (state !== 'open' || !ch || ch.readyState !== 'open') return;
+      if (closed || state !== 'open' || !ch || ch.readyState !== 'open') return;
+      if (away) { interrupted(true); return; }
       for (const c of chunks(enc.encode(data))) ch.send(c);
     }
     function type(data) { dropSelection(); toBottom(false); send(data); }
     term.onData(send); // a physical keyboard, pasted text, and the terminal's own answers to the host
-    term.onBinary((s) => { if (state === 'open' && ch && ch.readyState === 'open') ch.send(Uint8Array.from(s, (c) => c.charCodeAt(0))); });
+    term.onBinary((s) => { if (state === 'open' && !away && ch && ch.readyState === 'open') ch.send(Uint8Array.from(s, (c) => c.charCodeAt(0))); });
 
     // begin asks the host for a challenge. The passkey prompt itself needs a tap in some browsers, so the challenge is
     // there before the button is pressed
@@ -310,6 +319,7 @@
     }
     function lost() {
       if (closed) return;
+      interrupted(false); // the next connection starts anew
       ch = null;
       if (state === 'ended') return;
       const was = state === 'open';
@@ -324,6 +334,7 @@
         return;
       }
       closed = true;
+      kbd.reset(); // a key that is held would repeat after the keyboard is gone
       if (prompting) prompting.abort();
       tell({ type: 'close' });
       if (ch) { ch.onmessage = ch.onclose = ch.onopen = null; }
@@ -787,7 +798,7 @@
     look();
     fit();
     begin();
-    return { connected, lost, close };
+    return { connected, interrupted, lost, close };
   }
 
   const api = { open, reason, cleanPaste, chunks, kindOf, wheel };

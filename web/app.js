@@ -250,6 +250,7 @@
   const MOVE_ASK_MS = 3000;   // between questions, and how long the interruption must go on after an answer
   const MOVE_OPEN_MS = 8000;  // for opening a WebSocket (the name may still lead to the address in the other network)
   let terminal = null; // the terminal while it covers the page (web/terminal.js; "The terminal" below)
+  let fieldBelow = null; // text_field while the terminal covers the page: the last one, for when it is closed
   let twoNetworks = false;
   let moveTimer = null;
   function giveUp(sock) { // as if the WebSocket had closed now
@@ -480,11 +481,13 @@
       // dropped instead, and the page says that there is no connection
       if (s === 'disconnected' && !interrupted) {
         interrupted = true;
+        if (terminal) terminal.interrupted(true);
         clip.interrupted(true);
         updateNoVideo(null);
         watchMove();
       } else if (s === 'connected' && interrupted) {
         interrupted = false;
+        if (terminal) terminal.interrupted(false);
         clip.interrupted(false);
         inputDirty = true; // releases that were dropped
         releaseAll('interrupted');
@@ -639,7 +642,8 @@
       if (selftest) console.log('SELFTEST sound_state ' + (m.active === true));
     } else if (m.type === 'text_field') {
       if (selftest) console.log('SELFTEST text_field ' + (m.active === true));
-      autoKbd.field(m.active === true);
+      if (terminal) fieldBelow = m.active === true; // the keyboard of the screen stays as it is below the terminal
+      else autoKbd.field(m.active === true);
     } else if (m.type === 'sound_slow') {
       sound.slow(m.slow === true);
     } else if (m.type === 'text_method') {
@@ -5108,6 +5112,14 @@
       trialChecking = false;
     }
     if (!trialTimer) showSettingsTrial(s && s.settings_trial);
+    noteSettingsEdited(s);
+  }
+  // The time to confirm is over, but nothing was reverted: otherwise the page would look as if it had been. Once per page
+  let editedNoted = false;
+  function noteSettingsEdited(s) {
+    if (editedNoted || !s || s.settings_edited !== true) return;
+    editedNoted = true;
+    showToast(msg('The new settings were not confirmed, but they stay until the gateway is restarted, because the settings file was edited meanwhile.'), 15000, 'settings');
   }
   async function settingsAction(action) {
     $('settings-keep').disabled = $('settings-revert').disabled = true;
@@ -5170,7 +5182,12 @@
       terminal = window.Y2Terminal.open({
         channel: terminalChannel,
         canConvert: () => termConv,
-        onClose: () => { terminal = null; termOpen.focus({ preventScroll: true }); termOpen.blur(); },
+        onClose: () => {
+          terminal = null;
+          if (fieldBelow !== null) { autoKbd.field(fieldBelow); fieldBelow = null; }
+          termOpen.focus({ preventScroll: true });
+          termOpen.blur();
+        },
         log: (s) => { if (selftest) console.log('SELFTEST ' + s); },
       });
     } catch (e) {
@@ -5198,6 +5215,7 @@
       else if (s.host_layout && window.Y2KeyInput) window.Y2KeyInput.setHostLayout(s.host_layout);
       applyClientDefaults(s.client_defaults);
       showSettingsTrial(s.settings_trial);
+      noteSettingsEdited(s);
       sound.allow(s.sound === true);
       noteWebVersion(s.web_version, false);
       twoNetworks = s.two_networks === true;

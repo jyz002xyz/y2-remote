@@ -336,6 +336,7 @@
     'Open it again': 'もう一度開く',
     'The connection was interrupted. What runs in the terminal goes on.': '接続が途切れました。端末の中で動いているものは、続いています。',
     'The connection was interrupted.': '接続が途切れました。',
+    'No connection. What you type now is not sent.': '接続が途切れています。いま打つ文字は送られません。',
     'End the terminal?': '端末を終わらせますか',
     'Without tmux on the computer, what runs in it ends too.': 'ホストに tmux がないため、中で動いているものも終わります。',
     'End it': '終わらせる',
@@ -496,6 +497,8 @@
     'the previous settings could not be restored': '元の設定に戻せませんでした',
     'the settings file was edited after the change, so it was left as it is; the change is no longer pending':
       '変更の後に設定ファイルが書き換えられていたので、そのまま残しました。確定待ちは終わりました',
+    'The new settings were not confirmed, but they stay until the gateway is restarted, because the settings file was edited meanwhile.':
+      '新しい設定は確定されていませんが、途中で設定ファイルが書き換えられたため、ゲートウェイを起動し直すまで使われ続けます。',
     'the settings change could not be confirmed': '設定の変更を確定できませんでした',
     'only a device logged in with an admin passkey can confirm or revert settings changes': '管理者のパスキーでログインした端末だけが、設定の変更を確定・取り消しできます',
     'the gateway is shutting down': 'ゲートウェイを停止します',
