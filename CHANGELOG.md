@@ -47,6 +47,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
   missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs
   them ([Installation](README.md#installation-packages))
+- The settings window in Japanese no longer shows "、" and "。" in the middle of their squares on a system without a Japanese locale
+- A configuration file that you edited while a settings change was waiting for confirmation is no longer overwritten when the change is undone
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
   lost before, mostly noticed in Chrome and Chromium

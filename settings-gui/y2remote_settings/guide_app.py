@@ -13,6 +13,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango  # noqa: E402
 
 from . import APP_ID, protocol  # noqa: E402
+from .glyphs import follow_language  # noqa: E402
 from .guide import SERVICES, Guide, GuideError, effect, valid_name  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 
@@ -66,6 +67,7 @@ class Code(Gtk.Widget):
 
 class GuideWindow(Adw.ApplicationWindow):
     def __init__(self, app, guide):
+        follow_language()
         super().__init__(application=app, title=_("Set Up y2-remote"))
         self.set_default_size(680, 720)
         self.guide = guide

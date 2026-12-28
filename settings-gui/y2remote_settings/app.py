@@ -15,6 +15,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from . import APP_ID, protocol  # noqa: E402
+from .glyphs import follow_language  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 from .model import PAGES, SettingsModel, describe_last, local_check, restart_outcome, revert_failed, trial_of  # noqa: E402
 
@@ -40,6 +41,7 @@ def trial_left_text(left):
 
 class SettingsWindow(Adw.ApplicationWindow):
     def __init__(self, app, socket_path=None):
+        follow_language()
         super().__init__(application=app, title=_("y2-remote Settings"))
         self.set_default_size(720, 640)
         self.model = SettingsModel(socket_path=socket_path)

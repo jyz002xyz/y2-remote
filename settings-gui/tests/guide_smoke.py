@@ -55,6 +55,18 @@ def texts(widget):
     return out
 
 
+def languages(widget):
+    """The languages that Pango lays out the text of the page in."""
+    out = set()
+    if isinstance(widget, Gtk.Label) and widget.get_label():
+        out.add(widget.get_pango_context().get_language().to_string())
+    child = widget.get_first_child()
+    while child:
+        out |= languages(child)
+        child = child.get_next_sibling()
+    return out
+
+
 def check(cond, msg):
     if not cond:
         raise AssertionError(msg)
@@ -115,6 +127,7 @@ def drawn_code(widget, n):
 
 def drive():
     wait_for(_("Use this computer from your phone or another computer"))
+    check(languages(win) == {want_lang or "en"}, "the text has the glyphs of its language")
     fake.answers["tailscale serve"] = (0, "{}", "")
     win.next.emit("clicked")
     wait_for(_("How should your devices connect?"))
