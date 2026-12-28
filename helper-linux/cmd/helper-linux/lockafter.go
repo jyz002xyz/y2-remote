@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -96,7 +95,9 @@ func lockInstead(log *slog.Logger, d desk, sock string) {
 	}
 }
 
-func lockNote(sock string) string { return filepath.Join(filepath.Dir(sock), "lock-due") }
+// lockNote is the note of the helper that listens on sock: one on another socket has its own, or a second helper that
+// cannot start would lock under the first.
+func lockNote(sock string) string { return sock + ".lock-due" }
 
 // readNote reads what keepNote wrote. The time is now if a device was connected until the end.
 func readNote(path string) (mode string, left time.Time, ok bool) {
@@ -268,6 +269,8 @@ func (h *helper) lockNow(left time.Time) (again bool) {
 	}
 	src := h.lockSource()
 	defer src.Close()
+	ctx, done := context.WithTimeout(context.Background(), lockSettle+time.Second) // what was asked before may have taken long
+	defer done()
 	for end := time.Now().Add(lockSettle); time.Now().Before(end); time.Sleep(lockSettle / 20) {
 		locked, lerr := a.desk.Locked(ctx)
 		if lerr != nil {
