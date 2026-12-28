@@ -64,7 +64,7 @@ Text of several lines, and text with invisible control characters, is shown befo
 - **While a terminal is open**, the desktop shows a notification with a button to disconnect it, if it shows notifications.
 - **Stopping the screen sharing** on the host also disconnects the terminals.
 - **What programs print** passes through tmux, which does not let them write to the clipboard of the device or set its title.
-- **The audit log** has `shell_opened`, `shell_resumed`, `shell_closed` and `shell_refused`, with the time, the session and the reason. What you type and what is printed is not recorded. The history of your shell (such as `~/.bash_history`) is kept as always.
+- **The audit log** has `shell_opened`, `shell_resumed`, `shell_closed` and `shell_refused`, with the time, the session and the reason. When terminals are refused very often, only their number is written (`omitted`). What you type and what is printed is not recorded. The history of your shell (such as `~/.bash_history`) is kept as always.
 
 - **In the page**, the terminal is drawn by [xterm.js](https://xtermjs.org/), under the same strict Content-Security-Policy as the rest. Its files are served only while `shell = true`, and loaded when you open a terminal. Links that a program prints are not opened by a tap.
 

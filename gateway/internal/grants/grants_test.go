@@ -51,6 +51,9 @@ func TestFile(t *testing.T) {
 	if o.Has("old", nil, Shell) {
 		t.Error("an entry without a key counts")
 	}
+	if e := (File{Passkeys: map[string]Passkey{"e": {Key: Fingerprint(nil), Grants: Set{Shell}}}}); e.Has("e", nil, Shell) {
+		t.Error("a passkey without a public key counts")
+	}
 	o.Keep(map[string][]byte{"a": ka, "b": ka, "old": ka})
 	if len(o.Passkeys) != 1 || !o.Has("a", ka, Shell) {
 		t.Errorf("kept: %+v", o.Passkeys)

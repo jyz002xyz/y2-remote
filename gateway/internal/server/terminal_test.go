@@ -409,6 +409,42 @@ func TestTerminalNeedsAnswer(t *testing.T) {
 	}
 }
 
+// However often terminals are refused, and on however many connections, the older events stay in the audit log
+func TestTerminalRefusedLog(t *testing.T) {
+	t.Parallel()
+	var r refusals
+	var reports []int
+	report := func(n int) { reports = append(reports, n) }
+	written := 0
+	for range 5000 {
+		if r.allow(report) {
+			written++
+		}
+	}
+	if written < termRefusedBurst || written > termRefusedBurst+2 {
+		t.Errorf("%d lines", written)
+	}
+	r.flush(report)
+	r.flush(report)
+	if len(reports) != 1 || reports[0] != 5000-written {
+		t.Errorf("omitted: %v", reports)
+	}
+
+	g := startTermGateway(t, true)
+	c := g.connect()
+	for range termRefusedBurst {
+		g.termRefused.allow(func(int) {})
+	}
+	g.setStopped(ipc.CaptureClosedExternal)
+	c.send(map[string]any{"type": "begin"})
+	if r := c.next(); r.Code != termStopped {
+		t.Fatalf("%+v", r)
+	}
+	if strings.Contains(g.audit(), "shell_refused") {
+		t.Error("written although there were many")
+	}
+}
+
 // The service is not running
 func TestTerminalUnavailable(t *testing.T) {
 	t.Parallel()

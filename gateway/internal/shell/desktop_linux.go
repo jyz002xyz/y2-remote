@@ -2,8 +2,12 @@ package shell
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -125,7 +129,33 @@ func (d *Desktop) Lock(ctx context.Context) LockState {
 	if err != nil {
 		return LockUnknown
 	}
-	return lockState(uint32(os.Getuid()), all, d.saver(ctx))
+	st := lockState(uint32(os.Getuid()), all, d.saver(ctx))
+	if st == LockNoDesktop && displayServer(ctx, "/tmp/.X11-unix/X*", filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-*")) {
+		return LockUnknown
+	}
+	return st
+}
+
+// displayServer reports whether a display server listens on one of these sockets. For logind, a desktop that was
+// started from a text console (startx, or a compositor with seatd) is a session of the type tty, like a login on a
+// server.
+func displayServer(ctx context.Context, patterns ...string) bool {
+	for _, p := range patterns {
+		found, _ := filepath.Glob(p)
+		for _, f := range found {
+			var dial net.Dialer
+			c, err := dial.DialContext(ctx, "unix", f)
+			if err == nil {
+				_ = c.Close()
+				return true
+			}
+			// Nobody listens: left over from a server that crashed, or not a socket (wayland-0.lock)
+			if !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, os.ErrNotExist) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func loginSessions(ctx context.Context, c *dbus.Conn) ([]loginSession, error) {

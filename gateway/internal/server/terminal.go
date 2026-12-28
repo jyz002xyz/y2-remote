@@ -37,6 +37,47 @@ type termReply struct {
 // termStopped is the code while screen sharing is stopped on the host: whoever stopped it does not want anybody in.
 const termStopped = "stopped"
 
+// Limits on the lines about refused terminals in the audit log, from all sessions together. A page can be refused as
+// often as it likes, and must not push the older events out of the log.
+const (
+	termRefusedBurst  = 20
+	termRefusedRate   = 1.0 / 60 // lines per second after that
+	termRefusedReport = 10 * time.Minute
+)
+
+// refusals counts the refused terminals that are not written one by one.
+type refusals struct {
+	mu      sync.Mutex
+	bucket  *ratelimit.Bucket
+	omitted int
+}
+
+// allow reports whether the line may be written. If not, it is counted; report gets the number later.
+func (r *refusals) allow(report func(omitted int)) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bucket == nil {
+		r.bucket = ratelimit.New(termRefusedRate, termRefusedBurst)
+	}
+	if r.bucket.Allow() {
+		return true
+	}
+	if r.omitted++; r.omitted == 1 {
+		time.AfterFunc(termRefusedReport, func() { r.flush(report) })
+	}
+	return false
+}
+
+func (r *refusals) flush(report func(omitted int)) {
+	r.mu.Lock()
+	n := r.omitted
+	r.omitted = 0
+	r.mu.Unlock()
+	if n > 0 {
+		report(n)
+	}
+}
+
 type terminal struct {
 	s    *Server
 	ss   *session
@@ -147,7 +188,9 @@ func (t *terminal) reply(r termReply) {
 }
 
 func (t *terminal) refuse(code string) {
-	t.s.audit.Write("shell_refused", map[string]any{"session": audit.Ref(t.ss.sid), "conn": t.ss.conn, "reason": code})
+	if t.s.termRefused.allow(func(n int) { t.s.audit.Write("shell_refused", map[string]any{"omitted": n}) }) {
+		t.s.audit.Write("shell_refused", map[string]any{"session": audit.Ref(t.ss.sid), "conn": t.ss.conn, "reason": code})
+	}
 	t.reply(termReply{Type: "error", Code: code})
 }
 

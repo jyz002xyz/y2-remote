@@ -334,7 +334,8 @@ type Server struct {
 	// disconnect (guarded by mu)
 	lastActive map[string]time.Time
 
-	terms map[*terminal]struct{} // the open channels for terminals (terminal.go; guarded by mu)
+	terms       map[*terminal]struct{} // the open channels for terminals (terminal.go; guarded by mu)
+	termRefused refusals
 	// counts matches the helper's input_counts replies to requests (input_counts capability)
 	counts countsQueue
 	// testToClient replaces the control channel of the current client (tests only)

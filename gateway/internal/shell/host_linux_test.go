@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"encoding/binary"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -412,6 +413,37 @@ func TestSaver(t *testing.T) {
 	_, _ = kde.ReleaseName(free)
 	own(free, "/org/freedesktop/ScreenSaver", nil)
 	want("it is there, but does not answer", saverUnknown)
+}
+
+// A desktop that logind takes for a login on a text console
+func TestDisplayServer(t *testing.T) {
+	dir, err := os.MkdirTemp("", "y2") // a short path, for the sockets
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	x, wl := filepath.Join(dir, "X*"), filepath.Join(dir, "wayland-*")
+	want := func(what string, there bool) {
+		t.Helper()
+		if got := displayServer(t.Context(), x, wl); got != there {
+			t.Errorf("%s: %v", what, got)
+		}
+	}
+	want("a server", false)
+	for _, name := range []string{"X0", "wayland-1"} {
+		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, name), Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(name, true)
+		l.SetUnlinkOnClose(false)
+		_ = l.Close()
+		want(name+", left over", false)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "wayland-1.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want("a lock file", false)
 }
 
 func TestLockState(t *testing.T) {
