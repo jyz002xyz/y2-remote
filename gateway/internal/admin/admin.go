@@ -27,6 +27,7 @@ import (
 type Request struct {
 	Cmd   string `json:"cmd"` // enroll, status, config_get, config_validate, config_set, config_confirm, config_revert
 	Admin bool   `json:"admin,omitempty"`
+	First bool   `json:"first,omitempty"` // enroll: an administrator only if it is the first passkey
 	Label string `json:"label,omitempty"`
 	// By is the caller's name recorded in the audit log (y2-remotectl, y2-remote-settings)
 	By        string   `json:"by,omitempty"`
@@ -108,6 +109,7 @@ type Status struct {
 	Started     time.Time `json:"started"`
 	URLs        []string  `json:"urls"`
 	Clients     int       `json:"clients"`
+	Passkeys    int       `json:"passkeys"` // registered for the RP ID in use
 	Helper      bool      `json:"helper"`
 	Sound       bool      `json:"sound,omitempty"` // a device receives the sound of the host now
 	ConfigFile  string    `json:"config_file,omitempty"`
@@ -142,7 +144,7 @@ type Last struct {
 }
 
 // EnrollFunc issues an enrollment token.
-type EnrollFunc func(admin bool, label string) (Response, error)
+type EnrollFunc func(admin, first bool, label string) (Response, error)
 
 // HandlerFunc handles requests other than enroll (settings; gateway/internal/settings).
 // If nil, such requests are refused as unknown commands.
@@ -237,11 +239,11 @@ func (s *Server) handle(c net.Conn) {
 			return Response{Error: "by must be at most 32 characters of lowercase letters, digits and -", Code: "invalid"}
 		}
 		if req.Cmd == "enroll" {
-			r, err := s.enroll(req.Admin, req.Label)
+			r, err := s.enroll(req.Admin, req.First, req.Label)
 			if err != nil {
 				return Response{Error: err.Error()}
 			}
-			s.log.Info("enrollment token issued (admin socket)", "admin", req.Admin, "label", req.Label, "expires", r.Expires.Format(time.TimeOnly))
+			s.log.Info("enrollment token issued (admin socket)", "admin", r.Admin, "label", req.Label, "expires", r.Expires.Format(time.TimeOnly))
 			return r
 		}
 		s.mu.Lock()
@@ -273,8 +275,8 @@ func validBy(s string) bool {
 }
 
 // Enroll asks the admin socket, from the CLI side, to issue an enrollment token.
-func Enroll(path string, isAdmin bool, label string) (Response, error) {
-	return Call(path, Request{Cmd: "enroll", Admin: isAdmin, Label: label})
+func Enroll(path string, isAdmin, first bool, label string) (Response, error) {
+	return Call(path, Request{Cmd: "enroll", Admin: isAdmin, First: first, Label: label})
 }
 
 // ErrUnavailable means the admin socket cannot be reached (the gateway is not running).

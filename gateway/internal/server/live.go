@@ -129,6 +129,8 @@ type Info struct {
 	Helper  bool     // whether the helper is connected
 	Sound   bool     // whether a device receives the sound of the host now
 
+	Passkeys int // registered passkeys for the RP ID
+
 	Network      string // the allowed network ("" unless listening on one)
 	NetworkState string // "open", or why it is closed (vpnnet.Reason and network.go)
 	TailnetState string // likewise for Tailscale (tailport.go); "" unless listening there and on the allowed network
@@ -192,6 +194,9 @@ func (s *Server) Info() Info {
 	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: s.clients, Sound: s.soundOn}
 	s.mu.Unlock()
 	i.Sound = i.Sound && s.soundWanted()
+	if s.auth != nil {
+		i.Passkeys = s.auth.Store.Count()
+	}
 	if e := s.engine.Load(); e != nil {
 		i.ICE = e.Addr()
 	}

@@ -613,12 +613,12 @@ func (s *Server) updateCapture() {
 	}
 }
 
-func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
-	tok, e, err := s.auth.IssueEnroll(isAdmin, label)
+func (s *Server) enroll(isAdmin, first bool, label string) (admin.Response, error) {
+	tok, e, err := s.auth.IssueEnroll(isAdmin, first, label)
 	if err != nil {
 		return admin.Response{}, err
 	}
-	return admin.Response{Token: tok, Expires: e.Expires, URLs: s.auth.EnrollURLs(tok), RPID: s.cfg.RPID, Admin: isAdmin, Label: label}, nil
+	return admin.Response{Token: tok, Expires: e.Expires, URLs: s.auth.EnrollURLs(tok), RPID: s.cfg.RPID, Admin: e.Admin, Label: label}, nil
 }
 
 // Run runs the HTTP server, the helper connection and the admin socket until ctx is done.

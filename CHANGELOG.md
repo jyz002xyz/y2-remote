@@ -44,6 +44,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   leave it. Off unless you switch it on ([Client](docs/SETTINGS.md#8-client)). Linux only
 - "Practice" in the Settings tab, and "Log in and practice first" on the login page: seven short exercises for the touch gestures and the
   keyboard, with a computer that exists only in the browser. Your own computer is not used ([Client](docs/SETTINGS.md#8-client))
+- "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
+  missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs
+  them ([Installation](README.md#installation-packages))
 - Many sources that hold a few connections each no longer push out the connections of your own browser while it loads the page
 - Japanese and other text from an input method now also arrives right after you went to another text field on the host. It was sometimes
   lost before, mostly noticed in Chrome and Chromium

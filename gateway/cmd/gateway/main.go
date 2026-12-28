@@ -4,7 +4,7 @@
 // Usage:
 //
 //	gateway [flags]                           start the gateway
-//	gateway enroll [--admin] [--label NAME]   ask the running gateway to issue an enrollment token
+//	gateway enroll [--admin | --first] [--label NAME]   ask the running gateway to issue an enrollment token
 //	gateway check-idle [-idle-timeout DUR]    check the idle disconnect timing
 //	gateway check-config [flags]              print the settings that would take effect, and check them
 //	gateway shell-service [flags]             run the service that opens terminals (shell.go; docs/TERMINAL.md)
@@ -36,6 +36,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"rsc.io/qr"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
@@ -77,10 +79,13 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "check-config" || os.Args[1] == "doctor") {
 		// The rest is parsed exactly like the gateway's own arguments
 		checkConfig, checkDoctor = true, os.Args[1] == "doctor"
-		if checkDoctor {
+		rest := os.Args[2:]
+		if checkDoctor && len(rest) > 0 && rest[0] == "--json" {
+			doctorJSON, rest = true, rest[1:]
+		} else if checkDoctor {
 			newReport(os.Stdout).private() // first, so that it is there however the command ends
 		}
-		os.Args = append(os.Args[:1:1], os.Args[2:]...)
+		os.Args = append(os.Args[:1:1], rest...)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "shell-service" { // the rest as above
 		shellService = true
@@ -96,6 +101,9 @@ var checkConfig bool
 
 // checkDoctor is set, with checkConfig, by "gateway doctor [flags]": print findings for people instead (doctor.go).
 var checkDoctor bool
+
+// doctorJSON is set by "gateway doctor --json [flags]": print the findings for programs.
+var doctorJSON bool
 
 func defaultPaths() (sock, adminSock string) {
 	sock, err := ipc.DefaultSocketPath()
@@ -421,6 +429,7 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	var firstErr error
 	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf",
 		tailnet: tailnetAddr(flag.Lookup("listen").Value.String())}
+	doc.json = doctorJSON
 	problem := func(err error) {
 		out["error"] = err.Error()
 		code, firstErr = 1, err
@@ -777,10 +786,12 @@ func runEnroll(args []string) int {
 	_, defAdmin := defaultPaths()
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
 	isAdmin := fs.Bool("admin", false, "issue a token that enrolls an administrator (can list and delete credentials)")
+	first := fs.Bool("first", false, "issue a token that enrolls an administrator only if no passkey is registered yet; an earlier token issued with --first is no longer valid")
 	label := fs.String("label", "", "label for the passkey to enroll (e.g. phone, security-key)")
 	adminSock := fs.String("admin-socket", defAdmin, "the gateway's admin socket")
+	asJSON := fs.Bool("json", false, "print the URLs and a QR code of the first one for programs")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway enroll [--admin] [--label NAME]")
+		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway enroll [--admin | --first] [--label NAME] [--json]")
 		fmt.Fprintln(fs.Output(), "Asks the running gateway to issue a single-use enrollment token valid for 10 minutes, and prints the enrollment URL.")
 		fs.PrintDefaults()
 	}
@@ -789,10 +800,21 @@ func runEnroll(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	r, err := admin.Enroll(*adminSock, *isAdmin, *label)
+	r, err := admin.Enroll(*adminSock, *isAdmin, *first, *label)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cannot issue an enrollment token:", err)
 		return 1
+	}
+	if *asJSON {
+		out := map[string]any{"urls": r.URLs, "expires": r.Expires.Unix(), "admin": r.Admin}
+		if len(r.URLs) > 0 {
+			if out["qr"], err = qrRows(r.URLs[0]); err != nil {
+				fmt.Fprintln(os.Stderr, "cannot draw the QR code:", err)
+				return 1
+			}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(out)
+		return 0
 	}
 	kind := "regular"
 	if r.Admin {
@@ -807,6 +829,26 @@ func runEnroll(args []string) int {
 		fmt.Println("  " + u)
 	}
 	return 0
+}
+
+// qrRows draws a QR code, without the margin of 4 modules it needs: one string per row, with 1 for dark.
+func qrRows(text string) ([]string, error) {
+	q, err := qr.Encode(text, qr.L)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]string, q.Size)
+	for y := range rows {
+		b := make([]byte, q.Size)
+		for x := range b {
+			b[x] = '0'
+			if q.Black(x, y) {
+				b[x] = '1'
+			}
+		}
+		rows[y] = string(b)
+	}
+	return rows, nil
 }
 
 // multiFlag is a string flag that can be given more than once.

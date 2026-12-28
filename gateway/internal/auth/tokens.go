@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"slices"
 	"sync"
 	"time"
 )
@@ -18,6 +19,7 @@ const maxTokens = 16
 // EnrollToken holds the attributes of an enrollment token.
 type EnrollToken struct {
 	Admin   bool
+	First   bool // makes an administrator only if no passkey is registered when the enrollment completes
 	Label   string
 	Expires time.Time
 	hash    [32]byte
@@ -36,15 +38,28 @@ func NewTokens() *Tokens { return &Tokens{now: time.Now} }
 
 // Issue issues a token of 32 random bytes.
 func (t *Tokens) Issue(admin bool, label string) (string, EnrollToken, error) {
+	return t.issue(EnrollToken{Admin: admin, Label: label})
+}
+
+// IssueFirst issues a token with First set, in place of an earlier one of this kind.
+func (t *Tokens) IssueFirst(label string) (string, EnrollToken, error) {
+	return t.issue(EnrollToken{First: true, Label: label})
+}
+
+func (t *Tokens) issue(n EnrollToken) (string, EnrollToken, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", EnrollToken{}, err
 	}
 	tok := base64.RawURLEncoding.EncodeToString(raw)
-	e := &EnrollToken{Admin: admin, Label: label, Expires: t.now().Add(EnrollTokenTTL), hash: sha256.Sum256([]byte(tok))}
+	e := &n
+	e.Expires, e.hash = t.now().Add(EnrollTokenTTL), sha256.Sum256([]byte(tok))
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pruneLocked()
+	if e.First {
+		t.list = slices.DeleteFunc(t.list, func(o *EnrollToken) bool { return o.First })
+	}
 	if len(t.list) >= maxTokens {
 		t.list = t.list[1:]
 	}

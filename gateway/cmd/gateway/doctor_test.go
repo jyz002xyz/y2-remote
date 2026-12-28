@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +107,64 @@ func TestDoctor(t *testing.T) {
 	}, nil)
 	if !strings.Contains(got, "/tcp is in use") || !strings.Contains(got, "18544/udp is free") || strings.Contains(got, "leads to") {
 		t.Error(got)
+	}
+}
+
+// With --json there is one object and nothing else, for the setup guide of y2-remote-settings
+func TestDoctorJSON(t *testing.T) {
+	web, _ := filepath.Abs("../../../web")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	parse := func(args ...string) (int, []finding) {
+		out, code, stderr := runMain(t, append([]string{"doctor", "--json", "-config", "none", "-web", web}, args...)...)
+		var v struct{ Findings []finding }
+		if err := json.Unmarshal(out, &v); err != nil || len(v.Findings) == 0 {
+			t.Fatalf("%v %v: %s %s", args, err, out, stderr)
+		}
+		return code, v.Findings
+	}
+	code, fs := parse("-listen", l.Addr().String(), "-ice-port", "18545")
+	i := slices.IndexFunc(fs, func(f finding) bool { return f.ID == "port_in_use" })
+	if code != 0 || fs[0].State != "ok" || i < 0 || fs[i].State != "note" || len(fs[i].Hints) != 1 {
+		t.Errorf("%d %+v", code, fs)
+	}
+	if code, fs := parse("-idle-timeout", "1s"); code != 1 || fs[0].State != "fail" {
+		t.Errorf("%d %+v", code, fs)
+	}
+
+	r := &report{Printer: lang.Printer{Lang: "en"}, json: true}
+	r.sayWarn("a")
+	r.sayHint("b")
+	r.sayRun("c")
+	if f := r.found[0]; f.Text != "a" || f.Hints[0] != "b" || f.Run[0] != "c" || r.failed {
+		t.Errorf("%+v", f)
+	}
+}
+
+func TestNetworksJSON(t *testing.T) {
+	r := &report{Printer: lang.Printer{Lang: "en"}}
+	got := r.list([]lannet.Candidate{
+		{Kind: lannet.KindWifi, Interface: "wlan0", Name: "Home\x1b[31m", Address: netip.MustParseAddr("192.168.1.7"), Line: "192.168.1.0/24 nm:x"},
+		{Kind: lannet.KindVPN, Interface: "wg0", Address: netip.MustParseAddr("10.8.0.7"), Line: "10.8.0.0/24 if:wg0", Problem: lannet.ReasonOnlyItself},
+	})
+	if len(got) != 2 || got[0].Kind != "wifi" || got[0].Line != "192.168.1.0/24 nm:x" || strings.Contains(got[0].Name, "\x1b") ||
+		got[1].Kind != "vpn" || got[1].Line != "" || got[1].Problem == "" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestQRRows(t *testing.T) {
+	rows, err := qrRows("https://host1.tailnet-example.ts.net/enroll#token=" + strings.Repeat("A", 43))
+	if err != nil || len(rows) < 21 || !strings.HasPrefix(rows[0], "11111110") || !strings.HasPrefix(rows[1], "10000010") {
+		t.Fatalf("%v %v", rows, err)
+	}
+	for _, r := range rows {
+		if len(r) != len(rows) || strings.Trim(r, "01") != "" {
+			t.Errorf("row %q", r)
+		}
 	}
 }
 
