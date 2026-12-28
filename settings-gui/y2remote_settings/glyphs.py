@@ -1,7 +1,7 @@
 """Glyphs of the language that the windows use.
 
 Pango takes the language of the text from LC_CTYPE. The windows can be in Japanese without that (LANGUAGE=ja where no
-Japanese locale is installed); in the C locale, punctuation such as "。" then came from a font for another script, and
+Japanese locale is installed); in the C locale, the Japanese full stop then came from a font for another script, and
 was drawn in the middle of its square. So the widgets are told the language.
 """
 
