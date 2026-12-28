@@ -215,6 +215,9 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 	if s.soundAllowed() {
 		res["sound"] = true // the page offers an audio line, so that sound can start without a new negotiation
 	}
+	if s.cfg.ShellSocket != "" {
+		res["shell"] = true // terminals can be asked for (whether this passkey may open one, the service decides)
+	}
 	if s.plan.Tailnet {
 		res["two_networks"] = true // a device may move from one to the other while connected
 	}

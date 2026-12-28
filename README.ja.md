@@ -234,6 +234,7 @@ Ubuntu のコンテナの中で作ります（[release.yml](https://github.com/j
 
 - [docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md)：設定と使い方
 - [docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)：動かしたまま設定を変える方法（コマンドの `y2-remotectl` と、設定のアプリ `y2-remote-settings`）
+- [docs/TERMINAL.ja.md](docs/TERMINAL.ja.md)：ホストの端末（ターミナル）を使う方法（試作。既定は切）
 - [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux と macOS。Windows は文字と画像）
 - [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面やパスワード欄に、安全に入力する仕組み
 - [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md)：Windows のホスト（試用版）。インストーラーの確かめ方、設定、更新、削除

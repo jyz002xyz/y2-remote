@@ -63,6 +63,7 @@ type Config struct {
 	AdminSocket string // admin socket (issuing enrollment tokens)
 	HelperTrust string // HelperTrustNormal (also when empty) or HelperTrustLow
 	NoSound     bool   // devices cannot listen to the sound of the host (sound = false)
+	ShellSocket string // socket of the service that opens terminals (empty: there are no terminals; shell = true)
 
 	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
 	// In the serve setup, specify the MagicDNS name used by tailscale serve.
@@ -341,6 +342,9 @@ type Server struct {
 	// lastActive is when each login session last had input, so that connecting again does not restart the idle
 	// disconnect (guarded by mu)
 	lastActive map[string]time.Time
+
+	terms       map[*terminal]struct{} // the open channels for terminals (terminal.go; guarded by mu)
+	termRefused refusals
 	// counts matches the helper's input_counts replies to requests (input_counts capability)
 	counts countsQueue
 	// testToClient replaces the control channel of the current client (tests only)
@@ -848,6 +852,10 @@ var (
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
 		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js",
 		"/fit.js": "fit.js", "/shortcuts.js": "shortcuts.js", "/autokbd.js": "autokbd.js", "/practice.js": "practice.js"}
+	// terminalFiles are private too, and only there when terminals are switched on (docs/TERMINAL.md)
+	terminalFiles = map[string]string{"/terminal.js": "terminal.js", "/termkeys.js": "termkeys.js", "/terminal.css": "terminal.css",
+		"/vendor/xterm/xterm.js": "vendor/xterm/xterm.js", "/vendor/xterm/xterm.css": "vendor/xterm/xterm.css",
+		"/vendor/xterm/addon-unicode11.js": "vendor/xterm/addon-unicode11.js"}
 )
 
 // The practice page is index.html with practice.js before app.js: the same page, with a computer that exists only in the
@@ -904,14 +912,20 @@ func (s *Server) Handler() http.Handler {
 	for p, f := range publicFiles {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { s.serveFile(w, r, f) })
 	}
-	for p, f := range privateFiles {
-		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := s.auth.SessionFromCookie(r); !ok {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			s.serveFile(w, r, f)
-		})
+	private := func(files map[string]string) {
+		for p, f := range files {
+			mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) {
+				if _, ok := s.auth.SessionFromCookie(r); !ok {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				s.serveFile(w, r, f)
+			})
+		}
+	}
+	private(privateFiles)
+	if s.cfg.ShellSocket != "" {
+		private(terminalFiles)
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1085,6 +1099,7 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			}
 			s.audit.Write("sharing_stopped", map[string]any{"reason": reason})
 		}
+		s.closeTerminals(termStopped)
 		s.mu.Lock()
 		s.resetProfileLocked() // the next capture is a new stream: wait for its SPS
 		s.inputScene = ""
@@ -1692,7 +1707,12 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	if engine == nil {
 		return errors.New("the allowed network is not present")
 	}
+	var onTerminal func(*rtc.TermChannel)
+	if s.cfg.ShellSocket != "" {
+		onTerminal = func(ch *rtc.TermChannel) { s.runTerminal(ss, ch) }
+	}
 	p, err := engine.NewPeerH264(plid, s.link, ss.log, rtc.Hooks{
+		OnTerminal:  onTerminal,
 		OnCandidate: func(c webrtc.ICECandidateInit) { ss.send(signalMsg{Type: "candidate", Candidate: &c}) },
 		OnState: func(st webrtc.PeerConnectionState) {
 			ss.mu.Lock()

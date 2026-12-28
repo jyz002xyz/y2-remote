@@ -51,18 +51,20 @@ const by = "y2-remotectl"
 const timeFormat = "2006-01-02 15:04:05"
 
 type cli struct {
-	sock    string
-	config  string // the gateway's settings file, for recover ("": the user settings file)
-	json    bool
-	yes     bool
-	lang    string // message language: "en" or "ja"
-	out     io.Writer
-	errOut  io.Writer
-	in      io.Reader
-	isTTY   bool
-	wait    time.Duration // how long to wait for a restart
-	poll    time.Duration
-	stateFn func() (string, error)
+	sock   string
+	config string // the gateway's settings file, for recover ("": the user settings file)
+	// shellSock is the socket of the service that opens terminals ("": the default; the same as the gateway's shell-socket)
+	shellSock string
+	json      bool
+	yes       bool
+	lang      string // message language: "en" or "ja"
+	out       io.Writer
+	errOut    io.Writer
+	in        io.Reader
+	isTTY     bool
+	wait      time.Duration // how long to wait for a restart
+	poll      time.Duration
+	stateFn   func() (string, error)
 }
 
 func main() {
@@ -82,6 +84,10 @@ func (c *cli) usage(w io.Writer) {
   y2-remotectl config confirm                         keep the pending change
   y2-remotectl config revert [--yes]                  undo the pending change
   y2-remotectl recover                                while the gateway is stopped, restore the configuration file from before the pending change
+  y2-remotectl shell [status] [--json]                show whether terminals can be opened, and by which passkeys
+  y2-remotectl shell allow <passkey>                  let a passkey open a terminal on this computer
+  y2-remotectl shell deny <passkey>                   take that back
+  y2-remotectl shell close                            disconnect all terminals
 Common flags:
   --json            print JSON
   --yes             do not ask (required for changes that need a restart when not run from a terminal)
@@ -98,6 +104,7 @@ func (c *cli) run(args []string) int {
 	// The default is the c.sock that main chose (a temporary socket in tests); do not reset it to the default path here
 	fs.StringVar(&c.sock, "admin-socket", c.sock, "")
 	fs.StringVar(&c.config, "config", c.config, "")
+	fs.StringVar(&c.shellSock, "shell-socket", c.shellSock, "")
 	fs.BoolVar(&c.json, "json", c.json, "")
 	fs.BoolVar(&c.yes, "yes", c.yes, "")
 	help := fs.Bool("help", false, "")
@@ -129,6 +136,10 @@ func (c *cli) run(args []string) int {
 			break
 		}
 		return c.status()
+	case "shell":
+		if code, ok := c.shellCmd(pos[1:]); ok {
+			return code
+		}
 	case "recover":
 		if len(pos) != 1 {
 			break

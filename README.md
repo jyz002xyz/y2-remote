@@ -220,6 +220,7 @@ inside an Ubuntu container ([release.yml](https://github.com/jyz002xyz/y2-remote
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): configuration and usage
 - [docs/SETTINGS.md](docs/SETTINGS.md): changing settings while running (`y2-remotectl` CLI and `y2-remote-settings` GUI)
+- [docs/TERMINAL.md](docs/TERMINAL.md): a terminal on the host (an experiment, off by default)
 - [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
 - [docs/WINDOWS.md](docs/WINDOWS.md): Windows hosts (trial version): checking the installer, setup, update and removal
 - macOS (in progress, not usable yet) and Windows: [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and

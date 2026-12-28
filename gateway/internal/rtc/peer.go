@@ -155,6 +155,9 @@ type Hooks struct {
 	// OnWatchField: the page wants to know when a text field of the host has the focus, or no longer
 	// (WatchesField; also when the connection ends)
 	OnWatchField func()
+	// OnTerminal: the page opened the channel of a terminal; called in a goroutine of its own. nil: there are none, and
+	// the channel is refused like any unknown one
+	OnTerminal func(*TermChannel)
 }
 
 // SrcKeyField and SrcKeyFieldStart are the src of keys from the field that sends its content as key input
@@ -246,6 +249,8 @@ type Peer struct {
 
 	allowSound bool        // AllowSound
 	sound      *soundTrack // the host's sound (nil: not offered or not allowed; guarded by mu; sound.go)
+
+	term *TermChannel // the terminal (nil: none; guarded by mu; terminal.go)
 }
 
 // offClipPolicy is the policy when the server gives none: nothing is shared.
@@ -515,6 +520,7 @@ func (p *Peer) Close() {
 
 	p.endSound()
 	p.setWatchField(false)
+	p.closeTerminal()
 	p.releaseAll("peer closed")
 	if p.clip != nil {
 		p.flushClip(p.clip.Close()) // running transfers are aborted towards the helper (disconnected)
@@ -542,6 +548,7 @@ func (p *Peer) Halt() {
 	p.mu.Unlock()
 	p.endSound()
 	p.setWatchField(false)
+	p.closeTerminal()
 	p.releaseAll("disconnecting")
 	if p.clip != nil {
 		p.flushClip(p.clip.Close())
@@ -605,15 +612,17 @@ func expectedReliability(dc *webrtc.DataChannel) error {
 		if mr == nil || *mr != 0 {
 			return fmt.Errorf("%s requires maxRetransmits=0", dc.Label())
 		}
-	case LabelInput, LabelControl, LabelClipboard:
+	case LabelInput, LabelControl, LabelClipboard, LabelTerminal:
 		if mr != nil {
 			return errors.New("maxRetransmits cannot be set on a reliable channel")
 		}
 	default:
-		return errors.New("unknown label")
+		return errUnknownLabel
 	}
 	return nil
 }
+
+var errUnknownLabel = errors.New("unknown label")
 
 // rejectDataChannel refuses dc. The label of an unknown channel is not logged (it is a string from the client).
 func (p *Peer) rejectDataChannel(dc *webrtc.DataChannel, err error) {
@@ -633,7 +642,11 @@ func (p *Peer) rejectDataChannel(dc *webrtc.DataChannel, err error) {
 
 func (p *Peer) acceptDataChannel(dc *webrtc.DataChannel) {
 	label := dc.Label()
-	if err := expectedReliability(dc); err != nil {
+	err := expectedReliability(dc)
+	if err == nil && label == LabelTerminal && p.hooks.OnTerminal == nil {
+		err = errUnknownLabel
+	}
+	if err != nil {
 		p.rejectDataChannel(dc, err)
 		return
 	}
@@ -671,6 +684,8 @@ func (p *Peer) acceptDataChannel(dc *webrtc.DataChannel) {
 			p.flushClip(p.clip.Open())
 			go p.watchClipStall()
 		})
+	case LabelTerminal:
+		p.openTerminal(dc)
 	}
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		first.Do(func() { p.log.Info("first DataChannel message received", "label", label) })
@@ -707,6 +722,9 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 	if label == LabelClipboard {
 		// Its errors are the fixed ErrClip* values: nothing about the transfer reaches the log
 		return p.handleClip(msg.Data, msg.IsString)
+	}
+	if label == LabelTerminal {
+		return p.handleTerminal(msg)
 	}
 	if !msg.IsString {
 		return errors.New("only text messages are accepted")

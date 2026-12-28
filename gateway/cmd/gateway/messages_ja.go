@@ -6,6 +6,18 @@ import "github.com/jyz002xyz/y2-remote/gateway/internal/lang"
 // message is followed by its translation. The English messages are the English format strings exactly as written in the code; keep the fmt verbs identical and in the same order.
 // TestCatalogComplete checks that every message has a translation and that nothing here is unused.
 var messagesJA = lang.Pairs(
+	// the notification while a terminal is open (shell.go)
+	"A terminal is open",
+	"端末が開いています",
+	"%d terminals are open",
+	"端末が %d 個開いています",
+	"A device is using a terminal on this computer through y2-remote.",
+	"y2-remote を通して、機器がこのパソコンの端末を使っています。",
+	"Devices are using terminals on this computer through y2-remote.",
+	"y2-remote を通して、複数の機器がこのパソコンの端末を使っています。",
+	"Disconnect",
+	"切る",
+
 	// doctor
 	"The gateway would not start with these settings: %v",
 	"この設定では、ゲートウェイは起動しません: %v",

@@ -136,5 +136,5 @@ const Y2Auth = (() => {
     return (e && e.message) || String(e);
   }
 
-  return { api, login, register, logout, supported, describeError };
+  return { api, login, register, logout, supported, describeError, requestOptions, credentialJSON };
 })();

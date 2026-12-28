@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for systemd-run in selftest-interrupt.sh (first in PATH there): runs the command after "--" itself. So the
+# test of the terminal neither needs nor touches the service manager of the user who runs it.
+while [ $# -gt 0 ]; do
+  a=$1
+  shift
+  [ "$a" = "--" ] && exec "$@"
+done
+exit 2

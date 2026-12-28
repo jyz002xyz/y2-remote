@@ -7,7 +7,8 @@ case "$1" in
   *) exit 0 ;;
 esac
 echo "y2-remote: services that are running go on until you stop them. As each user who uses it:"
-echo "  systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service"
+echo "  systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service"
+echo "  systemctl --user stop y2-remote-terminal.service   # if terminals are open: this ends what runs in them"
 echo "y2-remote: if you use tailscale serve for it, turn that off: sudo tailscale serve --https=443 off"
 left=
 for f in /usr/local/libexec/y2-remote/headless-resume /etc/systemd/system/y2-remote-headless-resume@.path \
