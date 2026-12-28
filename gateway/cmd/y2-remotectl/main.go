@@ -296,6 +296,9 @@ func (c *cli) describeLast(l *admin.Last) string {
 	if l.Result == "confirmed" {
 		return c.trf("kept (%s)", l.By)
 	}
+	if l.Result == settings.ResultEdited {
+		return c.tr("not reverted, because the configuration file was edited after the change")
+	}
 	reason := map[string]string{
 		settings.ReasonRequest:     c.tr("undone"),
 		settings.ReasonTimeout:     c.tr("reverted because it was not confirmed in time"),
@@ -623,6 +626,10 @@ func (c *cli) recover() int {
 	if errors.Is(err, settings.ErrOtherFile) {
 		fmt.Fprintln(c.errOut, c.tr("Cannot restore:"), err)
 		fmt.Fprintln(c.errOut, c.tr("If the gateway is started with -config, give the same file with --config."))
+		return exitFail
+	}
+	if errors.Is(err, settings.ErrEdited) {
+		fmt.Fprintln(c.errOut, c.trf("The configuration file %s was edited after the change, so it was left as it is. The change is no longer pending.", file))
 		return exitFail
 	}
 	if err != nil {

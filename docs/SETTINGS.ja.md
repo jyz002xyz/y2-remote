@@ -155,6 +155,8 @@ CLI と GUI が、ゲートウェイとやり取りする形式です。使う�
 - この状態のファイルは、書き込み先の設定ファイルのパスと結び付いています。別の設定ファイルで起動したゲートウェイ（`-config` を付けた試験用のものなど）は、ほかのゲートウェイの確定待ちには触れません
 - ディスクの空きがないなどの理由で元の設定を書き戻せないとき、ゲートウェイは新しい設定のまま動き続け、書き戻しをやり直します。
   その間は、ブラウザ、設定のアプリ、`y2-remotectl status` にそう出ます。新しい設定を残すこともできます
+- 確定待ちの間に設定ファイルを自分で書き換えたときは、そのファイルを残します。ゲートウェイは元の内容で上書きせず、確定待ちを終えます。
+  動いているゲートウェイは、起動し直すまで、いまの設定のままです。このことは、ログと `last`（`edited`）に残ります
 - 最後の結果（確定したか元に戻したかと、その理由）は `settings-last.json` に残ります。`status` の `last` で見られます
 
 ### 再起動の方法
@@ -193,6 +195,7 @@ systemctl --user start y2-remote-gateway.service
 | `settings_confirm` | `by`（`y2-remotectl`・`y2-remote-settings`・`client`）、`changes` |
 | `settings_revert` | `reason`（`request`・`timeout`・`start_failed`）、`by`、`changes`、`error`（起動できなかった理由） |
 | `settings_revert_failed` | 元の設定を書き戻せなかった（記録は 1 回だけ。書き戻しはやり直す）。`reason`、`error` |
+| `settings_revert_skipped` | 変更の後に設定ファイルが書き換えられていたので、元に戻さなかった。`reason`（上と同じ。起動のときに見つけたなら `start`）、`by`、`changes` |
 | `prefs_changed` | パスキーの指の操作の設定を保存した（8 章）。`credential`、`platform`、`changed`（変わった項目の名前だけ。値は記録しない） |
 
 秘密を含む項目には印を付け、値を記録しない仕組みです。今は、秘密を含む項目はありません。証明書と鍵も、**パス**だけを扱います。

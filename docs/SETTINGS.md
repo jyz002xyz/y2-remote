@@ -127,6 +127,8 @@ Example:
 - The trial period can be changed with `-settings-trial` (default `2m`, 3 seconds to 30 minutes)
 - If the previous settings cannot be written back (for example because the disk is full), the gateway keeps running with the new ones
   and tries again. The browser, the settings app and `y2-remotectl status` say so, and the new settings can still be kept
+- If you edit the configuration file yourself while a change is pending, your file stays: the gateway does not write the previous contents
+  over it, and the change is no longer pending. A running gateway keeps the settings it has until you restart it. This is recorded in the log and in `last` (`edited`)
 - The last result (confirmed or reverted, and why) is kept in `settings-last.json` and shown in `last` of `status`
 
 ### How the gateway restarts
@@ -161,6 +163,7 @@ systemctl --user start y2-remote-gateway.service
 | `settings_confirm` | `by` (`y2-remotectl`, `y2-remote-settings`, `client`), `changes` |
 | `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `changes`, `error` (why it could not start) |
 | `settings_revert_failed` | The previous settings could not be written back (recorded once; the gateway tries again). `reason`, `error` |
+| `settings_revert_skipped` | Not reverted, because the configuration file was edited after the change. `reason` (as above, or `start`: found when starting), `by`, `changes` |
 | `prefs_changed` | The gesture settings of a passkey were saved (section 8). `credential`, `platform`, `changed` (the names of the settings that changed, not their values) |
 
 Keys that contain secrets are marked so that their values are not recorded (none of the current keys contain secrets; certificates and keys are handled only as **paths**).

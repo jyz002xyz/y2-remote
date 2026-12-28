@@ -91,7 +91,8 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"reverted because it was not confirmed in time":                      "期限までに確定されず元に戻した",
 	"reverted because the gateway could not start with the new settings": "新しい設定で起動できず元に戻した",
 	"reverted by recover": "recover で元に戻した",
-	"(empty)":             "（空）",
+	"not reverted, because the configuration file was edited after the change": "変更の後に設定ファイルが書き換えられていたので、元に戻さなかった",
+	"(empty)": "（空）",
 
 	// list
 	"default":             "既定",
@@ -127,6 +128,7 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"Cannot tell whether the gateway has stopped. Stop it first:":                                                          "ゲートウェイが止まっているか確かめられません。先に止めてください:",
 	"If the gateway is started with -config, give the same file with --config.":                                            "ゲートウェイを -config 付きで起動しているときは、同じファイルを --config で指定してください。",
 	"Cannot restore:": "元に戻せません:",
-	"Restored the configuration file %s to its content before the change.": "設定ファイル %s を、変更の前の内容に戻しました。",
+	"The configuration file %s was edited after the change, so it was left as it is. The change is no longer pending.": "設定ファイル %s は、変更の後に書き換えられていたので、そのまま残しました。確定待ちは終わりました。",
+	"Restored the configuration file %s to its content before the change.":                                             "設定ファイル %s を、変更の前の内容に戻しました。",
 	"  %s: %s (undone value %s)": "  %s: %s（取り消した値 %s）",
 }

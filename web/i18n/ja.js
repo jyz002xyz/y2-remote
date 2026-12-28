@@ -494,6 +494,8 @@
     'Cannot delete': '削除できません',
     'no change is awaiting confirmation': '確定待ちの変更はありません',
     'the previous settings could not be restored': '元の設定に戻せませんでした',
+    'the settings file was edited after the change, so it was left as it is; the change is no longer pending':
+      '変更の後に設定ファイルが書き換えられていたので、そのまま残しました。確定待ちは終わりました',
     'the settings change could not be confirmed': '設定の変更を確定できませんでした',
     'only a device logged in with an admin passkey can confirm or revert settings changes': '管理者のパスキーでログインした端末だけが、設定の変更を確定・取り消しできます',
     'the gateway is shutting down': 'ゲートウェイを停止します',

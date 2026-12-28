@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/fsutil"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 	"github.com/jyz002xyz/y2-remote/ipc/safefile"
@@ -29,7 +32,11 @@ const (
 	ReasonTimeout     = "timeout"      // not confirmed before the deadline
 	ReasonStartFailed = "start_failed" // could not start with the new settings
 	ReasonRecover     = "recover"      // reverted with y2-remotectl recover while the gateway was not running
+	ReasonStart       = "start"        // not a revert: found when starting that the file was edited (ResultEdited)
 )
+
+// ResultEdited is the Result of admin.Last when a change was not reverted because the file was edited after it.
+const ResultEdited = "edited"
 
 // Pending is the state of a change awaiting confirmation (settings-pending.json, 0600).
 type Pending struct {
@@ -38,13 +45,16 @@ type Pending struct {
 	// File is the settings file that was rewritten. A gateway started with a different settings file does not touch this state
 	File string `json:"file"`
 	// Backup is the settings file's content before the rewrite (if BackupExisted is false, the file did not exist)
-	Backup        string              `json:"backup"`
-	BackupExisted bool                `json:"backup_existed"`
-	Changes       []admin.ValueChange `json:"changes"`
-	By            string              `json:"by,omitempty"`
-	Created       time.Time           `json:"created"`
-	TrialSeconds  int                 `json:"trial_seconds"`
-	Deadline      time.Time           `json:"deadline,omitzero"`
+	Backup        string `json:"backup"`
+	BackupExisted bool   `json:"backup_existed"`
+	// Written is the SHA-256 (hex) of the content that the change wrote. A file that is something else by now was edited
+	// since, and is not overwritten. Empty in the state of versions that did not record it
+	Written      string              `json:"written,omitempty"`
+	Changes      []admin.ValueChange `json:"changes"`
+	By           string              `json:"by,omitempty"`
+	Created      time.Time           `json:"created"`
+	TrialSeconds int                 `json:"trial_seconds"`
+	Deadline     time.Time           `json:"deadline,omitzero"`
 }
 
 // StateDir returns where the pending state is kept ($XDG_STATE_HOME/y2-remote, default ~/.local/state/y2-remote;
@@ -117,8 +127,33 @@ func saveLast(dir string, l admin.Last) error {
 	return conffile.WriteAtomic(lastPath(dir), append(b, '\n'))
 }
 
+func digest(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+// checkUnedited returns ErrEdited if the settings file holds neither what the pending change wrote nor what was there
+// before it. A file that is gone has nothing to lose.
+func checkUnedited(p *Pending) error {
+	if p.Written == "" {
+		return nil
+	}
+	b, exists, err := readFile(p.File)
+	if err != nil {
+		return err
+	}
+	if !exists || digest(b) == p.Written || (p.BackupExisted && string(b) == p.Backup) {
+		return nil
+	}
+	return ErrEdited
+}
+
 // restoreFile restores the settings file to its content before the pending change (deletes it if it did not exist).
+// It leaves a file alone that was edited since (ErrEdited).
 func restoreFile(p *Pending) error {
+	if err := checkUnedited(p); err != nil {
+		return err
+	}
 	if !p.BackupExisted {
 		err := os.Remove(p.File)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -133,6 +168,8 @@ func restoreFile(p *Pending) error {
 var (
 	ErrInUse     = errors.New("a gateway is running with this state directory")
 	ErrOtherFile = errors.New("the pending change is to another configuration file")
+	// ErrEdited: also returned by Revert. The change is no longer pending then
+	ErrEdited = server.ErrEdited
 )
 
 func lockPath(dir string) string { return filepath.Join(dir, "gateway.lock") }
@@ -170,7 +207,13 @@ func Recover(dir, file string, now time.Time) (*Pending, error) {
 	if filepath.Clean(p.File) != filepath.Clean(file) {
 		return nil, fmt.Errorf("%w: %s", ErrOtherFile, p.File)
 	}
-	if err := restoreFile(p); err != nil {
+	if err := restoreFile(p); errors.Is(err, ErrEdited) {
+		if err := removePending(dir); err != nil {
+			return nil, err
+		}
+		_ = saveLast(dir, admin.Last{Result: ResultEdited, Reason: ReasonRecover, By: "y2-remotectl", At: now})
+		return nil, err
+	} else if err != nil {
 		return nil, err
 	}
 	if err := removePending(dir); err != nil {
