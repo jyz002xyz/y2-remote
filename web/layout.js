@@ -94,27 +94,36 @@
   // enough. From WIDE_MIN on, a letter key of the full keyboard is about 38 px or wider
   const WIDE_MIN = 600;
   function widthClass(width) { return width >= WIDE_MIN ? 'wide' : 'narrow'; }
-  function notebookLayout(split, width, barH, stripH, big) {
+  // slim (2026-12-28): the keys are the trackpad too (softkeys.js createKeyPad, face), and under them only a low bar is
+  // left to tap on. The height gained goes to the keys first ('keys') or to the video ('video'). What the keys do not
+  // take goes to the video in both, except when the fold is in between. lost: what the low bar loses at its bottom (the
+  // home indicator).
+  const PAD_SLIM = 56, KEY_ROW_TALL = 56, BIG_ROW_TALL = 66;
+  function notebookLayout(split, width, barH, stripH, big, slim, lost) {
+    const low = PAD_SLIM + Math.max(0, Math.round(lost || 0));
     width = Math.max(0, Math.round(width));
     barH = Math.max(0, Math.round(barH || 0));
     const b = split.bottom;
     stripH = Math.max(0, Math.min(Math.round(stripH || 0), b.height - barH));
     const room = Math.max(0, b.height - barH - stripH);
     const rows = big ? 5 : 6;
-    const rowH = Math.max(KEY_ROW_MIN, Math.min(big ? BIG_ROW_MAX : KEY_ROW_MAX, Math.floor((room - PAD_MIN) / rows)));
+    const rowMax = slim === 'keys' ? (big ? BIG_ROW_TALL : KEY_ROW_TALL) : (big ? BIG_ROW_MAX : KEY_ROW_MAX);
+    const rowH = Math.max(KEY_ROW_MIN, Math.min(rowMax, Math.floor((room - (slim ? low : PAD_MIN)) / rows)));
     const kbH = Math.min(room, rowH * rows);
-    const kbTop = b.top + barH + stripH;
+    const gain = slim && split.source === 'manual' ? Math.max(0, room - kbH - low) : 0;
+    const top = b.top + gain;
+    const kbTop = top + barH + stripH;
     return {
-      stage: { left: 0, top: split.top.top, width, height: split.top.height },
-      bar: { left: 0, top: b.top, width, height: barH },
-      strip: { left: 0, top: b.top + barH, width, height: stripH },
+      stage: { left: 0, top: split.top.top, width, height: split.top.height + gain },
+      bar: { left: 0, top, width, height: barH },
+      strip: { left: 0, top: top + barH, width, height: stripH },
       keyboard: { left: 0, top: kbTop, width, height: kbH, rowH },
-      pad: { left: 0, top: kbTop + kbH, width, height: Math.max(0, room - kbH) },
+      pad: { left: 0, top: kbTop + kbH, width, height: Math.max(0, room - kbH - gain) },
     };
   }
 
   const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, fitStage, STAGE_MIN, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, BIG_ROW_MAX,
-    PAD_MIN, STRIP_H, WIDE_MIN, widthClass };
+    PAD_MIN, PAD_SLIM, KEY_ROW_TALL, BIG_ROW_TALL, STRIP_H, WIDE_MIN, widthClass };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Layout = api;
 })(typeof window !== 'undefined' ? window : this);

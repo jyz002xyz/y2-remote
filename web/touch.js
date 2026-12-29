@@ -395,7 +395,17 @@
     function click(bit) { setButtons(bit); setButtons(0); }
     function giveUp() { if (held) setButtons(0); mode = 'done'; }
 
-    function down(id, x, y) {
+    // how: the finger moved already (it slid off a key of the own keyboard, softkeys.js createKeyPad): 'slid', so that
+    // lifting it now is no click, or 'drag' to hold the left button
+    function down(id, x, y, how) {
+      if (touches.size === 0 && (how === 'slid' || how === 'drag')) {
+        touches.set(id, { x, y });
+        t0 = now(); maxTouches = 1; moved = true; lastTap = null;
+        last = start = { x, y };
+        mode = how === 'drag' ? 'tapdrag' : 'one';
+        if (how === 'drag') setButtons(LEFT);
+        return;
+      }
       if (touches.size === 0) {
         t0 = now(); maxTouches = 0; moved = false;
         const again = lastTap && t0 - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP * 2;
@@ -486,12 +496,35 @@
       up: (id) => up(id, false),
       cancel: (id) => up(id, true),
       reset: () => { touches.clear(); if (held) setButtons(0); mode = 'idle'; lastTap = null; },
+      size: () => touches.size,
       get mode() { return mode; },
       get held() { return held; },
     };
   }
 
-  const api = { createRecognizer, createTrackpad, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
+  // createAfterSlide says whether a touch on a key of the own keyboard is meant for the trackpad (2026-12-28). A finger
+  // that slid on the keys moved the pointer, and what often follows is a click: for AFTER_SLIDE_MS a touch goes to the
+  // trackpad. After a click only a touch at the same place does, for a double click. After anything else (scrolling,
+  // dragging) the keys are keys again at once, and so they are after a way shorter than SLIDE_CLICK_PX: that may have been
+  // a finger that slipped while typing, and the next key must not click.
+  const AFTER_SLIDE_MS = 700, SLIDE_CLICK_PX = 40;
+  function createAfterSlide(opts) {
+    const now = (opts && opts.now) || (() => Date.now());
+    let until = -Infinity, at = null;
+    return {
+      // lifted: the last finger lifted. what: 'slide' (one finger moved the pointer; far: how far it got from where it
+      // touched), 'click' (at x, y) or anything else
+      lifted(what, x, y, far) {
+        until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + AFTER_SLIDE_MS : what === 'click' ? now() + DOUBLE_TAP_MS : -Infinity;
+        at = what === 'click' ? { x, y } : null;
+      },
+      takes: (x, y) => now() <= until && (!at || Math.hypot(x - at.x, y - at.y) <= DOUBLE_TAP_SLOP * 2),
+      left: () => Math.max(0, until - now()),
+      end() { until = -Infinity; at = null; },
+    };
+  }
+
+  const api = { createRecognizer, createTrackpad, createAfterSlide, AFTER_SLIDE_MS, SLIDE_CLICK_PX, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
     PINCH_RATIO, SCROLL_SLOP, SWIPE_DIST, GESTURE_CHOICES, cleanPrefs, prefValue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Touch = api;

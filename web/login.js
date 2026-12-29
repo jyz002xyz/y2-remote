@@ -12,6 +12,9 @@
   let selftest = params.has('selftest');
   // Keep the token out of the address bar and the history (hold it in memory only)
   if (token) history.replaceState(null, '', location.pathname);
+  // Where to go after the login: the practice page was asked for, or its login had ended
+  let practice = location.pathname === '/practice';
+  const inside = () => (practice ? '/practice' : '/');
 
   I.apply();
   // "Register a passkey (standard)." is one sentence with the kind in a <span id="enroll-kind">: translate the
@@ -41,7 +44,7 @@
       if (!s.selftest) selftest = false;
       $('rp-id').textContent = s.rp_id;
       if (s.authenticated && !token) {
-        location.replace('/');
+        location.replace(inside());
         return;
       }
       if (!s.registered && !token) {
@@ -60,17 +63,17 @@
 
   async function doLogin() {
     setStatus(msg('Checking the passkey…'));
-    $('login-btn').disabled = true;
+    $('login-btn').disabled = $('practice-btn').disabled = true;
     try {
       const r = await Y2Auth.login();
       setStatus(msg('Logged in ({label})', { label: r.label }), 'ok');
-      if (!selftest) location.replace('/');
+      if (!selftest) location.replace(inside());
       return r;
     } catch (e) {
       setStatus(msg('Cannot log in: {error}', { error: Y2Auth.describeError(e) }), 'bad');
       throw e;
     } finally {
-      $('login-btn').disabled = false;
+      $('login-btn').disabled = $('practice-btn').disabled = false;
     }
   }
 
@@ -90,7 +93,8 @@
     }
   }
 
-  $('login-btn').addEventListener('click', () => { doLogin().catch(() => {}); });
+  $('login-btn').addEventListener('click', () => { practice = false; doLogin().catch(() => {}); });
+  $('practice-btn').addEventListener('click', () => { practice = true; doLogin().catch(() => {}); });
   $('enroll-btn').addEventListener('click', () => { doEnroll().catch(() => {}); });
 
   // Self-test (scripts/selftest-chrome.sh; Chrome's virtual authenticator: register -> log out -> log in -> main page)

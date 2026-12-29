@@ -122,6 +122,11 @@ test('combination keys of the row, with modifiers that are on', () => {
   m.tap('shift');
   assert.equal(fmt(m.combo(['MetaLeft', 'Space'])), 'ShiftLeft+1 MetaLeft+9 Space+9 Space-9 MetaLeft-1 ShiftLeft-0');
   assert.equal(m.state('shift'), 'off');
+  // only a modifier, and it is locked: released, also in the row
+  m.tap('shift'); m.tap('shift');
+  assert.equal(m.state('shift'), 'locked');
+  assert.equal(fmt(m.combo(['ShiftLeft'])), 'ShiftLeft-0');
+  assert.deepEqual([m.state('shift'), m.heldBits()], ['off', 0]);
 });
 
 test('a physical key keeps the once modifiers down until it is released', () => {

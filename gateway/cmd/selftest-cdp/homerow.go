@@ -106,6 +106,10 @@ func (e *tallEnter) check(ctx context.Context, cdp *client, lines <-chan string)
 			return err
 		}
 	}
+	// (a slide on the keys must not move the pointer for this)
+	if err := setFace(ctx, cdp, "words"); err != nil {
+		return err
+	}
 	if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: e.At["up"]}); err != nil {
 		return err
 	}
@@ -124,6 +128,9 @@ func (e *tallEnter) check(ctx context.Context, cdp *client, lines <-chan string)
 		return err
 	}
 	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	if err := setFace(ctx, cdp, "pointer"); err != nil {
 		return err
 	}
 	if lit != "k-Enter" {

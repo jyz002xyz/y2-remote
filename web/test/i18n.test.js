@@ -186,6 +186,15 @@ test('every page loads the catalog and web/i18n.js before its other scripts', ()
   }
 });
 
+test('no page has the same id twice', () => {
+  for (const page of ['index.html', 'login.html', 'admin.html']) {
+    const src = fs.readFileSync(path.join(WEB, page), 'utf8');
+    const ids = [...src.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(ids.length > 0, page);
+    assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], page);
+  }
+});
+
 test('msg and text: messages are translated when shown, in English for logs, with nested messages', () => {
   const m = I.msg('Switch to {name}', { name: I.msg('Clipboard') });
   assert.deepEqual(m, { key: 'Switch to {name}', vars: { name: { key: 'Clipboard', vars: null } } });

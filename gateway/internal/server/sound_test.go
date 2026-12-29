@@ -49,6 +49,7 @@ type soundRig struct {
 	*Server
 	h     *testHelper
 	url   string
+	query string // of /ws
 	audit string
 	stop  chan struct{} // ends the sound that the helper sends
 }
@@ -82,7 +83,8 @@ type soundDevice struct {
 	ctl   *webrtc.DataChannel
 	heard chan byte // the first byte of each packet of sound
 	mu    sync.Mutex
-	sdp   string // the answer
+	sdp   string      // the answer
+	told  chan string // the control messages (JSON)
 }
 
 func (r *soundRig) device(t *testing.T) *soundDevice {
@@ -90,7 +92,7 @@ func (r *soundRig) device(t *testing.T) *soundDevice {
 	ck := login(t, r.Server)
 	origin := r.plan.Origins[0]
 	host := strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")
-	ws, _, err := websocket.Dial(t.Context(), strings.Replace(r.url, "http://", "ws://", 1)+"/ws", &websocket.DialOptions{
+	ws, _, err := websocket.Dial(t.Context(), strings.Replace(r.url, "http://", "ws://", 1)+"/ws"+r.query, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": {origin}, "Cookie": {ck.String()}}, Host: host, Subprotocols: wsProtocols(ck)})
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +105,7 @@ func (r *soundRig) device(t *testing.T) *soundDevice {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pc.Close() })
-	d := &soundDevice{ws: ws, pc: pc, heard: make(chan byte, 1000)}
+	d := &soundDevice{ws: ws, pc: pc, heard: make(chan byte, 1000), told: make(chan string, 1000)}
 	for _, k := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
 		if _, err := pc.AddTransceiverFromKind(k, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
 			t.Fatal(err)
@@ -125,6 +127,12 @@ func (r *soundRig) device(t *testing.T) *soundDevice {
 	}
 	open := make(chan struct{})
 	d.ctl.OnOpen(func() { close(open) })
+	d.ctl.OnMessage(func(m webrtc.DataChannelMessage) {
+		select {
+		case d.told <- string(m.Data):
+		default:
+		}
+	})
 	offer, err := pc.CreateOffer(nil)
 	if err != nil {
 		t.Fatal(err)

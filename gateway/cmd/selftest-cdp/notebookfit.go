@@ -19,7 +19,8 @@ const (
 	padMargin    = 6   // web/style.css: #nb-pad's margin
 )
 
-// notebookManualFit checks that the top part shrank to the video's height (no black bands above and below it).
+// notebookManualFit checks that the top part shrank to the video's height (no black bands above and below it), or to
+// what the keyboard and the low bar leave.
 func notebookManualFit(ctx context.Context, cdp *client, g nbGeom) error {
 	name := "390x844 with the HUD switch"
 	if g.VidW <= 0 || g.VidH <= 0 || g.Stage == nil {
@@ -27,14 +28,16 @@ func notebookManualFit(ctx context.Context, cdp *client, g nbGeom) error {
 	}
 	want := math.Min(manualSplitH, math.Max(stageMin, math.Ceil(g.W*g.VidH/g.VidW)))
 	got := g.Stage.B - g.Stage.T
-	if math.Abs(got-want) > 1 {
+	// Larger only if the keyboard has all it can use: six rows of KEY_ROW_TALL (56) over the low bar (PAD_SLIM, 56)
+	full := math.Abs(g.Kbd.B-g.Kbd.T-6*56) <= 1 && g.Pad.B-g.Pad.T <= 56
+	if got < want-1 || got > want+1 && !full {
 		return fmt.Errorf("[notebook] %s: the video's part is %.0f px high, want %.0f (the video %vx%v at %.0f px wide)", name, got, want, g.VidW, g.VidH, g.W)
 	}
 	if err := checkNotebookGeom(g, name, g.Stage.B); err != nil {
 		return err
 	}
-	fmt.Printf("  ✔ [notebook] %s: the video's part is the video's height (%.0f px, the switch gives %d); the keyboard %.0f px and the trackpad %.0f px use the rest\n",
-		name, got, manualSplitH, g.Kbd.B-g.Kbd.T, g.Pad.B-g.Pad.T)
+	fmt.Printf("  ✔ [notebook] %s: the video's part is %.0f px (the video needs %.0f, the switch gives %d); the keyboard has %.0f px and the trackpad %.0f px\n",
+		name, got, want, manualSplitH, g.Kbd.B-g.Kbd.T, g.Pad.B-g.Pad.T)
 	return nil
 }
 
@@ -45,6 +48,9 @@ func notebookSafeArea(ctx context.Context, cdp *client) error {
 	const top, right, bottom = 47, 59, 34
 	set := func(t, r, b float64) error {
 		_, err := cdp.call(ctx, "Emulation.setSafeAreaInsetsOverride", map[string]any{"insets": map[string]any{"top": t, "right": r, "bottom": b, "left": 0}})
+		if err == nil { // (on a phone they change when it is turned, with a resize)
+			_, err = evaluate(ctx, cdp, `(window.dispatchEvent(new Event('resize')), 'ok')`)
+		}
 		return err
 	}
 	if err := set(top, right, bottom); err != nil {

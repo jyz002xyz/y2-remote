@@ -127,6 +127,8 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &Control{Kind: CtrlElevatedFront, Active: new(true)}, false},
 		{RoleHelper, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, true},
 		{RoleGateway, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, false},
+		{RoleHelper, &Control{Kind: CtrlNoPicture, Reason: NoPictureFailed}, true},
+		{RoleGateway, &Control{Kind: CtrlNoPicture, Reason: NoPictureFailed}, false},
 		{RoleHelper, &Control{Kind: CtrlTextUndelivered}, true},
 		{RoleGateway, &Control{Kind: CtrlTextUndelivered}, false},
 		{RoleGateway, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, true},
@@ -135,8 +137,14 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &AudioFrame{Data: []byte{1}}, false},
 		{RoleGateway, &Control{Kind: CtrlSetSound, Active: new(bool)}, true},
 		{RoleHelper, &Control{Kind: CtrlSetSound, Active: new(bool)}, false},
+		{RoleGateway, &Control{Kind: CtrlSetScreen, Width: 640, Height: 984}, true},
+		{RoleHelper, &Control{Kind: CtrlSetScreen, Width: 640, Height: 984}, false},
 		{RoleHelper, &Control{Kind: CtrlSoundState, Active: new(bool)}, true},
 		{RoleGateway, &Control{Kind: CtrlSoundState, Active: new(bool)}, false},
+		{RoleGateway, &Control{Kind: CtrlWatchField, Active: new(bool)}, true},
+		{RoleHelper, &Control{Kind: CtrlWatchField, Active: new(bool)}, false},
+		{RoleHelper, &Control{Kind: CtrlTextField, Active: new(bool)}, true},
+		{RoleGateway, &Control{Kind: CtrlTextField, Active: new(bool)}, false},
 	}
 	for _, c := range cases {
 		if err := allowed(c.role, c.m); (err == nil) != c.ok {
@@ -160,6 +168,10 @@ func TestSecureInputControls(t *testing.T) {
 		{Kind: CtrlElevatedFront},                                    // no active
 		{Kind: CtrlElevatedFront, Active: new(true), Text: "x"},      // never names the window or the program
 		{Kind: CtrlReleaseAll, Active: new(true)},                    // active only in desktop, input_blocked and elevated_front
+		{Kind: CtrlNoPicture},                                        // no reason
+		{Kind: CtrlNoPicture, Reason: CaptureClosedExternal},         // a reason of another kind
+		{Kind: CtrlCaptureClosed, Reason: NoPictureFailed},           // the same, the other way round
+		{Kind: CtrlNoPicture, Reason: NoPictureFailed, Text: "x"},    // never the error text
 		{Kind: CtrlTextUndelivered, Text: "x"},                       // never the dropped text
 		{Kind: CtrlTextUndelivered, Active: new(true)},               // no fields
 	}

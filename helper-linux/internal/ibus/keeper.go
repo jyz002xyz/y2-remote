@@ -47,6 +47,7 @@ type Keeper struct {
 	active  bool
 	before  string // the engine to restore, while there is no connection (reconnect)
 	pwWatch func(bool)
+	fdWatch func(bool)
 }
 
 // Recover restores, with a non-registering connection, the engine that a previous abnormal exit failed to restore
@@ -79,6 +80,9 @@ func (k *Keeper) openLocked() error {
 		if k.pwWatch != nil {
 			k.pwWatch(false) // the fields of the old connection are gone
 		}
+		if k.fdWatch != nil {
+			k.fdWatch(false)
+		}
 	}
 	c, err := k.Connect(k.onChanged)
 	if err != nil {
@@ -88,6 +92,9 @@ func (k *Keeper) openLocked() error {
 	k.sw = &Switcher{API: c, State: k.State, Log: k.Log}
 	if pb, ok := c.(PasswordBus); ok {
 		pb.WatchPassword(k.pwWatch)
+	}
+	if fb, ok := c.(FieldBus); ok {
+		fb.WatchField(k.fdWatch)
 	}
 	k.Log.Info("registered engine y2-remote-commit with IBus (kept registered until helper-linux exits)")
 	return nil
@@ -114,6 +121,22 @@ func (k *Keeper) WatchPassword(fn func(bool)) bool {
 		return pb.Password()
 	}
 	return false
+}
+
+// FieldBus tells whether a text field has the focus (implemented by *Bus).
+type FieldBus interface {
+	WatchField(fn func(bool))
+}
+
+// WatchField sets fn to be called whenever a text field gets the focus or none has it any more, and at once if one has it
+// (also on later reconnections; nil stops).
+func (k *Keeper) WatchField(fn func(bool)) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.fdWatch = fn
+	if fb, ok := k.conn.(FieldBus); ok && k.conn != nil {
+		fb.WatchField(fn)
+	}
 }
 
 func (k *Keeper) onChanged(name string) {

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -315,8 +316,16 @@ type Server struct {
 	// inputBlocked is the helper's last input_blocked (the host drops injected input, e.g. an elevated window is in
 	// the foreground on Windows). Reset with inputScene; replayed when the control channel opens
 	inputBlocked bool
+	// noPicture is why the helper has no picture (reason of no_picture; nil: not told). Until a video frame arrives or
+	// capturing is not wanted any more; also while the helper connects again, as it does after a failure. Atomic: read
+	// for every frame
+	noPicture atomic.Pointer[string]
 	// soundOn is the helper's last sound_state (sound.go)
 	soundOn bool
+	// fieldAsked is the last watch_field sent to the helper (textfield.go). fieldMu is taken before mu
+	fieldMu    sync.Mutex
+	fieldAsked bool
+
 	// soundAsked is the last set_sound sent to the helper. soundMu is taken before mu
 	soundMu      sync.Mutex
 	soundAsked   bool
@@ -343,6 +352,8 @@ type Server struct {
 	plidCh chan struct{}
 	// captureMu serializes calls to link.SetCapture (to deliver the latest clients value in order)
 	captureMu sync.Mutex
+	// screenMu does the same for link.SetScreen (screen.go). Taken before mu
+	screenMu sync.Mutex
 	// profileWait is the upper limit for waiting for the SPS while handling an offer
 	profileWait time.Duration
 	// live holds the settings applied immediately (ApplyLive)
@@ -509,6 +520,7 @@ type helperLink interface {
 	RequestKeyframe()
 	SetCapture(want bool)
 	AskAgain()
+	SetScreen(w, h int)
 	BeginShutdown()
 }
 
@@ -516,6 +528,9 @@ type helperLink interface {
 func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 	if s.stoppedReason() != "" {
 		return // stopped on the host: nothing is shown, whatever the helper sends
+	}
+	if s.noPicture.Load() != nil && s.noPicture.Swap(nil) != nil {
+		s.sendToClient(noPictureMsg(""))
 	}
 	if f.Keyframe {
 		if plid, ok := rtc.ProfileLevelID(f.Data); ok {
@@ -586,6 +601,7 @@ func (s *Server) updateCapture() {
 		s.inputScene = "" // the helper reports the scene again when capturing starts
 		s.inputBlocked = false
 		s.soundOn = false
+		s.noPicture.Store(nil)
 	}
 	s.mu.Unlock()
 	if s.link != nil { // test servers without a helper connection
@@ -830,7 +846,15 @@ var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
-		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js"}
+		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js",
+		"/fit.js": "fit.js", "/shortcuts.js": "shortcuts.js", "/autokbd.js": "autokbd.js", "/practice.js": "practice.js"}
+)
+
+// The practice page is index.html with practice.js before app.js: the same page, with a computer that exists only in the
+// browser. It does not use the host (no /ws): app.js sees the script tag and does not connect if practice.js did not run
+const (
+	appScript      = `<script src="/app.js"></script>`
+	practiceScript = `<script src="/practice.js"></script>`
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -853,6 +877,21 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		s.serveFile(w, r, "login.html") // only the login page when not authenticated
+	})
+	mux.HandleFunc("GET /practice", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.auth.SessionFromCookie(r); !ok {
+			s.serveFile(w, r, "login.html") // login.js comes back here
+			return
+		}
+		b, err := os.ReadFile(filepath.Join(s.cfg.WebDir, "index.html"))
+		_, serr := os.Stat(filepath.Join(s.cfg.WebDir, "practice.js"))
+		if err != nil || serr != nil || bytes.Count(b, []byte(appScript)) != 1 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Clear-Site-Data", clearCache)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(bytes.Replace(b, []byte(appScript), []byte(practiceScript+"\n"+appScript), 1))
 	})
 	mux.HandleFunc("GET /enroll", func(w http.ResponseWriter, r *http.Request) { s.serveFile(w, r, "login.html") })
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
@@ -1022,8 +1061,16 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			s.logHelper(s.helperLevel, "helper reports injected input blocked by the host", "blocked", *c.Active)
 		}
 		s.sendToClient(inputBlockedMsg(*c.Active))
+	case ipc.CtrlNoPicture:
+		// Kept for a client whose control channel opens later (the helper tells it once)
+		if prev := s.noPicture.Swap(&c.Reason); prev == nil || *prev != c.Reason {
+			s.logHelper(s.helperLevel, "the helper has no picture", "reason", c.Reason)
+		}
+		s.sendToClient(noPictureMsg(c.Reason))
 	case ipc.CtrlSoundState:
 		s.setSoundState(*c.Active)
+	case ipc.CtrlTextField:
+		s.onTextField(*c.Active)
 	case ipc.CtrlInputCounts:
 		s.counts.deliver(*c.Counts)
 	case ipc.CtrlCaptureClosed:
@@ -1088,7 +1135,8 @@ func (s *Server) helperStatusMsg() map[string]any {
 		caps = []string{}
 	}
 	return map[string]any{"type": "helper", "connected": st.Connected, "platform": st.Hello.Platform, "capabilities": caps,
-		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust(), "sound": s.soundAvailable()}
+		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust(), "sound": s.soundAvailable(), "fit_screen": s.helperHas(ipc.CapFitScreen),
+		"text_field": s.fieldAvailable()}
 }
 
 func (s *Server) pushHelperStatus() {
@@ -1406,6 +1454,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	} else if s.stoppedReason() != "" {
 		ss.log.Info("screen sharing was stopped on the host; it stays stopped until a client asks for it")
 	}
+	s.setScreen(ss, screenSize(r.URL.Query().Get("screen")))
 	s.updateCapture()
 	// A switch of the committed-text input method is valid only for the session. A new session goes back to the
 	// default (the device default client-text-method)
@@ -1712,12 +1761,17 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 			if blocked {
 				p.SendControl(inputBlockedMsg(true))
 			}
+			if r := s.noPicture.Load(); r != nil {
+				p.SendControl(noPictureMsg(*r))
+			}
 			if r := s.stoppedReason(); r != "" {
 				s.tellStopped(ss.sid, r, p.SendControlArrived)
 			}
 			s.cursor.controlOpen()
 		},
 		OnSound:      func(on bool) { s.onSound(ss, on) },
+		OnScreen:     func(w, h int) { s.setScreen(ss, [2]int{w, h}) },
+		OnWatchField: func() { s.askField(false) },
 		OnCursorOpen: s.cursor.cursorOpen,
 		OnResumeTimeout: func() { // the page connects again by itself
 			ss.end("input_resume_timeout")

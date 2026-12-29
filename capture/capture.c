@@ -3,7 +3,7 @@
  * (stage 1, 2026-12-15).
  *
  * Usage (started by the parent helper-linux; not meant to be run by hand):
- *   y2-capture --node <ID> [--pw-fd <FD>] [--cursor-fd <FD>] [--fps <N>] [--keepalive-ms <N>] [--embed] [--framed] [--idr-ms <N>] -- <rest of pipeline>
+ *   y2-capture --node <ID> [--pw-fd <FD>] [--cursor-fd <FD>] [--fps <N>] [--size <W>x<H>] [--keepalive-ms <N>] [--embed] [--framed] [--idr-ms <N>] -- <rest of pipeline>
  *   --embed: start with the cursor drawn into the video (can be switched while running with "embed 1" / "embed 0"
  *     on standard input; stage 4)
  *   --framed: write each access unit received from the final "appsink name=y2out" of the pipeline to standard output
@@ -133,6 +133,7 @@ struct cap {
 	int pw_fd;
 	int fps;
 	int keepalive_ms;
+	uint32_t want_w, want_h; /* --size: the only size to ask for (0: any). A virtual monitor without fixed modes takes it */
 	int framed;       /* --framed */
 	int out_broken;   /* writing to standard output failed */
 	uint64_t written; /* number of access units written */
@@ -834,6 +835,21 @@ static int parse_int(const char *s, long lo, long hi, long *out)
 	return 0;
 }
 
+/* parse_size reads "WIDTHxHEIGHT" (the same digits only: no spaces, signs or leading zeros) */
+static int parse_size(const char *s, uint32_t *w, uint32_t *h)
+{
+	unsigned int a, b;
+	char back[32];
+	if (sscanf(s, "%5ux%5u", &a, &b) != 2)
+		return -1;
+	(void)snprintf(back, sizeof(back), "%ux%u", a, b);
+	if (strcmp(s, back) != 0 || a < 16 || b < 16 || a > Y2_FRAME_MAX_W || b > Y2_FRAME_MAX_H)
+		return -1;
+	*w = a;
+	*h = b;
+	return 0;
+}
+
 static int check_elements(void)
 {
 	const char *need[] = {"appsrc", "appsink", "fdsink", "videoconvert", NULL};
@@ -853,7 +869,7 @@ static int check_elements(void)
 static int usage(const char *argv0)
 {
 	fprintf(stderr,
-		"usage: %s --node <ID> [--pw-fd <FD>] [--cursor-fd <FD>] [--fps <N>] [--keepalive-ms <N>] [--embed] [--framed] [--idr-ms <N>] -- <rest of pipeline>\n"
+		"usage: %s --node <ID> [--pw-fd <FD>] [--cursor-fd <FD>] [--fps <N>] [--size <W>x<H>] [--keepalive-ms <N>] [--embed] [--framed] [--idr-ms <N>] -- <rest of pipeline>\n"
 		"        %s --check\n"
 		"        %s --sound | --check-sound   (sound.c)\n",
 		argv0, argv0, argv0);
@@ -877,6 +893,7 @@ int main(int argc, char **argv)
 		{"embed", no_argument, NULL, 'E'},
 		{"framed", no_argument, NULL, 'O'},
 		{"idr-ms", required_argument, NULL, 'I'},
+		{"size", required_argument, NULL, 'S'},
 		{NULL, 0, NULL, 0},
 	};
 	int o;
@@ -921,6 +938,10 @@ int main(int argc, char **argv)
 			if (parse_int(optarg, 0, 60000, &v) < 0)
 				return usage(argv[0]);
 			c.idr_ms = (int)v;
+			break;
+		case 'S':
+			if (parse_size(optarg, &c.want_w, &c.want_h) < 0)
+				return usage(argv[0]);
 			break;
 		default:
 			return usage(argv[0]);
@@ -1058,13 +1079,16 @@ int main(int argc, char **argv)
 	uint8_t pod[1024];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
 	const struct spa_pod *params[1];
+	struct spa_rectangle size = SPA_RECTANGLE(1280, 720), least = SPA_RECTANGLE(1, 1),
+			     most = SPA_RECTANGLE(Y2_FRAME_MAX_W, Y2_FRAME_MAX_H);
+	if (c.want_w != 0)
+		size = least = most = SPA_RECTANGLE(c.want_w, c.want_h);
 	params[0] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
 		SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
 		SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
 		SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx,
 			SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
-		SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1280, 720), &SPA_RECTANGLE(1, 1),
-			&SPA_RECTANGLE(Y2_FRAME_MAX_W, Y2_FRAME_MAX_H)),
+		SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&size, &least, &most),
 		/* Mutter uses 0/1 (variable). Use a range so it also negotiates with producers of a fixed rate (such as
 		 * pipewiresink in tests) */
 		SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0, 1), &SPA_FRACTION(0, 1),

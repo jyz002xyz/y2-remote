@@ -402,6 +402,19 @@ test('noVideoNotice: which notice, by the helper state', () => {
   assert.equal(K.noVideoNotice(1000, 4000, 0, 'up', false, 'locked'), 'locked');
   assert.equal(K.noVideoNotice(1000, 4000, 3, 'up', false, 'locked'), null);
   assert.equal(K.noVideoNotice(1000, 4000, 0, 'down', false, 'locked'), 'helper');
+  // the helper told the reason: said at once, and while the helper is away for a moment
+  for (const r of ['permission', 'display_off', 'failed']) {
+    assert.equal(K.noVideoNotice(1000, 1001, 0, 'up', false, 'normal', r, 0), r);
+    assert.equal(K.noVideoNotice(1000, 1001, null, 'up', false, 'normal', r, 0), r);
+    assert.equal(K.noVideoNotice(1000, 9000, 3, 'up', false, 'normal', r, 0), null, 'there is a picture');
+    assert.equal(K.noVideoNotice(1000, 9000, 0, 'up', false, 'locked', r, 0), 'locked');
+    assert.equal(K.noVideoNotice(1000, 9000, 0, 'down', false, 'normal', r, 8000), r);
+    assert.equal(K.noVideoNotice(1000, 8000 + K.HELPER_BACK_MS, 0, 'down', false, 'normal', r, 8000), 'helper');
+    assert.equal(K.noVideoNotice(1000, 37999, 0, 'down', false, 'normal', r, 8000), r, 'the longest wait of the gateway');
+    assert.equal(K.noVideoNotice(0, 9000, 0, 'up', false, 'normal', r, 0), null, 'not connected');
+    assert.equal(K.noVideoNotice(1000, 9000, 0, 'up', 'stopped', 'normal', r, 0), 'stopped');
+  }
+  assert.equal(K.noVideoNotice(1000, 9000, 0, 'up', false, 'normal', 'something new', 0), 'screen');
   // screen sharing stopped on the host: at once, whatever else holds
   assert.equal(K.noVideoNotice(1000, 1001, 50, 'up', 'stopped'), 'stopped');
   assert.equal(K.noVideoNotice(0, 4000, 0, 'down', 'stopped'), 'stopped');
@@ -415,7 +428,8 @@ test('app.js covers an old picture, and only "Reconnect" resumes sharing', () =>
   assert.match(part('function teardown(', '// Tell the gateway about a client event'), /coverPicture\(0\)/);
   assert.match(part('function onCaptureClosed(', '// ---------------- Key row'), /coverPicture\(Infinity\)/);
   assert.match(part("SELFTEST helper disconnected", "m.type === 'video_info'"), /coverPicture\(Infinity\)/);
-  assert.match(src, /\/ws\$\{reason === 'reconnect' \? '\?resume=1' : ''\}/);
+  assert.match(src, /const query = \[reason === 'reconnect' \? 'resume=1' : '', fit\.query\(\)\]/);
+  assert.equal(src.match(/resume=1/g).length, 1);
   assert.equal(src.match(/connect\('reconnect'\)/g).length, 1);
   // changing low latency playback connects again only while sharing is not stopped
   assert.match(part("lowlatBox.addEventListener('change'", 'async function startPeer'), /if \(!captureClosed\) reconnectBtn\.click\(\)/);

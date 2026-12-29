@@ -64,7 +64,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | Key | Default | Description |
 |---|---|---|
 | `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual` |
-| `virtual-size` | `1280x720` | Size of the virtual monitor |
+| `virtual-size` | `1280x720` | Size of the virtual monitor, unless the device asks for its own ([The size of the screen](ARCHITECTURE.md#the-size-of-the-screen)) |
 | `monitor` | primary monitor | Connector name of the physical monitor (e.g. `eDP-1`) |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | Video fps, x264enc target bitrate (kbps), width to scale down to |
 | `encoder` | `auto` | `auto` (VA-API if available, otherwise x264enc), `va`, `x264` |
@@ -72,8 +72,32 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
 | `sound` | `true` | Whether the helper sends what the host plays when a device asks for it. `false` refuses it whatever the gateway asks for |
+| `lock-after-use` | `off` | Lock the desktop when the last device has left: `off`, `headless`, `any`. Read [Locking after use](#locking-after-use) before choosing `any` |
 | `capture-bin`・`gst` | `y2-capture` in the same directory as the helper・`gst-launch-1.0` (from `PATH`) | Executables |
 | `socket`・`debug` | | Same as the gateway |
+
+### Locking after use
+
+With `lock-after-use`, the helper locks the GNOME desktop one minute after the last device has left, or at once when the helper
+itself ends. If the helper ended without locking (it crashed, for example), the next one does it, at the latest a minute after it started. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
+
+| Value | Headless session | Desktop in front of the machine |
+|---|---|---|
+| `off` (default) | not locked | not locked |
+| `headless` | locked. You unlock it from the device with your password | not locked |
+| `any` | locked, as above | locked. **Nobody can connect until someone has unlocked it at the machine** |
+
+- **`any` can shut you out**: GNOME does not share the desktop in front of the machine while it is locked, so after every use you have to go
+  there once. The page says so when you connect. Do not choose it if you use that desktop while you are away
+- When systemd restarts the helper while a device is connected (`systemctl --user restart`, after an update for example), the desktop in front
+  of the machine is not locked at once: a device that connects again within a minute can go on. If the helper cannot start again (a mistake
+  in its settings, for example), it locks before it gives up. A headless session is locked at once. When the helper is stopped while a device is
+  connected, either is locked at once, even if someone is using the machine
+- `any` does not lock if someone uses the machine's own keyboard or mouse in that minute
+- After sharing was stopped on the machine (the stop button in the top bar), the desktop is locked a minute later, too: sharing also stops
+  when nobody is there, for example because a monitor went away
+- `headless` does nothing if the helper runs in the desktop in front of the machine. The log says so when the gateway connects
+- If locking is switched off in GNOME, the helper tries a few times and then writes an error to its log
 
 ## 2. Running as a service (user units)
 

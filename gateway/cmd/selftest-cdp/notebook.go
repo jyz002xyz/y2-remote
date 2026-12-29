@@ -58,7 +58,7 @@ func checkNotebookGeom(g nbGeom, name string, fold float64) error {
 		return fmt.Errorf("[notebook] %s: the HUD bar %s is not at the top of the bottom part (fold %.0f, keyboard %s)", name, g.Hud, fold, g.Kbd)
 	case g.Strip == nil || g.Strip.T < g.Hud.B-tol || g.Strip.B > g.Kbd.T+tol || g.Strip.B-g.Strip.T < 20 || g.Strip.R > g.W+tol:
 		return fmt.Errorf("[notebook] %s: the suggestion strip %v is not between the bar %s and the keyboard %s", name, g.Strip, g.Hud, g.Kbd)
-	case g.Kbd.B > g.Pad.T+tol || g.Pad.B > g.H+tol || g.Pad.B-g.Pad.T < 60:
+	case g.Kbd.B > g.Pad.T+tol || g.Pad.B > g.H+tol || g.Pad.B-g.Pad.T < 40: // (a low bar)
 		return fmt.Errorf("[notebook] %s: the keyboard %s and the trackpad %s do not fit under the bar (window height %.0f)", name, g.Kbd, g.Pad, g.H)
 	case g.Kbd.R > g.W+tol || g.Pad.R > g.W+tol:
 		return fmt.Errorf("[notebook] %s: the keyboard %s or the trackpad %s is wider than the window (%.0f)", name, g.Kbd, g.Pad, g.W)
@@ -235,7 +235,14 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := notebookPhrase(ctx, cdp, lines); err != nil {
 				return err
 			}
+			// swipe typing has to be chosen
+			if err := setFace(ctx, cdp, "words"); err != nil {
+				return err
+			}
 			if err := notebookSwipe(ctx, cdp, lines); err != nil {
+				return err
+			}
+			if err := setFace(ctx, cdp, "pointer"); err != nil {
 				return err
 			}
 		}
@@ -293,6 +300,9 @@ func runNotebook(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	time.Sleep(300 * time.Millisecond)
 	if err := notebookSafeArea(ctx, cdp); err != nil {
+		return err
+	}
+	if err := notebookFace(ctx, cdp, lines); err != nil {
 		return err
 	}
 	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-on').click(), 'ok'`); err != nil {

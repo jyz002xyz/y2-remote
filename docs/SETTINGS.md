@@ -223,6 +223,12 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       window is too low for this keyboard (a phone held sideways), the button opens the device's. On two screens, this
       keyboard also returns by itself when the device's closes; closed with the button, it stays away until it is opened
       or the device is unfolded and folded again
+    - "Open by itself" next to it (off by default, stored per device; shown when the host can say it: Linux with IBus, not with
+      `helper-trust = low`): this keyboard opens when your tap on the video puts a text field of the host in focus, and closes
+      a moment after no text field has it. It waits until your fingers are off the screen, and long enough for a double tap.
+      What you opened with the button stays open; closed with the button, it stays closed until you go to another field.
+      A key of a physical keyboard closes it and keeps it closed until you open it yourself. The device's own
+      keyboard cannot open this way: browsers on a phone allow that only during the tap itself
     - The rows from the digits to Z are staggered as on a real keyboard (each 15 keys wide; A a quarter of a key right of Q,
       Z half a key right of A), and F and J carry a mark, so that the fingers find the home position. The key left of A is a
       second Ctrl: the same modifier as the one at the bottom left. On jp, Enter is one key over two rows
@@ -241,6 +247,18 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     two fingers: tap = right click, slide = scroll; three fingers: slide = drag, tap = middle click; four fingers: swipe left, right or
     up = the host's shortcut for switching desktops or showing the windows. Three fingers that touch the keyboard at once act on the
     trackpad instead of typing
+  - The keys are a trackpad, too. "Slide on the keys" in the Settings tab says what a slide there does (kept on the device):
+    - "Moves the pointer" (the default): a finger that slides 16 px or more from a key moves the pointer, and the key is not sent. While you
+      type it takes 28 px, so that a finger that slips is not taken for a slide. For 0.7 s after a slide of 40 px or more the keys are pale: a
+      tap on them then clicks, and another one at the same place makes it a double click. When the keys have their color back, they type. Two
+      fingers scroll. Hold a key for half a second and then slide 28 px or more to drag. On the 12 keys a slide is a flick; hold Space there,
+      and the keys are the trackpad while you hold it. Page keys (123 and so on), a key that is repeating, and a mouse do not move the pointer.
+      The keys only type, and a slip does nothing, in a password field, on a lock screen, in the key-input field, and while a modifier
+      (Shift, Ctrl …) is on. Use the trackpad below the keys then, for a click with Ctrl for example
+    - "Types English words": swipe typing, below. While Space is held, the keys are the trackpad: the finger on Space moves the pointer,
+      and other fingers tap, slide and scroll as above. Space does not repeat then
+  - "Trackpad" in the Settings tab says how high the trackpad under the keys is. "Low bar" leaves a bar on which a tap always clicks, and makes
+    the keys taller (the default) or the video larger. "Full height" is as in older versions
   - Word suggestions: the strip between the HUD bar and the keyboard shows up to three English words for the word typed
     on the own keyboard (corrections of typing mistakes and completions). Tapping one sends Backspace for each character
     of the typed word, then the word and a space; nothing is corrected by itself. EN at the left of the strip turns
@@ -248,7 +266,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     host reports a password field, the lock screen or an unknown scene, while the key-input field or the iOS keyboard
     has the focus, and while a modifier is on; any other input (the trackpad, the video, the key row, a physical
     keyboard, the arrows) ends the word, as the caret may have moved
-  - Swipe typing: with EN on, draw one finger over the letters of a word on the QWERTY keys (a line shows its path) and
+  - Swipe typing: with "Slide on the keys" set to "Types English words" and EN on, draw one finger over the letters of a word on the QWERTY keys (a line shows its path) and
     lift it: the likeliest word of the same dictionary is typed, and the strip shows up to three others; tapping one
     replaces it. The space before the next word comes with the next swipe. A finger that moves less than 0.8 keys (or
     24 px), or lifts within 0.1 s, types its key as before; a second finger on the keyboard ends the swipe. It works
@@ -300,6 +318,11 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     from the Mozc dictionary files, see NOTICE; scripts/dict-ja/build.sh) is read by the gateway at the first
     conversion (under a second, about 70 MiB of memory), only when its name carries the start of its content's SHA-256;
     it is not served to the browser. `/api/session` carries `conv: true` when a dictionary is there
+- Your own buttons: "Buttons…" in the Settings tab puts up to eight buttons for shortcuts under the bar's buttons, one set for each
+  operating system of the host, kept on this device. Start from an example (copy, close the window, lock the screen, ...) or choose the
+  modifiers and a key (letters, digits, F1 to F12, the arrows, Enter and the like, or the modifiers alone), and give it a name if you
+  like. A press sends the keys to the host as the key row does, with the modifiers that are on in the key row. The page does not ask
+  before it sends a shortcut that closes or logs out something: whether the host asks is up to the host. Without any, the bar is as before
 - Gestures: "Gestures…" in the Settings tab chooses what some gestures do. What one and two fingers do (click, drag, right click,
   scroll, zoom) cannot be changed, so no choice leaves a device without a click
   - Long press on the video: right click (the default), middle click or nothing
@@ -330,6 +353,11 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   open. The last 20 steps of connecting are kept too, under their technical names (`signaling`, `signaling_open`,
   `signaling_closed`, then WebRTC's `connecting`, `connected`, `disconnected`, `failed` …), because the page itself shows
   them in plain words. Pressing the button does not take the focus from the input field
+- Practice: "Log in and practice first" on the login page, or "Practice" in the Settings tab (address `/practice`), opens the same page with a
+  computer that exists only in the browser. It has seven short exercises for the fingers or the mouse, and for the keyboard. No clicks,
+  keys or text reach the host's desktop, and another device that is connected stays connected (opening it from the Settings tab ends the
+  connection of this one). The gateway still does what it does for the page itself: it converts Japanese input and saves settings. The
+  settings are the same as usual, so what you change there stays; words typed there are not learned, and learned words cannot be forgotten there
 - Values stored on a device (localStorage) are per Origin. After the listen port changes, the new URL has no stored values, so the server defaults apply
 - Session cookies are not separated by port, but sessions are lost when the gateway restarts, so you log in again with your passkey at the new URL
   (passkeys are bound to the RP ID, so they do not need to be registered again unless the RP ID changes)

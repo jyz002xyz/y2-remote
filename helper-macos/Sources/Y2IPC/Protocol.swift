@@ -50,6 +50,8 @@ public enum Capability {
     public static let inputCounts = "input_counts"
     public static let secureDesktop = "secure_desktop"
     public static let captureRecreate = "capture_recreate"
+    /// Declared by a gateway that understands CONTROL no_picture.
+    public static let noPicture = "no_picture"
 }
 
 /// CONTROL kinds.
@@ -76,11 +78,13 @@ public enum ControlKind {
     public static let keySource = "key_source"
     public static let desktop = "desktop"
     public static let captureClosed = "capture_closed"
+    /// Why there is no picture although screen sharing was asked for (NoPicture).
+    public static let noPicture = "no_picture"
 
     /// Kinds the helper may send.
     public static let fromHelper: Set<String> = [
         videoInfo, inputEcho, textMethod, scrollPref, cursorMode, imeReverted, inputScene, secureInputRefused,
-        inputCounts, desktop, captureClosed,
+        inputCounts, desktop, captureClosed, noPicture,
     ]
     /// Kinds the gateway may send.
     public static let fromGateway: Set<String> = [
@@ -109,6 +113,16 @@ public enum Scene {
 public enum CaptureClosed {
     public static let external = "external"
     public static let repeated = "repeated"
+}
+
+/// Reasons of CONTROL no_picture.
+public enum NoPicture {
+    /// The system does not allow screen recording.
+    public static let permission = "permission"
+    public static let displayOff = "display_off"
+    /// Capturing or encoding failed.
+    public static let failed = "failed"
+    public static func isReason(_ s: String) -> Bool { s == permission || s == displayOff || s == failed }
 }
 
 public enum HostLayout {

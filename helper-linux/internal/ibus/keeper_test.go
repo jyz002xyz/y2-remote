@@ -187,6 +187,44 @@ func TestKeeperReconnects(t *testing.T) {
 	}
 }
 
+// watchedReg is a connection that reports the focus of text fields.
+type watchedReg struct {
+	*fakeReg
+	fn func(bool)
+}
+
+func (r *watchedReg) WatchField(fn func(bool)) { r.fn = fn }
+
+// WatchField goes on with the next connection; until then, no field has the focus
+func TestKeeperWatchField(t *testing.T) {
+	d := &fakeDaemon{global: "xkb:jp::jpn"}
+	k, _ := newKeeper(d, statePath(t))
+	var regs []*watchedReg
+	k.Connect = func(func(string)) (Registered, error) {
+		r := &watchedReg{fakeReg: &fakeReg{d: d}}
+		regs = append(regs, r)
+		return r, nil
+	}
+	var got []bool
+	k.WatchField(func(on bool) { got = append(got, on) }) // not connected yet
+	if err := k.Open(); err != nil {
+		t.Fatal(err)
+	}
+	regs[0].fn(true)
+	regs[0].dead = true
+	if err := k.Open(); err != nil {
+		t.Fatal(err)
+	}
+	regs[1].fn(true)
+	if !slices.Equal(got, []bool{true, false, true}) {
+		t.Errorf("told %v", got)
+	}
+	k.WatchField(nil)
+	if regs[1].fn != nil {
+		t.Error("not stopped")
+	}
+}
+
 // After a restart of ibus-daemon during screen sharing the next text connects again, and the input source from before
 // still comes back at the end. Until that works, text is handled as for a password field
 func TestReconnectWhileActive(t *testing.T) {
@@ -332,6 +370,7 @@ type appBus struct {
 	purposes []purposeAt // after our engine is selected
 	err      error       // of GlobalEngine
 	asked    int
+	fake     bool // no field has the focus
 }
 
 type purposeAt struct {
@@ -346,8 +385,17 @@ func (a *appBus) GlobalEngine() (string, error) {
 
 func (a *appBus) SetGlobalEngine(name string) error {
 	a.engine = name
-	a.serial++
-	a.b.engineFocus(a.e, a.serial, name == EngineName)
+	a.serial += 10
+	client := "gnome-shell"
+	if a.fake {
+		client = fakeClient
+	}
+	if name == EngineName { // ibus-daemon makes a new engine, which does not know the purpose yet
+		a.e.mu.Lock()
+		a.e.purpose, a.e.purposeAt = 0, 0
+		a.e.mu.Unlock()
+	}
+	a.b.engineFocusOf(a.e, a.serial, name == EngineName, client)
 	if name == EngineName {
 		go a.say(a.serial)
 	}

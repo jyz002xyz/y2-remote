@@ -98,7 +98,7 @@ Coordinates (x, y) are float32 BE, normalized relative to the video (top-left is
 | host_layout | string (optional) | Helper only (added 2026-12-19). The host's keyboard layout found by the helper: `us`, `jp`, another xkb name (`gb`, `us+dvorak`, ...) or omitted if unknown. Printable ASCII, up to 64 bytes. The gateway uses it when `host-layout` is not configured (docs/CONFIGURATION.md) |
 | host_layout_from | string (optional) | Helper only. Where `host_layout` was found, for logs (for example `mru-sources ibus:anthy -> sources xkb:jp`). Printable ASCII, up to 200 bytes |
 
-Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (added 2026-12-19; clipboard sharing, section 9.1), `clipboard_files` (added 2026-12-20; files too, section 9.1), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10), `secure_input` and `input_counts` (added 2026-12-19; section 9.2), `capture_recreate` (added 2026-12-19; section 9.3), `secure_desktop` (added 2026-12-19; section 9.4), `sound` (added 2026-12-27; section 9.5).
+Known capabilities: `window_capture` (per-window capture; reserved, not implemented), `text_input` (can inject TEXT), `clipboard` (added 2026-12-19; clipboard sharing, section 9.1), `clipboard_files` (added 2026-12-20; files too, section 9.1), `input_echo` (echoes received input back via CONTROL input_echo; for the mock), `capture_on_demand` (added 2026-12-15; see below), `text_method_select` (added 2026-12-15; see below), `cursor_metadata` (added 2026-12-15; sends the host cursor as CURSOR_SHAPE and CURSOR_STATE, sections 4.9 and 4.10), `secure_input` and `input_counts` (added 2026-12-19; section 9.2), `capture_recreate` (added 2026-12-19; section 9.3), `secure_desktop` (added 2026-12-19; section 9.4), `sound` (added 2026-12-27; section 9.5), `fit_screen` (added 2026-12-28; section 9.6), `locks_out` (added 2026-12-28; the helper locks the desktop after use and it cannot be unlocked from a device. The client warns; nothing else changes), `text_field` (added 2026-12-28; section 9.7).
 
 `capture_on_demand`: the helper does not start screen capture and input injection merely on connection; it starts on receiving CONTROL `capture_start` and stops on `capture_stop` (or disconnect). The gateway sends `capture_start` when the number of authenticated clients (screen-sharing WebSockets) becomes one or more, and `capture_stop` when it becomes zero. When the helper reconnects, the gateway resends `capture_start` if there are clients. Input the helper receives while not capturing is discarded. These messages are not sent to helpers that do not declare it (such as the mock), which keep receiving video for the whole connection as before.
 
@@ -426,8 +426,8 @@ helper again when no picture has come since capturing was asked for (its start m
 
 The client covers the picture as soon as it is no longer live (sharing stopped, the helper gone, the connection ended)
 and shows it again with the first new frame. In its place it says why: stopped on the host, the helper is not connected,
-the host is locked, or not connected to the gateway. The display being off, a withdrawn permission and a failed capture
-share one text, because the helper reports none of them.
+the host is locked, or not connected to the gateway. When the helper tells the reason (`no_picture`, section 9.4), it also
+says whether the display is off, screen recording is not allowed or capturing failed; otherwise these three share one text.
 
 ### 9.4 Windows and macOS: platform `windows`, text method `keyevent`, capability `secure_desktop`
 
@@ -454,6 +454,14 @@ share one text, because the helper reports none of them.
   program. The gateway logs each change (`blocked=true|false`), keeps the state until capturing stops or the helper
   disconnects, relays `{"type":"input_blocked","active":…}` to the client and replays `true` when the control channel
   opens; the client shows a notice for as long as it lasts
+- CONTROL `no_picture` (helper → gateway, all hosts, field `reason`: required; added 2026-12-28): why there is no picture
+  although screen sharing was asked for. `permission`: the system does not allow screen recording (macOS). `display_off`:
+  the display is off (Linux, macOS). `failed`: capturing or encoding failed. The helper sends it only when it knows the reason,
+  and only to a gateway that declares the capability `no_picture` in its HELLO (an older gateway closes the connection on
+  an unknown CONTROL). Error texts stay in the helper's log. The gateway relays
+  `{"type":"no_picture","reason":…}` to the client and replays it when the control channel opens. The next video frame
+  ends it (`reason` is then empty). It survives the helper connecting again, because the helper closes the connection after
+  a failure
 
 ### 9.5 Sound of the host: AUDIO_FRAME (0x0D), capability `sound`
 
@@ -468,7 +476,32 @@ Added 2026-12-27. What it does: [ARCHITECTURE.md](ARCHITECTURE.md#sound).
   Opus packet (48 kHz, stereo, 20 ms). The gateway passes the packet on unchanged. It drops frames that no device asked for
   and then sends `set_sound` with `active` = `false` again, at most once a second. It ignores frames from a helper that did not declare `sound`
 
-### 9.6 Still planned (design only)
+### 9.6 Size of the host's screen: CONTROL `set_screen`, capability `fit_screen`
+
+Added 2026-12-28. What it does: [ARCHITECTURE.md](ARCHITECTURE.md#the-size-of-the-screen).
+
+- A helper declares `fit_screen` if it shares a virtual monitor whose size it can choose. helper-linux looks at the monitors each time the gateway connects
+- `set_screen` (gateway → helper, fields `width` and `height`): the size for the client. Each side is even and from 320 to 3840, with at most 3840 × 2160 pixels in
+  all. Without both fields (0 × 0), the usual size (`virtual-size`). Every connection of the gateway starts with the usual size
+- The gateway sends it before `capture_start` if the size is another one than the helper has. While the screen is shared, it sends `set_screen` alone to change
+  from one chosen size to another; between the usual size and a chosen one, it sends `capture_stop`, `set_screen` and `capture_start`. The helper reports the
+  new size of the video with `video_info`
+- The client asks with `/ws?screen=WIDTHxHEIGHT` (anything invalid is the usual size), and on the control channel with
+  `{"type":"set_screen","width":…,"height":…}`. The `helper` message to the client has `fit_screen` (boolean). Only the current connection is listened to
+
+### 9.7 Focus of the host's text fields: capability `text_field`
+
+Added 2026-12-28, for the client's own keyboard that comes and goes by itself ([SETTINGS.md](SETTINGS.md#8-client), "Open by itself").
+
+- CONTROL `watch_field` (gateway → helper, field `active`: boolean, required): a device wants to know when a text field has the focus, or no
+  longer does. Sent only to a helper that declares `text_field`, and never with `helper-trust = low`. The helper says nothing before
+  `active` is `true`. Every period of screen sharing starts without; the gateway asks again if the device still wants it
+- CONTROL `text_field` (helper → gateway, field `active`: boolean, required): whether a text field has the focus: at once if one has, and at every
+  change. It says nothing about the field or its application, and neither side logs it. The gateway relays it to the client that
+  asked (`{"type":"text_field","active":…}`) and drops it otherwise. On Linux it is known from IBus, so only while the
+  committed-text input method is IBus
+
+### 9.8 Still planned (design only)
 
 | Item | Design document | Summary |
 |---|---|---|

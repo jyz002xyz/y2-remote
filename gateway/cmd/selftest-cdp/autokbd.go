@@ -1,0 +1,141 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"time"
+)
+
+var checkAutoKbd bool // -auto-keyboard
+
+// runAutoKbd checks the own keyboard that comes and goes by itself, on a phone, with a mock helper where a click in the
+// left half of the screen goes to a text field and one in the right half leaves it (-text-fields).
+func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
+	fmt.Println("--- the own keyboard by itself")
+	for _, s := range []struct {
+		method string
+		params any
+	}{
+		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true}},
+		{"Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5}},
+	} {
+		if _, err := cdp.call(ctx, s.method, s.params); err != nil {
+			return fmt.Errorf("%s: %w", s.method, err)
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+	tap := func(x float64) error {
+		px, py, err := videoPoint(ctx, cdp, x, 0.5)
+		if err != nil {
+			return err
+		}
+		return tapAt(ctx, cdp, px, py)
+	}
+	see := func(name, line string) error {
+		return expect(ctx, lines, []check{{"[auto keyboard] " + name, regexp.MustCompile(`^SELFTEST ` + line + `$`)}})
+	}
+	// quiet: neither the host's answer nor the keyboard for a while
+	quiet := func(name, bad string, d time.Duration) error {
+		re := regexp.MustCompile(`^SELFTEST ` + bad)
+		for wait := time.After(d); ; {
+			select {
+			case l := <-lines:
+				if re.MatchString(l) {
+					return fmt.Errorf("[auto keyboard] %s: %s", name, l)
+				}
+			case <-wait:
+				fmt.Println("  ✔ [auto keyboard] " + name)
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	key := func(typ string) error {
+		_, err := cdp.call(ctx, "Input.dispatchKeyEvent", map[string]any{"type": typ, "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65})
+		return err
+	}
+	const (
+		field  = `text_field true`
+		away   = `text_field false`
+		opened = `notebook switch=true auto`
+		closed = `notebook switch=false auto`
+	)
+	v, err := evaluate(ctx, cdp, `document.activeElement.blur(), String(document.getElementById('nb-auto-row').hidden || document.getElementById('nb-auto').checked)`)
+	if err != nil || v != "false" {
+		return fmt.Errorf("[auto keyboard] the switch should be there and off (%q, %v)", v, err)
+	}
+	if err := tap(0.2); err != nil {
+		return err
+	}
+	if err := quiet("off: the host says nothing, and nothing opens", `(text_field|notebook switch)`, time.Second); err != nil {
+		return err
+	}
+	if err := tap(0.8); err != nil {
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, `document.getElementById('nb-auto').click(), 'ok'`); err != nil {
+		return err
+	}
+	time.Sleep(300 * time.Millisecond)
+
+	if err := tap(0.2); err != nil {
+		return err
+	}
+	if err := see("a tap into a text field", field); err != nil {
+		return err
+	}
+	if err := see("the keyboard opened", opened); err != nil {
+		return err
+	}
+	if v, err := evaluate(ctx, cdp, `String(localStorage.getItem('y2-remote.notebook'))`); err != nil || v == "1" {
+		return fmt.Errorf("[auto keyboard] opened by itself, it should not be kept as the choice of the person (%q, %v)", v, err)
+	}
+	time.Sleep(500 * time.Millisecond) // the video is above the keyboard now
+	if err := tap(0.8); err != nil {
+		return err
+	}
+	if err := see("a tap beside the field", away); err != nil {
+		return err
+	}
+	if err := see("the keyboard closed", closed); err != nil {
+		return err
+	}
+
+	time.Sleep(500 * time.Millisecond)
+	if err := tap(0.2); err != nil {
+		return err
+	}
+	if err := see("into the field again", opened); err != nil {
+		return err
+	}
+	for _, typ := range []string{"rawKeyDown", "keyUp"} {
+		if err := key(typ); err != nil {
+			return err
+		}
+	}
+	if err := see("a key of a physical keyboard closed it", closed); err != nil {
+		return err
+	}
+	time.Sleep(500 * time.Millisecond)
+	for _, x := range []float64{0.8, 0.2} {
+		if err := tap(x); err != nil {
+			return err
+		}
+	}
+	if err := quiet("with a physical keyboard in use it stays closed", `notebook switch`, 1500*time.Millisecond); err != nil {
+		return err
+	}
+	_, err = evaluate(ctx, cdp, `document.getElementById('nb-auto').click(), 'ok'`)
+	if err != nil {
+		return err
+	}
+	time.Sleep(300 * time.Millisecond)
+	for _, x := range []float64{0.8, 0.2} {
+		if err := tap(x); err != nil {
+			return err
+		}
+	}
+	return quiet("switched off, the host says nothing again", `(text_field|notebook switch)`, time.Second)
+}

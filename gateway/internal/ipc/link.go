@@ -75,6 +75,9 @@ type Link struct {
 	askAgain bool
 	// quietCapture logs the next capture start or stop at Debug (setCapture)
 	quietCapture bool
+	// wantScreen is the size of the host's screen that the client asked for (zero: the usual one), sentScreen the one
+	// last sent on the current connection (fit_screen helpers only)
+	wantScreen, sentScreen [2]int
 
 	// keyMu orders KEY messages with the CONTROL key_source before them and with capture_start (taken before mu).
 	// keySource is the source last sent on the current connection (input_counts helpers only); a new connection and
@@ -115,6 +118,44 @@ func (l *Link) AskAgain() {
 	l.mu.Unlock()
 }
 
+// SetScreen sets the size of the host's screen that the client wants (0 x 0: the usual one). The helper is told before
+// the next capture_start, or now if it is capturing. Between a chosen and the usual size, it has to start again.
+func (l *Link) SetScreen(w, h int) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.wantScreen = [2]int{w, h}
+	c := l.conn
+	if c == nil || !c.Remote().Has(proto.CapFitScreen) || !l.sentCapture || l.sentScreen == l.wantScreen {
+		l.mu.Unlock()
+		return
+	}
+	if (l.sentScreen == [2]int{}) == (l.wantScreen == [2]int{}) {
+		l.sendScreen(c)
+		l.mu.Unlock()
+		return
+	}
+	if err := c.Send(&proto.Control{Kind: proto.CtrlCaptureStop}); err != nil {
+		l.log.Warn("cannot send screen capture start/stop", "type", proto.CtrlCaptureStop, "err", err)
+	}
+	l.sentCapture = false
+	l.mu.Unlock()
+	l.syncCapture() // starts again only if a client still wants it
+}
+
+// sendScreen sends set_screen if the helper does not know the wanted size yet (call with mu held).
+func (l *Link) sendScreen(c *proto.Conn) {
+	if !c.Remote().Has(proto.CapFitScreen) || l.sentScreen == l.wantScreen {
+		return
+	}
+	if err := c.Send(&proto.Control{Kind: proto.CtrlSetScreen, Width: l.wantScreen[0], Height: l.wantScreen[1]}); err != nil {
+		l.log.Warn("cannot send the size of the screen", "err", err)
+		return
+	}
+	l.sentScreen = l.wantScreen
+}
+
 // syncCapture brings the state sent on the current connection in line with the wanted state.
 func (l *Link) syncCapture() {
 	l.keyMu.Lock()
@@ -135,6 +176,7 @@ func (l *Link) syncCapture() {
 	kind := proto.CtrlCaptureStop
 	if want {
 		kind = proto.CtrlCaptureStart
+		l.sendScreen(c)
 	}
 	// Send while holding mu so start and stop cannot be reordered (Send has a write deadline)
 	err := c.Send(&proto.Control{Kind: kind})
@@ -228,7 +270,7 @@ func (l *Link) Run(ctx context.Context) {
 			wait = l.failed(&r, retryDialMax, slog.LevelWarn, "the helper's endpoint is not the expected process; retrying", "socket", l.path, "err", err)
 		} else if err != nil {
 			wait = l.failed(&r, retryDialMax, slog.LevelInfo, "cannot connect to the helper; retrying", "socket", l.path, "err", err)
-		} else if c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{}}, 3*time.Second); err != nil {
+		} else if c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{proto.CapNoPicture}}, 3*time.Second); err != nil {
 			nc.Close()
 			wait = l.failed(&r, retryMax, slog.LevelError, "handshake with the helper failed; retrying", "err", err)
 		} else {
@@ -265,6 +307,7 @@ func (l *Link) serve(ctx context.Context, c *proto.Conn, quiet bool) {
 	l.mu.Lock()
 	l.conn = c
 	l.sentCapture = false
+	l.sentScreen = [2]int{}
 	l.askAgain = false
 	l.keySource = proto.KeySourceDirect
 	l.statusCache = Status{Connected: true, Hello: remote}
@@ -367,6 +410,7 @@ var (
 	ErrNoSecureInput = errors.New("the helper does not support secure_input")
 	ErrNoInputCounts = errors.New("the helper does not support input_counts")
 	ErrNoSound       = errors.New("the helper does not support sound")
+	ErrNoTextField   = errors.New("the helper does not support text_field")
 )
 
 // capabilityFor checks the capability needed to send m to a helper that sent hello.
@@ -385,6 +429,9 @@ func capabilityFor(m proto.Message, hello proto.Hello) error {
 		}
 		if v.Kind == proto.CtrlSetSound && !hello.Has(proto.CapSound) {
 			return ErrNoSound
+		}
+		if v.Kind == proto.CtrlWatchField && !hello.Has(proto.CapTextField) {
+			return ErrNoTextField
 		}
 	}
 	return nil

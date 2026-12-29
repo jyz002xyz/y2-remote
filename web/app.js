@@ -8,10 +8,15 @@
   // and stop. Kept in the order of index.html
   const missing = ['Y2I18n', 'Y2Session', 'Y2KeyChars', 'Y2KeyInput', 'Y2SoftKeys', 'Y2Layout', 'Y2Clipboard', 'Y2Touch',
     'Y2Cursor', 'Y2Sdp'].filter((k) => !window[k]);
-  if (missing.length > 0) {
+  // On the practice page (its script tag is there) nothing may reach the host: without practice.js, do not connect
+  const noPractice = !window.Y2Practice && document.querySelector('script[src$="/practice.js"]') !== null;
+  if (missing.length > 0 || noPractice) {
     const ti = window.Y2I18n || { msg: (key, vars) => ({ key, vars }), text: (m) => m.key.replace('{missing}', m.vars.missing) };
-    const m = ti.text(ti.msg('This page could not load all of its files (missing: {missing}). The gateway is probably older than this web page: rebuild the gateway and restart it.', { missing: missing.join(', ') }));
-    console.error(`y2-remote: missing parts of the web page (${missing.join(', ')}): the gateway is probably older than the web page`);
+    const m = ti.text(missing.length > 0
+      ? ti.msg('This page could not load all of its files (missing: {missing}). The gateway is probably older than this web page: rebuild the gateway and restart it.', { missing: missing.join(', ') })
+      : ti.msg('Practice could not start. Nothing was connected. Load the page again.', {}));
+    if (missing.length > 0) console.error(`y2-remote: missing parts of the web page (${missing.join(', ')}): the gateway is probably older than the web page`);
+    else console.error('y2-remote: practice.js did not run to its end; not connecting');
     const box = document.createElement('div');
     box.id = 'parts-missing';
     box.setAttribute('role', 'alert');
@@ -37,6 +42,9 @@
   const zoomBtn = $('zoom-reset');
   let touchRec = null; // touch recognizer (created below; web/touch.js)
   let gestures = {};   // the gesture settings by host OS, only what differs from the defaults ("Gesture settings" below)
+  let showShortcuts = () => {}; // draws the person's own buttons (set below)
+  let autoKbd = { tap() {}, key() {}, field() {}, byHand() {}, typing() {} }; // web/autokbd.js (set below)
+  let autoAsk = () => {};
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
   const lowlatBox = $('lowlat');
@@ -52,6 +60,8 @@
   const noVideoEl = $('no-video');
   let connectedAt = 0;       // performance.now() when the WebRTC connection first came up (0: not connected)
   let helperState = '';      // the gateway's report on the helper: 'up', 'down' ('' until the first report)
+  let helperGone = 0;        // performance.now() when helperState became 'down'
+  let noPicture = '';        // why the helper has no picture (no_picture; '': not told, or there is one)
   let imeAnchor = null;      // where the input field goes (normalized video coordinates {x, y}): the last click or tap; with a mouse, the host cursor
   let imePlaceQueued = false;
   let imeSinkPos = null;     // current position of the input field {left, top} (not moved while composing)
@@ -84,6 +94,25 @@
     },
   });
   $('st-sound').addEventListener('click', () => sound.stop());
+
+  // The size of the computer's screen (web/fit.js)
+  const fit = window.Y2Fit.create({
+    select: $('fit-select'), row: $('fit-row'),
+    // in the notebook layout, the most that the video may take (fitStage makes the stage lower for a wide screen)
+    area: () => ({ w: window.innerWidth, h: nbActive ? nbActive.top.height : window.innerHeight }),
+    typing: () => { // only a touch device has a keyboard that takes room
+      const e = document.activeElement;
+      return window.matchMedia('(pointer: coarse)').matches && !!e && (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT');
+    },
+    log: (s) => { if (selftest) console.log('SELFTEST fit ' + s); },
+    send: (width, height) => {
+      const c = ch.control;
+      if (!c || c.readyState !== 'open') return false;
+      c.send(JSON.stringify({ type: 'set_screen', width, height }));
+      return true;
+    },
+  });
+  window.addEventListener('resize', () => fit.changed());
 
   // m is a message (Y2I18n.msg, shown again in the new language after a language change) or a plain string.
   // Every text of the elements below changes through here or I.setText (see Y2I18n.setText)
@@ -170,7 +199,8 @@
     noteConnStep('signaling');
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Only the "Reconnect" button asks for sharing that was stopped on the host to start again (docs/IPC.md section 9.3)
-    ws = new WebSocket(`${proto}//${location.host}/ws${reason === 'reconnect' ? '?resume=1' : ''}`, window.Y2Session.wsProtocols());
+    const query = [reason === 'reconnect' ? 'resume=1' : '', fit.query()].filter(Boolean).join('&');
+    ws = new WebSocket(`${proto}//${location.host}/ws${query ? '?' + query : ''}`, window.Y2Session.wsProtocols());
     const sock = ws;
     if (twoNetworks) setTimeout(() => { if (sock.readyState === WebSocket.CONNECTING) giveUp(sock); }, MOVE_OPEN_MS);
     ws.onopen = () => {
@@ -285,6 +315,7 @@
     showInputBlocked(false);
     connectedAt = 0;
     helperState = ''; // the next connection gets its own report
+    noPicture = '';
     coverPicture(0); // the next connection counts its frames from 0
     updateNoVideo(null);
     clip.detach(); // running transfers end; nothing partial is kept
@@ -417,6 +448,7 @@
       flushErrorReports();
       requestKeyframe('connected'); // get a complete picture (IDR) right away even when joining mid-stream
       sound.opened();
+      autoAsk(true);
       if (selftestAuto) runSelftest();
     };
     for (const [name, c] of Object.entries(ch)) {
@@ -557,6 +589,9 @@
     if (m.type === 'helper') {
       clip.setByTap(m.copy_by_tap === true);
       sound.available(m.connected && m.sound === true);
+      fit.available(m.connected && m.fit_screen === true);
+      $('nb-auto-row').hidden = !(m.connected && m.text_field === true);
+      autoAsk(false);
       if (m.connected) {
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         showGestures(); // the settings of this OS
@@ -564,12 +599,16 @@
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
         if (helperState === 'down') awaitNewPicture();
         helperState = 'up';
+        const locks = Array.isArray(m.capabilities) && m.capabilities.includes('locks_out');
+        if (locks && $('st-locks').hidden) showToast(msg('After use, the computer locks itself and can only be unlocked there'), LOCKS_NOTICE_MS, 'locks_out');
+        $('st-locks').hidden = !locks;
         updateSummary();
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
         setStatus(ui.platform, m.platform + caps, 'ok');
         ui.alert.hidden = !captureClosed; // the capture_closed notice stays until "Reconnect"
         applyHostLayout(m.host_layout_info);
         if (keyrowReady) buildKeyrow(); // labels for the host's OS (also when no layout came)
+        showShortcuts();
       } else {
         // The gateway runs permanently (decided 2026-12-15), so a missing helper usually means that no headless session
         // is running on the host (for example, someone is logged in locally)
@@ -580,6 +619,7 @@
         if (selftest) console.log('SELFTEST helper disconnected');
         showScene(null);
         showInputBlocked(false);
+        if (helperState !== 'down') helperGone = performance.now();
         helperState = 'down'; // the middle of the screen says so after NO_VIDEO_MS (the bar above may be hidden)
         coverPicture(Infinity);
         updateSummary();
@@ -593,6 +633,9 @@
     } else if (m.type === 'sound_state') {
       sound.state(m.active === true);
       if (selftest) console.log('SELFTEST sound_state ' + (m.active === true));
+    } else if (m.type === 'text_field') {
+      if (selftest) console.log('SELFTEST text_field ' + (m.active === true));
+      autoKbd.field(m.active === true);
     } else if (m.type === 'sound_slow') {
       sound.slow(m.slow === true);
     } else if (m.type === 'text_method') {
@@ -623,6 +666,9 @@
       if (selftest) console.log('SELFTEST input_dropped shown');
     } else if (m.type === 'input_blocked') {
       showInputBlocked(m.active === true);
+    } else if (m.type === 'no_picture') {
+      noPicture = typeof m.reason === 'string' ? m.reason : ''; // shown by updateNoVideo
+      if (selftest) console.log('SELFTEST no_picture ' + (noPicture || 'over'));
     } else if (m.type === 'capture_closed') {
       onCaptureClosed(m.reason);
     } else if (m.type === 'idle_warning') {
@@ -1062,6 +1108,7 @@
   // Button changes are sent at once on the input channel together with the coordinates
   function sendButtons(b) {
     if (b === ptr.b) return;
+    if (b) autoKbd.tap();
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
   }
@@ -1341,6 +1388,7 @@
 
   function showTab(t, save) {
     $('tab-gestures').hidden = true; // it stands in for the Settings tab ("Gesture settings" below)
+    $('tab-buttons').hidden = true; // so does this one ("Shortcut buttons" below)
     if (save) wantTab = t;
     if (!tabUsable(t)) t = 'status';
     hudTab = t;
@@ -2102,6 +2150,7 @@
     const t = ev.target;
     if (t === sink) return; // keys in the input field are handled above
     if (t && t !== document.body && t !== document.documentElement && t !== video) return;
+    if (down) autoKbd.key(); // a physical keyboard: the device's own one types into the input field
     onKey(ev, down);
   }
   document.addEventListener('keydown', (ev) => onDocKey(ev, true));
@@ -2416,6 +2465,7 @@
 
   // The host's input source (IBus global engine) was changed from outside and the helper switched it back (ime_reverted).
   // Shown once per connection
+  const LOCKS_NOTICE_MS = 8000; // once for a page (onControl, helper)
   const IME_NOTICE_MS = 6000;
   function onImeReverted() {
     if (imeNoticeShown) {
@@ -2492,7 +2542,7 @@
     else if (!captureClosed && !connectedAt) kind = offlineSince && now - offlineSince >= K.NO_VIDEO_MS ? 'offline' : null;
     else {
       const fresh = decoded > coverFrames ? decoded : (video.classList.contains('covered') ? 0 : decoded);
-      kind = K.noVideoNotice(helperState === 'up' ? Math.max(connectedAt, newPictureSince) : connectedAt, now, fresh, helperState, captureClosed, scene);
+      kind = K.noVideoNotice(helperState === 'up' ? Math.max(connectedAt, newPictureSince) : connectedAt, now, fresh, helperState, captureClosed, scene, noPicture, helperGone);
     }
     showNoVideo(kind);
   }
@@ -2503,6 +2553,9 @@
     switch (kind) {
       case 'stopped': text = captureClosed; break;
       case 'screen': text = msg('No picture from the computer: its screen may be off, screen recording may not be allowed, or capturing failed. Check the computer, then press "Reconnect"'); break;
+      case 'permission': text = msg('No picture from the computer: screen recording is not allowed there. Allow it in the computer\'s privacy settings, then press "Reconnect"'); break;
+      case 'display_off': text = msg('No picture from the computer: its screen is off. Moving the pointer or pressing a key here may turn it on'); break;
+      case 'failed': text = msg('No picture from the computer: capturing its screen failed. y2-remote tries again; if that does not help, look at its log on the computer'); break;
       case 'locked': text = msg('No picture from the computer: it is locked. Unlock it at the computer, then press "Reconnect"'); break;
       case 'helper': text = msg('No picture: y2-remote is not running on the computer (its helper is not connected)'); break;
       case 'offline': text = msg('Not connected to the computer. Trying again; the picture comes back when the connection does'); break;
@@ -2678,18 +2731,21 @@
   let keyPage = 0;
   let keyrowSig = '';
   const modButtons = new Map(); // modifier id -> button
+  const padButtons = new Map(); // of the own keyboard: key id -> button element. Up here: showModStates runs while the page is loading
 
   function sendSoft(evs, src) {
     for (const e of evs) sendKey(e.code, e.down, e.mods, src);
     if (selftest && evs.length) console.log('SELFTEST keyrow sent ' + evs.map((e) => `${e.code}:${e.down ? 'down' : 'up'}`).join(' '));
   }
 
+  // Shows what is on, in the key row and on the own keyboard. To be called after everything that can change a modifier
   function showModStates() {
     for (const [id, b] of modButtons) {
       const st = softMods ? softMods.state(id) : 'off';
       b.dataset.state = st;
       b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
     }
+    showPadMods();
   }
 
   function buildKeyrow() {
@@ -2857,7 +2913,6 @@
   let padRows = null;        // Y2SoftKeys.padKeys
   let padSig = '';
   let padFit = '';           // the size the labels were fitted to (fitPadLabels)
-  const padButtons = new Map(); // key id -> button element
   const padTouches = new Map(); // pointer id -> 'kbd' | 'pad' (a keyboard finger becomes 'pad' in a G2 gesture)
 
   try { nbOn = localStorage.getItem(NB_KEY) === '1'; } catch (_) { /* private mode */ }
@@ -2881,15 +2936,50 @@
     kbLast = k;
     try { localStorage.setItem(KB_LAST_KEY, k); } catch (_) { /* private mode */ }
   }
-  function setOwnKeyboard(on) {
+  // auto: by web/autokbd.js, not by hand (then nothing is kept on the device)
+  function setOwnKeyboard(on, auto) {
     nbOn = on;
     nbClosed = !on;
     nbBox.checked = on;
-    try { localStorage.setItem(NB_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
-    if (on) noteKeyboard('own');
+    if (!auto) {
+      autoKbd.byHand(on);
+      try { localStorage.setItem(NB_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
+      if (on) noteKeyboard('own');
+    }
     queueLayout();
-    if (selftest) console.log('SELFTEST notebook switch=' + on);
+    if (selftest) console.log('SELFTEST notebook switch=' + on + (auto ? ' auto' : ''));
   }
+
+  // The own keyboard that comes and goes by itself: the switch is kept on the device. The host is asked to say when a
+  // text field has the focus only while it is on, and only where the keyboard has room. On two screens (segments) the
+  // own keyboard is there all the time
+  const nbAutoBox = $('nb-auto');
+  const NB_AUTO_KEY = 'y2-remote.notebook.auto';
+  try { nbAutoBox.checked = localStorage.getItem(NB_AUTO_KEY) === '1'; } catch (_) { /* private mode */ }
+  autoKbd = window.Y2AutoKbd.create({
+    show: () => {
+      if (!window.Y2Layout.splitOf(null, true, nbRatio, window.innerWidth, window.innerHeight)) return false;
+      setOwnKeyboard(true, true);
+      return true;
+    },
+    hide: () => { if (nbOn) setOwnKeyboard(false, true); },
+    isOpen: () => !!nbActive || document.activeElement === sink,
+    busy: () => ptr.b !== 0 || touchRec.count > 0 || padTouches.size > 0,
+  });
+  let autoAsked = false; // the last watch_field on this connection
+  autoAsk = (fresh) => { // fresh: a new connection, which was not asked yet
+    if (fresh) autoAsked = false;
+    const c = ch.control;
+    const want = nbAutoBox.checked && !$('nb-auto-row').hidden;
+    autoKbd.enable(want);
+    if (want === autoAsked || !c || c.readyState !== 'open') return;
+    c.send(JSON.stringify({ type: 'watch_field', active: want }));
+    autoAsked = want;
+  };
+  nbAutoBox.addEventListener('change', () => {
+    try { localStorage.setItem(NB_AUTO_KEY, nbAutoBox.checked ? '1' : '0'); } catch (_) { /* private mode */ }
+    autoAsk(false);
+  });
   // openOwnKeyboard shows it, in place of the device's keyboard if that is open. False: this window is too low for it
   function openOwnKeyboard() {
     if (!window.Y2Layout.splitOf(viewportSegments(), true, nbRatio, window.innerWidth, window.innerHeight)) return false;
@@ -2949,6 +3039,54 @@
   nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(keysAreBig() ? 'full' : 'big')));
   showKeysChoice();
 
+  // What a slide on the keys does (2026-12-28), kept on the device: it moves the pointer ('pointer', the default), or
+  // types a word ('words', swipe typing; the keys are the trackpad while Space is held then). nbGain: under the keys a
+  // low bar is left, with taller keys ('keys', the default) or a larger video ('video'), or the trackpad as high as
+  // before ('pad')
+  const nbFaceSel = $('nb-face');
+  const nbGainSel = $('nb-gain');
+  const NB_FACE_KEY = 'y2-remote.notebook.face';
+  const NB_GAIN_KEY = 'y2-remote.notebook.gain';
+  let nbFace = 'pointer';
+  let nbGain = 'keys';
+  const cleanGain = (v) => (v === 'video' || v === 'pad' ? v : 'keys');
+  const slidIds = new Set(); // the fingers that touched the keys and are on the trackpad now
+  const afterSlide = window.Y2Touch.createAfterSlide({ now: () => performance.now() });
+  try {
+    if (localStorage.getItem(NB_FACE_KEY) === 'words') nbFace = 'words';
+    nbGain = cleanGain(localStorage.getItem(NB_GAIN_KEY));
+  } catch (_) { /* private mode */ }
+  nbFaceSel.value = nbFace;
+  nbGainSel.value = nbGain;
+  nbFaceSel.addEventListener('change', () => {
+    nbFace = nbFaceSel.value === 'words' ? 'words' : 'pointer';
+    try { localStorage.setItem(NB_FACE_KEY, nbFace); } catch (_) { /* private mode */ }
+    padReset();
+    queueLayout();
+    if (selftest) console.log('SELFTEST notebook face=' + nbFace);
+  });
+  nbGainSel.addEventListener('change', () => {
+    nbGain = cleanGain(nbGainSel.value);
+    try { localStorage.setItem(NB_GAIN_KEY, nbGain); } catch (_) { /* private mode */ }
+    queueLayout();
+  });
+  // On the 12 keys a slide is a flick, so there it is Space held as well
+  function keysFace() { return nbFace === 'words' || (jaHook && jaHook.padMode() === 'flick') ? 'space' : 'slide'; }
+  // The keys only type where a finger that slips would do harm: in a password field and on a lock screen (a key missing),
+  // in the key input field, and with a modifier on (a click with Shift or Ctrl). The trackpad below them stays
+  function keysOnlyType() {
+    return typeof scene === 'string' && scene !== 'normal' || document.activeElement === kf.input || !!softMods && softMods.active();
+  }
+  // The keys are pale while a touch on them goes to the trackpad
+  let spaceHeld = false;
+  let paleTimer = null;
+  function showPale() {
+    clearTimeout(paleTimer);
+    const left = afterSlide.left();
+    nbKbd.classList.toggle('as-pad', spaceHeld || slidIds.size > 0 || left > 0);
+    if (left > 0) paleTimer = setTimeout(showPale, left + 1);
+  }
+
   function viewportSegments() {
     const vp = window.viewport;
     return vp && vp.segments ? Array.from(vp.segments) : null;
@@ -2964,13 +3102,12 @@
   function showNotebook(split) {
     const was = nbActive;
     nbActive = split;
+    if ((was && was.top.height) !== (split && split.top.height)) fit.changed();
     nbEl.hidden = !split;
     const st = split ? (split.source === 'segments' ? msg('On (two screens)') : msg('On')) : msg('Off');
     I.setText(nbStatus, st);
     if (!!was !== !!split) {
-      padTouches.clear();
-      keyPad.reset();
-      trackpad.reset();
+      padReset();
       bigPage = 'abc';
       bigFrom = null;
       if (!split && softMods && softMods.heldBits()) releaseAll('notebook layout left');
@@ -2996,7 +3133,9 @@
     nbEl.classList.toggle('nb-full', portrait);
     // the top part is no higher than the video (manual split); the rest goes to the keyboard and the trackpad
     split = window.Y2Layout.fitStage(split, window.innerWidth, videoAspect());
-    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H, padBig);
+    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H, padBig,
+      nbGain === 'pad' ? null : nbGain,
+      parseFloat(getComputedStyle(nbEl).paddingBottom) + parseFloat(getComputedStyle(nbPad).marginBottom) - 6); // (style.css: 6px without a safe area)
     for (const [el, r] of [[stage, p.stage]]) {
       el.style.left = r.left + 'px';
       el.style.top = r.top + 'px';
@@ -3231,10 +3370,11 @@
   }
 
   function onKeyPad(a) {
+    autoKbd.typing();
     switch (a.t) {
       case 'press': {
         const b = padButtons.get(a.key.id);
-        if (b) b.classList.toggle('down', a.on);
+        if (b) { b.classList.toggle('down', a.on); b.classList.remove('held'); }
         if (a.key.kind === 'page' && a.on) {
           bigFrom = bigPage;
           bigTouch = { x: a.x, y: a.y };
@@ -3284,6 +3424,19 @@
         showPadMods();
         sugShow();
         break;
+      case 'hold': { // sliding from here drags; lifted, it is the key
+        const b = padButtons.get(a.key.id);
+        if (b) b.classList.add('held');
+        break;
+      }
+      case 'pad': // Space is held, or no longer
+        spaceHeld = a.on;
+        showPale();
+        if (selftest) console.log('SELFTEST notebook space-pad=' + a.on);
+        break;
+      case 'slide': // by the finger that holds Space, while no other finger is on the trackpad
+        if (trackpad.size() === 0) onTrackpad({ t: 'move', dx: a.dx, dy: a.dy });
+        break;
       case 'cancel': // the finger on a page key was taken away: the page stays
         bigFrom = null;
         break;
@@ -3292,16 +3445,19 @@
         // the fingers are a trackpad gesture now: hand them over with their current positions
         for (const id of a.ids) {
           padTouches.set(id, 'pad');
+          if (a.slid) slidIds.add(id);
           const p = padPoints.get(id);
-          if (p) trackpad.down(id, p.x, p.y);
+          if (p) trackpad.down(id, p.x, p.y, a.slid ? (a.drag ? 'drag' : 'slid') : undefined);
         }
+        if (a.slid) { afterSlide.end(); showPale(); }
         if (selftest) console.log('SELFTEST notebook keyboard gesture fingers=' + a.ids.length);
         break;
       default:
     }
   }
   const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
-    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key) });
+    dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key),
+    face: () => { const f = keysFace(); return f === 'slide' && keysOnlyType() ? 'apart' : f; } });
 
   // ---- Word suggestions (E1, 2026-12-22; web/suggest.js) ----
   // The strip between the HUD bar and the keyboard shows up to three words for the word typed on the own keyboard;
@@ -3445,7 +3601,7 @@
 
   // the size of a key when a swipe may start on this one now, else null
   function swipeKeySize(key) {
-    if (!/^Key[A-Z]$/.test(key.code || '') || (jaHook && jaHook.padMode() !== 'qwerty') || sugStopReason() !== '') return null;
+    if (nbFace !== 'words' || !/^Key[A-Z]$/.test(key.code || '') || (jaHook && jaHook.padMode() !== 'qwerty') || sugStopReason() !== '') return null;
     const r = padButtons.get(key.id).getBoundingClientRect();
     return r.width > 0 && r.height > 0 ? { w: r.width, h: r.height } : null;
   }
@@ -4004,7 +4160,9 @@
   }
 
   // ---- the trackpad ----
+  let padClicked = false; // the left button was pressed since the last finger began to lift (liftSlid)
   function onTrackpad(a) {
+    if (a.t === 'button' && a.b === 1) padClicked = true;
     switch (a.t) {
       case 'move': {
         // the pointer moves by the finger movement (with acceleration) in host pixels, then is sent as a position
@@ -4042,7 +4200,17 @@
     }
   }
   const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref });
-  padReset = () => { padTouches.clear(); keyPad.reset(); trackpad.reset(); };
+  padReset = () => { padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); showPale(); };
+  // liftSlid lifts a finger that touched the keys and is on the trackpad, and says what the next touch on them is
+  // (far: how far it got from where it touched)
+  function liftSlid(id, x, y, far) {
+    slidIds.delete(id);
+    const moved = trackpad.mode === 'one';
+    padClicked = false;
+    trackpad.up(id);
+    if (trackpad.size() === 0) afterSlide.lifted(padClicked ? 'click' : moved ? 'slide' : '', x, y, far);
+    showPale();
+  }
 
   // ---------------- Gesture settings ("Gestures…" in the Settings tab, 2026-12-26) ----------------
   // What some touch gestures do (web/touch.js GESTURE_CHOICES). The gateway keeps them for the passkey, one set for each
@@ -4078,7 +4246,7 @@
     if (selftest) console.log('SELFTEST gesture ' + action);
     if (GEST_SWIPE[action]) {
       const codes = window.Y2SoftKeys.swipeKeys(hostPlatform, GEST_SWIPE[action]);
-      if (codes && softMods) sendSoft(softMods.combo(codes), 'notebook');
+      if (codes && softMods) { sendSoft(softMods.combo(codes), 'notebook'); showModStates(); }
       return;
     }
     switch (action) {
@@ -4192,8 +4360,121 @@
   $('gest-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
   showGestures();
 
+  // ---------------- Shortcut buttons ("Buttons…" in the Settings tab, 2026-12-28; web/shortcuts.js) ----------------
+  // Made by the person, for the OS of the host, and kept on this device. A button of the bar sends its keys as the key
+  // row sends a combination; modifiers that are on apply to it too. Without any, the bar is as before
+  const SC = window.Y2Shortcuts;
+  const SC_KEY = 'y2-remote.buttons';
+  const scBar = $('sc-bar'), scList = $('sc-list'), scExample = $('sc-example'), scKey = $('sc-key'), scMods = $('sc-mods'), scName = $('sc-name');
+  let shortcuts = SC.clean(null);
+  try { shortcuts = SC.clean(JSON.parse(localStorage.getItem(SC_KEY) || 'null')); } catch (_) { /* none */ }
+  let scFor = ''; // the OS and the language the lists were filled for
+
+  function scLabel(b) { return SC.label(b.codes, keyset.mods); }
+  function scSave() {
+    try { localStorage.setItem(SC_KEY, JSON.stringify(shortcuts)); } catch (_) { /* private mode: until the page is closed */ }
+    showShortcuts();
+    if (selftest) console.log('SELFTEST buttons ' + JSON.stringify(shortcuts[gestOS()]));
+  }
+
+  // The bar, and the panel with its list. Known only with the host: which OS it is comes with the connection
+  showShortcuts = () => {
+    const os = gestOS();
+    const mine = hostPlatform && keyset ? shortcuts[os] : [];
+    scBar.textContent = '';
+    for (const b of mine) {
+      const el = rowButton(b.name || scLabel(b));
+      el.title = scLabel(b);
+      el.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        sendSoft(softMods.combo(b.codes), 'softkey');
+        showModStates();
+      });
+      scBar.append(el);
+    }
+    const was = scBar.hidden;
+    scBar.hidden = !mine.length;
+    if (was !== scBar.hidden || mine.length) queueLayout();
+
+    scList.textContent = '';
+    mine.forEach((b, i) => {
+      const row = document.createElement('div');
+      const text = document.createElement('span');
+      text.textContent = b.name ? `${b.name} (${scLabel(b)})` : scLabel(b);
+      const first = rowButton('\u2191');
+      first.setAttribute('aria-label', I.t('Move forward'));
+      first.disabled = i === 0;
+      first.addEventListener('click', (ev) => { ev.stopPropagation(); mine.splice(i - 1, 0, ...mine.splice(i, 1)); scSave(); });
+      const del = rowButton('\u2715');
+      del.setAttribute('aria-label', I.t('Remove'));
+      del.addEventListener('click', (ev) => { ev.stopPropagation(); mine.splice(i, 1); scSave(); });
+      row.append(text, first, del);
+      scList.append(row);
+    });
+    const known = !!(hostPlatform && keyset);
+    $('sc-form').hidden = !known || mine.length >= SC.MAX;
+    I.setText($('sc-state'), !known ? msg('Available once the host is connected')
+      : msg('{os} hosts: {n} of {max}', { os: OS_NAMES[os], n: mine.length, max: SC.MAX }));
+    if (known) fillShortcutForm(os);
+  };
+
+  function fillShortcutForm(os) {
+    const sig = `${os}/${I.lang()}`;
+    if (sig === scFor) return;
+    scFor = sig;
+    const option = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; };
+    scExample.replaceChildren(option('', I.t('Your own')), ...SC.EXAMPLES[os].map(([name], i) => option(String(i), I.text(name))));
+    scKey.replaceChildren(option('', I.t('(modifiers alone)')), ...SC.KEYS.map((c) => option(c, SC.keyLabel(c))));
+    scMods.replaceChildren(...keyset.mods.map((m) => {
+      const l = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = m.code;
+      l.append(box, ' ' + m.label);
+      return l;
+    }));
+    setShortcutForm([], '');
+  }
+  function setShortcutForm(codes, name) {
+    for (const box of scMods.querySelectorAll('input')) box.checked = codes.includes(box.value);
+    scKey.value = codes.find((c) => SC.KEYS.includes(c)) || '';
+    scName.value = name;
+  }
+  scExample.addEventListener('change', () => {
+    const e = SC.EXAMPLES[gestOS()][Number(scExample.value)];
+    if (scExample.value !== '' && e) setShortcutForm(e[1], SC.cleanName(I.text(e[0])));
+    else setShortcutForm([], '');
+  });
+  $('sc-add').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const mine = shortcuts[gestOS()];
+    const codes = SC.make([...scMods.querySelectorAll('input:checked')].map((b) => b.value), scKey.value);
+    if (!hostPlatform || mine.length >= SC.MAX) return;
+    if (!codes) { showToast(msg('Choose a key first'), TOAST_MS, 'buttons'); return; }
+    mine.push({ codes, name: SC.cleanName(scName.value) });
+    scExample.value = '';
+    setShortcutForm([], '');
+    scName.blur();
+    scSave();
+  });
+  for (const id of ['sc-open', 'sc-back', 'sc-add']) {
+    for (const t of ['pointerdown', 'mousedown']) $(id).addEventListener(t, (ev) => ev.preventDefault());
+  }
+  $('sc-open').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    showShortcuts();
+    tabPanels.settings.hidden = true;
+    $('tab-buttons').hidden = false;
+    queueLayout();
+  });
+  $('sc-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
+  I.onChange(() => showShortcuts());
+  showShortcuts();
+
   // ---- fingers on the bottom part ----
-  const padPoints = new Map(); // pointer id -> { x, y } (the latest position, for a G2 hand-over)
+  // pointer id -> { x, y (the latest position, for a G2 hand-over), x0, y0 (where it touched), far (the farthest from there) }
+  const padPoints = new Map();
   function padKeyAt(ev) {
     const t = ev.target && ev.target.closest ? ev.target : null;
     const gap = t && t.closest('#nb-kbd .gap'); // beside A and L of the big keys: theirs
@@ -4204,12 +4485,22 @@
     ev.preventDefault(); // keep the focus where it is, no selection, no page gestures
     ev.stopPropagation();
     if (sugEl.contains(ev.target)) return; // the suggestion strip: its buttons take the tap (click), not the trackpad
-    padPoints.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    const point = { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, far: 0 };
+    padPoints.set(ev.pointerId, point);
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
-    if (nbKbd.contains(ev.target)) {
+    // A mouse has its own pointer: on the keys it only types. Beside a finger that slides on them, another one scrolls
+    // with it, and shortly after a slide a tap clicks
+    const mouse = ev.pointerType === 'mouse';
+    const onKeys = nbKbd.contains(ev.target);
+    const slid = onKeys && !mouse && (slidIds.size > 0 || !keysOnlyType() && afterSlide.takes(ev.clientX, ev.clientY));
+    if (onKeys && !slid) {
+      afterSlide.end();
+      showPale();
       padTouches.set(ev.pointerId, 'kbd');
-      keyPad.down(ev.pointerId, padKeyAt(ev), ev.clientX, ev.clientY);
+      keyPad.down(ev.pointerId, padKeyAt(ev), ev.clientX, ev.clientY, mouse);
     } else {
+      // (however short its slide is: this finger did not come to type)
+      if (slid) { point.far = Infinity; slidIds.add(ev.pointerId); showPale(); }
       padTouches.set(ev.pointerId, 'pad');
       trackpad.down(ev.pointerId, ev.clientX, ev.clientY);
     }
@@ -4220,24 +4511,31 @@
     ev.preventDefault();
     p.x = ev.clientX;
     p.y = ev.clientY;
+    p.far = Math.max(p.far, Math.hypot(p.x - p.x0, p.y - p.y0));
     if (padTouches.get(ev.pointerId) === 'pad') trackpad.move(ev.pointerId, ev.clientX, ev.clientY);
     else keyPad.move(ev.pointerId, ev.clientX, ev.clientY); // a flick key's direction (J2)
   });
   for (const type of ['pointerup', 'pointercancel']) {
     nbEl.addEventListener(type, (ev) => {
       const where = padTouches.get(ev.pointerId);
+      const p = padPoints.get(ev.pointerId);
       padTouches.delete(ev.pointerId);
       padPoints.delete(ev.pointerId);
+      const slid = slidIds.has(ev.pointerId);
       if (!where) return;
       ev.preventDefault();
       ev.stopPropagation();
       if (where === 'kbd') {
         if (type === 'pointerup') keyPad.up(ev.pointerId, ev.clientX, ev.clientY);
         else keyPad.cancel(ev.pointerId);
-      } else if (type === 'pointerup') {
-        trackpad.up(ev.pointerId);
-      } else {
+      } else if (type !== 'pointerup') {
         trackpad.cancel(ev.pointerId);
+        slidIds.delete(ev.pointerId);
+        showPale();
+      } else if (slid) {
+        liftSlid(ev.pointerId, ev.clientX, ev.clientY, p ? p.far : 0);
+      } else {
+        trackpad.up(ev.pointerId);
       }
     });
   }
@@ -4325,7 +4623,7 @@
       bar: $('clip-bar'), avail: $('clip-avail'), copy: $('clip-copy'), download: $('clip-download'), row: $('clip-row'),
       send: $('clip-send'), sendTerm: $('clip-send-term'), files: $('clip-files'), fileInput: $('clip-file-input'),
       status: $('clip-status'), state: $('clip-state'), device: $('clip-device'),
-      askHint: $('clip-hint'), ask: $('clip-ask'), askText: $('clip-ask-text'), askRetry: $('clip-ask-retry'), askClose: $('clip-ask-close'),
+      askHint: $('clip-hint'), ask: $('clip-ask'), askText: $('clip-ask-text'), askBox: $('clip-ask-box'), askRetry: $('clip-ask-retry'), askClose: $('clip-ask-close'),
     },
     placeAsk,
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),

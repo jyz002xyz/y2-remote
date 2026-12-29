@@ -77,6 +77,28 @@ never recorded.
   `sound = false` in the helper's configuration (`helper.conf`) makes the helper refuse, whatever the gateway asks for
 - Listening does not count as activity: the idle disconnect (section 6) also ends the sound
 
+### The size of the screen
+
+A device can have the host's screen in its own shape, so that it fills the display without bars and the text can be read ("Fit to
+this device" in the Settings tab; off by default, and set on each device).
+
+- **Only for a virtual screen**: a headless session, or any GNOME session without a monitor (helper-linux with `y2-capture`). A real
+  monitor is never changed, and the setting is not shown then
+- **When it changes**: at the start of the connection, when the device is turned or unfolded, and when its window gets another size. In the
+  notebook layout (also: the client's own keyboard), it takes the shape of the video's part. Not when the browser's bars come and
+  go, and not for the device's own software keyboard
+- **The size of the text**: on a phone, the screen is 1.5 times as wide and high as the display in CSS pixels, on a small tablet
+  1.25 times, elsewhere the same. "Larger text" and "more room" change that by a quarter
+- **Several devices**: the size is that of the device that is connected now. One that did not switch it on gets the usual size
+  (`virtual-size`)
+- **The way back**: without the setting, the screen is made exactly as before. When the device disconnects, the virtual screen goes away as
+  always, and the next connection starts again with its own size. If the host gives no picture at the size asked for, the helper goes
+  back to the usual size until it is restarted
+- **Limit: windows do not grow back.** GNOME moves and shrinks windows that do not fit on a smaller screen. On a larger screen they
+  keep that smaller size; maximized windows follow. GNOME has no way to put them back from outside
+- The change takes about 0.2 seconds, during which the last picture stays. Between the usual size and one of a device, screen sharing starts again,
+  which takes a little longer. Applications keep running in both cases
+
 ## 3. Input
 
 - Keys are sent as W3C `KeyboardEvent.code`, and the helper converts them to evdev key codes. The client sends a release only for keys whose press it sent

@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -111,6 +112,30 @@ func TestCaptureOnDemand(t *testing.T) {
 	l.SetCapture(true)
 	if k := next(t, kinds); k != proto.CtrlCaptureStart {
 		t.Fatalf("got %s", k)
+	}
+}
+
+// The helper sends no_picture only to a gateway that says it understands it
+func TestDeclaresNoPicture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	l, err := proto.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	_, stop := runLink(t, path)
+	defer stop()
+	nc, err := proto.AcceptChecked(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleHelper, Platform: proto.PlatformMock}, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Remote().Has(proto.CapNoPicture) {
+		t.Fatal("no_picture not declared")
 	}
 }
 
@@ -260,9 +285,12 @@ func recordingHelper(t *testing.T, path string, caps []string) (<-chan string, f
 			case *proto.Key:
 				got <- "key"
 			case *proto.Control:
-				if v.Kind == proto.CtrlKeySource {
+				switch v.Kind {
+				case proto.CtrlKeySource:
 					got <- "key_source:" + v.Source
-				} else {
+				case proto.CtrlSetScreen:
+					got <- fmt.Sprintf("screen:%dx%d", v.Width, v.Height)
+				default:
 					got <- v.Kind
 				}
 			}
