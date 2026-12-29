@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -53,10 +54,15 @@ type Config struct {
 	// AllowNetwork is the network to listen on when Listen is network:<port> (one value; internal/vpnnet and
 	// internal/lannet)
 	AllowNetwork []string
-	WebDir       string // directory of the static client
-	Socket       string // helper IPC socket
-	AdminSocket  string // admin socket (issuing enrollment tokens)
-	HelperTrust  string // HelperTrustNormal (also when empty) or HelperTrustLow
+	// AlsoListen is "network" to listen on AllowNetwork next to the Tailscale address (tailport.go). TailnetAddr then
+	// returns that address, checked to be Tailscale's (it is asked again and again while there is none)
+	AlsoListen  string
+	TailnetAddr func() (net.IP, error)
+	WebDir      string // directory of the static client
+	Socket      string // helper IPC socket
+	AdminSocket string // admin socket (issuing enrollment tokens)
+	HelperTrust string // HelperTrustNormal (also when empty) or HelperTrustLow
+	NoSound     bool   // devices cannot listen to the sound of the host (sound = false)
 
 	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
 	// In the serve setup, specify the MagicDNS name used by tailscale serve.
@@ -151,6 +157,7 @@ type Plan struct {
 	ListenIP   net.IP
 	ListenPort int
 	Network    AllowedNetwork // listen on this network while it is present; ListenIP and ICEIP are nil then
+	Tailnet    bool           // with Network: listen on the Tailscale address too (ListenIP, if it is known already)
 	Loopback   bool
 	TLS        bool
 	ICEIP      net.IP
@@ -186,7 +193,9 @@ func MakePlan(cfg Config) (*Plan, error) {
 	}
 	var ip net.IP
 	port, onNetwork, err := NetworkListenPort(cfg.Listen)
-	if !onNetwork {
+	if p, ok := splitPort(cfg.Listen); ok && cfg.AlsoListen != "" {
+		port = p // the address is looked up while running
+	} else if !onNetwork {
 		ip, port, err = ValidateListen(cfg.Listen)
 	}
 	if err != nil {
@@ -194,6 +203,10 @@ func MakePlan(cfg Config) (*Plan, error) {
 	}
 	p := &Plan{ListenIP: ip, ListenPort: port, Loopback: ip.IsLoopback()}
 	switch {
+	case cfg.AlsoListen != "":
+		if err := p.planBoth(cfg, nw); err != nil {
+			return nil, err
+		}
 	case onNetwork && nw == nil:
 		return nil, errors.New("listen = network:<port> requires allow-network (for example: allow-network = 10.8.0.0/24 if:wg0)")
 	case onNetwork && cfg.ICEIP != "" && cfg.ICEIP != NetworkHost:
@@ -217,7 +230,7 @@ func MakePlan(cfg Config) (*Plan, error) {
 		return nil, errors.New("ICE port must differ from the listen port")
 	}
 	p.ICEIP = ip
-	if cfg.ICEIP != "" && !onNetwork {
+	if cfg.ICEIP != "" && p.Network == nil {
 		if p.ICEIP, err = ValidateICEIP(cfg.ICEIP); err != nil {
 			return nil, err
 		}
@@ -257,6 +270,8 @@ func MakePlan(cfg Config) (*Plan, error) {
 	return p, nil
 }
 
+type enginePointer = atomic.Pointer[rtc.Engine]
+
 // Server is the gateway itself.
 type Server struct {
 	webVer webVersionCache // the fingerprint of the served web files (webversion.go)
@@ -272,10 +287,12 @@ type Server struct {
 	audit  *audit.Log
 	admin  *admin.Server
 
-	engine atomic.Pointer[rtc.Engine] // nil while the allowed network is closed (network.go)
-	gate   *networkGate               // nil unless listening on an allowed network
-	link   helperLink
-	cursor *cursorRelay // relay of the host cursor (cursor.go)
+	engine    enginePointer // nil while the allowed network is closed (network.go)
+	lanEngine enginePointer // that of the allowed network when listening on Tailscale too (engine is Tailscale's then)
+	gate      *networkGate  // nil unless listening on an allowed network
+	tail      *tailPort     // nil unless listening on Tailscale and on an allowed network (tailport.go)
+	link      helperLink
+	cursor    *cursorRelay // relay of the host cursor (cursor.go)
 
 	mu         sync.Mutex
 	cur        *session
@@ -299,6 +316,20 @@ type Server struct {
 	// inputBlocked is the helper's last input_blocked (the host drops injected input, e.g. an elevated window is in
 	// the foreground on Windows). Reset with inputScene; replayed when the control channel opens
 	inputBlocked bool
+	// noPicture is why the helper has no picture (reason of no_picture; nil: not told). Until a video frame arrives or
+	// capturing is not wanted any more; also while the helper connects again, as it does after a failure. Atomic: read
+	// for every frame
+	noPicture atomic.Pointer[string]
+	// soundOn is the helper's last sound_state (sound.go)
+	soundOn bool
+	// fieldAsked is the last watch_field sent to the helper (textfield.go). fieldMu is taken before mu
+	fieldMu    sync.Mutex
+	fieldAsked bool
+
+	// soundAsked is the last set_sound sent to the helper. soundMu is taken before mu
+	soundMu      sync.Mutex
+	soundAsked   bool
+	soundStopped time.Time // when a helper that sent unwanted sound was last told to stop
 	// stopped is why screen sharing was stopped on the host (reason of capture_closed; "" while it was not). Kept until
 	// a client asks for sharing again (stopped.go); stoppedMu keeps the file in step with it (taken before mu)
 	stopped      string
@@ -321,6 +352,8 @@ type Server struct {
 	plidCh chan struct{}
 	// captureMu serializes calls to link.SetCapture (to deliver the latest clients value in order)
 	captureMu sync.Mutex
+	// screenMu does the same for link.SetScreen (screen.go). Taken before mu
+	screenMu sync.Mutex
 	// profileWait is the upper limit for waiting for the SPS while handling an offer
 	profileWait time.Duration
 	// live holds the settings applied immediately (ApplyLive)
@@ -349,7 +382,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := plan.checkOS(runtime.GOOS); err != nil {
+	if err := plan.CheckOS(runtime.GOOS); err != nil {
 		return nil, err
 	}
 	if cfg.HostLayout == "" {
@@ -452,11 +485,15 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	if plan.Network != nil {
 		s.gate = s.newNetworkGate()
 	}
+	if plan.Tailnet {
+		s.tail = s.newTailPort()
+	}
 	s.plidCh = make(chan struct{})
 	s.profileWait = 3 * time.Second
 	s.cursor = newCursorRelay(s.cursorTarget)
 	h := gwipc.Handlers{
 		OnVideo:        s.onHelperVideo,
+		OnSound:        s.onHelperSound,
 		OnControl:      s.onHelperControl,
 		OnCursorShape:  s.cursor.onShape,
 		OnCursorState:  s.cursor.onState,
@@ -483,6 +520,7 @@ type helperLink interface {
 	RequestKeyframe()
 	SetCapture(want bool)
 	AskAgain()
+	SetScreen(w, h int)
 	BeginShutdown()
 }
 
@@ -490,6 +528,9 @@ type helperLink interface {
 func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 	if s.stoppedReason() != "" {
 		return // stopped on the host: nothing is shown, whatever the helper sends
+	}
+	if s.noPicture.Load() != nil && s.noPicture.Swap(nil) != nil {
+		s.sendToClient(noPictureMsg(""))
 	}
 	if f.Keyframe {
 		if plid, ok := rtc.ProfileLevelID(f.Data); ok {
@@ -507,7 +548,7 @@ func (s *Server) onHelperVideo(f *ipc.VideoFrame) {
 			}
 		}
 	}
-	if e := s.engine.Load(); e != nil {
+	for _, e := range s.engines() {
 		e.WriteFrame(f)
 	}
 }
@@ -559,6 +600,8 @@ func (s *Server) updateCapture() {
 	if !want {
 		s.inputScene = "" // the helper reports the scene again when capturing starts
 		s.inputBlocked = false
+		s.soundOn = false
+		s.noPicture.Store(nil)
 	}
 	s.mu.Unlock()
 	if s.link != nil { // test servers without a helper connection
@@ -577,7 +620,7 @@ func (s *Server) enroll(isAdmin bool, label string) (admin.Response, error) {
 // Run runs the HTTP server, the helper connection and the admin socket until ctx is done.
 func (s *Server) Run(ctx context.Context) error {
 	defer func() {
-		if e := s.engine.Load(); e != nil {
+		for _, e := range s.engines() {
 			e.Close()
 		}
 	}()
@@ -632,6 +675,9 @@ func (s *Server) Run(ctx context.Context) error {
 	msg, listen, ice, also := "listening", "", "", []string(nil)
 	if s.plan.Network != nil {
 		msg, listen, ice = "starting; listening only while the allowed network is present", s.plan.Network.String(), "same"
+		if s.plan.Tailnet {
+			also = append(also, s.cfg.Listen)
+		}
 	} else {
 		listen, ice = scheme+"://"+lns[0].Addr().String()+"/", s.engine.Load().Addr()
 		for _, l := range lns[1:] {
@@ -656,16 +702,18 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.cfg.OnListening != nil {
 		s.cfg.OnListening()
 	}
-	serve := func(l net.Listener) error {
-		l = limit.wrap(l)
-		if s.certs != nil {
-			return srv.ServeTLS(l, "", "")
+	serveWith := func(limit *connLimit) func(net.Listener) error {
+		return func(l net.Listener) error {
+			l = limit.wrap(l)
+			if s.certs != nil {
+				return srv.ServeTLS(l, "", "")
+			}
+			return srv.Serve(l)
 		}
-		return srv.Serve(l)
 	}
+	serve := serveWith(limit)
 	if s.gate != nil {
-		s.gate.serve = serve
-		go s.gate.run(ctx)
+		go s.serveNetworks(ctx, serveWith, limit)
 		<-shutdownDone // a network that goes away is not an error
 		return nil
 	}
@@ -798,7 +846,15 @@ var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
-		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js"}
+		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js",
+		"/fit.js": "fit.js", "/shortcuts.js": "shortcuts.js", "/autokbd.js": "autokbd.js", "/practice.js": "practice.js"}
+)
+
+// The practice page is index.html with practice.js before app.js: the same page, with a computer that exists only in the
+// browser. It does not use the host (no /ws): app.js sees the script tag and does not connect if practice.js did not run
+const (
+	appScript      = `<script src="/app.js"></script>`
+	practiceScript = `<script src="/practice.js"></script>`
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -821,6 +877,21 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		s.serveFile(w, r, "login.html") // only the login page when not authenticated
+	})
+	mux.HandleFunc("GET /practice", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.auth.SessionFromCookie(r); !ok {
+			s.serveFile(w, r, "login.html") // login.js comes back here
+			return
+		}
+		b, err := os.ReadFile(filepath.Join(s.cfg.WebDir, "index.html"))
+		_, serr := os.Stat(filepath.Join(s.cfg.WebDir, "practice.js"))
+		if err != nil || serr != nil || bytes.Count(b, []byte(appScript)) != 1 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Clear-Site-Data", clearCache)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(bytes.Replace(b, []byte(appScript), []byte(practiceScript+"\n"+appScript), 1))
 	})
 	mux.HandleFunc("GET /enroll", func(w http.ResponseWriter, r *http.Request) { s.serveFile(w, r, "login.html") })
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
@@ -990,6 +1061,16 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			s.logHelper(s.helperLevel, "helper reports injected input blocked by the host", "blocked", *c.Active)
 		}
 		s.sendToClient(inputBlockedMsg(*c.Active))
+	case ipc.CtrlNoPicture:
+		// Kept for a client whose control channel opens later (the helper tells it once)
+		if prev := s.noPicture.Swap(&c.Reason); prev == nil || *prev != c.Reason {
+			s.logHelper(s.helperLevel, "the helper has no picture", "reason", c.Reason)
+		}
+		s.sendToClient(noPictureMsg(c.Reason))
+	case ipc.CtrlSoundState:
+		s.setSoundState(*c.Active)
+	case ipc.CtrlTextField:
+		s.onTextField(*c.Active)
 	case ipc.CtrlInputCounts:
 		s.counts.deliver(*c.Counts)
 	case ipc.CtrlCaptureClosed:
@@ -1054,7 +1135,8 @@ func (s *Server) helperStatusMsg() map[string]any {
 		caps = []string{}
 	}
 	return map[string]any{"type": "helper", "connected": st.Connected, "platform": st.Hello.Platform, "capabilities": caps,
-		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust()}
+		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust(), "sound": s.soundAvailable(), "fit_screen": s.helperHas(ipc.CapFitScreen),
+		"text_field": s.fieldAvailable()}
 }
 
 func (s *Server) pushHelperStatus() {
@@ -1067,6 +1149,7 @@ func (s *Server) pushHelperStatus() {
 		s.scrollPref = nil
 		s.inputScene = ""
 		s.inputBlocked = false
+		s.soundOn = false
 		s.mu.Unlock()
 		s.cursor.reset()
 		s.counts.reset()
@@ -1117,6 +1200,7 @@ type session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	log    *slog.Logger
+	local  netip.Addr // address of this machine that the WebSocket came in on
 
 	mu sync.Mutex
 	p  *rtc.Peer
@@ -1327,7 +1411,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 << 10)
 	ctx, cancel := context.WithCancel(r.Context())
 	conn := newConnID()
-	ss := &session{sid: sess.ID, ws: ws, ctx: ctx, cancel: cancel, conn: conn, remote: r.RemoteAddr,
+	ss := &session{sid: sess.ID, ws: ws, ctx: ctx, cancel: cancel, conn: conn, remote: r.RemoteAddr, local: localAddr(r),
 		started: time.Now(), wsClose: -1,
 		log: s.log.With("client", r.RemoteAddr, "session", audit.Ref(sess.ID), "conn", conn)}
 
@@ -1370,6 +1454,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	} else if s.stoppedReason() != "" {
 		ss.log.Info("screen sharing was stopped on the host; it stays stopped until a client asks for it")
 	}
+	s.setScreen(ss, screenSize(r.URL.Query().Get("screen")))
 	s.updateCapture()
 	// A switch of the committed-text input method is valid only for the session. A new session goes back to the
 	// default (the device default client-text-method)
@@ -1603,7 +1688,7 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	var p *rtc.Peer
 	plid := s.profileLevelID(ss)
 	ss.log.Info("profile-level-id used for H.264 negotiation", "profile_level_id", plid, "level", rtc.LevelName(plid))
-	engine := s.engine.Load()
+	engine := s.engineFor(ss)
 	if engine == nil {
 		return errors.New("the allowed network is not present")
 	}
@@ -1676,11 +1761,17 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 			if blocked {
 				p.SendControl(inputBlockedMsg(true))
 			}
+			if r := s.noPicture.Load(); r != nil {
+				p.SendControl(noPictureMsg(*r))
+			}
 			if r := s.stoppedReason(); r != "" {
 				s.tellStopped(ss.sid, r, p.SendControlArrived)
 			}
 			s.cursor.controlOpen()
 		},
+		OnSound:      func(on bool) { s.onSound(ss, on) },
+		OnScreen:     func(w, h int) { s.setScreen(ss, [2]int{w, h}) },
+		OnWatchField: func() { s.askField(false) },
 		OnCursorOpen: s.cursor.cursorOpen,
 		OnResumeTimeout: func() { // the page connects again by itself
 			ss.end("input_resume_timeout")
@@ -1705,6 +1796,9 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	}
 	if s.lowTrust() {
 		p.CopyByTapOnly()
+	}
+	if s.soundAllowed() {
+		p.AllowSound()
 	}
 
 	answer, err := p.HandleOffer(offer)

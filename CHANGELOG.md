@@ -4,6 +4,46 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
+## 0.1.0-rc.5
+
+The fifth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and that there is a
+package for Windows. To update on Linux, install the new .deb in the same way and restart the services as your user
+([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
+
+- `also-listen = network` listens on Tailscale and on your LAN or VPN at the same time, so that a device at home connects without Tailscale
+  ([Over the LAN at home](docs/CONFIGURATION.md#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only
+- "Listen to the computer" in the Settings tab: a device can hear what the host plays. It is off until you switch it on, each time you
+  open the page. The microphone is never recorded. `sound = false` turns it off for all devices ([Sound](docs/ARCHITECTURE.md#sound)).
+  Linux only
+- **The own keyboard behaves differently.** A slide on the keys now moves the pointer, and a tap right after it clicks. The trackpad below the
+  keys is a low bar, and the keys are taller ([Client](docs/SETTINGS.md#8-client)). To have it as it was, set "Slide on the keys" to "Types
+  English words" and "Trackpad" to "Full height" in the Settings tab. Swipe typing now works only with that choice
+- "Fit to this device" in the Settings tab gives a host without a monitor a screen in the shape of your phone, tablet or window, with
+  text that can be read, also after turning the device. Off by default. Windows that had to shrink do not grow back
+  ([The size of the screen](docs/ARCHITECTURE.md#the-size-of-the-screen)). Linux only
+- `lock-after-use` in `helper.conf` locks the desktop a minute after the last device has left. It is off by default. Read
+  [Locking after use](docs/CONFIGURATION.md#locking-after-use) first: the desktop in front of the machine can then only be unlocked there. Linux only
+- "Buttons…" in the Settings tab puts your own buttons for shortcuts under the bar's buttons, for each operating system of the host
+  ([Client](docs/SETTINGS.md#8-client))
+- "Open by itself" in the Settings tab: the page's own keyboard opens when you tap into a text field of the host, and closes when you
+  leave it. Off unless you switch it on ([Client](docs/SETTINGS.md#8-client)). Linux only
+- "Practice" in the Settings tab, and "Log in and practice first" on the login page: seven short exercises for the touch gestures and the
+  keyboard, with a computer that exists only in the browser. Your own computer is not used ([Client](docs/SETTINGS.md#8-client))
+- When there is no picture, the page says why if the computer can tell: its screen is off (Linux), screen recording is not allowed
+  (macOS), or capturing failed
+- When a touch device's clipboard could not be read twice, a box appears: hold a finger on it and choose "Paste" to send text,
+  pictures or files ([Clipboard](docs/CLIPBOARD.md))
+- Headless sessions: the first tap after connecting now arrives. It was always lost before
+- A configuration file that you edited after a change of the settings is no longer overwritten when that change is undone
+- When undoing a change of the settings was interrupted, "Keep these settings" no longer reports success although the previous settings are in use
+- When the allowed network comes and goes all the time, the audit log no longer fills up with it
+- With `helper-trust = low` and a `clipboard-rate` below 2 MiB/s, large images and texts always timed out. They now arrive
+- Windows: `tailscale` in the settings now runs only the program in Tailscale's own directory, not one found through `PATH`
+- Windows: `gateway check-config` works for an administrator. It always refused the configuration of the installed service
+- Windows: the gateway starts again 1 second after a change of the settings that needs a restart, instead of 5
+- The Japanese wording of the pages, the settings app and the commands has been revised
+- Documentation: [how to go back to the previous version](docs/CONFIGURATION.md#going-back-to-the-previous-version)
+
 ## 0.1.0-rc.4
 
 The fourth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and that there is a

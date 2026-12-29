@@ -29,6 +29,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -113,6 +115,7 @@ func runGateway() int {
 	hostLayout := flag.String("host-layout", server.DefaultHostLayout, "host keyboard layout (us or jp), used by the key input field to convert characters to keys")
 	sock := flag.String("socket", defSock, "helper IPC socket")
 	helperTrust := flag.String("helper-trust", server.HelperTrustNormal, "how far the helper is trusted: normal, or low for a helper in another machine that may be taken over (requires -host-layout; nothing copied on the host reaches a device's clipboard without a tap)")
+	sound := flag.Bool("sound", true, "let a device listen to what this computer plays, after it is switched on there (never with -helper-trust low)")
 	adminSock := flag.String("admin-socket", defAdmin, "admin socket (used by gateway enroll)")
 	rpID := flag.String("rp-id", "localhost", "WebAuthn RP ID (with localhost, open http://localhost:<port>)")
 	rpName := flag.String("rp-name", "y2-remote", "WebAuthn RP display name")
@@ -128,6 +131,7 @@ func runGateway() int {
 	flag.Var(&allowHosts, "allow-host", "Host name to allow in addition to the listen address and localhost (repeatable; in the serve setup use the MagicDNS name with Origin https://<name>; with direct TLS https://<name>:<port>)")
 	var allowNetwork multiFlag
 	flag.Var(&allowNetwork, "allow-network", "network to listen on with -listen network:<port> (Linux only; \"y2-remote-gateway networks\" prints the value for the networks this computer is on): a VPN as \"10.8.0.0/24 if:wg0\", Wi-Fi as \"192.168.1.0/24 nm:<uuid>\", wired as \"192.168.1.0/24 nm:<uuid> router:<mac>\"; the gateway listens only while that network is certainly there, and accepts only peers in the range")
+	alsoListen := flag.String("also-listen", "", "network: listen on the network given by -allow-network as well, on the same ports, when -listen is on Tailscale (Linux only)")
 	// Defaults for per-device settings (used for items the device has not changed; docs/SETTINGS.md)
 	flag.Bool("client-low-latency", server.DefaultClientDefaults.LowLatency, "device default: low-latency playback")
 	flag.Bool("client-cursor-local", server.DefaultClientDefaults.CursorLocal, "device default: draw the host cursor locally")
@@ -236,7 +240,7 @@ func runGateway() int {
 		level.Set(slog.LevelDebug)
 	}
 	if *devSelftest {
-		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags)["dev-selftest"]; !ok {
+		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags())["dev-selftest"]; !ok {
 			_ = openAudit()
 			return fail(2, "refusing to start", fmt.Errorf("dev-selftest can only be given on the command line"))
 		}
@@ -267,7 +271,7 @@ func runGateway() int {
 
 	// Build the settings manager from the value layers (defaults, configuration files, command line)
 	mopt.Trial = *trial
-	mopt.AllowNetwork = allowNetwork
+	mopt.AllowNetwork, mopt.AlsoListen = allowNetwork, *alsoListen
 	mopt.HelperTrust = *helperTrust
 	mopt.Defaults = map[string]string{}
 	for _, k := range settings.Keys() {
@@ -280,7 +284,7 @@ func runGateway() int {
 		return fail(2, "refusing to start", err)
 	}
 	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
-		Values: conffile.CommandLineValues(os.Args[1:], boolFlags)})
+		Values: conffile.CommandLineValues(os.Args[1:], boolFlags())})
 	mgr = settings.New(mopt)
 	if mgr.Begin() == settings.StartRestart {
 		return reexec(log)
@@ -291,14 +295,17 @@ func runGateway() int {
 		}
 	}
 
-	if *listen, err = resolveTailscale(*listen, true); err != nil {
-		return fail(1, "cannot start (-listen)", err)
-	}
-	if *iceIP, err = resolveTailscale(*iceIP, false); err != nil {
-		return fail(1, "cannot start (-ice-ip)", err)
-	}
-	if err := checkTailnet(*listen, *iceIP); err != nil {
-		return fail(1, "refusing to start", err)
+	// With -also-listen the gateway starts without Tailscale, and looks for its address while running
+	if *alsoListen == "" {
+		if *listen, err = resolveTailscale(*listen, true); err != nil {
+			return fail(1, "cannot start (-listen)", err)
+		}
+		if *iceIP, err = resolveTailscale(*iceIP, false); err != nil {
+			return fail(1, "cannot start (-ice-ip)", err)
+		}
+		if err := checkTailnet(*listen, *iceIP); err != nil {
+			return fail(1, "refusing to start", err)
+		}
 	}
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -311,8 +318,8 @@ func runGateway() int {
 	if err := server.CheckHelperTrust(*helperTrust, explicit["host-layout"]); err != nil {
 		return fail(2, "refusing to start", err)
 	}
-	if _, onNetwork, _ := server.NetworkListenPort(*listen); !onNetwork && len(allowNetwork) > 0 {
-		log.Warn("allow-network is not used because listen is not network:<port>")
+	if _, onNetwork, _ := server.NetworkListenPort(*listen); !onNetwork && *alsoListen == "" && len(allowNetwork) > 0 {
+		log.Warn("allow-network is not used because listen is not network:<port> and also-listen is not network")
 	}
 	log.Info("idle disconnect", "setting", server.DescribeIdle(idleT, idleW))
 	if fi, err := os.Stat(*web); err != nil || !fi.IsDir() {
@@ -323,7 +330,8 @@ func runGateway() int {
 	s, err := server.New(server.Config{
 		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
-		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust,
+		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust, NoSound: !*sound,
+		AlsoListen: *alsoListen, TailnetAddr: tailnetAddr(*listen),
 		IdleTimeout: idleT, IdleWarn: idleW, HostLayout: *hostLayout,
 		DevSelftest:  *devSelftest,
 		OnListening:  mgr.Listening,
@@ -377,7 +385,8 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	out := map[string]any{"config_files": confFiles, "settings": values}
 	code := 0
 	var firstErr error
-	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf"}
+	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf",
+		tailnet: tailnetAddr(flag.Lookup("listen").Value.String())}
 	problem := func(err error) {
 		out["error"] = err.Error()
 		code, firstErr = 1, err
@@ -388,16 +397,18 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 			problem(fmt.Errorf("-%s: %w", k, err))
 		}
 	}
-	listen, err := resolveTailscale(get("listen"), true)
-	if err != nil && code == 0 {
-		problem(err)
-	}
-	iceIP, err := resolveTailscale(get("ice-ip"), false)
-	if err != nil && code == 0 {
-		problem(err)
-	}
-	if err := checkTailnet(listen, iceIP); err != nil && code == 0 {
-		problem(err)
+	listen, iceIP, both := get("listen"), get("ice-ip"), get("also-listen") != ""
+	if !both { // as at startup
+		var err error
+		if listen, err = resolveTailscale(listen, true); err != nil && code == 0 {
+			problem(err)
+		}
+		if iceIP, err = resolveTailscale(iceIP, false); err != nil && code == 0 {
+			problem(err)
+		}
+		if err := checkTailnet(listen, iceIP); err != nil && code == 0 {
+			problem(err)
+		}
 	}
 	explicit := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -416,7 +427,10 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 		"idle_timeout": idleT.String(), "idle_warn": idleW.String()}
 	if code == 0 {
 		plan, err := server.MakePlan(server.Config{Listen: listen, ICEPort: icePort, ICEIP: iceIP, AllowHosts: allowHosts,
-			RPID: get("rp-id"), TLSCert: cert, TLSKey: key, AllowNetwork: allowNetwork})
+			RPID: get("rp-id"), TLSCert: cert, TLSKey: key, AllowNetwork: allowNetwork, AlsoListen: get("also-listen")})
+		if err == nil {
+			err = plan.CheckOS(runtime.GOOS)
+		}
 		if err != nil {
 			problem(err)
 		} else {
@@ -436,6 +450,15 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 					n["address"] = st.Addr.String()
 				}
 				eff["network"] = n
+				if plan.Tailnet {
+					tn := map[string]any{"state": "present"}
+					if ip, err := tailnetAddr(listen)(); err != nil {
+						tn["state"] = err.Error()
+					} else {
+						tn["address"] = ip.String()
+					}
+					eff["tailscale"] = tn
+				}
 			}
 		}
 	}
@@ -545,8 +568,16 @@ func readLayers(specs []layerSpec) ([]settings.Layer, error) {
 	return out, nil
 }
 
-// boolFlags are the boolean flags (they take no separate value on the command line).
-var boolFlags = map[string]bool{"debug": true, "dev-selftest": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true}
+// boolFlags returns the boolean flags (they take no separate value on the command line).
+func boolFlags() map[string]bool {
+	m := map[string]bool{}
+	flag.VisitAll(func(f *flag.Flag) {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			m[f.Name] = true
+		}
+	})
+	return m
+}
 
 // ExitRestartFailed is the exit code when the gateway cannot re-execute itself (Restart=always in the user unit
 // starts it again).
@@ -569,13 +600,61 @@ func reexec(log *slog.Logger) int {
 	return ExitRestartFailed
 }
 
-// tailscaleCmd is the command that gets the Tailscale IPv4 address (replaced in tests).
-var tailscaleCmd = []string{"tailscale", "ip", "-4"}
+// tailscaleCmd is run instead of the tailscale command if it is set (tests only).
+var tailscaleCmd []string
+
+// runTailscale returns what the tailscale command prints.
+func runTailscale(ctx context.Context, args ...string) ([]byte, error) {
+	if tailscaleCmd != nil {
+		return exec.CommandContext(ctx, tailscaleCmd[0], tailscaleCmd[1:]...).Output()
+	}
+	p, err := tailscaleProgram()
+	if err != nil {
+		return nil, err
+	}
+	return exec.CommandContext(ctx, p, args...).Output()
+}
 
 // resolveTailscale replaces a value whose host is tailscale (tailscale:<port> for -listen, tailscale for -ice-ip)
 // with the first address from `tailscale ip -4`. Other values are returned unchanged.
 // It fails if Tailscale is not running yet, and the user unit retries (after 1 to 10 seconds).
 func resolveTailscale(v string, withPort bool) (string, error) {
+	return resolveTailscaleContext(context.Background(), v, withPort)
+}
+
+// tailnetAddr returns a function that looks up the Tailscale address of listen and checks that it belongs to Tailscale
+// (used with also-listen, while the gateway runs).
+func tailnetAddr(listen string) func() (net.IP, error) {
+	return tailnetAddrIn(listen, server.SystemInterfaces)
+}
+
+func tailnetAddrIn(listen string, interfaces func() ([]server.Interface, error)) func() (net.IP, error) {
+	return func() (net.IP, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		v, err := resolveTailscaleContext(ctx, listen, true)
+		if err != nil {
+			return nil, err
+		}
+		ip, _, err := server.ValidateListen(v)
+		if err != nil {
+			return nil, err
+		}
+		ifs, err := interfaces()
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(ifs, func(i server.Interface) bool { return slices.ContainsFunc(i.Addrs, ip.Equal) }) {
+			return nil, fmt.Errorf("this computer does not have the address %s now", ip)
+		}
+		if in := server.ForeignHolder(ip, ifs); in != "" {
+			return nil, fmt.Errorf("the address %s belongs to the network interface %s; with also-listen, Tailscale's must be named tailscale0 or similar", ip, in)
+		}
+		return ip, nil
+	}
+}
+
+func resolveTailscaleContext(ctx context.Context, v string, withPort bool) (string, error) {
 	host, port := v, ""
 	if withPort {
 		i := strings.LastIndex(v, ":")
@@ -587,7 +666,7 @@ func resolveTailscale(v string, withPort bool) (string, error) {
 	if host != "tailscale" {
 		return v, nil
 	}
-	out, err := exec.Command(tailscaleCmd[0], tailscaleCmd[1:]...).Output()
+	out, err := runTailscale(ctx, "ip", "-4")
 	if err != nil {
 		return "", fmt.Errorf("cannot get the Tailscale IPv4 address (waiting for tailscaled to start): %w", err)
 	}
@@ -614,7 +693,7 @@ func checkTailnet(listen, iceIP string) error {
 func tailscaleIPs() []net.IP {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tailscaleCmd[0], "ip").Output()
+	out, err := runTailscale(ctx, "ip")
 	if err != nil {
 		return nil
 	}
@@ -635,7 +714,7 @@ func tlsFiles(listen, cert, key string, explicit bool) (string, string) {
 	if explicit {
 		return cert, key
 	}
-	if _, onNetwork, _ := server.NetworkListenPort(listen); onNetwork {
+	if _, onNetwork, _ := server.NetworkListenPort(listen); onNetwork || strings.HasPrefix(listen, server.TailscaleHost+":") {
 		return cert, key
 	}
 	if ip, _, err := server.ValidateListen(listen); err == nil && !ip.IsLoopback() {

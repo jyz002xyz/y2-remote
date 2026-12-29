@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ type doctor struct {
 	now     time.Time
 	lookup  func(ctx context.Context, host string) ([]string, error)
 	ufwConf string
+	tailnet func() (net.IP, error) // the Tailscale address (used with also-listen)
 }
 
 func runDoctor(confErr error, d *doctor) int {
@@ -39,10 +41,16 @@ func runDoctor(confErr error, d *doctor) int {
 	}
 	d.sayOK("The settings are accepted")
 	addr := d.address()
+	addrs := []netip.Addr{addr}
+	if d.plan.Tailnet {
+		addrs = append(addrs, d.tailscale())
+	}
 	d.certificate()
-	d.names(addr)
-	if addr.IsValid() {
-		d.ports(addr)
+	d.names(addrs...)
+	for _, a := range addrs {
+		if a.IsValid() {
+			d.ports(a)
+		}
 	}
 	d.firewall(addr)
 	if d.failed {
@@ -69,6 +77,19 @@ func (d *doctor) address() netip.Addr {
 	}
 	d.sayOK("The allowed network is there: the gateway listens on %s", st.Addr)
 	return st.Addr
+}
+
+// tailscale returns the Tailscale address where the gateway would listen as well.
+func (d *doctor) tailscale() netip.Addr {
+	ip, err := d.tailnet()
+	a, ok := netip.AddrFromSlice(ip)
+	if err != nil || !ok {
+		d.sayFail("The gateway cannot listen on Tailscale now: %v", err)
+		d.sayHint("The gateway keeps trying, and listens on the allowed network meanwhile. Check that Tailscale is running (tailscale status)")
+		return netip.Addr{}
+	}
+	d.sayOK("Tailscale is there: the gateway listens on %s", a.Unmap())
+	return a.Unmap()
 }
 
 // certificateSoon is when to warn: renewal usually happens with 30 days left.
@@ -109,9 +130,15 @@ func (d *doctor) hosts() []string {
 	return out
 }
 
-func (d *doctor) names(addr netip.Addr) {
+// names looks up the names. Each must lead to one of the addresses; which one depends on the DNS that is asked.
+func (d *doctor) names(addrs ...netip.Addr) {
 	if d.plan.Loopback {
 		return // tailscale serve or something else is in front
+	}
+	addrs = slices.DeleteFunc(slices.Clone(addrs), func(a netip.Addr) bool { return !a.IsValid() })
+	var listening []string
+	for _, a := range addrs {
+		listening = append(listening, a.String())
 	}
 	for _, h := range d.hosts() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -125,15 +152,15 @@ func (d *doctor) names(addr netip.Addr) {
 		match := false
 		for _, s := range as {
 			a, err := netip.ParseAddr(s)
-			match = match || (err == nil && a.Unmap() == addr)
+			match = match || (err == nil && slices.Contains(addrs, a.Unmap()))
 		}
 		switch {
-		case !addr.IsValid():
+		case len(addrs) == 0:
 			d.sayOK("The name %s leads to %s", h, strings.Join(as, ", "))
 		case match:
 			d.sayOK("The name %s leads to this computer", h)
 		default:
-			d.sayFail("The name %s leads to %s, but the gateway listens on %s", h, strings.Join(as, ", "), addr)
+			d.sayFail("The name %s leads to %s, but the gateway listens on %s", h, strings.Join(as, ", "), strings.Join(listening, ", "))
 			d.sayHint("Correct the name in your DNS, and make your router always give this computer the same address")
 		}
 	}

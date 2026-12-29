@@ -127,13 +127,19 @@ type Info struct {
 	ICE     string   // ICE address
 	Clients int      // connected screen-sharing clients
 	Helper  bool     // whether the helper is connected
+	Sound   bool     // whether a device receives the sound of the host now
 
 	Network      string // the allowed network ("" unless listening on one)
 	NetworkState string // "open", or why it is closed (vpnnet.Reason and network.go)
+	TailnetState string // likewise for Tailscale (tailport.go); "" unless listening there and on the allowed network
 }
 
 // ErrNoTrial means there is no settings change awaiting confirmation (Confirm and RevertAndRestart of SettingsHooks).
 var ErrNoTrial = errors.New("no change is awaiting confirmation")
+
+// ErrEdited means that a change was not reverted because the settings file was edited after it. The change is no longer
+// pending (RevertAndRestart of SettingsHooks).
+var ErrEdited = errors.New("the settings file was edited after the change, so it was left as it is; the change is no longer pending")
 
 // SettingsHooks expose the pending-confirmation state and confirm/revert from clients (connects the Manager in
 // gateway/internal/settings).
@@ -187,14 +193,17 @@ func (s *Server) liveNow() Live {
 // Info returns the current state.
 func (s *Server) Info() Info {
 	s.mu.Lock()
-	clients := s.clients
+	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: s.clients, Sound: s.soundOn}
 	s.mu.Unlock()
-	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: clients}
+	i.Sound = i.Sound && s.soundWanted()
 	if e := s.engine.Load(); e != nil {
 		i.ICE = e.Addr()
 	}
 	if s.gate != nil {
 		i.Network, i.NetworkState = s.plan.Network.String(), s.gate.status()
+	}
+	if s.tail != nil {
+		i.TailnetState = s.tail.status()
 	}
 	if s.link != nil {
 		i.Helper = s.link.Status().Connected
@@ -207,6 +216,12 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 	l := s.liveNow()
 	hl := s.hostLayout()
 	res := map[string]any{"host_layout": hl.Layout, "host_layout_info": hl, "client_defaults": l.Client, "web_version": s.webVersion(), "dicts": s.dictionaries(), "conv": s.convAvailable()}
+	if s.soundAllowed() {
+		res["sound"] = true // the page offers an audio line, so that sound can start without a new negotiation
+	}
+	if s.plan.Tailnet {
+		res["two_networks"] = true // a device may move from one to the other while connected
+	}
 	if admin && s.cfg.Settings != nil {
 		if d, ok := s.cfg.Settings.TrialDeadline(); ok {
 			res["settings_trial"] = map[string]any{
@@ -246,6 +261,9 @@ func (s *Server) handleSettings(revert bool) func(http.ResponseWriter, *http.Req
 		switch {
 		case errors.Is(err, ErrNoTrial):
 			writeJSONError(w, http.StatusConflict, "no_trial", err.Error())
+			return
+		case errors.Is(err, ErrEdited):
+			writeJSONError(w, http.StatusConflict, "edited", err.Error())
 			return
 		case err != nil && revert: // the change is still pending
 			s.log.Error("a client could not revert the settings change", "session", audit.Ref(ss.ID), "err", err)

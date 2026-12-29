@@ -196,10 +196,15 @@
   // out of date), 'locked' or 'screen' when the helper is connected and noVideo holds ('locked': the last scene reported
   // is the lock screen), null otherwise (not connected for NO_VIDEO_MS yet, or the helper's state not known yet).
   // helper: 'up', 'down' or anything else for unknown. After the helper came back on the same connection, connectedAt is
-  // that time and decoded counts the frames since then. The display being off, a withdrawn screen recording permission
-  // and a failed capture cannot be told apart: the helper only logs them, so 'screen' names all of them
-  function noVideoNotice(connectedAt, now, decoded, helper, captureClosed, scene) {
+  // that time and decoded counts the frames since then. 'screen' names every possible cause: the helper did not say which.
+  // told: the helper's reason (no_picture), '' for none. It is shown without waiting, and also for HELPER_BACK_MS while
+  // the helper is away (helperGone: since when, 0 when it is not): after a failure the helper connects again
+  const REASONS = ['permission', 'display_off', 'failed'];
+  const HELPER_BACK_MS = 35000; // the gateway waits up to 30 seconds between attempts
+  function noVideoNotice(connectedAt, now, decoded, helper, captureClosed, scene, told, helperGone) {
     if (captureClosed) return 'stopped';
+    if (connectedAt > 0 && !(decoded > 0) && REASONS.includes(told) &&
+      (helper === 'up' || (helper === 'down' && now - helperGone < HELPER_BACK_MS))) return scene === 'locked' ? 'locked' : told;
     if (!(connectedAt > 0) || now - connectedAt < NO_VIDEO_MS) return null;
     if (helper === 'down') return 'helper';
     if (helper === 'up' && noVideo(connectedAt, now, decoded)) return scene === 'locked' ? 'locked' : 'screen';
@@ -223,7 +228,7 @@
 
   const api = {
     SYMBOLS, setHostLayout, hostLayout, setHostPlatform, MAX_CHARS, INTERVAL_MS, charToKey, toKeys, keyEvents, submit, keyAsText,
-    SCENES, sceneNotice, sceneEndsTyping, refusedNotice, captureClosedNotice, NO_VIDEO_MS, noVideo, noVideoNotice,
+    SCENES, sceneNotice, sceneEndsTyping, refusedNotice, captureClosedNotice, NO_VIDEO_MS, HELPER_BACK_MS, noVideo, noVideoNotice,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2KeyInput = api;

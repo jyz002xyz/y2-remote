@@ -46,7 +46,7 @@ func main() {
 	cursorToggle := flag.Bool("cursor-toggle", false, "with -video-only, also turn \"Draw the host cursor locally\" off and on again and check that the drawing mode goes back and forth without disconnecting (sends no input)")
 	imeFlag := flag.Bool("ime", false, "also check Japanese input (input field position, composition text, notice) (start the mock helper with -ime-reverted; use with -text-methods ibus,clipboard)")
 	flag.BoolVar(&idleNoInput, "idle-no-input", false, "with -idle, skip the activity during the warning (mouse move) and send no input at all (for the real helper-linux)")
-	noVideo := flag.String("expect-no-video", "", "with -video-only, expect no picture instead of video reception and check the client's notice in the middle: screen (start the mock helper with -no-frames) or helper (start the gateway without a helper)")
+	noVideo := flag.String("expect-no-video", "", "with -video-only, expect no picture instead of video reception and check the client's notice in the middle: screen (start the mock helper with -no-frames), permission, display_off or failed (also with -no-picture and that reason) or helper (start the gateway without a helper)")
 	idleFlag := flag.Bool("idle", false, "check the idle disconnect (use with -video-only; start the gateway with a short -idle-timeout)")
 	textMethods := flag.String("text-methods", "", "also check switching how committed text is entered: the list the helper (mock) announces (ibus,clipboard or clipboard; empty to skip)")
 	flag.StringVar(&settingsCmd, "settings-cmd", "", "also check a settings change: command run after the video check (sh -c; changes the listen port with y2-remotectl)")
@@ -57,6 +57,10 @@ func main() {
 	flag.StringVar(&webDir, "web-dir", "web", "directory of the web client (the Japanese texts expected on the page are read from <dir>/i18n/ja.js)")
 	flag.BoolVar(&checkClipboard, "clipboard", false, "also check clipboard sharing with the mock helper (text, image, files both ways, downloads, the device restriction, notices in English and Japanese) and the secure input and capture_closed notices (not with -video-only)")
 	flag.BoolVar(&clipByTap, "clipboard-by-tap", false, "also check that copies from the host need a tap (start the gateway with -helper-trust low)")
+	flag.BoolVar(&checkFit, "fit-screen", false, "also check that the host's screen gets the shape of the device (start the mock helper with -fit-screen)")
+	flag.BoolVar(&checkAutoKbd, "auto-keyboard", false, "also check the own keyboard that comes and goes by itself (start the mock helper with -text-fields)")
+	flag.BoolVar(&checkPractice, "practice", false, "also do the exercises of the practice page (scripts/selftest-interrupt.sh practice)")
+	flag.BoolVar(&checkSound, "sound", false, "also check the sound of the host (start the mock helper with -sound)")
 	flag.StringVar(&clipServer, "clipboard-server", "", "also check a restricted server clipboard policy: the kinds the gateway allows, e.g. \"to_host=text to_client=\" (start the gateway with the matching -clipboard-to-host/-clipboard-to-client)")
 	flag.BoolVar(&bigKeysOnly, "big-keys", false, "with -touch-url, check only the own keyboard's big keys there (instead of the key row, the notebook layout and the rest)")
 	flag.StringVar(&interruptICE, "interrupt", "", "with -video-only, also check interruptions of the connection: the gateway's ICE address, reached through a relay (sends input; scripts/selftest-interrupt.sh)")
@@ -97,7 +101,7 @@ func main() {
 		checks = videoChecks
 		switch *noVideo {
 		case "":
-		case "screen", "helper":
+		case "screen", "helper", "permission", "display_off", "failed":
 			if *wantVideo != "" || *cursorToggle || *idleFlag {
 				fmt.Fprintln(os.Stderr, "-expect-no-video cannot be used with -want-video-info, -cursor-toggle or -idle")
 				os.Exit(2)
@@ -106,7 +110,7 @@ func main() {
 			checks = append(append([]check(nil), videoChecks[:len(videoChecks)-1]...),
 				check{"[no picture] the notice in the middle (" + *noVideo + ")", regexp.MustCompile(`^SELFTEST no_video ` + *noVideo + `$`)})
 		default:
-			fmt.Fprintln(os.Stderr, "-expect-no-video must be screen or helper")
+			fmt.Fprintln(os.Stderr, "-expect-no-video must be screen, helper, permission, display_off or failed")
 			os.Exit(2)
 		}
 		if *wantVideo != "" {
@@ -564,6 +568,26 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 			return err
 		}
 	}
+	if checkFit {
+		if err := runFit(ctx, cdp); err != nil {
+			return err
+		}
+	}
+	if checkAutoKbd {
+		if err := runAutoKbd(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if checkSound {
+		if err := runSound(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if checkPractice {
+		if err := runPractice(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
 	if interruptICE != "" {
 		if err := runInterrupt(ctx, cdp, lines); err != nil {
 			return err
@@ -839,6 +863,9 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 		return nil
 	}
 	if err := runGestureUse(ctx, cdp, lines); err != nil {
+		return err
+	}
+	if err := runButtons(ctx, cdp, lines); err != nil {
 		return err
 	}
 	return runHud(ctx, cdp, lines, url)
@@ -1319,12 +1346,22 @@ func tapElement(ctx context.Context, cdp *client, id string) error {
 
 func tapAt(ctx context.Context, cdp *client, x, y float64) error {
 	pt := []map[string]any{{"x": x, "y": y, "radiusX": 5, "radiusY": 5, "force": 1, "id": 1}}
-	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt}); err != nil {
+	start := time.Now()
+	// The finger is lifted without waiting for the page to handle the touch: on a busy machine that can take longer than
+	// a key's repeat or a long press, and the tap would be none
+	down, err := cdp.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt})
+	if err != nil {
 		return err
 	}
 	time.Sleep(80 * time.Millisecond)
 	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}); err != nil {
 		return err
+	}
+	if _, err := down(); err != nil {
+		return err
+	}
+	if took := time.Since(start); took > 350*time.Millisecond { // explains a check that fails next
+		fmt.Printf("  (the page took %v to handle this tap)\n", took.Round(time.Millisecond))
 	}
 	time.Sleep(150 * time.Millisecond)
 	return nil
@@ -1506,7 +1543,7 @@ func runLifecycle(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(note, "Reload the page") && !strings.Contains(note, "読み込み直して") || !strings.Contains(note, "0badf00d") {
+	if !strings.Contains(note, "Reload the page") && !strings.Contains(note, "再読み込みして") || !strings.Contains(note, "0badf00d") {
 		return fmt.Errorf("[web version] no reload notice or no server version in the Status tab: %q", note)
 	}
 	fmt.Printf("  ✔ [web version] the notice and the Status tab: %s\n", note)
@@ -2138,6 +2175,15 @@ type cdpMsg struct {
 }
 
 func (cl *client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	wait, err := cl.send(ctx, method, params)
+	if err != nil {
+		return nil, err
+	}
+	return wait()
+}
+
+// send sends a command; wait returns its result.
+func (cl *client) send(ctx context.Context, method string, params any) (wait func() (json.RawMessage, error), err error) {
 	cl.mu.Lock()
 	cl.nextID++
 	id := cl.nextID
@@ -2152,17 +2198,19 @@ func (cl *client) call(ctx context.Context, method string, params any) (json.Raw
 	if err := cl.c.Write(ctx, websocket.MessageText, b); err != nil {
 		return nil, err
 	}
-	select {
-	case r := <-ch:
-		var m cdpMsg
-		_ = json.Unmarshal(r, &m)
-		if m.Error != nil {
-			return nil, errors.New(m.Error.Message)
+	return func() (json.RawMessage, error) {
+		select {
+		case r := <-ch:
+			var m cdpMsg
+			_ = json.Unmarshal(r, &m)
+			if m.Error != nil {
+				return nil, errors.New(m.Error.Message)
+			}
+			return m.Result, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		return m.Result, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	}, nil
 }
 
 func (cl *client) readLoop(ctx context.Context, lines chan<- string) {

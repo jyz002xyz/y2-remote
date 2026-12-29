@@ -53,6 +53,52 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 - The gateway rejects DataChannels whose reliability settings differ from those defined for their label
 - **Backpressure**: the video queue holds up to 8 frames per peer. On overflow, frames are dropped until the next keyframe, and a keyframe is requested from the helper
 
+### Sound
+
+A device can listen to what the host plays ("Listen to the computer" in the Settings tab; helper-linux only). The microphone is
+never recorded.
+
+- **Off until asked for.** The helper records nothing until a device switches the sound on (`set_sound`), and stops when the device
+  switches it off, disconnects, or screen sharing ends. The switch is off again each time the page is opened. A phone or tablet
+  also stops while its browser is in the background
+- **What is recorded** is the monitor of the host's default output, through PipeWire (`y2-capture --sound`). The host's own
+  speakers go on playing. With a sound card, muting the host or lowering its volume does not change what the device hears.
+  A host without any output has PipeWire's "Dummy Output", which works as well
+- **Who can tell.** On the device, "Sound on" stays in the status line while sound arrives; a tap on it stops the sound. On the
+  host, GNOME shows its screen sharing icon the whole time, and its microphone icon while sound is sent, **but only if the host has
+  a microphone or another input**. `y2-remotectl status` shows it too, and the audit log records `sound_started` and `sound_stopped`
+- **What it can give away.** Notification sounds, calls and videos of whoever uses the host are heard on the device. Opus runs at a
+  constant bit rate (64 kbit/s, 20 ms packets, no pauses in silence), so the size and timing of the encrypted packets do
+  not show what is played (RFC 6562)
+- **Input and video come first.** Sound has a queue of its own of 200 ms, which drops the oldest, and a media stream of its own, so the
+  browser does not delay the video to match it. When video had to be dropped, or 10 % of the sound packets are lost twice in a row,
+  sound pauses for 10 seconds and the device says so
+- **Turning it off for good**: `sound = false` in the gateway's configuration. It is also off with `helper-trust = low`.
+  `sound = false` in the helper's configuration (`helper.conf`) makes the helper refuse, whatever the gateway asks for
+- Listening does not count as activity: the idle disconnect (section 6) also ends the sound
+
+### The size of the screen
+
+A device can have the host's screen in its own shape, so that it fills the display without bars and the text can be read ("Fit to
+this device" in the Settings tab; off by default, and set on each device).
+
+- **Only for a virtual screen**: a headless session, or any GNOME session without a monitor (helper-linux with `y2-capture`). A real
+  monitor is never changed, and the setting is not shown then
+- **When it changes**: at the start of the connection, when the device is turned or unfolded, and when its window gets another size. In the
+  notebook layout (also: the client's own keyboard), it takes the shape of the video's part. Not when the browser's bars come and
+  go, and not for the device's own software keyboard
+- **The size of the text**: on a phone, the screen is 1.5 times as wide and high as the display in CSS pixels, on a small tablet
+  1.25 times, elsewhere the same. "Larger text" and "more room" change that by a quarter
+- **Several devices**: the size is that of the device that is connected now. One that did not switch it on gets the usual size
+  (`virtual-size`)
+- **The way back**: without the setting, the screen is made exactly as before. When the device disconnects, the virtual screen goes away as
+  always, and the next connection starts again with its own size. If the host gives no picture at the size asked for, the helper goes
+  back to the usual size until it is restarted
+- **Limit: windows do not grow back.** GNOME moves and shrinks windows that do not fit on a smaller screen. On a larger screen they
+  keep that smaller size; maximized windows follow. GNOME has no way to put them back from outside
+- The change takes about 0.2 seconds, during which the last picture stays. Between the usual size and one of a device, screen sharing starts again,
+  which takes a little longer. Applications keep running in both cases
+
 ## 3. Input
 
 - Keys are sent as W3C `KeyboardEvent.code`, and the helper converts them to evdev key codes. The client sends a release only for keys whose press it sent
@@ -130,7 +176,8 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
   traffic to itself as if it came in through the interface). A failed check closes the listeners, all connections
   they accepted and the screen sharing; so does the absence of a successful check for 10 seconds, watched separately in case a
   check hangs. The gateway itself keeps running and opens the sockets again when the network is back. The audit log has
-  `network_open`, and `network_closed` with the reason
+  `network_open`, and `network_closed` with the reason. After 20 of these pairs only one a minute is written; the next `network_open` tells
+  how many were left out (`omitted`)
 - `allow-network` can also name a LAN (`gateway/internal/lannet`). The same rule and the same sockets apply; what differs is the check,
   because a LAN's address range identifies nothing:
   - `nm:<uuid>`: NetworkManager (asked over D-Bus; it must run as root) says that this connection is active on the interface. For
@@ -146,6 +193,12 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - The gateway is told by the kernel and by NetworkManager when something changes, and then checks at once; if it cannot be told, the network
   counts as not there. The time asleep is the difference between two clocks of the kernel. It is looked at for every connection and
   every packet, so nothing is accepted after waking up before the network was checked again
+- With `also-listen = network`, the gateway listens on the Tailscale address and on the allowed network (`gateway/internal/server/tailport.go`).
+  Each side has its own sockets, limit of connections and WebRTC sockets, and refuses the peers of the other. The network side follows the
+  rule above. The Tailscale side follows the opposite one, so that a mistake in recognizing the network cannot lock the owner out: no failed
+  check closes it. It closes, with all its connections, when the address is on another interface now and not on Tailscale's, which is told by its name (`tailscale*`), and
+  listens anew when Tailscale has a new address and the old one is gone. While there is no
+  Tailscale address, it tries again every few seconds. The audit log has `tailscale_open`, and `tailscale_closed` with the reason. Screen sharing uses the side that its WebSocket came in on, and only that side's closing ends it
 - `y2-remote-gateway networks` prints the lines that can be used. `y2-remote-gateway doctor` checks the configuration on the host.
   Both change no settings. They ask the default routers whether they are there (a ping and an empty UDP packet); `doctor` also looks up the
   `allow-host` names and opens the ports for a moment

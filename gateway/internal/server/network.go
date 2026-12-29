@@ -15,6 +15,7 @@ import (
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/lannet"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/ratelimit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
 )
@@ -36,8 +37,8 @@ func NetworkListenPort(listen string) (port int, ok bool, err error) {
 	return port, true, nil
 }
 
-// checkOS refuses what cannot work on this operating system. The gateway would otherwise run and never listen.
-func (p *Plan) checkOS(goos string) error {
+// CheckOS refuses what cannot work on this operating system. The gateway would otherwise run and never listen.
+func (p *Plan) CheckOS(goos string) error {
 	if p.Network != nil && goos != "linux" {
 		return errors.New("listen = network:<port> (a VPN or LAN of your own) is implemented on Linux only; use loopback or Tailscale")
 	}
@@ -93,7 +94,8 @@ const (
 type networkGate struct {
 	check            func() (vpnnet.State, error)
 	open             func(vpnnet.State) (closeFn func(reason string), err error)
-	serve            func(net.Listener) error // runs until the listener is closed
+	listen           func(vpnnet.State) (net.Listener, *rtc.Engine, error) // used by open (openNetwork)
+	serve            func(net.Listener) error                              // runs until the listener is closed
 	log              *slog.Logger
 	interval, maxAge time.Duration
 	now              func() time.Time
@@ -303,9 +305,11 @@ func (g *networkGate) status() string {
 func (s *Server) newNetworkGate() *networkGate {
 	g := &networkGate{check: s.plan.Network.Check, watchChanges: s.plan.Network.Watch, log: s.log, interval: networkInterval,
 		maxAge: networkMaxAge, now: time.Now, slept: netutil.Slept}
+	g.listen = func(st vpnnet.State) (net.Listener, *rtc.Engine, error) { return s.openNetwork(st, g.awake) }
+	lines := newNetworkLines()
 	conflict := false // recorded since it was last open
 	g.open = func(st vpnnet.State) (func(string), error) {
-		l, e, err := s.openNetwork(st, g.awake)
+		l, e, err := g.listen(st)
 		if err != nil {
 			// The ports are free while the network is away, so another program (or user) can take them
 			if netutil.IsAddrInUse(err) && !conflict {
@@ -317,17 +321,54 @@ func (s *Server) newNetworkGate() *networkGate {
 		conflict = false
 		closeSockets := func() { _ = l.Close(); e.Close() }
 		g.sockets.Store(&closeSockets)
-		s.engine.Store(e)
+		s.networkEngine().Store(e)
 		go func() {
 			if err := g.serve(l); err != nil && !errors.Is(err, net.ErrClosed) {
 				g.failed(st)
 			}
 		}()
-		s.audit.Write("network_open", nil)
-		s.log.Info("the allowed network is present; listening on it", "network", s.plan.Network.String(), "listen", l.Addr().String(), "ice", e.Addr())
-		return func(reason string) { s.closeNetwork(l, e, reason) }, nil
+		record, fields := lines.next()
+		if record {
+			s.audit.Write("network_open", fields)
+			s.log.Info("the allowed network is present; listening on it", "network", s.plan.Network.String(), "listen", l.Addr().String(), "ice", e.Addr())
+		}
+		return func(reason string) { s.closeNetwork(l, e, reason, record) }, nil
 	}
 	return g
+}
+
+// Limits on the lines about the network opening and closing. On a LAN any device can make it do that over and over
+// (false ARP answers), and the audit log keeps a limited size: without a limit the older events would be pushed out.
+const (
+	networkLogBurst = 20
+	networkLogRate  = 1.0 / 60 // per second after that
+)
+
+// networkLines decides which openings are recorded, each together with the closing that follows it.
+type networkLines struct {
+	bucket  *ratelimit.Bucket
+	mu      sync.Mutex
+	omitted int // openings since the last recorded one
+}
+
+func newNetworkLines() *networkLines {
+	return &networkLines{bucket: ratelimit.New(networkLogRate, networkLogBurst)}
+}
+
+// next reports whether an opening is recorded, and what the record tells about those that were not.
+func (n *networkLines) next() (bool, map[string]any) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.bucket.Allow() {
+		n.omitted++
+		return false, nil
+	}
+	if n.omitted == 0 {
+		return true, nil
+	}
+	fields := map[string]any{"omitted": n.omitted}
+	n.omitted = 0
+	return true, fields
 }
 
 // addrOf returns the address that could not be listened on.
@@ -358,20 +399,18 @@ func (s *Server) openNetwork(st vpnnet.State, valid func() bool) (net.Listener, 
 	return l, e, nil
 }
 
-// closeNetwork closes the listeners, all connections accepted by them, and the screen sharing that used them.
-func (s *Server) closeNetwork(l net.Listener, e *rtc.Engine, reason string) {
-	s.engine.CompareAndSwap(e, nil)
-	s.mu.Lock()
-	cur := s.cur
-	s.mu.Unlock()
-	if cur != nil {
-		cur.end("network_closed") // before the sockets go, or the session would record their failure
-	}
+// closeNetwork closes the listeners, all connections accepted by them, and the screen sharing that used them. Sharing
+// over Tailscale goes on if the gateway listens there too. record is whether the opening was recorded (networkLines).
+func (s *Server) closeNetwork(l net.Listener, e *rtc.Engine, reason string, record bool) {
+	cur := s.endSessionOn(s.networkEngine(), e, "network_closed")
 	_ = l.Close()
 	e.Close()
 	if cur != nil {
 		cur.cancel()
 		go cur.halt()
+	}
+	if !record {
+		return
 	}
 	s.audit.Write("network_closed", map[string]any{"reason": reason})
 	s.log.Warn("the allowed network cannot be confirmed; stopped listening on it and closed its connections",

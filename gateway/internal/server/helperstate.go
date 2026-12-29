@@ -177,6 +177,8 @@ func (s *Server) sendHelperClipPolicy() {
 func (s *Server) pushHelperState() {
 	s.sendHelperClipPolicy()
 	s.sendHostLayout()
+	s.askSound(true)
+	s.askField(true)
 }
 
 // sendHostLayout sends the host keyboard layout in use to a helper with secure_input.
@@ -203,6 +205,11 @@ func (s *Server) onHelperClip(m ipc.Message) {
 // inputBlockedMsg is the control message for the client (input_blocked; carries no window or program name).
 func inputBlockedMsg(active bool) map[string]any {
 	return map[string]any{"type": "input_blocked", "active": active}
+}
+
+// noPictureMsg is the control message for the client: why there is no picture ("": there is one again).
+func noPictureMsg(reason string) map[string]any {
+	return map[string]any{"type": "no_picture", "reason": reason}
 }
 
 // inputSceneMsg is the control message for the client. Scene changes are never logged.

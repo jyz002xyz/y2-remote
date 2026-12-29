@@ -106,6 +106,11 @@ func (e *tallEnter) check(ctx context.Context, cdp *client, lines <-chan string)
 			return err
 		}
 	}
+	// (a slide on the keys must not move the pointer for this)
+	if err := setFace(ctx, cdp, "words"); err != nil {
+		return err
+	}
+	pressed := time.Now()
 	if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: e.At["up"]}); err != nil {
 		return err
 	}
@@ -124,6 +129,10 @@ func (e *tallEnter) check(ctx context.Context, cdp *client, lines <-chan string)
 		return err
 	}
 	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	held := time.Since(pressed)
+	if err := setFace(ctx, cdp, "pointer"); err != nil {
 		return err
 	}
 	if lit != "k-Enter" {
@@ -145,6 +154,16 @@ func (e *tallEnter) check(ctx context.Context, cdp *client, lines <-chan string)
 		break
 	}
 	enter := "Enter:down Enter:up"
+	// On a busy machine the last touch can be held longer than the delay before a key repeats (REPEAT_DELAY_MS, 400).
+	// The repeats are right then, and only then they are left out here
+	if held >= 400*time.Millisecond {
+		n := len(sent)
+		for n > 5 && sent[n-1] == enter {
+			n--
+		}
+		fmt.Printf("  (the last touch was held for %v: %d repeats left out)\n", held.Round(time.Millisecond), len(sent)-n)
+		sent = sent[:n]
+	}
 	if got, want := strings.Join(sent, ", "), strings.Join([]string{enter, enter, enter, "Backslash:down Backslash:up", enter}, ", "); got != want {
 		return fmt.Errorf("the touches on Enter and its notch sent %q, want %q", got, want)
 	}

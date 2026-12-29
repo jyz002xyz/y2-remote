@@ -170,8 +170,9 @@ func TestEngineKeysPassThroughAndFocus(t *testing.T) {
 	if b.Focused() {
 		t.Fatal("no focus after FocusOut")
 	}
-	if v, _ := (engineProps{}).Get(engineIface, "FocusId"); v.Value() != false {
-		t.Error("FocusId must be false")
+	all, _ := (engineProps{}).GetAll(engineIface)
+	if v, _ := (engineProps{}).Get(engineIface, "FocusId"); v.Value() != true || all["FocusId"].Value() != true {
+		t.Error("FocusId must be true: ibus-daemon then says which input context has the focus")
 	}
 }
 

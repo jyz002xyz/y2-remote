@@ -153,7 +153,7 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 	if err := os.MkdirAll(filepath.Join(web, "i18n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "sdp.js", "login.js", "webauthn.js", "style.css", "i18n.js", "i18n/ja.js", "session.js"} {
+	for _, f := range []string{"index.html", "login.html", "admin.html", "app.js", "admin.js", "keyinput.js", "touch.js", "cursor.js", "sdp.js", "sound.js", "fit.js", "login.js", "webauthn.js", "style.css", "i18n.js", "i18n/ja.js", "session.js"} {
 		if err := os.WriteFile(filepath.Join(web, f), []byte("FILE:"+f), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -329,6 +329,10 @@ func TestPagesRequireSession(t *testing.T) {
 	check("/app.js", nil, 401, "")
 	check("/admin.js", nil, 401, "")
 	check("/cursor.js", nil, 401, "")
+	check("/sound.js", nil, 401, "")
+	check("/fit.js", nil, 401, "")
+	check("/shortcuts.js", nil, 401, "")
+	check("/autokbd.js", nil, 401, "")
 	check("/admin", nil, http.StatusSeeOther, "")
 	check("/index.html", nil, 404, "")
 	check("/login.html", nil, 404, "")
@@ -349,6 +353,59 @@ func TestPagesRequireSession(t *testing.T) {
 	// After logout (revocation), the login page again
 	s.auth.Sessions.Revoke(c.Value)
 	check("/", c, 200, "FILE:login.html")
+}
+
+// The practice page is the page itself with one script more, for those who are logged in; and the page has that script tag
+// exactly once
+func TestPracticePage(t *testing.T) {
+	s := newTestServer(t, base())
+	page, err := os.ReadFile("../../../web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(s.cfg.WebDir, "index.html")
+	script := filepath.Join(s.cfg.WebDir, "practice.js")
+	for f, b := range map[string][]byte{index: page, script: nil} {
+		if err := os.WriteFile(f, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, c := s.Handler(), login(t, s)
+	const host = "localhost:8443"
+	if rec := get(h, host, "/practice", nil); rec.Code != http.StatusOK || rec.Body.String() != "FILE:login.html" {
+		t.Errorf("without a login: %d %.40q", rec.Code, rec.Body)
+	}
+	if rec := get(h, host, "/practice.js", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("the script without a login: %d", rec.Code)
+	}
+	rec := get(h, host, "/practice", c)
+	got := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Count(got, practiceScript) != 1 || strings.Index(got, practiceScript) > strings.Index(got, appScript) ||
+		strings.Replace(got, practiceScript+"\n", "", 1) != string(page) {
+		t.Errorf("the page: %d", rec.Code)
+	}
+	if get(h, host, "/", c).Body.String() != string(page) {
+		t.Error("the usual page is another one")
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" || rec.Header().Get("Clear-Site-Data") == "" {
+		t.Errorf("headers: %v", rec.Header())
+	}
+	// Without the script or the place for it, it would connect to the host
+	if err := os.Remove(script); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(h, host, "/practice", c); rec.Code != http.StatusNotFound {
+		t.Errorf("without practice.js: %d", rec.Code)
+	}
+	if err := os.WriteFile(script, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index, []byte("other"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(h, host, "/practice", c); rec.Code != http.StatusNotFound {
+		t.Errorf("a page without app.js: %d", rec.Code)
+	}
 }
 
 // /ws requires a valid session and an exact match with an allowed Origin

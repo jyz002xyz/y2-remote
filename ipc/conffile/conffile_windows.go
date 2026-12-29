@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jyz002xyz/y2-remote/ipc/internal/winacl"
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,6 +29,19 @@ func systemDir() string {
 // TrustedInstaller (the Windows counterparts of "root or this user").
 func trusted(sid *windows.SID) bool { return winacl.IsSelf(sid) || winacl.IsAdminLike(sid) }
 
+// trustedIn is trusted for what is in dir. In the system configuration's directory the gateway's service account is
+// trusted too: it writes the settings there, and an administrator who runs "gateway check-config" is not that account.
+func trustedIn(dir string) func(*windows.SID) bool {
+	if !strings.EqualFold(filepath.Clean(dir), filepath.Clean(SystemDir)) {
+		return trusted
+	}
+	svc, err := winacl.ServiceSID(safefile.GatewayServiceName)
+	if err != nil {
+		return trusted
+	}
+	return func(sid *windows.SID) bool { return trusted(sid) || sid != nil && sid.Equals(svc) }
+}
+
 // checkFileSecurity refuses a configuration file that is owned by an untrusted account or whose DACL lets any other
 // account write it.
 func checkFileSecurity(f *os.File, path string, _ os.FileInfo) error {
@@ -35,6 +49,7 @@ func checkFileSecurity(f *os.File, path string, _ os.FileInfo) error {
 	if err != nil {
 		return fmt.Errorf("config file %s: cannot read its security: %w", path, err)
 	}
+	trusted := trustedIn(filepath.Dir(path))
 	if !trusted(sec.Owner) {
 		return fmt.Errorf("config file %s is owned by %s, which is neither an administrator nor this user", path, sidName(sec.Owner))
 	}
@@ -50,6 +65,7 @@ func dirWarnings(dir, path string, _ os.FileInfo) []string {
 	if err != nil {
 		return []string{fmt.Sprintf("cannot read the security of the directory %s of config file %s: %v", dir, path, err)}
 	}
+	trusted := trustedIn(dir)
 	var out []string
 	if w := sec.WritableByOthers(trusted); len(w) > 0 {
 		out = append(out, fmt.Sprintf("the directory %s of config file %s is writable by users other than its owner (%s); remove their write access", dir, path, sidNames(w)))

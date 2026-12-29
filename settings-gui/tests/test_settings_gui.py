@@ -301,6 +301,8 @@ class HelpersTest(BothLanguages):
             self.assertEqual(describe_last({"result": "reverted", "reason": "start_failed", "error": "x"}),
                              expected(lang, "{message} ({error})").format(message=reason, error="x"))
             self.assertEqual(describe_last({"result": "reverted", "reason": "unknown"}), expected(lang, "Reverted"))
+            self.assertEqual(describe_last({"result": "edited", "reason": "timeout"}),
+                             expected(lang, "Not reverted, because the settings file was edited after the change"))
             self.assertEqual(describe_last(None), "")
 
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 )
 
@@ -20,6 +22,13 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
+}
+
+// The flags of the test program itself: test.v is boolean, test.run is not
+func TestBoolFlags(t *testing.T) {
+	if m := boolFlags(); !m["test.v"] || m["test.run"] {
+		t.Errorf("%v", m)
+	}
 }
 
 // runMain runs main() with args in a child process with temporary XDG directories and returns stdout and the exit code.
@@ -140,10 +149,51 @@ func TestCheckConfigNetwork(t *testing.T) {
 	if out := run("-allow-network", "10.8.0.0/24"); !strings.Contains(out, "must be a range and what identifies the network") {
 		t.Error(out)
 	}
+	if runtime.GOOS != "linux" { // refused, as at startup
+		if out := run("-allow-network", "10.8.0.0/24 if:y2none0", "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem"); !strings.Contains(out, "on Linux only") {
+			t.Error(out)
+		}
+		return
+	}
 	// Here only the certificate is missing. The interface is not there either, which is no error
 	out := run("-allow-network", "10.8.0.0/24 if:y2none0", "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
 	if !strings.Contains(out, "/nonexistent/c.pem") || !strings.Contains(out, `"allowed": "10.8.0.0/24 if:y2none0"`) {
 		t.Error(out)
+	}
+	// Next to Tailscale: that it is not there is no error either
+	out = run("-listen", "100.64.255.254:18471", "-also-listen", "network", "-allow-network", "10.8.0.0/24 if:y2none0", "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
+	if !strings.Contains(out, "/nonexistent/c.pem") || !strings.Contains(out, `"allowed": "10.8.0.0/24 if:y2none0"`) ||
+		!strings.Contains(out, "does not have the address 100.64.255.254 now") {
+		t.Error(out)
+	}
+}
+
+// While the gateway runs, an address is used only if it is there and belongs to Tailscale
+func TestTailnetAddr(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses printf as a stand-in for the tailscale command")
+	}
+	old := tailscaleCmd
+	defer func() { tailscaleCmd = old }()
+	tailscaleCmd = []string{"printf", "100.64.1.2\n"}
+	a := []net.IP{net.ParseIP("100.64.1.2")}
+	for _, c := range []struct {
+		name string
+		ifs  []server.Interface
+		ok   bool
+	}{
+		{"Tailscale's interface", []server.Interface{{Name: "tailscale0", Addrs: a}}, true},
+		{"a LAN", []server.Interface{{Name: "eth0", Addrs: a}}, false},
+		// `tailscale ip` tells the address while Tailscale is stopped, too
+		{"another VPN", []server.Interface{{Name: "wg0", Addrs: a, Tunnel: true}, {Name: "tailscale0", Tunnel: true}}, false},
+		{"none", nil, false},
+	} {
+		for _, listen := range []string{"tailscale:8443", "100.64.1.2:8443"} {
+			ip, err := tailnetAddrIn(listen, func() ([]server.Interface, error) { return c.ifs, nil })()
+			if (err == nil) != c.ok || c.ok && !ip.Equal(a[0]) || !c.ok && ip != nil {
+				t.Errorf("%s, %s: %v %v", c.name, listen, ip, err)
+			}
+		}
 	}
 }
 
@@ -158,6 +208,7 @@ func TestTLSFiles(t *testing.T) {
 	}{
 		{"direct TLS (Tailscale address) uses the default certificate", "100.100.10.20:8443", c, false, c},
 		{"an allowed network uses the default certificate", "network:8443", c, false, c},
+		{"a Tailscale address that is not known yet uses the default certificate", "tailscale:8443", c, false, c},
 		{"direct TLS with an explicit certificate", "100.100.10.20:8443", "/tmp/x.pem", true, "/tmp/x.pem"},
 		{"local and serve setups are plain text", "127.0.0.1:8443", c, false, ""},
 		{"loopback uses TLS when set explicitly", "127.0.0.1:18453", "/tmp/x.pem", true, "/tmp/x.pem"},

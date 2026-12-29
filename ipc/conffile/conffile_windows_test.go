@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jyz002xyz/y2-remote/ipc/internal/winacl"
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 	"golang.org/x/sys/windows"
 )
 
@@ -84,6 +85,53 @@ func TestDirWarningsWindows(t *testing.T) {
 			t.Errorf("%s: warnings %q (want a warning: %v)", sddl, w, warn)
 		}
 		setDACL(t, dir, "D:P(A;OICI;FA;;;"+me+")")
+	}
+}
+
+// The gateway's service account may write the system configuration (the settings), but no other configuration file, and
+// no other service may
+func TestLoadServiceAccountWindows(t *testing.T) {
+	me := selfSID(t)
+	gw, err := winacl.ServiceSID(safefile.GatewayServiceName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := winacl.ServiceSID("another-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := SystemDir
+	defer func() { SystemDir = old }()
+	for name, c := range map[string]struct {
+		system bool
+		sid    string
+		ok     bool
+	}{
+		"system configuration":          {true, gw.String(), true},
+		"another service":               {true, other.String(), false},
+		"everyone":                      {true, "WD", false},
+		"a configuration given by path": {false, gw.String(), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			SystemDir = t.TempDir()
+			if c.system {
+				SystemDir = dir
+			}
+			p := write(t, dir, "gateway.conf", "listen = 127.0.0.1:1\n", 0o600)
+			setDACL(t, p, "D:P(A;;FA;;;"+me+")(A;;FA;;;"+c.sid+")")
+			setDACL(t, dir, "D:P(A;OICI;FA;;;"+me+")(A;OICI;FA;;;"+c.sid+")")
+			fs, _, _, _, _ := newSet()
+			_, err := Load(fs, "gateway", []string{"-config=" + p})
+			if (err == nil) != c.ok {
+				t.Errorf("Load: %v, want accepted: %v", err, c.ok)
+			}
+			if w := DirWarnings([]string{p}); (len(w) == 0) != c.ok {
+				t.Errorf("warnings %q, want none: %v", w, c.ok)
+			}
+			setDACL(t, dir, "D:P(A;OICI;FA;;;"+me+")")
+			setDACL(t, p, "D:P(A;;FA;;;"+me+")")
+		})
 	}
 }
 

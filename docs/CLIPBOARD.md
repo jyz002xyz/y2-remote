@@ -103,7 +103,8 @@ Before receiving files the helper checks the free space of the destination (keep
   when the button is touched and the read starts when the finger is lifted. In other browsers it comes when the read
   takes longer than 0.3 seconds, and never once reading is allowed for the site
 - **If the clipboard could not be read** (the bubble also closes when something else is touched), a message with
-  "Try again" is shown; if it fails again, it tells another way to paste. When Chrome blocks reading for the site, it
+  "Try again" is shown; if it fails again, it tells another way to paste: on touch devices a box
+  where the browser's own "Paste" menu works (text, pictures and files; nothing is asked there), with a mouse the paste key. When Chrome blocks reading for the site, it
   tells where to allow it
 
 ### Host → client

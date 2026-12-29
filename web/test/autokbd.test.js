@@ -1,0 +1,156 @@
+// Unit tests for the own keyboard that comes and goes by itself (web/autokbd.js).
+// Run: node --test web/test/autokbd.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const A = require('../autokbd.js');
+
+function rig(on = true) {
+  let t = 100000, due = null;
+  const r = { open: false, did: [] };
+  r.a = A.create({
+    show: () => { if (r.room === false) return false; r.open = true; r.did.push('show'); return true; },
+    hide: () => { r.open = false; r.did.push('hide'); },
+    isOpen: () => r.open,
+    busy: () => !!r.busy,
+    now: () => t,
+    setTimer: (fn, ms) => { due = { fn, at: t + ms }; return 1; },
+    clearTimer: () => { due = null; },
+  });
+  r.wait = (ms) => { t += ms; if (due && due.at <= t) { const f = due.fn; due = null; f(); } };
+  r.tapField = () => { r.a.tap(); r.wait(150); r.a.field(true); r.wait(A.AGAIN_MS - 150); };
+  r.a.enable(on);
+  return r;
+}
+
+test('a tap into a text field opens it, and leaving the field closes it a moment later', () => {
+  const r = rig();
+  r.tapField();
+  assert.deepEqual(r.did, ['show']);
+  r.a.field(false);
+  r.wait(A.HIDE_MS - 1);
+  assert.deepEqual(r.did, ['show']);
+  r.wait(1);
+  assert.deepEqual(r.did, ['show', 'hide']);
+});
+
+test('from one field to the next it stays open', () => {
+  const r = rig();
+  r.tapField();
+  r.a.field(false); r.wait(200); r.a.field(true);
+  r.wait(5000);
+  assert.deepEqual(r.did, ['show']);
+});
+
+test('a field that takes the focus by itself does not open it', () => {
+  const r = rig();
+  r.a.field(true);
+  r.a.field(false);
+  r.a.tap(); r.wait(A.ASK_MS + 1); r.a.field(true);
+  assert.deepEqual(r.did, []);
+});
+
+test('a tap in the field that has the focus already opens it, unless the field loses the focus or it was closed by hand', () => {
+  const r = rig();
+  r.a.field(true); // from before the connection
+  r.a.tap(); r.wait(A.STAY_MS - 1);
+  assert.deepEqual(r.did, []);
+  r.wait(1);
+  assert.deepEqual(r.did, ['show']);
+  r.open = false; r.a.byHand(false);
+  r.a.tap(); r.wait(5000);
+  assert.deepEqual(r.did, ['show']);
+  const s = rig();
+  s.a.field(true); s.a.tap(); s.wait(300); s.a.field(false); s.wait(5000); // the tap was elsewhere
+  s.a.tap(); s.wait(5000); // no field has the focus
+  s.a.field(true); s.a.tap(); s.a.key(); s.wait(5000); // a physical keyboard
+  assert.deepEqual(s.did, []);
+  const u = rig();
+  u.tapField(); u.a.tap(); u.a.field(false); u.a.tap(); u.wait(A.HIDE_MS); // a tap does not keep it open
+  assert.deepEqual(u.did, ['show', 'hide']);
+});
+
+test('opened by hand, it is left alone; closed by hand, it stays closed until another field', () => {
+  const r = rig();
+  r.open = true; r.a.byHand(true);
+  r.tapField(); r.a.field(false); r.wait(5000);
+  assert.deepEqual(r.did, []);
+  r.open = false; r.a.byHand(false);
+  r.tapField();
+  assert.deepEqual(r.did, ['show']);
+  r.open = false; r.a.byHand(false);
+  r.a.tap(); r.a.field(true); // told again about the same field
+  assert.deepEqual(r.did, ['show']);
+  r.a.field(false); r.tapField();
+  assert.deepEqual(r.did, ['show', 'show']);
+  // what it opened and the person then opened again is the person's
+  r.a.byHand(true); r.a.field(false); r.wait(5000);
+  assert.deepEqual(r.did, ['show', 'show']);
+});
+
+test('a physical keyboard closes it and keeps it closed until it is opened by hand', () => {
+  const r = rig();
+  r.tapField();
+  r.a.key();
+  assert.deepEqual(r.did, ['show', 'hide']);
+  r.a.field(false); r.tapField();
+  r.a.key();
+  assert.deepEqual(r.did, ['show', 'hide']);
+  r.a.byHand(true); r.a.byHand(false); r.a.field(false); r.tapField();
+  assert.deepEqual(r.did, ['show', 'hide', 'show']);
+  const s = rig(); // opened by hand: a key does not close it
+  s.open = true; s.a.byHand(true); s.a.key();
+  assert.deepEqual(s.did, []);
+});
+
+test('it does not close under the fingers, and where it had no room there is nothing to close', () => {
+  const r = rig();
+  r.tapField();
+  r.a.field(false);
+  r.wait(500); r.a.typing();
+  r.wait(200); // HIDE_MS after leaving
+  r.wait(1000); r.a.typing();
+  r.wait(800); r.wait(1199);
+  assert.deepEqual(r.did, ['show']);
+  r.wait(1);
+  assert.deepEqual(r.did, ['show', 'hide']);
+  const s = rig();
+  s.room = false;
+  s.tapField(); s.a.field(false); s.wait(5000);
+  assert.deepEqual(s.did, []);
+});
+
+test('nothing moves while a second tap can still come or a finger is down', () => {
+  const r = rig();
+  r.a.tap(); r.wait(150); r.a.field(true); r.wait(A.AGAIN_MS - 151);
+  assert.deepEqual(r.did, []);
+  r.busy = true; // the second touch, which drags to select
+  r.wait(1); r.wait(2000);
+  assert.deepEqual(r.did, []);
+  r.busy = false; r.wait(A.BUSY_MS);
+  assert.deepEqual(r.did, ['show']);
+  r.a.field(false);
+  r.busy = true; r.wait(A.HIDE_MS); r.wait(2000);
+  assert.deepEqual(r.did, ['show']);
+  r.busy = false; r.wait(A.BUSY_MS);
+  assert.deepEqual(r.did, ['show', 'hide']);
+  const c = rig(); // a tap just before it would close
+  c.tapField(); c.wait(1000);
+  assert.deepEqual(c.did, ['show']);
+  c.a.field(false); c.wait(A.HIDE_MS - 100); c.a.tap(); c.wait(A.AGAIN_MS - 1);
+  assert.deepEqual(c.did, ['show']);
+  c.wait(1);
+  assert.deepEqual(c.did, ['show', 'hide']);
+  const s = rig(); // the field lost the focus meanwhile
+  s.a.tap(); s.a.field(true); s.wait(100); s.a.field(false); s.wait(5000);
+  assert.deepEqual(s.did, []);
+});
+
+test('switched off, nothing happens, and switching off leaves no timer behind', () => {
+  const r = rig(false);
+  r.tapField(); r.a.key(); r.a.field(false); r.wait(5000);
+  assert.deepEqual(r.did, []);
+  r.a.enable(true);
+  r.tapField(); r.a.field(false); r.a.enable(false); r.wait(5000);
+  assert.deepEqual(r.did, ['show']);
+});

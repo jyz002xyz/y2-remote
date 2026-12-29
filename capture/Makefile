@@ -42,12 +42,12 @@ LIB := cursor_meta.c cursor_track.c frame.c
 HDR := cursor_meta.h cursor_track.h frame.h
 TEST_RUN := ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all san test test-san check fuzz fuzz-gcc install clean
+.PHONY: all san test test-san test-size check fuzz fuzz-gcc install clean
 all: out/y2-capture out/y2-cursor-probe out/test-cursor-meta out/test-capture-parts
 san: out/san/y2-capture out/san/y2-cursor-probe out/san/test-cursor-meta out/san/test-capture-parts out/san/fuzz-gcc
 
-out/y2-capture: capture.c $(LIB) $(HDR) | out
-	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c $(LIB) $(HARDEN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
+out/y2-capture: capture.c sound.c sound.h $(LIB) $(HDR) | out
+	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c sound.c $(LIB) $(HARDEN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
 out/y2-cursor-probe: probe.c $(LIB) $(HDR) | out
 	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) -o $@ probe.c $(LIB) $(HARDEN_LDFLAGS) $(PW_LIBS)
 out/test-cursor-meta: test_cursor_meta.c $(LIB) $(HDR) | out
@@ -55,8 +55,8 @@ out/test-cursor-meta: test_cursor_meta.c $(LIB) $(HDR) | out
 out/test-capture-parts: test_capture_parts.c $(LIB) $(HDR) | out
 	$(CC) $(HARDEN_CFLAGS) $(PW_CFLAGS) -Wno-missing-prototypes -o $@ $< $(LIB) $(HARDEN_LDFLAGS)
 
-out/san/y2-capture: capture.c $(LIB) $(HDR) | out/san
-	$(CC) $(SAN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c $(LIB) $(SAN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
+out/san/y2-capture: capture.c sound.c sound.h $(LIB) $(HDR) | out/san
+	$(CC) $(SAN_CFLAGS) $(PW_CFLAGS) $(GST_CFLAGS) -o $@ capture.c sound.c $(LIB) $(SAN_LDFLAGS) $(PW_LIBS) $(GST_LIBS)
 out/san/y2-cursor-probe: probe.c $(LIB) $(HDR) | out/san
 	$(CC) $(SAN_CFLAGS) $(PW_CFLAGS) -o $@ probe.c $(LIB) $(SAN_LDFLAGS) $(PW_LIBS)
 out/san/test-cursor-meta: test_cursor_meta.c $(LIB) $(HDR) | out/san
@@ -79,7 +79,15 @@ test-san: out/san/test-cursor-meta out/san/test-capture-parts out/san/fuzz-gcc
 	$(TEST_RUN) ./out/san/test-cursor-meta
 	$(TEST_RUN) ./out/san/test-capture-parts
 	$(TEST_RUN) ./out/san/fuzz-gcc 300000
-check: test test-san
+# --size: 2 is the exit status of the usage message (with --check, a good size gives another one)
+test-size: out/y2-capture
+	@for s in 16x16 1280x720 390x844; do ./out/y2-capture --size $$s --check >/dev/null 2>&1; \
+		test $$? -ne 2 || { echo "--size $$s is refused" >&2; exit 1; }; done
+	@for s in "" x 0x0 15x720 1280x15 99999x720 1280x99999 1280 1280x 01280x720 +1280x720 -1280x720 " 1280x720" "1280x720 " 1280x720x1 1280X720 1280.5x720; do \
+		./out/y2-capture --size "$$s" --check >/dev/null 2>&1; \
+		test $$? -eq 2 || { echo "--size \"$$s\" is not refused" >&2; exit 1; }; done
+	@echo "size arguments: OK"
+check: test test-san test-size
 
 fuzz: out/fuzz | out/corpus
 	$(TEST_RUN) ./out/fuzz -max_total_time=$(FUZZ_SECONDS) -max_len=600000 -rss_limit_mb=4096 out/corpus

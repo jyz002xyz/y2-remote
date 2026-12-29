@@ -44,6 +44,8 @@ function Test-Installed([string]$When) {
     $flag = (& sc.exe qfailureflag $n) -join "`n"
     Check "${When}: $n is started again after an exit code" ($flag -match 'FAILURE_ACTIONS_ON_NONCRASH_FAILURES:\s+TRUE') $flag
   }
+  $failure = (& sc.exe qfailure $gw) -join "`n"
+  Check "${When}: the gateway is started again after 1 second" (([regex]::Matches($failure, '= 1000 ')).Count -eq 3) $failure
   $g = Get-CimInstance Win32_Service -Filter "Name='$gw'"
   Check "${When}: the gateway has its own account" ($g.StartName -eq "NT SERVICE\$gw") $g.StartName
   $privs = (& sc.exe qprivs $gw) -join "`n"
@@ -88,6 +90,8 @@ Invoke-Msi '/i' (Resolve-Path -LiteralPath $Update).Path
 Test-Installed 'updated'
 Check 'updated: the program was replaced' ((Get-FileHash -LiteralPath (Join-Path $inst 'gateway.exe')).Hash -ne $hash) "$first"
 Check 'updated: the configuration is kept' (Test-Path -LiteralPath $conf)
+$checked = (& (Join-Path $inst 'gateway.exe') check-config | Out-String)
+Check 'updated: an administrator can check the configuration' ($LASTEXITCODE -eq 0) $checked
 $products = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'y2-remote' })
 Check 'updated: one product is registered' ($products.Count -eq 1) "$($products.Count)"

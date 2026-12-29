@@ -3,6 +3,7 @@ package video
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -113,6 +114,88 @@ func testEncoder(capture string) *Encoder {
 func testEncoderChoice(capture, choice string) *Encoder {
 	return &Encoder{Gst: "/bin/false", Capture: capture, Choice: choice, Params: Params{FPS: 30},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Has: func(string) bool { return true }}
+}
+
+// Resize starts y2-capture again with --size, at once and without counting as a crash. A stream whose size is fixed is
+// recorded as before, without --size
+func TestRunCaptureResize(t *testing.T) {
+	logf := filepath.Join(t.TempDir(), "log")
+	e := testEncoder(fakeCapture(t, "echo \"$*\" >> "+logf+"\ncat "+framedAUs(t, 2)+"\nread -r -t 20 line\nexit 0\n"))
+	run := func(st backend.Stream, sizes ...[2]int) (infos []string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		frames := 0
+		if err := e.Run(ctx, st, func(i Info) {
+			infos = append(infos, fmt.Sprintf("%dx%d", i.ScreenWidth, i.ScreenHeight))
+			frames = 0
+		}, func(Frame) error {
+			if frames++; frames != 2 {
+				return nil
+			}
+			if len(sizes) == 0 {
+				cancel()
+				return nil
+			}
+			e.Resize(sizes[0][0], sizes[0][1])
+			sizes = sizes[1:]
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return infos
+	}
+	start := time.Now()
+	st := backend.Stream{Node: 1, Width: 640, Height: 984, CursorMetadata: true, Resizable: true}
+	got := run(st, [2]int{960, 446}, [2]int{640, 984}, [2]int{320, 320}, [2]int{1280, 720}, [2]int{640, 480})
+	if strings.Join(got, " ") != "640x984 960x446 640x984 320x320 1280x720 640x480" {
+		t.Fatalf("%q", got)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("took %v (a restart after a crash waits)", d)
+	}
+	b, err := os.ReadFile(logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if !strings.Contains(l, "--size "+got[i]+" ") {
+			t.Fatalf("run %d: %s", i, l)
+		}
+	}
+	if err := os.Remove(logf); err != nil {
+		t.Fatal(err)
+	}
+	st.Resizable, st.Width, st.Height = false, 1280, 720
+	if got := run(st); strings.Join(got, " ") != "1280x720" {
+		t.Fatalf("%q", got)
+	}
+	if b, _ = os.ReadFile(logf); len(b) == 0 || strings.Contains(string(b), "--size") {
+		t.Fatalf("%s", b)
+	}
+}
+
+// A Resize right before sharing ends says nothing about the next sharing: a y2-capture that does not work there is given
+// up as always, instead of being started again and again
+func TestRunCaptureResizeAtTheEnd(t *testing.T) {
+	for _, resizable := range []bool{false, true} {
+		logf := filepath.Join(t.TempDir(), "log")
+		e := testEncoder(fakeCapture(t, "echo start >> "+logf+"\nexit 1\n"))
+		e.Resize(640, 480)
+		st := backend.Stream{Node: 1, Width: 1280, Height: 720, CursorMetadata: true, Resizable: resizable}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		err := e.Run(ctx, st, func(Info) {
+			if !resizable {
+				e.Resize(320, 480) // (this one must not start it again)
+			}
+		}, func(Frame) error { return nil })
+		cancel()
+		if !errors.Is(err, ErrCaptureBroken) {
+			t.Errorf("resizable=%v: %v", resizable, err)
+		}
+		if b, _ := os.ReadFile(logf); strings.Count(string(b), "start") != 1 {
+			t.Errorf("resizable=%v: started %d times", resizable, strings.Count(string(b), "start"))
+		}
+	}
 }
 
 // If it ends before producing the first frame, it is not usable (ErrCaptureBroken)

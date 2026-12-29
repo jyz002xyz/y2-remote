@@ -73,6 +73,7 @@ type Options struct {
 	Audit            func(event string, fields map[string]any)
 	Prober           Prober
 	AllowNetwork     []string // allow-network, for the checks across settings (it cannot be changed here)
+	AlsoListen       string   // also-listen, likewise
 	HelperTrust      string   // helper-trust, likewise
 	ResolveTailscale func(v string, withPort bool) (string, error)
 	LoadCert         func(cert, key string) error
@@ -413,31 +414,38 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	if resolve == nil {
 		resolve = func(v string, _ bool) (string, error) { return v, nil }
 	}
-	listen, err := resolve(get("listen"), true)
-	if err != nil {
-		return []admin.FieldError{fieldErr("listen", "%v", err)}
-	}
-	iceIP, err := resolve(get("ice-ip"), false)
-	if err != nil {
-		return []admin.FieldError{fieldErr("ice-ip", "%v", err)}
-	}
-	icePort, _ := strconv.Atoi(get("ice-port"))
+	listen, iceIP := get("listen"), get("ice-ip")
 	var lip net.IP
-	lport, onNetwork, err := server.NetworkListenPort(listen)
-	if !onNetwork {
-		lip, lport, err = server.ValidateListen(listen)
+	probe := false // whether there is an address to try the ports on
+	if m.opt.AlsoListen == "" {
+		var err error
+		if listen, err = resolve(listen, true); err != nil {
+			return []admin.FieldError{fieldErr("listen", "%v", err)}
+		}
+		if iceIP, err = resolve(iceIP, false); err != nil {
+			return []admin.FieldError{fieldErr("ice-ip", "%v", err)}
+		}
+		// On an allowed network there may be none now; the gateway keeps trying to listen there anyway
+		_, onNetwork, err := server.NetworkListenPort(listen)
+		if !onNetwork {
+			lip, _, err = server.ValidateListen(listen)
+		}
+		if err != nil {
+			return []admin.FieldError{fieldErr("listen", "%v", err)}
+		}
+		probe = !onNetwork
 	}
-	if err != nil {
-		return []admin.FieldError{fieldErr("listen", "%v", err)}
-	}
+	// Otherwise, as at startup, Tailscale may be stopped: everything can be changed over the other network
+	icePort, _ := strconv.Atoi(get("ice-port"))
 	// Whether TLS is used follows the startup rule (non-loopback, or a certificate/key written somewhere)
 	cert, key := "", ""
 	if !lip.IsLoopback() || present("tls-cert", layers) || present("tls-key", layers) {
 		cert, key = get("tls-cert"), get("tls-key")
 	}
 	cfg := server.Config{Listen: listen, ICEIP: iceIP, ICEPort: icePort, AllowHosts: allowHosts, RPID: get("rp-id"), TLSCert: cert, TLSKey: key,
-		AllowNetwork: m.opt.AllowNetwork}
-	if _, err := server.MakePlan(cfg); err != nil {
+		AllowNetwork: m.opt.AllowNetwork, AlsoListen: m.opt.AlsoListen}
+	plan, err := server.MakePlan(cfg)
+	if err != nil {
 		errs = append(errs, fieldErr("", "%v", err))
 		return errs
 	}
@@ -450,8 +458,8 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 		errs = append(errs, fieldErr("idle-warn", "%v", err))
 	}
 	// Rules only for changes: ports below 1024, ports used by other programs
-	if changed["listen"] && lport < MinPort {
-		errs = append(errs, fieldErr("listen", "ports below 1024 (%d) cannot be used", lport))
+	if changed["listen"] && plan.ListenPort < MinPort {
+		errs = append(errs, fieldErr("listen", "ports below 1024 (%d) cannot be used", plan.ListenPort))
 	}
 	if changed["ice-port"] && icePort < MinPort {
 		errs = append(errs, fieldErr("ice-port", "ports below 1024 (%d) cannot be used", icePort))
@@ -463,18 +471,24 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 	if m.info != nil {
 		cur = m.info.Info()
 	}
+	if m.opt.AlsoListen != "" && (changed["listen"] || changed["ice-port"]) {
+		if v, err := resolve(listen, true); err == nil {
+			if ip, _, err := server.ValidateListen(v); err == nil && server.HasAddr(ip) {
+				listen, lip, probe = v, ip, true
+			}
+		}
+	}
 	iceIPUsed := iceIP
-	if iceIPUsed == "" {
+	if iceIPUsed == "" || m.opt.AlsoListen != "" {
 		iceIPUsed = lip.String()
 	}
 	iceAddr := net.JoinHostPort(iceIPUsed, strconv.Itoa(icePort))
-	// On an allowed network there may be no address to try now; the gateway keeps trying to listen there anyway
-	if changed["listen"] && !onNetwork && !sameAddr(listen, cur.Listen) {
+	if changed["listen"] && probe && !sameAddr(listen, cur.Listen) {
 		if err := m.opt.Prober.TCP(listen); err != nil {
 			errs = append(errs, fieldErr("listen", "%s is in use by another program (%v)", listen, err))
 		}
 	}
-	if (changed["listen"] || changed["ice-ip"] || changed["ice-port"]) && !onNetwork && !sameAddr(iceAddr, cur.ICE) {
+	if (changed["listen"] || changed["ice-ip"] || changed["ice-port"]) && probe && !sameAddr(iceAddr, cur.ICE) {
 		if err := m.opt.Prober.UDP(iceAddr); err != nil {
 			errs = append(errs, fieldErr("ice-port", "%s (UDP) is in use by another program (%v)", iceAddr, err))
 		} else if err := m.opt.Prober.TCP(iceAddr); err != nil {
@@ -567,7 +581,7 @@ func (m *Manager) Set(changes []admin.Change, restartOK bool, by string) admin.R
 		}
 		// Save the original content before writing (so it can be restored if the process dies midway)
 		pd := &Pending{Version: 1, Phase: PhaseApplying, File: m.opt.WritePath, Backup: string(old), BackupExisted: existed,
-			Changes: p.res.Changes, By: by, Created: m.opt.Now(), TrialSeconds: int(m.opt.Trial / time.Second)}
+			Written: digest(content), Changes: p.res.Changes, By: by, Created: m.opt.Now(), TrialSeconds: int(m.opt.Trial / time.Second)}
 		if err := savePending(m.opt.StateDir, pd); err != nil {
 			return errResp("", "cannot save the pending state: %v", err)
 		}
@@ -657,6 +671,16 @@ func (m *Manager) Begin() StartAction {
 		return StartNormal
 	}
 	m.pending = p
+	if errors.Is(checkUnedited(p), ErrEdited) { // started with the edited file: there is no change left to try
+		m.dropEditedLocked(ReasonStart, "")
+		return StartNormal
+	}
+	if restored(p) { // a revert got halfway before the restart: started with the previous settings already
+		if err := m.finishRevertLocked(); err != nil {
+			m.revertFailed = true // tried again while running (expire)
+		}
+		return StartNormal
+	}
 	if p.Phase == PhaseTrial && !m.opt.Now().Before(p.Deadline) {
 		if m.revertLocked(ReasonTimeout, "", "") == nil {
 			return StartRestart
@@ -665,6 +689,23 @@ func (m *Manager) Begin() StartAction {
 	}
 	m.opt.Log.Info("a settings change is awaiting confirmation", "phase", p.Phase, "keys", keysOf(p.Changes))
 	return StartNormal
+}
+
+// finishRevertLocked ends a pending change whose settings file holds the previous settings already.
+func (m *Manager) finishRevertLocked() error {
+	p := m.pending
+	if err := removePending(m.opt.StateDir); err != nil {
+		m.opt.Log.Error("cannot remove the pending state", "err", err)
+		return err
+	}
+	if m.timer != nil {
+		m.timer.Stop()
+	}
+	m.pending, m.revertFailed = nil, false
+	_ = saveLast(m.opt.StateDir, admin.Last{Result: "reverted", Reason: ReasonUnfinished, At: m.opt.Now()})
+	m.opt.Audit("settings_revert", map[string]any{"reason": ReasonUnfinished, "changes": p.Changes})
+	m.opt.Log.Warn("the previous settings had been restored already; the change is no longer pending", "file", p.File)
+	return nil
 }
 
 // StartFailed is called when starting fails. If a change is pending, it is reverted and true is returned (the caller
@@ -722,6 +763,9 @@ func (m *Manager) revertOrRetryLocked(reason, cause string) {
 		go m.opt.Restart()
 		return
 	}
+	if m.pending == nil {
+		return // the file was edited: nothing to try again
+	}
 	m.timer = time.AfterFunc(revertRetry, m.expire)
 }
 
@@ -776,6 +820,11 @@ func (m *Manager) Confirm(by string) error {
 			return fmt.Errorf("cannot write the settings file: %w", err)
 		}
 		m.tried = nil
+	} else if restored(m.pending) { // nothing to keep: see Begin
+		if err := m.finishRevertLocked(); err != nil {
+			return err
+		}
+		return ErrNoTrial
 	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		return err
@@ -799,7 +848,9 @@ func (m *Manager) Revert(by string) error {
 	if m.pending == nil || m.pending.Phase != PhaseTrial || m.restarting {
 		return ErrNoTrial
 	}
-	if err := m.revertLocked(ReasonRequest, by, ""); err != nil {
+	if err := m.revertLocked(ReasonRequest, by, ""); errors.Is(err, ErrEdited) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("cannot restore the settings file: %w", err)
 	}
 	return nil
@@ -820,7 +871,12 @@ func (m *Manager) revertLocked(reason, by, cause string) error {
 	if tried == nil {
 		tried, _ = os.ReadFile(p.File) // on an error there is nothing to keep, and restoring the file is what counts
 	}
-	if err := restoreFile(p); err != nil {
+	if err := restoreFile(p); errors.Is(err, ErrEdited) {
+		if derr := m.dropEditedLocked(reason, by); derr != nil {
+			return failed(derr)
+		}
+		return err
+	} else if err != nil {
 		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
 		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
 		return failed(err)
@@ -850,6 +906,28 @@ func (m *Manager) revertLocked(reason, by, cause string) error {
 	return nil
 }
 
+// dropEditedLocked ends the pending change without touching the settings file, which was edited after the change. The
+// gateway keeps the settings it runs with until it is restarted.
+func (m *Manager) dropEditedLocked(reason, by string) error {
+	p := m.pending
+	if err := removePending(m.opt.StateDir); err != nil {
+		m.opt.Log.Error("cannot remove the pending state", "err", err)
+		return err
+	}
+	if m.timer != nil {
+		m.timer.Stop()
+	}
+	m.pending, m.tried, m.revertFailed = nil, nil, false
+	rec := map[string]any{"reason": reason, "changes": p.Changes}
+	if by != "" {
+		rec["by"] = by
+	}
+	_ = saveLast(m.opt.StateDir, admin.Last{Result: ResultEdited, Reason: reason, By: by, At: m.opt.Now()})
+	m.opt.Audit("settings_revert_skipped", rec)
+	m.opt.Log.Warn("the settings file was edited after the change; it is left as it is, and the change is no longer pending", "file", p.File, "reason", reason)
+	return nil
+}
+
 // ---- Status ----
 
 // Status returns the gateway's status (status).
@@ -863,8 +941,8 @@ func (m *Manager) Status() admin.Status {
 	}
 	if m.info != nil {
 		i := m.info.Info()
-		st.URLs, st.Clients, st.Helper = i.URLs, i.Clients, i.Helper
-		st.Network, st.NetworkState = i.Network, i.NetworkState
+		st.URLs, st.Clients, st.Helper, st.Sound = i.URLs, i.Clients, i.Helper, i.Sound
+		st.Network, st.NetworkState, st.TailnetState = i.Network, i.NetworkState, i.TailnetState
 	}
 	return st
 }

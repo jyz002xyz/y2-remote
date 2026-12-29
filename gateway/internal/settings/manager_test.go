@@ -230,6 +230,47 @@ func TestValidatePortInUse(t *testing.T) {
 	}
 }
 
+// With also-listen, the settings can be changed over the other network while Tailscale is stopped
+func TestValidateWithoutTailscale(t *testing.T) {
+	conf := "listen = tailscale:8443\nrp-id = example.net\nallow-host = host1.example.net\n"
+	stopped := func(v string, _ bool) (string, error) {
+		if strings.HasPrefix(v, "tailscale") {
+			return "", errors.New("Tailscale is stopped")
+		}
+		return v, nil
+	}
+	e := newEnv(t, conf, func(o *Options) {
+		o.ResolveTailscale, o.AlsoListen, o.AllowNetwork = stopped, "network", []string{"10.8.0.0/24 if:wg0"}
+	})
+	for _, c := range []string{"clipboard-to-client=none", "idle-warn=30s", "ice-port=18444", "listen=tailscale:18443"} {
+		if r := e.m.Validate(ch(c)); !r.OK {
+			t.Errorf("%s: %s", c, errorText(r))
+		}
+	}
+	for c, want := range map[string]string{"listen=127.0.0.1:8443": "requires listen on Tailscale", "listen=tailscale:443": "below 1024",
+		"ice-port=8443": "must differ", "also-listen=network": "cannot be changed through the admin socket"} {
+		if r := e.m.Validate(ch(c)); r.OK || !strings.Contains(errorText(r), want) {
+			t.Errorf("%s: %q", c, errorText(r))
+		}
+	}
+	// Once there is an address, the ports are tried on it
+	e = newEnv(t, conf, func(o *Options) {
+		o.ResolveTailscale = func(v string, _ bool) (string, error) { return strings.Replace(v, "tailscale", "127.0.0.1", 1), nil }
+		o.AlsoListen, o.AllowNetwork = "network", []string{"10.8.0.0/24 if:wg0"}
+		o.Prober = fakeProber{busy: map[string]bool{"tcp 127.0.0.1:18443": true, "udp 127.0.0.1:18444": true}}
+	})
+	for _, c := range []string{"listen=tailscale:18443", "ice-port=18444"} {
+		if r := e.m.Validate(ch(c)); r.OK || !strings.Contains(errorText(r), "in use by another program") {
+			t.Errorf("%s: %q", c, errorText(r))
+		}
+	}
+	// Without also-listen the gateway could not start
+	e = newEnv(t, conf, func(o *Options) { o.ResolveTailscale = stopped })
+	if r := e.m.Validate(ch("idle-warn=30s")); r.OK {
+		t.Error("accepted without also-listen")
+	}
+}
+
 func TestValidateRPIDWarning(t *testing.T) {
 	e := newEnv(t, "", nil)
 	r := e.m.Validate(ch("rp-id=localhost.localdomain"))
@@ -634,6 +675,46 @@ func TestConfirmAfterHalfRevert(t *testing.T) {
 	}
 }
 
+// A revert that restored the file but could not remove the pending state, followed by a restart: the gateway runs with
+// the previous settings, so there is nothing left to confirm
+func TestBeginAfterHalfRevert(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	if err := os.WriteFile(e.file, []byte("ice-port = 8444\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layers, err := readTestLayer(e.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m3 := New(Options{Defaults: testDefaults, Layers: layers, WritePath: e.file, StateDir: e.state, Trial: time.Minute, Now: e.clock,
+		Audit: func(ev string, f map[string]any) {
+			e.mu.Lock()
+			e.audit = append(e.audit, auditRec{ev, f})
+			e.mu.Unlock()
+		}})
+	if a := m3.Begin(); a != StartNormal {
+		t.Fatalf("Begin: %v", a)
+	}
+	m3.Listening()
+	if err := m3.Confirm("t"); !errors.Is(err, ErrNoTrial) {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if p, err := LoadPending(e.state); p != nil || err != nil {
+		t.Fatalf("pending %+v %v", p, err)
+	}
+	if l := LoadLast(e.state); l == nil || l.Result != "reverted" || l.Reason != ReasonUnfinished {
+		t.Fatalf("last %+v", l)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	last := e.audit[len(e.audit)-1]
+	if last.event != "settings_revert" {
+		t.Fatalf("the last record is %q", last.event)
+	}
+}
+
 // Another gateway with the same state directory does not overwrite the pending state
 func TestSetKeepsForeignPending(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
@@ -682,6 +763,84 @@ func TestBeginExpiredAndForeign(t *testing.T) {
 	}
 	if p, _ := LoadPending(e2.state); p == nil {
 		t.Fatal("the pending change disappeared")
+	}
+}
+
+// A settings file that was edited after the change is never overwritten or removed, on any of the ways back
+func TestEditedFileIsLeft(t *testing.T) {
+	const edited = "ice-port = 9000\n# mine\n"
+	for _, old := range []string{"ice-port = 8444\n", ""} {
+		for name, back := range map[string]func(*testing.T, *env, *Manager){
+			"timeout": func(t *testing.T, e *env, m *Manager) { e.advance(2 * time.Minute); m.expire() },
+			"start failed": func(t *testing.T, e *env, m *Manager) {
+				if m.StartFailed(errors.New("x")) {
+					t.Fatal("asked to restart")
+				}
+			},
+			"request": func(t *testing.T, e *env, m *Manager) {
+				if err := m.Revert("t"); !errors.Is(err, ErrEdited) {
+					t.Fatalf("Revert: %v", err)
+				}
+			},
+			"next start": func(t *testing.T, e *env, _ *Manager) {
+				e.advance(2 * time.Minute)
+				m := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Now: e.clock, Prober: fakeProber{}})
+				if a := m.Begin(); a != StartNormal || m.Trial() != nil || m.StartFailed(errors.New("x")) {
+					t.Fatalf("Begin %v, trial %v", a, m.Trial())
+				}
+			},
+			"recover": func(t *testing.T, e *env, _ *Manager) {
+				if _, err := Recover(e.state, e.file, e.clock()); !errors.Is(err, ErrEdited) {
+					t.Fatalf("Recover: %v", err)
+				}
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				e := newEnv(t, old, nil)
+				if resp := e.m.Set(ch("ice-port=18444"), true, "t"); resp.Error != "" {
+					t.Fatal(resp.Error)
+				}
+				m := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Trial: time.Minute, Now: e.clock,
+					Prober: fakeProber{}, Restart: func() { e.restarts <- struct{}{} }})
+				m.Begin()
+				m.Listening()
+				if m.Trial() == nil {
+					t.Fatal("nothing is pending")
+				}
+				if err := os.WriteFile(e.file, []byte(edited), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				back(t, e, m)
+				if got := e.read(); got != edited {
+					t.Fatalf("the edited file became %q", got)
+				}
+				if p, err := LoadPending(e.state); p != nil || err != nil {
+					t.Fatalf("still pending: %+v %v", p, err)
+				}
+				if l := LoadLast(e.state); l == nil || l.Result != ResultEdited {
+					t.Fatalf("last %+v", l)
+				}
+				select {
+				case <-e.restarts:
+					t.Fatal("restarted")
+				case <-time.After(20 * time.Millisecond):
+				}
+			})
+		}
+	}
+}
+
+// The state of a version that did not record what it wrote is reverted as before
+func TestRevertWithoutDigest(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	m2.pending.Written = ""
+	if err := os.WriteFile(e.file, []byte("ice-port = 9000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Revert("t"); err != nil || e.read() != "ice-port = 8444\n" {
+		t.Fatalf("Revert: %v, %q", err, e.read())
 	}
 }
 

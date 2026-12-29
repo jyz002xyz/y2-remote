@@ -72,6 +72,8 @@ type serveEnv struct {
 	clock  time.Time
 	cmu    sync.Mutex
 	done   chan struct{}
+	caps   []string        // what the gateway declares at the next connect
+	ctx    context.Context // of the next connect (nil: never ends)
 }
 
 func newServeEnv(t *testing.T) *serveEnv {
@@ -87,6 +89,7 @@ func newServeEnv(t *testing.T) *serveEnv {
 	h.scrollPref = func() (bool, error) { return true, nil }
 	h.readLayout = func(string) (string, error) { return "[('xkb', 'jp')]", nil }
 	h.openLock = func() scene.LockSource { return &fakeLock{l: scene.Unlocked} }
+	h.displayOff = func(context.Context) (bool, error) { return false, nil }
 	h.downloadDir = t.TempDir()
 	h.now = func() time.Time { e.cmu.Lock(); defer e.cmu.Unlock(); return e.clock }
 	e.h = h
@@ -100,11 +103,15 @@ func (e *serveEnv) connect() {
 	ctls, done := make(chan *ipc.Control, 100), make(chan struct{})
 	e.ctls, e.done = ctls, done
 	hc, gc := net.Pipe()
+	ctx := e.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		defer close(done)
-		e.h.serve(context.Background(), hc)
+		e.h.serve(ctx, hc)
 	}()
-	gw, err := ipc.Handshake(gc, ipc.Hello{Role: ipc.RoleGateway}, 3*time.Second)
+	gw, err := ipc.Handshake(gc, ipc.Hello{Role: ipc.RoleGateway, Capabilities: e.caps}, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

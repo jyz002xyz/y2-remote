@@ -46,7 +46,7 @@ func TestTranslateFallsBackToEnglish(t *testing.T) {
 	if got := c.tr("A message without a translation"); got != "A message without a translation" {
 		t.Fatalf("fallback: %q", got)
 	}
-	if got := c.trf("Connected clients: %d", 3); got != "接続中の端末: 3" {
+	if got := c.trf("Connected clients: %d", 3); got != "接続中のデバイス: 3" {
 		t.Fatalf("ja: %q", got)
 	}
 	c.lang = "en"

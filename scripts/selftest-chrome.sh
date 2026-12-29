@@ -77,6 +77,18 @@ pids+=("$intwin_pid")
 Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 low-trust >"$tmp/low-trust.log" 2>&1 &
 low_pid=$!
 pids+=("$low_pid")
+# The sound of the host
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 sound >"$tmp/sound.log" 2>&1 &
+sound_pid=$!
+pids+=("$sound_pid")
+# The own keyboard that comes and goes by itself
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 autokbd >"$tmp/autokbd.log" 2>&1 &
+autokbd_pid=$!
+pids+=("$autokbd_pid")
+# The practice page
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 practice >"$tmp/practice.log" 2>&1 &
+practice_pid=$!
+pids+=("$practice_pid")
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
@@ -590,7 +602,8 @@ fi
 
 # ---- No picture (2026-12-20) ----
 # The notice in the middle of the client when no picture comes: screen (the mock helper starts screen sharing but sends
-# no frame, as a host whose screen gives nothing) and helper (the gateway runs without a helper). In English only
+# no frame, as a host whose screen gives nothing), permission, display_off and failed (the same, and the mock helper
+# tells the reason) and helper (the gateway runs without a helper). In English only
 echo "=== no picture"
 nv_port=${Y2_SELFTEST_NOVIDEO_PORT:-$((port + 30))}
 nv_ok() { echo "  ✔ [no picture] $1"; }
@@ -598,13 +611,15 @@ nv_ng() {
   echo "  ✘ [no picture] $1" >&2
   status=1
 }
-for kind in screen helper; do
+for kind in screen permission display_off failed helper; do
   t4=$tmp/novideo-$kind
   mkdir -p "$t4"
   mkdir -m 700 "$t4/run"
   envs4=(XDG_RUNTIME_DIR="$t4/run" XDG_CONFIG_HOME="$t4/config" XDG_STATE_HOME="$t4/state")
-  if [[ $kind == screen ]]; then
-    env "${envs4[@]}" "$bin"/mockhelper -no-frames >"$t4/mock.log" 2>&1 &
+  if [[ $kind != helper ]]; then
+    reason=$kind
+    [[ $kind == screen ]] && reason=
+    env "${envs4[@]}" "$bin"/mockhelper -no-frames -no-picture "$reason" >"$t4/mock.log" 2>&1 &
     pids+=($!)
   fi
   env "${envs4[@]}" "$bin"/gateway -dev-selftest -config none -web web -listen "127.0.0.1:$nv_port" -ice-port "$((nv_port + 1))" \
@@ -631,7 +646,7 @@ for kind in screen helper; do
   # the next case uses the same port: stop this gateway (and the mock helper) first
   kill "$gw_pid" 2>/dev/null || true
   wait "$gw_pid" 2>/dev/null || true
-  if [[ $kind == screen ]]; then
+  if [[ $kind != helper ]]; then
     kill "${pids[-2]}" 2>/dev/null || true
     wait "${pids[-2]}" 2>/dev/null || true
   fi
@@ -647,6 +662,15 @@ cat "$tmp/interrupt.log" "$tmp/interrupt-windows.log"
 echo "=== a helper that is trusted less (ran beside the checks above)"
 wait "$low_pid" || status=1
 cat "$tmp/low-trust.log"
+echo "=== the sound of the host (ran beside the checks above)"
+wait "$sound_pid" || status=1
+cat "$tmp/sound.log"
+echo "=== the own keyboard by itself (ran beside the checks above)"
+wait "$autokbd_pid" || status=1
+cat "$tmp/autokbd.log"
+echo "=== the practice page (ran beside the checks above)"
+wait "$practice_pid" || status=1
+cat "$tmp/practice.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

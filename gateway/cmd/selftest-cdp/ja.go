@@ -77,7 +77,7 @@ func waitJa(ctx context.Context, cdp *client, name string, ok func(jaState) bool
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return s, fmt.Errorf("%s: on %v, stop %q, reading %d characters, candidates %v (fresh %v)", name, s.On, s.Stop, s.ReadingLen, s.Cands, s.Fresh)
+	return s, fmt.Errorf("%s: on %v, stop %q, reading %d characters, candidates %v (number %d selected, fresh %v)", name, s.On, s.Stop, s.ReadingLen, s.Cands, s.Sel, s.Fresh)
 }
 
 func head(a []string, n int) []string {

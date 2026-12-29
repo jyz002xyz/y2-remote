@@ -89,7 +89,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError) // a mistake in the arguments goes through fail, too
 	sock := flag.String("socket", defSock, "IPC socket to listen on")
+	fail := func(code int) {
+		socks := []string{*sock, defSock}
+		if v, ok := conffile.Explicit(os.Args[1:], "socket"); ok { // the arguments may not have been parsed yet
+			socks = append(socks, v)
+		}
+		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, socks...)
+		os.Exit(code)
+	}
 	capture := flag.String("capture", mutter.CaptureAuto, "screen capture method: auto (virtual monitor if there is no physical monitor, i.e. in a headless session; otherwise the physical monitor) / monitor / virtual")
 	monitor := flag.String("monitor", "", "connector name used for physical monitor capture (e.g. eDP-1, HDMI-1); empty means the primary monitor")
 	virtualSize := flag.String("virtual-size", defaultVirtualSize, "size of the virtual monitor (WIDTHxHEIGHT, scale 1); the refresh rate is -fps")
@@ -102,14 +111,20 @@ func main() {
 	gst := flag.String("gst", "gst-launch-1.0", "gst-launch-1.0 executable")
 	cursorMode := flag.String("cursor", cursorAuto, "cursor handling: auto (if y2-capture is usable, receive it as metadata and draw it on the client; otherwise draw it into the video) / embedded (draw it into the video)")
 	captureBin := flag.String("capture-bin", "", "y2-capture executable (empty means y2-capture in the same directory as helper-linux)")
+	sound := flag.Bool("sound", true, "send what this computer plays when a device asks for it; false refuses it whatever the gateway says")
+	lockAfter := flag.String("lock-after-use", lockOff, "lock the desktop a minute after the last device has left: off / headless (only a headless session, which can be unlocked from a device) / any (also the desktop in front of the machine, which then CANNOT be used from a device until someone unlocks it there)")
 	debug := flag.Bool("debug", false, "write debug logs (input type and code; never the content of TEXT)")
 	flag.String(conffile.FlagName, "", "config file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("helper"), " and ")+")")
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
-		os.Exit(2)
+		fail(2)
 	}
-	flag.Parse()
+	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	} else if err != nil {
+		fail(2)
+	}
 
 	level := slog.LevelInfo
 	if *debug {
@@ -124,42 +139,50 @@ func main() {
 	paste, err := inject.PasteKeys(*pasteSpec)
 	if err != nil {
 		log.Error("invalid paste keys", "err", err)
-		os.Exit(2)
+		fail(2)
 	}
 	if *fps < 1 || *fps > 60 {
 		log.Error("fps must be between 1 and 60", "fps", *fps)
-		os.Exit(2)
+		fail(2)
 	}
 	vw, vh, err := parseSize(*virtualSize)
 	if err != nil {
 		log.Error("invalid -virtual-size", "err", err)
-		os.Exit(2)
+		fail(2)
 	}
 	switch *capture {
 	case mutter.CaptureAuto, mutter.CaptureMonitor, mutter.CaptureVirtual:
 	default:
 		log.Error("-capture must be auto, monitor or virtual", "capture", *capture)
-		os.Exit(2)
+		fail(2)
 	}
 	switch *encoder {
 	case video.Auto, video.VA, video.X264:
 	default:
 		log.Error("-encoder must be auto, va or x264", "encoder", *encoder)
-		os.Exit(2)
+		fail(2)
 	}
 	switch *textMethod {
 	case "auto", "ibus", "clipboard":
 	default:
 		log.Error("-text-method must be auto, ibus or clipboard", "text_method", *textMethod)
-		os.Exit(2)
+		fail(2)
+	}
+	switch *lockAfter {
+	case lockOff, lockHeadless:
+	case lockAny:
+		log.Warn("the desktop will be locked after use; the one in front of the machine then has to be unlocked there before a device can use it again")
+	default:
+		log.Error("-lock-after-use must be off, headless or any", "lock_after_use", *lockAfter)
+		fail(2)
 	}
 	if _, err := exec.LookPath(*gst); err != nil {
 		log.Error("gst-launch-1.0 not found (see scripts/setup-helper-linux.sh)", "err", err)
-		os.Exit(1)
+		fail(1)
 	}
 	if *cursorMode != cursorAuto && *cursorMode != cursorEmbedded {
 		log.Error("-cursor must be auto or embedded", "cursor", *cursorMode)
-		os.Exit(2)
+		fail(2)
 	}
 	capPath := ""
 	if *cursorMode == cursorAuto {
@@ -169,7 +192,7 @@ func main() {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		log.Error("cannot determine the home directory (needed for files received from the client)", "err", err)
-		os.Exit(1)
+		fail(1)
 	}
 	h := &helper{
 		log: log,
@@ -177,6 +200,8 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
+		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}, note: lockNote(*sock)},
+		canSound:    soundUsable(*sound, capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
 		downloadDir: filepath.Join(home, "Downloads", "y2-remote"),
@@ -185,7 +210,7 @@ func main() {
 		state, err := ibus.StatePath()
 		if err != nil {
 			log.Error("cannot determine where to record the IBus engine", "err", err)
-			os.Exit(1)
+			fail(1)
 		}
 		h.keeper = newKeeper(state, log)
 		// If a previous abnormal exit failed to restore the IBus engine, restore it with a non-registering connection
@@ -201,7 +226,7 @@ func main() {
 	l, err := ipc.Listen(*sock)
 	if err != nil {
 		log.Error("cannot open the socket", "err", err)
-		os.Exit(1)
+		fail(1)
 	}
 	log.Info("listening", "socket", *sock, "backend", h.opener.Name(), "encoder", *encoder,
 		"capture", *capture, "cursor", orDefault(capPath, "embedded"), "monitor", orDefault(*monitor, "primary"), "virtual_size", fmt.Sprintf("%dx%d", vw, vh), "text_method", *textMethod, "dbus", os.Getenv("DBUS_SESSION_BUS_ADDRESS"))
@@ -209,6 +234,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); l.Close() }()
+	h.lockOwed()
 
 	var busy atomic.Bool
 	for {
@@ -230,10 +256,12 @@ func main() {
 			h.serve(ctx, c)
 		}()
 	}
-	// Wait for serve's cleanup (release everything and stop the session) to finish
-	for i := 0; i < 50 && busy.Load(); i++ {
+	// Wait for serve's cleanup (release everything and stop the session) to finish. Stopping the encoder alone may take
+	// 5 seconds, and only after all of it is it known whether a lock is due
+	for i := 0; i < 200 && busy.Load(); i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
+	h.lockAtExit()
 	if h.keeper != nil {
 		// Close the registering connection. Closing it unsets the global engine, so check and set it again with a
 		// non-registering connection
@@ -302,6 +330,7 @@ type helper struct {
 	log           *slog.Logger
 	opener        backend.Opener
 	captureBroken atomic.Bool // y2-capture became unusable (later sessions draw the cursor into the video)
+	noFit         atomic.Bool // y2-capture gave no video at a size that the client chose (fit.go)
 	enc           *video.Encoder
 	paste         []uint32
 	textMethod    string       // -text-method
@@ -313,7 +342,15 @@ type helper struct {
 	runVideo   func(ctx context.Context, st backend.Stream, info func(video.Info), out func(video.Frame) error) error // encoder
 	scrollPref func() (natural bool, err error)                                                                       // host scroll setting
 	readLayout keylayout.Reader                                                                                       // host input sources
+	runSound   func(ctx context.Context, out func(pts uint64, packet []byte) error) error                             // sound.go
 	now        func() time.Time
+	displayOff func(ctx context.Context) (bool, error) // nopicture.go
+
+	noPictureEvery time.Duration // for tests (0: the constant of the same name)
+
+	canSound bool // y2-capture can record the host's sound
+
+	after afterUse // lockafter.go
 
 	// closedUntold: sharing was stopped on the host, but the connection ended before the gateway was told. The next
 	// capture_start is answered with capture_closed. Used only by serve, which runs once at a time
@@ -398,10 +435,13 @@ type capture struct {
 	methods   []string
 	committer inject.TextCommitter // destination used by the IBus method
 
+	sound        *soundRun          // recording of the host's sound (nil: never asked for)
 	clip         *clipshare.Manager // clipboard sharing
 	scene        *scene.Tracker     // secure input scene
 	securePeriod uint64             // last scene period counted in secure_input_sends
 	focusMoved   time.Time          // when a click, Tab or Enter was injected last (ibus.Committer.ToPassword)
+	fieldOn      bool               // the gateway wants to know the focus (watchField)
+	fieldLook    <-chan time.Time   // when to look for it again
 	passwordRun  bool               // no text for an ordinary field came since text for a password field was counted
 
 	// Host cursor (cursor_metadata). cursorModes are the drawing modes usable in this session (ipc.CursorMode*)
@@ -464,15 +504,20 @@ type link struct {
 // keyUnknown is evdev's KEY_UNKNOWN, which no keyboard layout gives a meaning.
 const keyUnknown = 240
 
-// addKeyboard makes Mutter add its virtual keyboard before the user types. A headless session has no other keyboard, and
-// when the first key adds one, the focused window loses the focus for a moment: the first letter was usually lost
-// (measured 2026-12-26, GNOME 50 with Chrome). Not on a desktop with a real screen, which a key would wake up.
-func (h *helper) addKeyboard(sess backend.Session) {
+// addDevices makes Mutter add its virtual keyboard and pointer before the user types or taps. A headless session has no
+// others, and when the first key adds the keyboard, the focused window loses the focus for a moment: the first letter was
+// usually lost (measured 2026-12-26, GNOME 50 with Chrome). When the first tap adds the pointer, it is over before the
+// applications have taken notice of the pointer, and was always lost (measured 2026-12-28, GNOME 50 with GTK 4; a mouse
+// moves before it clicks). A scroll by nothing adds it. Not on a desktop with a real screen, which a key would wake up.
+func (h *helper) addDevices(sess backend.Session) {
 	if st := sess.Stream(); !st.Virtual && !strings.HasPrefix(st.Name, "Meta-") { // Meta-N: Mutter's virtual monitors
 		return
 	}
 	if err := errors.Join(sess.Key(keyUnknown, true), sess.Key(keyUnknown, false)); err != nil {
 		h.log.Warn("cannot prepare the virtual keyboard; the first key may be lost", "err", err)
+	}
+	if err := sess.AxisSmooth(0, 0); err != nil {
+		h.log.Warn("cannot prepare the virtual pointer; the first tap may be lost", "err", err)
 	}
 }
 
@@ -494,7 +539,7 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 	h.log.Info("screen sharing session started (GNOME shows an indicator in the top bar)",
 		"monitor", st.Name, "virtual", st.Virtual, "size", fmt.Sprintf("%dx%d", st.Width, st.Height),
 		"pointer", fmt.Sprintf("%.0fx%.0f", st.PointerWidth, st.PointerHeight), "node", st.Node, "cursor_metadata", st.CursorMetadata)
-	h.addKeyboard(sess)
+	h.addDevices(sess)
 	cp := &capture{sess: sess, in: inject.New(sess, h.log, h.paste), encDone: make(chan struct{}), badShapes: map[uint32]bool{}}
 	h.setupText(cp)
 	if cm, ok := cp.committer.(*ibus.Committer); ok {
@@ -532,20 +577,37 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 			}
 		}
 	}()
+	if st.Resizable {
+		h.enc.Resize(st.Width, st.Height)
+	}
 	run := h.runVideo
 	if run == nil {
 		run = h.enc.Run
 	}
+	var seen atomic.Bool // a video frame came
+	go h.watchFirstFrame(cctx, c, st, &seen)
 	go func() {
 		defer close(cp.encDone)
+		// Until the first picture of a new size, the monitor has the old one, and so have the clicks
+		var sized *video.Info
 		err := run(cctx, st, func(i video.Info) {
+			sized = &i
 			h.log.Info("video parameters", "encoder", i.Encoder, "size", fmt.Sprintf("%dx%d", i.Width, i.Height), "fps", i.FPS)
 			_ = c.Send(&ipc.Control{Kind: ipc.CtrlVideoInfo, Width: i.Width, Height: i.Height, FPS: i.FPS, Encoder: i.Encoder})
 		}, func(f video.Frame) error {
+			seen.Store(true)
+			if sized != nil {
+				noteSize(sess, *sized)
+				sized = nil
+			}
 			return c.Send(&ipc.VideoFrame{PTSMicros: f.PTSMicro, Keyframe: f.Keyframe, Data: f.Data})
 		})
 		if err != nil && cctx.Err() == nil {
-			if errors.Is(err, video.ErrCaptureBroken) {
+			if errors.Is(err, video.ErrCaptureBroken) && st.Resizable {
+				// Try the usual size before giving up y2-capture: the next connection does not declare fit_screen
+				h.noFit.Store(true)
+				h.log.Warn("no video at the size that the client chose; back to the usual size until the helper is restarted; closing the connection to recreate the session", "err", err)
+			} else if errors.Is(err, video.ErrCaptureBroken) {
 				// From now on draw the cursor into the video (the gateway's reconnect recreates the session in that mode)
 				h.captureBroken.Store(true)
 				h.log.Warn("y2-capture is not usable; falling back to drawing the cursor into the video; closing the connection to recreate the session", "err", err)
@@ -553,6 +615,7 @@ func (h *helper) startCapture(ctx context.Context, l *link) (*capture, error) {
 				// Do not continue while video cannot be sent. Close the connection and start again on the gateway's
 				// reconnect (which sends capture_start again)
 				h.log.Warn("video output stopped; closing the connection", "err", err)
+				h.sendNoPicture(c, ipc.NoPictureFailed)
 			}
 			c.Close()
 		}
@@ -752,6 +815,7 @@ func releaseAll(cp *capture, private bool) string {
 // by and reason only say who ended it and why (no content). private: the last input came from the key-input field.
 func (h *helper) stopCapture(cp *capture, by, reason string, private bool) {
 	h.log.Info("released all pressed inputs", "reason", reason, "released", releaseAll(cp, private))
+	cp.sound.stop()
 	cp.cancel()
 	if cp.clip != nil {
 		cp.sess.WatchClipboard(nil)
@@ -766,6 +830,7 @@ func (h *helper) stopCapture(cp *capture, by, reason string, private bool) {
 	if cp.scene != nil {
 		if h.keeper != nil {
 			h.keeper.WatchPassword(nil)
+			h.keeper.WatchField(nil)
 		}
 		cp.scene.Close()
 	}
@@ -806,6 +871,20 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 		// y2-capture is usable (if it becomes unusable the connection is closed, and the next one does not declare it)
 		caps = append(caps, ipc.CapCursorMetadata)
 	}
+	if h.canSound {
+		caps = append(caps, ipc.CapSound)
+	}
+	fit := h.canFit(ctx)
+	if fit {
+		caps = append(caps, ipc.CapFitScreen)
+	}
+	h.setScreen(nil, 0, 0) // every connection starts with the usual size
+	if h.locksOut(ctx) {
+		caps = append(caps, ipc.CapLocksOut)
+	}
+	if h.keeper != nil {
+		caps = append(caps, ipc.CapTextField)
+	}
 	// The host's keyboard layout (GNOME input sources), checked on every gateway connection
 	readLayout := h.readLayout
 	if readLayout == nil {
@@ -843,6 +922,9 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			reason := "ipc_disconnect"
 			if ctx.Err() != nil {
 				reason = "shutdown"
+				h.after.mu.Lock()
+				h.after.cut = true
+				h.after.mu.Unlock()
 			}
 			h.stopCapture(cp, endedByHelper, reason, l.keyField)
 			select {
@@ -850,6 +932,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 				h.reportClosedOutside(l)
 			default:
 			}
+			h.deviceLeft()
 		}
 	}()
 
@@ -876,11 +959,20 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 	}()
 	for {
 		var closedOutside <-chan struct{}
+		var fieldLook <-chan time.Time
 		if cp != nil {
-			closedOutside = cp.sess.Done()
+			closedOutside, fieldLook = cp.sess.Done(), cp.fieldLook
 		}
 		var m ipc.Message
 		select {
+		case <-fieldLook:
+			cp.fieldLook = nil
+			select {
+			case <-closedOutside: // no longer ours: the next round ends it
+			default:
+				h.lookField(cp)
+			}
+			continue
 		case m = <-msgs:
 			// select takes either one when both are ready: what waited behind the stop must not be put into the host any
 			// more (committed text does not go through the session, which would refuse it)
@@ -920,22 +1012,33 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 				h.log.Info("screen sharing start requested (a client connected)")
 				var err error
 				l.keyField = false // key_source starts as direct in every screen sharing period
+				lockDue := h.deviceCame()
 				cp, err = h.startCapture(ctx, l)
 				if errors.Is(err, backend.ErrClosedOutside) {
 					// Stopped on the host while it was starting
 					h.log.Info("screen sharing was stopped on the host while it was starting")
 					cp = nil
 					h.reportClosedOutside(l)
+					if lockDue {
+						h.deviceLeft()
+					}
 					endLockWatch = h.reportLock(ctx, l)
 				} else if err != nil {
 					h.log.Error("cannot start the screen sharing session", "err", err)
 					cp = nil
+					if lockDue {
+						h.deviceLeft()
+					}
 					// GNOME does not share the machine's own screen while it is locked: tell the client that this is why
 					// there is no picture (not logged, as in startClipboard)
 					if err := l.send(&ipc.Control{Kind: ipc.CtrlInputScene, Scene: h.lockScene(ctx)}); err != nil {
 						h.log.Debug("cannot send input_scene", "err", err)
 					}
+					h.sendStartFailed(ctx, c)
 				} else {
+					if h.after.on() {
+						h.keepNote(time.Time{})
+					}
 					sendTextMethod(c, cp)
 					h.sendScrollPref(c)
 					sendCursorMode(c, cp)
@@ -952,11 +1055,22 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 					endLockWatch = h.reportLock(ctx, l)
 				default:
 				}
+				h.deviceLeft()
 				cp = nil
 			}
 			continue
 		}
 		if h.handleLink(l, cp, m) {
+			continue
+		}
+		if ctl, ok := isSetScreen(m); ok {
+			if fit {
+				h.setScreen(cp, ctl.Width, ctl.Height)
+			}
+			continue
+		}
+		if ctl, ok := m.(*ipc.Control); ok && ctl.Kind == ipc.CtrlSetSound {
+			h.setSound(ctx, l, cp, *ctl.Active && h.canSound)
 			continue
 		}
 		if ctl, ok := m.(*ipc.Control); ok && ctl.Kind == ipc.CtrlSetTextMethod {
@@ -992,8 +1106,10 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 // creates a new session, unless the limit of external closes was reached.
 func (h *helper) endClosedOutside(l *link, cp *capture) {
 	cp.cancel() // no more video
+	cp.sound.end()
 	h.reportClosedOutside(l)
 	h.stopCapture(cp, endedByExternal, "session_closed", l.keyField)
+	h.deviceLeft()
 }
 
 // reportClosedOutside counts a close from outside and sends capture_closed.
@@ -1027,14 +1143,61 @@ func (h *helper) refuseStart(l *link) {
 	h.closedUntold = false // a stop that was still to be told is told with it
 }
 
+// watchField starts or stops telling the gateway whether a text field has the focus (text_field), until screen sharing
+// ends. Not logged, and only possible while IBus gives this helper the fields.
+func (h *helper) watchField(l *link, cp *capture, on bool) {
+	if h.keeper == nil {
+		return
+	}
+	if !on || cp == nil || !cp.ibusOn {
+		h.keeper.WatchField(nil)
+		if cp != nil {
+			cp.fieldOn, cp.fieldLook = false, nil
+		}
+		return
+	}
+	cp.fieldOn = true
+	h.keeper.WatchField(func(focused bool) {
+		if err := l.send(&ipc.Control{Kind: ipc.CtrlTextField, Active: &focused}); err != nil {
+			h.log.Debug("cannot send text_field", "err", err)
+		}
+	})
+}
+
+// fieldLookAfter is how long after a click, Tab or Enter lookField is called: by then the application has moved the focus,
+// and GNOME Shell has selected the engine for it.
+const fieldLookAfter = 200 * time.Millisecond
+
+// movedFocus notes that a click, Tab or Enter was injected.
+func (cp *capture) movedFocus() {
+	cp.focusMoved = time.Now()
+	if cp.fieldOn {
+		cp.fieldLook = time.After(fieldLookAfter)
+	}
+}
+
+// lookField finds the focus again if GNOME Shell selected another engine, as it does in password fields. Input that
+// arrives meanwhile waits: keys typed while the engine changes can get lost.
+func (h *helper) lookField(cp *capture) {
+	cp.fieldLook = nil
+	if cm, ok := cp.committer.(*ibus.Committer); ok && cp.fieldOn {
+		if sc, _ := cp.scene.Scene(); sc != ipc.SceneLocked {
+			cm.LookField()
+		}
+	}
+}
+
 // handleLink handles messages that concern the gateway connection or clipboard sharing rather than input: host_layout,
-// input_counts_request, CLIP_CONTROL and CLIP_DATA. It reports whether m was one of them.
+// watch_field, input_counts_request, CLIP_CONTROL and CLIP_DATA. It reports whether m was one of them.
 func (h *helper) handleLink(l *link, cp *capture, m ipc.Message) bool {
 	switch v := m.(type) {
 	case *ipc.Control:
 		switch v.Kind {
 		case ipc.CtrlHostLayout:
 			l.layout = v.Layout
+			return true
+		case ipc.CtrlWatchField:
+			h.watchField(l, cp, *v.Active)
 			return true
 		case ipc.CtrlKeySource:
 			// Sent on the same ordered stream as KEY: applies to the KEY messages that follow
@@ -1130,7 +1293,7 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		}
 		cp.moves.Injected(v.X, v.Y)
 		err = in.Button(v.X, v.Y, v.Buttons)
-		cp.focusMoved = time.Now()
+		cp.movedFocus()
 	case *ipc.Wheel:
 		sc, _ := cp.scene.Scene()
 		if secure = scene.Secure(sc); !secure {
@@ -1140,7 +1303,7 @@ func (h *helper) handle(l *link, cp *capture, m ipc.Message) {
 		err = in.Wheel(v.X, v.Y, v.DX, v.DY)
 	case *ipc.Key:
 		if v.Code == "Tab" || v.Code == "Enter" || v.Code == "NumpadEnter" {
-			cp.focusMoved = time.Now()
+			cp.movedFocus()
 		}
 		sc, period := cp.scene.Scene()
 		if secure = scene.Secure(sc); secure {

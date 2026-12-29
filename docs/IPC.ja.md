@@ -74,6 +74,7 @@ v0 からの変更点は [7 章](#7-v0-との差分) にまとめた。v0 と v1
 | 0x0A | CURSOR_STATE | helper | なし | バイナリ 13 バイト。2026-12-15 追加 |
 | 0x0B | CLIP_CONTROL | 両方（向きは種別ごとに決まる） | なし | JSON。2026-12-19 追加（9.1 節） |
 | 0x0C | CLIP_DATA | 両方 | なし | バイナリ（14 バイト＋1〜16384 バイト）。2026-12-19 追加（9.1 節） |
+| 0x0D | AUDIO_FRAME | helper | なし | バイナリ（8 バイト＋1〜1276 バイト）。2026-12-27 追加（9.5 節） |
 
 受信側は送信者の役割を確認する。役割が送れない種別を受け取ったら切断する。例：ヘルパーから KEY が届いた、ゲートウェイから VIDEO_FRAME が届いた、など。
 
@@ -96,7 +97,7 @@ JSON の payload はすべて厳格に解釈する。具体的には、UTF-8 と
 | host_layout | string（省略可） | helper だけ（2026-12-19 追加）。helper が調べたホストのキー配列：`us`、`jp`、ほかの xkb の名前（`gb`、`us+dvorak` など）、わからなければ省略。印字できる ASCII で 64 バイトまで。ゲートウェイは `host-layout` が設定されていないときに使う（docs/CONFIGURATION.ja.md） |
 | host_layout_from | string（省略可） | helper だけ。`host_layout` をどこから調べたか（ログ用。例：`mru-sources ibus:anthy -> sources xkb:jp`）。印字できる ASCII で 200 バイトまで |
 
-既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）。
+既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）、`sound`（2026-12-27 追加。9.5 節）、`fit_screen`（2026-12-28 追加。9.6 節）、`locks_out`（2026-12-28 追加。使い終わるとヘルパーが画面をロックし、端末からは解除できない。クライアントが知らせを出すだけで、ほかの動きは変わらない）、`text_field`（2026-12-28 追加。9.7 節）。
 
 `capture_on_demand`：ヘルパーは、接続しただけでは画面の取得と入力の注入を始めず、CONTROL の `capture_start` を受けてから始め、`capture_stop`（または切断）で止める。ゲートウェイは、認証済みのクライアント（画面共有の WebSocket）が 1 つ以上になったときに `capture_start` を、0 になったときに `capture_stop` を送る。ヘルパーが再接続したときは、クライアントがいれば `capture_start` を送り直す。画面の取得をしていない間にヘルパーが受け取った入力は捨てる。宣言しないヘルパー（モックなど）には送らず、従来どおり接続中ずっと映像を受け取る。
 
@@ -205,7 +206,7 @@ JSON。`type` で種別を表す。未知の種別と、種別に合わないフ
 | `text_method` | helper → gateway | method、methods（1〜2 個、重複なし、method を含む） | 現在の確定文字列の入れ方と、使える方法（同上） |
 | `set_cursor_mode` | gateway → helper | mode（`client` / `embedded`） | カーソルの描き方の切り替えを求める（`cursor_metadata` のヘルパーだけに送る。2026-12-15 追加） |
 | `cursor_mode` | helper → gateway | mode、modes（1〜2 個、重複なし、mode を含む） | 現在のカーソルの描き方と、使える描き方。画面共有の開始時と変更時に送る（同上） |
-| `ime_reverted` | helper → gateway | なし | ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていたため、確定文字列を渡す前に y2-remote-commit に戻したことの知らせ（2026-12-19 追加）。戻すたびに送る。ゲートウェイはクライアントの control チャネルへ `{"type":"ime_reverted"}` を中継し、クライアントは接続ごとに一度だけ「ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください」と数秒出す。capability は要らない（送らないヘルパーとはこれまでどおり） |
+| `ime_reverted` | helper → gateway | なし | ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていたため、確定文字列を渡す前に y2-remote-commit に戻したことの知らせ（2026-12-19 追加）。戻すたびに送る。ゲートウェイはクライアントの control チャネルへ `{"type":"ime_reverted"}` を中継し、クライアントは接続ごとに一度だけ「ホストの入力ソースは使えません。日本語はこのデバイスの IME で変換・確定してください」と数秒出す。capability は要らない（送らないヘルパーとはこれまでどおり） |
 | `text_undelivered` | helper → gateway | なし | ホストでフォーカスのある文字の入力先がないため、確定文字列を捨てたことの知らせ（helper-linux：IBus のエンジンにフォーカスのある入力先がない。2026-12-21 追加）。1 秒に 1 回まで。文字の中身は含まない。ゲートウェイはクライアントの control チャネルへ `{"type":"text_undelivered"}` を中継し（ログには出さない）、クライアントは「ホストで文字の入力欄が選ばれていないため、文字を送れませんでした」と数秒出す。capability は要らない |
 | `scroll_pref` | helper → gateway | natural（真偽値、必須。ほかの種別では指定しない） | ホストのタッチパッドの「自然なスクロール」の設定（2026-12-15 追加）。ヘルパーは画面の取得の開始時に知らせる（読めなければ知らせない）。ゲートウェイはクライアントへ中継し、最後の通知を覚えておいて control チャネルが開いたときにも送る。クライアントは 2 本指のスクロールの向きをこれに合わせる |
 
@@ -418,7 +419,8 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
 
 クライアントは、映像が今のものでなくなったら（共有が止められた、ヘルパーがいない、接続が切れた）すぐに覆い、新しいフレームが
 来たら見せる。代わりに理由を出す：ホストで止められた、ヘルパーが接続していない、ホストがロックされている、ゲートウェイに
-つながっていない。画面の消灯・許可の取り消し・取り込みの失敗は、ヘルパーが知らせないため、1 つの文にまとめる。
+つながっていない。ヘルパーが理由を知らせたとき（`no_picture`、9.4 節）は、画面の消灯・画面収録の許可がない・取り込みの失敗も
+分けて出す。知らせがなければ、この 3 つは 1 つの文にまとめる。
 
 ### 9.4 Windows と macOS：platform `windows`、確定文字列の方式 `keyevent`、capability `secure_desktop`
 
@@ -443,8 +445,49 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
   とみなす。窓やプログラムの名前は決して含めない。ゲートウェイは変化ごとにログに書き（`blocked=true|false`）、取得が止まるか
   ヘルパーが切れるまで状態を保ち、クライアントへ `{"type":"input_blocked","active":…}` を中継し、control チャネルが開いたときに
   `true` を送り直す。クライアントは、続いている間、知らせを出す
+- CONTROL `no_picture`（helper → gateway、すべてのホスト、フィールド `reason`：必須。2026-12-28 追加）：画面共有を求められたのに
+  映像がない理由。`permission`：システムが画面収録を許可していない（macOS）。`display_off`：画面が消えている（Linux、macOS）。
+  `failed`：取り込みか符号化に失敗した。ヘルパーは、理由が分かるときだけ、HELLO で capability `no_picture` を宣言した
+  ゲートウェイにだけ送る（古いゲートウェイは、知らない CONTROL を受け取ると接続を閉じるため）。エラーの文はヘルパーのログにだけ残す。
+  ゲートウェイは、クライアントへ `{"type":"no_picture","reason":…}` を中継し、control チャネルが開いたときに送り直す。
+  次の映像のフレームが来たら終わる（`reason` が空になる）。失敗した後、ヘルパーは接続を閉じるので、つなぎ直しても理由は残す
 
-### 9.5 引き続き予定（設計のみ）
+### 9.5 ホストの音：AUDIO_FRAME（0x0D）、capability `sound`
+
+2026-12-27 追加。働きは [ARCHITECTURE.ja.md](ARCHITECTURE.ja.md#音) を見てください。
+
+- CONTROL `set_sound`（gateway → helper。`active`：真偽値、必須）：端末がホストの音を求めている、または求めなくなった。`sound` を宣言したヘルパーにだけ送る。
+  `active` が `true` になるまで、ヘルパーは何も取り込まない。画面共有は毎回、音なしで始まる。端末がまだ求めていれば、ゲートウェイがもう一度送る
+- CONTROL `sound_state`（helper → gateway。`active`：真偽値、必須）：ヘルパーがいま音を送っているかどうか。`set_sound` への答えとして送り、取り込みがひとりでに終わったときにも送る。
+  ゲートウェイはクライアントに中継する
+- AUDIO_FRAME（helper → gateway）：時刻（マイクロ秒、uint64 BE。取り込みの始まりからの、音だけの時計）と、Opus のパケット 1 個（48 kHz、ステレオ、20 ms）。
+  ゲートウェイはパケットの中身を変えずに渡す。どの端末も求めていないものは捨て、
+  `active` が `false` の `set_sound` をもう一度送る（多くても 1 秒に 1 回）。`sound` を宣言していないヘルパーからのものは無視する
+
+### 9.6 ホストの画面の大きさ：CONTROL `set_screen`、capability `fit_screen`
+
+2026-12-28 追加。働きは [ARCHITECTURE.ja.md](ARCHITECTURE.ja.md#画面の大きさ) を見てください。
+
+- 大きさを選べる仮想の画面を共有するヘルパーが、`fit_screen` を宣言する。helper-linux は、ゲートウェイがつながるたびにモニターの有無を見て決める
+- `set_screen`（gateway → helper。`width` と `height`）：端末に合わせた大きさ。各辺は 320〜3840 の偶数で、全体で 3840 × 2160 画素まで。
+  両方がなければ（0 × 0）、いつもの大きさ（`virtual-size`）。ゲートウェイがつなぐたびに、いつもの大きさから始まる
+- ゲートウェイは、ヘルパーが持っている大きさと違うときに、`capture_start` の前に送る。画面を共有している間は、選んだ大きさどうしの変更なら `set_screen` だけを送り、
+  いつもの大きさとの間の変更なら `capture_stop`・`set_screen`・`capture_start` を送る。ヘルパーは、新しい映像の大きさを `video_info` で知らせる
+- クライアントは、`/ws?screen=幅x高さ`（正しくなければ、いつもの大きさ）と、control チャネルの `{"type":"set_screen","width":…,"height":…}` で求める。
+  クライアントに送る `helper` には `fit_screen`（真偽値）が付く。聞くのは、いまの接続からのものだけ
+
+### 9.7 ホストの入力欄のフォーカス：capability `text_field`
+
+2026-12-28 追加。自前のキーボードを自動で出し入れするために使う（[SETTINGS.ja.md](SETTINGS.ja.md#自前のキーボード) の「自動で表示」）。
+
+- CONTROL `watch_field`（gateway → helper。`active`：真偽値、必須）：入力欄にフォーカスがあるかを端末が知りたい、または知らなくてよくなった。
+  `text_field` を宣言したヘルパーにだけ送り、`helper-trust = low` のときは送らない。`active` が `true` になるまで、ヘルパーは何も知らせない。
+  画面共有は毎回、知らせない状態で始まる。端末がまだ求めていれば、ゲートウェイがもう一度送る
+- CONTROL `text_field`（helper → gateway。`active`：真偽値、必須）：入力欄にフォーカスがあるかどうか。頼まれたときにすでにあればすぐに、その後は変わるたびに送る。
+  欄やアプリのことは何も含めず、どちらの側もログに書かない。ゲートウェイは、求めた端末にだけ中継し（`{"type":"text_field","active":…}`）、
+  それ以外は捨てる。Linux では IBus から分かるので、確定した文字の入れ方が IBus の間だけ使える
+
+### 9.8 引き続き予定（設計のみ）
 
 | 項目 | 設計の文書 | 要点 |
 |---|---|---|

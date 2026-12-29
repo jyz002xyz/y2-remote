@@ -721,7 +721,15 @@ test('reading: refused, refused again, blocked; closing and a successful read st
   assert.deepEqual(await refuse(), ['panel refused']);
   e.fire(C.ASK_REFUSED_MS);
   assert.deepEqual([e.take(), e.timers.size], [['panel '], 0]);
-  e.read = () => { throw new Error('no such function'); };
+  a.stay();
+  assert.equal(e.timers.size, 0, 'nothing is shown');
+  await refuse();
+  const [old] = e.timers.keys();
+  a.stay();
+  assert.deepEqual([e.take(), e.timers.size, e.timers.has(old)], [[], 1, false], 'the time starts again');
+  a.close();
+  e.take();
+  e.read =() => { throw new Error('no such function'); };
   assert.equal(await a.run(), undefined);
   assert.deepEqual(e.take(), ['panel refused']);
 });
@@ -754,6 +762,11 @@ test('reading: the texts by browser, in both languages', () => {
     for (const state of ['waiting', 'refused', 'again', 'blocked']) {
       for (const touch of [true, false]) assert.ok(ja[C.askMessage(state, { family, touch }).key], `${family} ${state}`);
     }
+  }
+  assert.match(C.askMessage('again', { family: 'webkit', touch: true }).key, /box below/);
+  for (const s of ['', 'waiting', 'refused', 'again', 'blocked']) {
+    assert.equal(C.askBox(s, true), s === 'again' || s === 'blocked', s);
+    assert.ok(!C.askBox(s, false), s);
   }
   assert.match(I.text(C.askMessage('waiting', { family: 'webkit' }), true), /"Paste"/);
   assert.match(I.text(C.askMessage('waiting', { family: 'chromium' }), true), /"Allow"/);

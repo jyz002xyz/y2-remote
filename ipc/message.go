@@ -175,6 +175,38 @@ func hasStartCode(b []byte) bool {
 	return bytes.HasPrefix(b, []byte{0, 0, 1}) || bytes.HasPrefix(b, []byte{0, 0, 0, 1})
 }
 
+// ---- AUDIO_FRAME ----
+
+// AudioFrame is one Opus packet: 20 ms of the host's sound, 48 kHz, two channels.
+type AudioFrame struct {
+	PTSMicros uint64
+	Data      []byte
+}
+
+// MaxAudioData is the longest Opus packet accepted (RFC 6716, section 3.4: one frame has at most 1275 bytes).
+const MaxAudioData = 1276
+
+func (*AudioFrame) Type() MsgType { return TypeAudioFrame }
+
+func (a *AudioFrame) Validate() error {
+	if len(a.Data) == 0 || len(a.Data) > MaxAudioData {
+		return invalid("AUDIO_FRAME with %d bytes of sound", len(a.Data))
+	}
+	return nil
+}
+
+func (a *AudioFrame) appendPayload(dst []byte) ([]byte, error) {
+	return append(binary.BigEndian.AppendUint64(dst, a.PTSMicros), a.Data...), nil
+}
+
+func decodeAudioFrame(p []byte) (*AudioFrame, error) {
+	if len(p) < 8 {
+		return nil, invalid("AUDIO_FRAME is too short (%d bytes)", len(p))
+	}
+	a := &AudioFrame{PTSMicros: binary.BigEndian.Uint64(p[:8]), Data: p[8:]}
+	return a, a.Validate()
+}
+
 // ---- Input sequence numbers ----
 
 // Sequenced is an input message that carries a sequence number (BUTTON / WHEEL / KEY / TEXT).
@@ -493,7 +525,53 @@ const (
 	// added 2026-12-19): source. The gateway sends it only when the source changes, on the same ordered stream as
 	// the KEY messages, so the helper can leave keys typed in the key-input field out of its counts.
 	CtrlKeySource = "key_source"
+	// Host sound (sound capability, added 2026-12-27): active. set_sound (gateway -> helper) starts or stops sending
+	// it; sound_state (helper -> gateway) says whether it is being sent: after every set_sound, and when it ends by
+	// itself. Off is assumed when screen sharing starts and ends
+	CtrlSetSound   = "set_sound"
+	CtrlSoundState = "sound_state"
+	// CtrlNoPicture tells why there is no picture although screen sharing was asked for (helper -> gateway, only to a
+	// gateway with the no_picture capability; added 2026-12-28): reason. Sent only when the helper knows the reason; it
+	// holds until the next video frame. Error texts stay in the helper's log
+	CtrlNoPicture = "no_picture"
+	// CtrlSetScreen asks for a size of the host's virtual monitor (gateway -> helper, fit_screen; added 2026-12-28): width
+	// and height, or neither for the usual size. It holds until the next set_screen or the end of the connection. The
+	// gateway sends it before capture_start, and again while the screen is shared when the client's size changes
+	CtrlSetScreen = "set_screen"
+	// Focus of the host's text fields (text_field capability, added 2026-12-28): active. watch_field (gateway -> helper)
+	// asks for it or stops it; text_field (helper -> gateway) says whether a text field has the focus: at once if one
+	// has, and at every change. Nothing about the field or its application. Not watched is assumed when screen sharing starts
+	CtrlWatchField = "watch_field"
+	CtrlTextField  = "text_field"
 )
+
+// Limits of set_screen
+const (
+	MinScreenSide   = 320
+	MaxScreenSide   = 3840
+	MaxScreenPixels = 3840 * 2160
+)
+
+// IsScreenSize reports whether set_screen can ask for w x h (0 x 0: the usual size).
+func IsScreenSize(w, h int) bool {
+	if w == 0 && h == 0 {
+		return true
+	}
+	return w >= MinScreenSide && h >= MinScreenSide && w <= MaxScreenSide && h <= MaxScreenSide && w%2 == 0 && h%2 == 0 &&
+		w*h <= MaxScreenPixels
+}
+
+// Reasons of CONTROL no_picture
+const (
+	NoPicturePermission = "permission"  // the system does not allow screen recording (macOS)
+	NoPictureDisplayOff = "display_off" // the display is off
+	NoPictureFailed     = "failed"      // capturing or encoding failed
+)
+
+// IsNoPicture reports whether r is a known reason of no_picture.
+func IsNoPicture(r string) bool {
+	return r == NoPicturePermission || r == NoPictureDisplayOff || r == NoPictureFailed
+}
 
 // Sources of CONTROL key_source
 const (
@@ -536,9 +614,10 @@ type Control struct {
 	Layout string `json:"layout,omitempty"`
 	// Counts is used only by input_counts (required)
 	Counts *InputCounts `json:"counts,omitempty"`
-	// Active is used only by desktop and input_blocked (required)
+	// Active is used only by desktop, input_blocked, elevated_front, set_sound, sound_state, watch_field and text_field
+	// (required)
 	Active *bool `json:"active,omitempty"`
-	// Reason is used only by capture_closed (required; CaptureClosed*)
+	// Reason is used only by capture_closed (required; CaptureClosed*) and no_picture (required; NoPicture*)
 	Reason string `json:"reason,omitempty"`
 	// Source is used only by key_source (required; KeySource*)
 	Source string `json:"source,omitempty"`
@@ -549,13 +628,15 @@ func (*Control) Type() MsgType { return TypeControl }
 func (c *Control) Validate() error {
 	if (c.Kind == CtrlInputScene) != (c.Scene != "") || (c.Kind == CtrlHostLayout) != (c.Layout != "") ||
 		(c.Kind == CtrlInputCounts) != (c.Counts != nil) ||
-		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked || c.Kind == CtrlElevatedFront) != (c.Active != nil) ||
-		(c.Kind == CtrlCaptureClosed) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
+		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked || c.Kind == CtrlElevatedFront || c.Kind == CtrlSetSound || c.Kind == CtrlSoundState ||
+			c.Kind == CtrlWatchField || c.Kind == CtrlTextField) != (c.Active != nil) ||
+		(c.Kind == CtrlCaptureClosed || c.Kind == CtrlNoPicture) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
 		return invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (%s)", c.Kind)
 	}
 	switch c.Kind {
 	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest, CtrlDesktop,
-		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered:
+		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered, CtrlSetSound, CtrlSoundState,
+		CtrlNoPicture, CtrlWatchField, CtrlTextField:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
 			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
 			return invalid("%s has extra fields", c.Kind)
@@ -568,6 +649,9 @@ func (c *Control) Validate() error {
 		}
 		if c.Kind == CtrlCaptureClosed && c.Reason != CaptureClosedExternal && c.Reason != CaptureClosedRepeated {
 			return invalid("invalid capture_closed reason (%q)", c.Reason)
+		}
+		if c.Kind == CtrlNoPicture && !IsNoPicture(c.Reason) {
+			return invalid("invalid no_picture reason (%q)", c.Reason)
 		}
 		if c.Kind == CtrlKeySource && c.Source != KeySourceDirect && c.Source != KeySourceKeyField {
 			return invalid("invalid key_source source (%q)", c.Source)
@@ -620,6 +704,13 @@ func (c *Control) Validate() error {
 	case CtrlKeyframeRequest, CtrlReleaseAll, CtrlCaptureStart, CtrlCaptureStop, CtrlScrollPref, CtrlIMEReverted:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" {
 			return invalid("%s has extra fields", c.Kind)
+		}
+	case CtrlSetScreen:
+		if c.FPS != 0 || c.Text != "" || c.Encoder != "" {
+			return invalid("%s has extra fields", c.Kind)
+		}
+		if !IsScreenSize(c.Width, c.Height) {
+			return invalid("invalid %s size (%dx%d)", c.Kind, c.Width, c.Height)
 		}
 	case CtrlSetVideo, CtrlVideoInfo:
 		if c.Text != "" {
@@ -721,6 +812,8 @@ func DecodePayload(t MsgType, p []byte) (Message, error) {
 		return decodeClipControl(p)
 	case TypeClipData:
 		return ParseClipChunk(p)
+	case TypeAudioFrame:
+		return decodeAudioFrame(p)
 	}
 	return nil, ErrUnknownType
 }

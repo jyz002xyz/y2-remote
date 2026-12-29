@@ -70,6 +70,11 @@ var (
 	passwordKey    string
 	inputCounts    bool
 	noFrames       bool
+	fitScreen      bool   // -fit-screen (declare fit_screen: the video gets the size that the client asks for)
+	noPicture      string // -no-picture (the reason to report with no_picture; empty: none)
+	soundOn        bool   // -sound (declare sound and send a tone when asked; sound.go)
+	locksOut       bool   // -locks-out
+	textFields     bool   // -text-fields
 )
 
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
@@ -106,9 +111,18 @@ func main() {
 	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.StringVar(&passwordKey, "password-key", "", "with -input-scene normal, each press of this KeyboardEvent.code switches between the scenes normal and password (empty: never)")
+	flag.BoolVar(&locksOut, "locks-out", false, "declare locks_out: the page warns that the computer locks itself after use")
+	flag.BoolVar(&textFields, "text-fields", false, "declare text_field: a click in the left half of the screen goes to a text field, one in the right half leaves it (reported while the gateway asks for it)")
+	flag.BoolVar(&soundOn, "sound", false, "declare sound and send a tone when the gateway asks for it")
+	flag.BoolVar(&fitScreen, "fit-screen", false, "declare fit_screen (and capture_on_demand, which it goes with): the video gets the size that the client asks for")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
+	flag.StringVar(&noPicture, "no-picture", "", "with -no-frames, tell the gateway why there is no picture (permission, display_off, failed; empty: not told)")
 	flag.Parse()
+	if noPicture != "" && (!noFrames || !ipc.IsNoPicture(noPicture)) {
+		fmt.Fprintln(os.Stderr, "-no-picture must be permission, display_off or failed, and needs -no-frames")
+		os.Exit(2)
+	}
 	if inputScene != "" && !ipc.IsScene(inputScene) {
 		fmt.Fprintln(os.Stderr, "-input-scene must be normal, locked, password or unknown")
 		os.Exit(2)
@@ -197,6 +211,20 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if inputCounts {
 		caps = append(caps, ipc.CapInputCounts)
 	}
+	if soundOn {
+		caps = append(caps, ipc.CapSound)
+	}
+	if fitScreen {
+		caps = append(caps, ipc.CapFitScreen, ipc.CapCaptureOnDemand)
+	}
+	if locksOut {
+		caps = append(caps, ipc.CapLocksOut)
+	}
+	if textFields {
+		caps = append(caps, ipc.CapTextField)
+	}
+	stopSound := func() {}
+	defer func() { stopSound() }()
 	hello := ipc.Hello{Role: ipc.RoleHelper, Platform: helloPlatform, Capabilities: caps}
 	if hostLayout != "" {
 		hello.HostLayout, hello.HostLayoutFrom = hostLayout, "mockhelper -host-layout"
@@ -235,10 +263,16 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			return
 		}
 	}
+	if noPicture != "" && c.Remote().Has(ipc.CapNoPicture) {
+		if err := c.Send(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: noPicture}); err != nil {
+			return
+		}
+	}
 	secure := inputScene == ipc.SceneLocked || inputScene == ipc.ScenePassword
 	var counts ipc.InputCounts
-	keyField := false     // key_source: keys from the key-input field are not counted as keys
-	inputBlocked := false // -input-blocked-key
+	keyField := false                 // key_source: keys from the key-input field are not counted as keys
+	inputBlocked := false             // -input-blocked-key
+	watching, inField := false, false // -text-fields
 	clip := newMockClip(c.Send)
 	var cur *mockCursor
 	if cursorModes != nil {
@@ -304,6 +338,10 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 		case *ipc.Button:
 			moved(v.X, v.Y)
 			held.button(v.Buttons)
+			if in := v.X < 0.5; v.Buttons != 0 && watching && in != inField {
+				inField = in
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlTextField, Active: &in})
+			}
 			s := fmt.Sprintf("BUTTON #%d x=%.3f y=%.3f buttons=%s", v.N, v.X, v.Y, describeButtons(v.Buttons))
 			fmt.Println(s)
 			echo.now(s)
@@ -392,6 +430,18 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 					counts = ipc.InputCounts{}
 					_ = c.Send(&ipc.Control{Kind: ipc.CtrlInputCounts, Counts: &cnt})
 				}
+			case ipc.CtrlWatchField:
+				watching = *v.Active
+				log.Info("text field focus requested", "active", watching)
+			case ipc.CtrlSetSound:
+				stopSound()
+				if *v.Active && soundOn {
+					sctx, cancel := context.WithCancel(ctx)
+					stopSound = cancel
+					go sendTone(sctx, ffmpeg, log, func(f *ipc.AudioFrame) error { return c.Send(f) })
+				}
+				log.Info("sound requested", "active", *v.Active)
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlSoundState, Active: new(*v.Active && soundOn)})
 			case ipc.CtrlKeySource:
 				keyField = v.Source == ipc.KeySourceKeyField
 			case ipc.CtrlHostLayout:
@@ -420,8 +470,17 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 				s := "RELEASE_ALL " + released
 				fmt.Println(s)
 				echo.now(s)
-			case ipc.CtrlSetVideo:
+			case ipc.CtrlSetVideo, ipc.CtrlSetScreen:
 				p := VideoParams{Width: v.Width, Height: v.Height, FPS: v.FPS}
+				if v.Kind == ipc.CtrlSetScreen {
+					if !fitScreen {
+						continue
+					}
+					p.FPS = params.FPS
+					if v.Width == 0 {
+						p = params
+					}
+				}
 				log.Info("video parameter change requested", "size", fmt.Sprintf("%dx%d", p.Width, p.Height), "fps", p.FPS)
 				fpsMu.Lock()
 				// Rescale so that pts stays monotonically increasing even when fps changes

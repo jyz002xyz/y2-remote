@@ -29,6 +29,8 @@ type fakeSession struct {
 	keys   []string
 	done   chan struct{} // closed to simulate a session closed from outside
 	closed bool
+
+	doneAtClose bool // closed from outside just when it is closed here
 }
 
 func (f *fakeSession) Stream() backend.Stream {
@@ -54,6 +56,9 @@ func (f *fakeSession) takeKeys() []string {
 func (f *fakeSession) Done() <-chan struct{} { return f.done }
 func (f *fakeSession) Close() error {
 	f.mu.Lock()
+	if f.doneAtClose && !f.closed {
+		close(f.done)
+	}
 	f.closed = true
 	f.mu.Unlock()
 	return nil
@@ -173,10 +178,15 @@ type streamSession struct {
 }
 
 func (s *streamSession) Stream() backend.Stream { return s.st }
+func (s *streamSession) AxisSmooth(dx, dy float64) error {
+	s.keys = append(s.keys, fmt.Sprintf("scroll %v %v", dx, dy))
+	return nil
+}
 
-// Without a real screen the virtual keyboard is there before the first key; a real screen is not woken up
-func TestAddKeyboard(t *testing.T) {
-	press := []string{"240 true", "240 false"}
+// Without a real screen the virtual keyboard and pointer are there before the first key and tap; a real screen is not
+// woken up
+func TestAddDevices(t *testing.T) {
+	press := []string{"240 true", "240 false", "scroll 0 0"}
 	for _, c := range []struct {
 		st   backend.Stream
 		want []string
@@ -186,9 +196,9 @@ func TestAddKeyboard(t *testing.T) {
 		{backend.Stream{Name: "eDP-1"}, nil},
 	} {
 		s := &streamSession{st: c.st}
-		(&helper{log: slog.New(slog.NewTextHandler(io.Discard, nil))}).addKeyboard(s)
+		(&helper{log: slog.New(slog.NewTextHandler(io.Discard, nil))}).addDevices(s)
 		if got := s.takeKeys(); !slices.Equal(got, c.want) {
-			t.Errorf("%s: keys %v, want %v", c.st.Name, got, c.want)
+			t.Errorf("%s: input %v, want %v", c.st.Name, got, c.want)
 		}
 	}
 }

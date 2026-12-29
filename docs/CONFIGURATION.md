@@ -34,7 +34,8 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 |---|---|---|
 | `listen` | `127.0.0.1:8443` | Listen address. `IP:port` on loopback or in the Tailscale address range. Writing `tailscale:8443` uses the address from `tailscale ip -4` at startup. TLS is required for anything other than loopback. `network:8443` listens on the VPN or LAN given by `allow-network` |
 | `ice-ip` | IP of `listen` | IP used for WebRTC (ICE). `tailscale` can be written. With `listen = network:…` leave it out, or write `network` |
-| `allow-network` | none | The network to listen on with `listen = network:…`: a VPN as its address range and interface, such as `10.8.0.0/24 if:wg0` ([Your own VPN](#your-own-vpn-wireguard)), or a LAN as the line printed by `y2-remote-gateway networks` ([Your own LAN](#your-own-lan-wi-fi-or-wired)). Only one; Linux only. Without it, the gateway listens only on loopback or Tailscale. Can be changed only in the settings file or with a flag |
+| `also-listen` | none | `network`: with `listen` on Tailscale, listen on the network of `allow-network` too ([Over the LAN at home](#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only. Can be changed only in the settings file or with a flag |
+| `allow-network` | none | The network to listen on with `listen = network:…` or `also-listen = network`: a VPN as its address range and interface, such as `10.8.0.0/24 if:wg0` ([Your own VPN](#your-own-vpn-wireguard)), or a LAN as the line printed by `y2-remote-gateway networks` ([Your own LAN](#your-own-lan-wi-fi-or-wired)). Only one; Linux only. Without it, the gateway listens only on loopback or Tailscale. Can be changed only in the settings file or with a flag |
 | `ice-port` | `8444` | ICE port (UDP and TCP) |
 | `rp-id` | `localhost` | WebAuthn RP ID |
 | `rp-name` | `y2-remote` | WebAuthn RP display name |
@@ -44,6 +45,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `helper-trust` | `normal` | `low` is for a helper that runs in another machine and may be taken over by what runs there, such as a virtual machine used to open untrusted files. The gateway then takes less from it: text and images copied on the host reach a device's clipboard only after a tap, also in Chrome, and only if they arrive soon after it (10 seconds, more for large images); text that the helper wants to show, such as file names, is not shown in notices; and the keyboard layout it reports is not used, so `host-layout` has to be set. What you see and what you type still go through that machine: do not type passwords there that it must not learn. In the audit log, the numbers of keys and texts typed are still those that the helper reports |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and how long before that the client is warned (capped at half of `idle-timeout`) |
 | `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | Defaults for per-device settings (low-latency playback, drawing the host cursor on the client, keeping the HUD details open, committed-text input method, UI language: `auto`, `en` or `ja`). A value changed on a device takes precedence on that device ([SETTINGS.md](SETTINGS.md)) |
+| `sound` | `true` | Whether a device may listen to what the host plays (Linux). Nothing is recorded until sound is switched on on the device ([Sound](ARCHITECTURE.md#sound)). Always off with `helper-trust = low` |
 | `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | Clipboard sharing: the kinds a device may send to the host, and receive from the host. A comma-separated list of `text`, `image`, `file`, or `none` to turn the direction off (an empty value is refused; write `none`). A device can only restrict further ([CLIPBOARD.md](CLIPBOARD.md)) |
 | `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | Largest text (`1KiB`–`16MiB`), image (`64KiB`–`256MiB`) and file (`1MiB`–`4GiB`). Sizes are an integer with `B`, `KiB`, `MiB` or `GiB` (no unit: bytes) |
 | `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | Most files per transfer (1–100), and most bytes per transfer, all files together (`1MiB`–`16GiB`) |
@@ -62,15 +64,40 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | Key | Default | Description |
 |---|---|---|
 | `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual` |
-| `virtual-size` | `1280x720` | Size of the virtual monitor |
+| `virtual-size` | `1280x720` | Size of the virtual monitor, unless the device asks for its own ([The size of the screen](ARCHITECTURE.md#the-size-of-the-screen)) |
 | `monitor` | primary monitor | Connector name of the physical monitor (e.g. `eDP-1`) |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | Video fps, x264enc target bitrate (kbps), width to scale down to |
 | `encoder` | `auto` | `auto` (VA-API if available, otherwise x264enc), `va`, `x264` |
 | `cursor` | `auto` | `auto` (drawn on the client if y2-capture is available), `embedded` (drawn into the video) |
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
+| `sound` | `true` | Whether the helper sends what the host plays when a device asks for it. `false` refuses it whatever the gateway asks for |
+| `lock-after-use` | `off` | Lock the desktop when the last device has left: `off`, `headless`, `any`. Read [Locking after use](#locking-after-use) before choosing `any` |
 | `capture-bin`・`gst` | `y2-capture` in the same directory as the helper・`gst-launch-1.0` (from `PATH`) | Executables |
 | `socket`・`debug` | | Same as the gateway |
+
+### Locking after use
+
+With `lock-after-use`, the helper locks the GNOME desktop one minute after the last device has left, or at once when the helper
+itself ends. If the helper ended without locking (it crashed, for example), the next one does it, at the latest a minute after it started. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
+
+| Value | Headless session | Desktop in front of the machine |
+|---|---|---|
+| `off` (default) | not locked | not locked |
+| `headless` | locked. You unlock it from the device with your password | not locked |
+| `any` | locked, as above | locked. **Nobody can connect until someone has unlocked it at the machine** |
+
+- **`any` can shut you out**: GNOME does not share the desktop in front of the machine while it is locked, so after every use you have to go
+  there once. The page says so when you connect. Do not choose it if you use that desktop while you are away
+- When systemd restarts the helper while a device is connected (`systemctl --user restart`, after an update for example), the desktop in front
+  of the machine is not locked at once: a device that connects again within a minute can go on. If the helper cannot start again (a mistake
+  in its settings, for example), it locks before it gives up. A headless session is locked at once. When the helper is stopped while a device is
+  connected, either is locked at once, even if someone is using the machine
+- `any` does not lock if someone uses the machine's own keyboard or mouse in that minute
+- After sharing was stopped on the machine (the stop button in the top bar), the desktop is locked a minute later, too: sharing also stops
+  when nobody is there, for example because a monitor went away
+- `headless` does nothing if the helper runs in the desktop in front of the machine. The log says so when the gateway connects
+- If locking is switched off in GNOME, the helper tries a few times and then writes an error to its log
 
 ## 2. Running as a service (user units)
 
@@ -149,9 +176,9 @@ This also applies if you opened an enrollment URL there, even if registering fai
 
 If you cannot log in with an admin passkey, register one at the host (`y2-remote-gateway enroll --admin --label <a new name>`). A device that still has a passkey for this host may refuse to register another one: use a device that has none, or delete the old passkey on the device first.
 
-Then change every password you typed through that page: that of the host's account, and those of sites and programs you used on the host.
+Then change every password you typed or pasted through that page: that of the host's account, and those of sites and programs you used on the host. Change them from another computer that you trust, not from the host.
 
-These steps shut that program out of y2-remote. They do not undo what it may have done: input sent to the host can do anything your user can do there. On Windows it also reaches the prompt for administrator rights, so it can take over the whole computer if you are an administrator. If you cannot rule that out, treat the account, or the computer, as taken over. Finding nothing at `/admin` or in the audit log does not prove that nothing happened.
+These steps shut that program out of y2-remote. They do not undo what it may have done: input sent to the host can do anything your user can do there. If your user is an administrator (on Linux: may use `sudo`), or if you entered an administrator's password through that page, it may have taken over the whole computer. On Windows, input also reaches the prompt for administrator rights. If you cannot rule that out, treat the account, or the computer, as taken over. Finding nothing at `/admin` or in the audit log does not prove that nothing happened.
 
 ### serve setup (TLS terminated by tailscale serve)
 
@@ -267,7 +294,46 @@ How a network is recognized:
   seconds until the gateway notices, or up to about a minute if your router does not answer pings. Until then, the login page can be
   reached from the other network. After the router was away, or the gateway was started, it can take as long until the gateway listens
 - Not possible: a wired network without a router, bridges and other virtual interfaces, Wi-Fi without NetworkManager
-- Only one network can be allowed. To use y2-remote at home and elsewhere, a VPN fits better
+- Only one network can be allowed. To use y2-remote at home and elsewhere, use a VPN, or combine the LAN with Tailscale (next section)
+
+### Over the LAN at home, over Tailscale elsewhere
+
+The gateway can listen on Tailscale and on an allowed network at the same time (Linux only). A device at home then connects even while its
+Tailscale is off. Add two lines to the direct TLS setup above:
+
+```ini
+listen = tailscale:8443
+also-listen = network
+allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666     # a line from y2-remote-gateway networks
+rp-id = rd.example.net
+allow-host = host1.rd.example.net
+```
+
+Both use the same ports. Leave out `ice-ip`. What to think of before you allow a LAN, and the firewall, are as for the LAN alone.
+
+**Keep one name.** The certificate and the passkeys then stay as they are, and bookmarks and logins are shared between home and elsewhere:
+
+- In public DNS, the host's name points to the host's Tailscale address, as before
+- Only the DNS at home (in the router, for example) answers the same name with the host's LAN address. Give it a short TTL, such as 60 seconds
+
+| Device | How it connects |
+|---|---|
+| At home, Tailscale off | LAN |
+| At home, Tailscale on | LAN if it asks the DNS at home, Tailscale if it asks DNS servers set in Tailscale. It connects either way |
+| Elsewhere, Tailscale on | Tailscale |
+| Does not use the DNS at home (private DNS, DNS over HTTPS, the provider's DNS) | Tailscale; not at all while that is off |
+
+- If you cannot add a name to the DNS at home, point another name that the certificate covers to the LAN address, and add a line for it
+  to `allow-host`. It must be `rp-id` or a name below it: with `rp-id = rd.example.net`, the same passkeys work for `host1-lan.rd.example.net`.
+  Bookmarks, logins and the settings of the page are then separate for each name. In public DNS, anyone can look up the LAN address
+- A wildcard certificate for `*.rd.example.net` covers names one level below only, such as `host1.rd.example.net`, not `lan.host1.rd.example.net`
+- **Neither side depends on the other.** When the LAN is no longer recognized, only the LAN side closes: the Tailscale side stays open, and so do the
+  connections over it. The LAN side opens without Tailscale too; the gateway tries every few seconds to listen on Tailscale until it runs
+- Leave Tailscale's own firewall rules on (`--netfilter-mode=on`, the default on Linux). They keep other networks from reaching the Tailscale address.
+  Leave the name of its network interface as it is, too (`tailscale0`): with another name, the gateway does not listen on Tailscale here
+- If you leave home while connected, the connection breaks. If Tailscale runs on the device, the page connects again by itself, and with the same name
+  you do not have to log in again
+- `y2-remotectl status` shows the state, and `y2-remote-gateway doctor` what to do about problems
 
 ## 4. Registering a passkey
 
@@ -329,6 +395,23 @@ Install the .deb of the new version. The running gateway and helper are not rest
 ```sh
 systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
 ```
+
+### Going back to the previous version
+
+If a new version does not work for you, you can install the .deb of the version you used before. Download it from its
+[release](https://github.com/jyz002xyz/y2-remote/releases) and check it in the same way as before.
+
+1. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway that finds a
+   setting it does not know refuses to start, and says which one in its log
+2. Install the older package, and restart the services. Connected devices are disconnected
+
+   ```sh
+   sudo apt install --allow-downgrades ./y2-remote_<version>_amd64.deb
+   systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+   ```
+
+Your passkeys, the other settings and a headless session stay. Go back by one version only: more has not been tried. The older version does not have
+the fixes of the newer one, so update again when the problem is solved.
 
 ### Removing
 

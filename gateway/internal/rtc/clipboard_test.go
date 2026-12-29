@@ -399,6 +399,20 @@ func TestClipTapDeadline(t *testing.T) {
 		clk.advance(time.Second)
 		expectOuts(t, tr.CheckStall(), timeout...)
 	})
+	t.Run("a low clipboard-rate has more time", func(t *testing.T) {
+		pol := fullPolicy()
+		pol.Rate = ipc.MinClipRate
+		tr, clk := newTracker(pol)
+		tr.tapOnly = true
+		mustClient(t, tr, &ipc.ClipControl{Kind: ipc.ClipFetch, ID: 1, ClipKind: ipc.ClipImage}, "helper:clip_fetch#1")
+		mustHelper(t, tr, offer(1, ipc.ClipImage, 4<<20), "client:clip_offer#1") // 16 seconds at this rate
+		mustClient(t, tr, ctl(ipc.ClipAccept, 1), "helper:clip_accept#1")
+		mustHelper(t, tr, chunk(1, 0, 0, 1), "client:chunk#1")
+		clk.advance(25 * time.Second)
+		expectOuts(t, tr.CheckStall())
+		clk.advance(time.Second)
+		expectOuts(t, tr.CheckStall(), timeout...)
+	})
 	t.Run("the browser may take its time", func(t *testing.T) {
 		tr, clk := start(t, true, ipc.ClipText, 1)
 		mustHelper(t, tr, ctl(ipc.ClipEnd, 1), "client:clip_end#1")

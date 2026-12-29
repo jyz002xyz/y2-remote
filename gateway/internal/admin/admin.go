@@ -109,6 +109,7 @@ type Status struct {
 	URLs        []string  `json:"urls"`
 	Clients     int       `json:"clients"`
 	Helper      bool      `json:"helper"`
+	Sound       bool      `json:"sound,omitempty"` // a device receives the sound of the host now
 	ConfigFile  string    `json:"config_file,omitempty"`
 	Writable    bool      `json:"writable"`
 	Trial       *Trial    `json:"trial,omitempty"`
@@ -117,6 +118,8 @@ type Status struct {
 	// Network is the allowed VPN network if the gateway listens on one; NetworkState is "open", or why it is closed
 	Network      string `json:"network,omitempty"`
 	NetworkState string `json:"network_state,omitempty"`
+	// TailnetState is likewise that of Tailscale, if the gateway listens on Tailscale and on an allowed network
+	TailnetState string `json:"tailnet_state,omitempty"`
 }
 
 // Trial is the state while waiting for confirmation.
@@ -131,7 +134,7 @@ type Trial struct {
 
 // Last is the result of the last confirmation or revert.
 type Last struct {
-	Result string    `json:"result"` // confirmed, reverted
+	Result string    `json:"result"` // confirmed, reverted, edited (not reverted: the file was edited after the change)
 	Reason string    `json:"reason,omitempty"`
 	By     string    `json:"by,omitempty"`
 	Error  string    `json:"error,omitempty"`

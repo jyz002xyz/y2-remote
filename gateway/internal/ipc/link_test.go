@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -114,6 +115,30 @@ func TestCaptureOnDemand(t *testing.T) {
 	}
 }
 
+// The helper sends no_picture only to a gateway that says it understands it
+func TestDeclaresNoPicture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "helper.sock")
+	l, err := proto.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	_, stop := runLink(t, path)
+	defer stop()
+	nc, err := proto.AcceptChecked(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleHelper, Platform: proto.PlatformMock}, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Remote().Has(proto.CapNoPicture) {
+		t.Fatal("no_picture not declared")
+	}
+}
+
 func TestCaptureNotSentWithoutCapability(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")
 	kinds, stopHelper := fakeHelper(t, path, []string{proto.CapTextInput})
@@ -147,6 +172,30 @@ func TestSetTextMethodNeedsCapability(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	none(t, kinds)
+}
+
+// A helper that does not declare sound is not asked for it
+func TestSetSoundNeedsCapability(t *testing.T) {
+	for _, c := range []struct {
+		caps []string
+		want error
+	}{{[]string{proto.CapTextInput}, ErrNoSound}, {[]string{proto.CapSound}, nil}} {
+		path := filepath.Join(t.TempDir(), "run", "helper.sock")
+		kinds, stopHelper := fakeHelper(t, path, c.caps)
+		defer stopHelper()
+		l, stop := runLink(t, path)
+		defer stop()
+		waitConnected(t, l)
+		on := true
+		if err := l.Send(&proto.Control{Kind: proto.CtrlSetSound, Active: &on}); err != c.want {
+			t.Fatalf("%v: got %v", c.caps, err)
+		}
+		if c.want != nil {
+			none(t, kinds)
+		} else if k := next(t, kinds); k != proto.CtrlSetSound {
+			t.Fatalf("got %s", k)
+		}
+	}
 }
 
 func TestSetTextMethodSent(t *testing.T) {
@@ -236,9 +285,12 @@ func recordingHelper(t *testing.T, path string, caps []string) (<-chan string, f
 			case *proto.Key:
 				got <- "key"
 			case *proto.Control:
-				if v.Kind == proto.CtrlKeySource {
+				switch v.Kind {
+				case proto.CtrlKeySource:
 					got <- "key_source:" + v.Source
-				} else {
+				case proto.CtrlSetScreen:
+					got <- fmt.Sprintf("screen:%dx%d", v.Width, v.Height)
+				default:
 					got <- v.Kind
 				}
 			}

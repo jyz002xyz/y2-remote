@@ -229,6 +229,14 @@ func (c *cli) status() int {
 	for _, u := range st.URLs {
 		fmt.Fprintf(w, "  URL: %s\n", u)
 	}
+	switch st.TailnetState {
+	case "":
+	case "open":
+		fmt.Fprintln(w, c.tr("Tailscale: listening"))
+	default:
+		fmt.Fprintln(w, c.trf("Tailscale: not listening (%s)", st.TailnetState))
+		fmt.Fprintln(w, c.tr("  What to do: y2-remote-gateway doctor"))
+	}
 	switch {
 	case st.Network == "":
 	case st.NetworkState == "open":
@@ -238,6 +246,9 @@ func (c *cli) status() int {
 		fmt.Fprintln(w, c.tr("  What to do: y2-remote-gateway doctor"))
 	}
 	fmt.Fprintln(w, c.trf("Connected clients: %d", st.Clients))
+	if st.Sound {
+		fmt.Fprintln(w, c.tr("Sound: a device is listening to the sound of this computer"))
+	}
 	if st.Helper {
 		fmt.Fprintln(w, c.tr("Helper: connected"))
 	} else {
@@ -274,11 +285,15 @@ func (c *cli) describeLast(l *admin.Last) string {
 	if l.Result == "confirmed" {
 		return c.trf("kept (%s)", l.By)
 	}
+	if l.Result == settings.ResultEdited {
+		return c.tr("not reverted, because the configuration file was edited after the change")
+	}
 	reason := map[string]string{
 		settings.ReasonRequest:     c.tr("undone"),
 		settings.ReasonTimeout:     c.tr("reverted because it was not confirmed in time"),
 		settings.ReasonStartFailed: c.tr("reverted because the gateway could not start with the new settings"),
 		settings.ReasonRecover:     c.tr("reverted by recover"),
+		settings.ReasonUnfinished:  c.tr("reverted"),
 	}[l.Reason]
 	if reason == "" {
 		reason = l.Reason
@@ -601,6 +616,10 @@ func (c *cli) recover() int {
 	if errors.Is(err, settings.ErrOtherFile) {
 		fmt.Fprintln(c.errOut, c.tr("Cannot restore:"), err)
 		fmt.Fprintln(c.errOut, c.tr("If the gateway is started with -config, give the same file with --config."))
+		return exitFail
+	}
+	if errors.Is(err, settings.ErrEdited) {
+		fmt.Fprintln(c.errOut, c.trf("The configuration file %s was edited after the change, so it was left as it is. The change is no longer pending.", file))
 		return exitFail
 	}
 	if err != nil {

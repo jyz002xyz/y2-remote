@@ -131,12 +131,25 @@ body.input-active #video {
 /* Gestures: two columns, each list under its name, so that all of them fit on a phone held either way */
 #hud .gest-head { margin-bottom: 4px; }
 #hud .gest-head button, #hud .gest-reset button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
-#hud .tab > .gest { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+#hud .tab > .gest:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
 #hud .gest label { display: block; min-width: 0; }
 #hud .gest label span { display: block; font-size: 11px; color: #9ab; overflow: hidden; text-overflow: ellipsis; }
 #hud .gest select { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
 #hud .gest-reset { align-self: end; min-width: 0; }
 #hud .gest-reset button { max-width: 100%; margin: 0; }
+#hud .gest input[type=text] { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
+#hud .sc-state { color: #9ab; font-size: 12px; }
+#hud .sc-list { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-bottom: 4px; }
+#hud .sc-list > div { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#hud .sc-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hud .sc-list button { min-width: 32px; min-height: 30px; margin: 0; }
+#hud .sc-mods { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+#hud .sc-mods label { min-height: 28px; }
+/* The person's own shortcut buttons, under the bar's buttons */
+#hud .sc-bar { margin-top: 4px; white-space: nowrap; overflow-x: auto; }
+#hud .sc-bar button { min-height: 32px; min-width: 40px; max-width: 160px; padding: 4px 10px; margin: 0 6px 0 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+#hud[data-layout=side] .sc-bar { white-space: normal; }
+#hud[data-layout=side] .sc-bar button { max-width: 100%; margin: 0 6px 6px 0; }
 #gest-state { color: #9ab; font-size: 12px; }
 #gest-state.bad { color: #f77; }
 
@@ -277,6 +290,12 @@ body.input-active #video {
   background: #1d1d1d; border: 1px solid #444; touch-action: none;
 }
 
+/* A touch on the keys goes to the trackpad now: Space is held, or a finger slides or slid just now (app.js showPale) */
+#nb-kbd.as-pad { background: #1d1d1d; }
+#nb-kbd.as-pad .nb-row button { opacity: 0.25; }
+/* Sliding from this key drags (it was held) */
+.nb-row button.held { box-shadow: inset 0 0 0 2px #fc6; }
+
 /* Key row (web/softkeys.js). One line that scrolls sideways; under the HUD bar, or right above the software keyboard
    (.docked; app.js sets left, top and width) */
 #keyrow {
@@ -355,6 +374,8 @@ body.input-active #video {
 #hud .st-line .sum:not(:empty)::before { content: "\00a0\00b7\00a0"; }
 #hud[data-layout=side] .st-line .sum::before { content: none; }
 #hud #st-blocked { margin-left: 6px; font-size: 12px; }
+/* The mark while the computer's sound arrives; pressing it stops the sound */
+#hud #st-sound { margin: 0 0 0 6px; padding: 0 6px; font-size: 12px; min-width: 0; min-height: 0; vertical-align: middle; }
 /* Bar buttons do not wrap (showing the zoom reset button or changing texts would change the bar height and move the
    video). If they do not fit, the bar scrolls sideways */
 #hud .tools { white-space: nowrap; overflow-x: auto; }
@@ -378,6 +399,10 @@ body.input-active #video {
 #hud .tabs button[role=tab][aria-selected=true] { background: #3a8; border-color: #bfe; color: #fff; }
 /* Each row stays on one line (so that changing texts such as the statistics do not change the height) */
 #hud .tab > div:not(.links):not(.clip), #hud .tab > form { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ... but this one has two choices, which are below each other on a phone */
+#hud .tab > div.nbface:not(.links):not(.clip) { white-space: normal; }
+#hud .nbface label { display: inline-block; white-space: nowrap; }
+#hud .nbface select { margin-bottom: 3px; }
 /* A row pressed to show its whole text (app.js; one at a time) */
 #hud .tab > div.open:not(.links):not(.clip) { white-space: normal; overflow-wrap: anywhere; }
 #hud .tab .acts { margin-bottom: 4px; }
@@ -494,6 +519,8 @@ button {
   cursor: pointer;
 }
 
+.card button.second { background: transparent; border-color: #567; }
+
 #hud button { padding: 2px 8px; font-size: 12px; }
 
 button:disabled { opacity: 0.5; cursor: default; }
@@ -592,6 +619,12 @@ html:has(#stage), html:has(#stage) body {
 #clip-hint { z-index: 7; max-width: min(380px, calc(100vw - 16px)); font-size: 17px; font-weight: 600; pointer-events: none; }
 #clip-hint[hidden], #clip-ask[hidden] { display: none; }
 #clip-ask button { min-height: 40px; margin: 8px 4px 0; padding: 6px 16px; font-size: 15px; }
+#clip-ask-box {
+  box-sizing: border-box; min-height: 48px; margin-top: 8px; padding: 11px; border: 2px dashed #9cf; border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35); font-size: 16px; caret-color: transparent; -webkit-user-select: text; user-select: text;
+}
+#clip-ask-box[hidden] { display: none; }
+#clip-ask-box::before { content: attr(aria-label); color: #cde; }
 /* Waiting for a settings change to be confirmed (pointer-events restored so that the buttons can be pressed) */
 #settings-trial {
   position: fixed;

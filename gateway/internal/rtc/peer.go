@@ -148,6 +148,13 @@ type Hooks struct {
 	// ClipPolicy returns the server's clipboard policy (both lists empty when the helper cannot share the clipboard).
 	// nil means clipboard sharing is off
 	ClipPolicy func() ipc.ClipPolicy
+	// OnSound: the page asked for the host's sound, or no longer wants it (also when the connection ends)
+	OnSound func(on bool)
+	// OnScreen: the page asks for another size of the host's screen (0 x 0: the usual one)
+	OnScreen func(w, h int)
+	// OnWatchField: the page wants to know when a text field of the host has the focus, or no longer
+	// (WatchesField; also when the connection ends)
+	OnWatchField func()
 }
 
 // SrcKeyField and SrcKeyFieldStart are the src of keys from the field that sends its content as key input
@@ -187,6 +194,8 @@ type Stats struct {
 
 // Peer is the PeerConnection for one client.
 type Peer struct {
+	watchField atomic.Bool // the last watch_field
+
 	engine *Engine
 	pc     *webrtc.PeerConnection
 	sink   Sink
@@ -234,6 +243,9 @@ type Peer struct {
 	clipSleep func(time.Duration)
 
 	resumeTimeout time.Duration // resumeTimeout (replaced in tests)
+
+	allowSound bool        // AllowSound
+	sound      *soundTrack // the host's sound (nil: not offered or not allowed; guarded by mu; sound.go)
 }
 
 // offClipPolicy is the policy when the server gives none: nothing is shared.
@@ -345,6 +357,9 @@ func (p *Peer) HandleOffer(sdp string) (string, error) {
 		p.mu.Lock()
 		p.offerFP = strings.ToUpper(m[1])
 		p.mu.Unlock()
+	}
+	if err := p.addSound(sdp); err != nil {
+		return "", err
 	}
 	if err := p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
 		return "", err
@@ -498,6 +513,8 @@ func (p *Peer) Close() {
 	p.halted = true
 	p.mu.Unlock()
 
+	p.endSound()
+	p.setWatchField(false)
 	p.releaseAll("peer closed")
 	if p.clip != nil {
 		p.flushClip(p.clip.Close()) // running transfers are aborted towards the helper (disconnected)
@@ -523,6 +540,8 @@ func (p *Peer) Halt() {
 	}
 	p.halted = true
 	p.mu.Unlock()
+	p.endSound()
+	p.setWatchField(false)
 	p.releaseAll("disconnecting")
 	if p.clip != nil {
 		p.flushClip(p.clip.Close())
@@ -740,13 +759,35 @@ func (p *Peer) handle(label string, msg webrtc.DataChannelMessage) error {
 		if !p.ctrlRL.Allow() {
 			return nil
 		}
-		if c := m.(*ipc.Control); c.Kind == ipc.CtrlKeyframeRequest {
+		switch c := m.(*ipc.Control); c.Kind {
+		case ipc.CtrlKeyframeRequest:
 			p.sink.RequestKeyframe()
+			return nil
+		case ipc.CtrlSetSound:
+			p.setSound(*c.Active)
+			return nil
+		case ipc.CtrlSetScreen:
+			if p.hooks.OnScreen != nil {
+				p.hooks.OnScreen(c.Width, c.Height)
+			}
+			return nil
+		case ipc.CtrlWatchField:
+			p.setWatchField(*c.Active)
 			return nil
 		}
 		return p.sendIfOpen(m)
 	}
 	return p.handleInput(meta.Seq, meta.Src, m, helperCounts)
+}
+
+// WatchesField reports whether the page wants to know when a text field of the host has the focus.
+func (p *Peer) WatchesField() bool { return p.watchField.Load() }
+
+// setWatchField handles watch_field from the page; false also when the connection ends.
+func (p *Peer) setWatchField(on bool) {
+	if p.watchField.Swap(on) != on && p.hooks.OnWatchField != nil {
+		p.hooks.OnWatchField()
+	}
 }
 
 func isKeyOrText(m ipc.Message) bool {
@@ -981,6 +1022,7 @@ type controlMsg struct {
 	Method string `json:"method"` // set_text_method: how committed text is entered (ibus / clipboard)
 	Event  string `json:"event"`  // client_event: the event (one of ClientEvents)
 	Mode   string `json:"mode"`   // set_cursor_mode: how the cursor is drawn (client / embedded)
+	Active *bool  `json:"active"` // set_sound: whether the host's sound is wanted
 }
 
 // Meta is the part of a client message that is not carried over IPC.
@@ -1073,7 +1115,20 @@ func ParseClientMessage(label string, data []byte) (ipc.Message, Meta, error) {
 		if err := strictUnmarshal(data, &v); err != nil {
 			return nil, Meta{}, err
 		}
+		if (v.Type == ipc.CtrlSetSound || v.Type == ipc.CtrlWatchField) != (v.Active != nil) {
+			return nil, Meta{}, errors.New("active belongs to set_sound and watch_field, which need it")
+		}
 		switch v.Type {
+		case ipc.CtrlSetSound, ipc.CtrlWatchField:
+			if v != (controlMsg{Type: v.Type, Active: v.Active}) {
+				return nil, Meta{}, fmt.Errorf("%s has unrelated fields", v.Type)
+			}
+			m = &ipc.Control{Kind: v.Type, Active: v.Active}
+		case ipc.CtrlSetScreen:
+			if v != (controlMsg{Type: v.Type, Width: v.Width, Height: v.Height}) {
+				return nil, Meta{}, errors.New("set_screen has unrelated fields")
+			}
+			m = &ipc.Control{Kind: v.Type, Width: v.Width, Height: v.Height}
 		case "client_event":
 			if v.Width != 0 || v.Height != 0 || v.FPS != 0 || v.Method != "" || v.Where != "" || v.Name != "" || v.Mode != "" {
 				return nil, Meta{}, errors.New("client_event has unrelated fields")
