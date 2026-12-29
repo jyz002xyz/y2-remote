@@ -174,8 +174,9 @@ Stop-Service y2-remote-gateway, y2-remote-launcher
 - Connected devices are disconnected at once, and nobody can connect
 - The first line matters as much as the second. Without it, Tailscale goes on forwarding to a port that any program on the computer
   can use while y2-remote is stopped, and your devices would open that program's page under the address they trust.
-  If a device opened the address meanwhile, delete the data of this site in its browser: y2-remote removes what the other page
-  may have left there, but cannot do so in every case.
+  If a device opened the address meanwhile, always delete the data of this site in its browser, and **do not log in there before
+  that**, even if y2-remote seems to be back: y2-remote removes what the other page may have left there, but cannot do so in
+  every case.
   To use y2-remote again, start the services first, and then run `tailscale serve --bg --https=443 http://127.0.0.1:8443`
 - They stay stopped until you start them with `Start-Service y2-remote-gateway, y2-remote-launcher`, or **until Windows
   restarts: then they start again by themselves**
