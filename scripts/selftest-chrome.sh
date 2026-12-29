@@ -89,10 +89,12 @@ pids+=("$autokbd_pid")
 Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 practice >"$tmp/practice.log" 2>&1 &
 practice_pid=$!
 pids+=("$practice_pid")
-# Every control of the panel on many screens
-Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 300 reach >"$tmp/reach.log" 2>&1 &
+# Every control of the panel on many screens, in two halves: together they would take most of the time limit
+Y2_SELFTEST_BIN="$bin" Y2_REACH_ONLY='^iphone-' ./scripts/selftest-interrupt.sh 300 reach >"$tmp/reach.log" 2>&1 &
 reach_pid=$!
-pids+=("$reach_pid")
+Y2_SELFTEST_BIN="$bin" Y2_REACH_ONLY='^(folding|ipad)-' Y2_SELFTEST_REACH_PORT=18583 ./scripts/selftest-interrupt.sh 300 reach >"$tmp/reach2.log" 2>&1 &
+reach2_pid=$!
+pids+=("$reach_pid" "$reach2_pid")
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
@@ -679,6 +681,8 @@ cat "$tmp/practice.log"
 echo "=== every control within reach (ran beside the checks above)"
 wait "$reach_pid" || status=1
 cat "$tmp/reach.log"
+wait "$reach2_pid" || status=1
+cat "$tmp/reach2.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"

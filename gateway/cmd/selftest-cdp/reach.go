@@ -24,6 +24,18 @@ type reachScreen struct {
 	text                     int // the size of the text in percent (0: as it is)
 }
 
+// steadyJS returns where the buttons of the bar go when the summary beside the connection state changes, or "": a button
+// that moves is not under the finger that was about to press it.
+const steadyJS = `(() => {
+  const sum = document.getElementById('st-sum'), was = sum.textContent, tops = {};
+  for (const t of ['30 fps · Linux', '9 fps · Linux', '120 fps · Windows', '']) {
+    sum.textContent = t;
+    tops[Math.round(document.getElementById('kbd-toggle').getBoundingClientRect().top)] = t || '(empty)';
+  }
+  sum.textContent = was;
+  return Object.keys(tops).length === 1 ? '' : JSON.stringify(tops);
+})()`
+
 // reachScreens: an iPhone upright and sideways, in the browser (its bars take some of the height) and on the home
 // screen, a small one, a folding phone open, half folded sideways and closed, and an iPad both ways and in a narrow
 // window. Then larger text: "zoom" is a page shown larger, which leaves it fewer pixels; "text" enlarges only the text.
@@ -155,6 +167,13 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 			time.Sleep(400 * time.Millisecond) // the page places its parts again
 			if err := setTextSize(ctx, cdp, s); err != nil {
 				return err
+			}
+			moved, err := evaluate(ctx, cdp, steadyJS)
+			if err != nil {
+				return err
+			}
+			if moved != "" {
+				failed = append(failed, fmt.Sprintf("%s (%s): the buttons move with the frame rate: %s", s.name, lang, moved))
 			}
 			swiped := 0
 			tabs := []string{"status"}

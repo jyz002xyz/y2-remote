@@ -41,6 +41,7 @@ package for Windows. To update on Linux, install the new .deb in the same way an
 - On wide screens the settings of the page are in two columns. In one column they did not all fit on a half folded phone with the keyboard open
 - On a phone held sideways, some lists and buttons of the Settings tab were hidden behind "…" (the language among them), and the last ones
   were under the home indicator of an iPhone. The same happened with larger text
+- On a phone held sideways, the buttons of the bar moved when the frame rate changed between one and two digits, so a tap could press the wrong one
 - Windows: the installer and the list of installed apps now say "trial version"
 - Windows: `tailscale` in the settings now runs only the program in Tailscale's own directory, not one found through `PATH`
 - Windows: `gateway check-config` works for an administrator. It always refused the configuration of the installed service
