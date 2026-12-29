@@ -166,10 +166,17 @@
       base = { cx: c.x, cy: c.y, d: spread() };
     }
 
-    function down(id, x, y, isPrimary) {
+    function longPress(choice) {
+      mode = 'long';
+      click(choice === 'middle' ? MIDDLE : RIGHT, first.x, first.y);
+    }
+
+    // at (here and in up): the time of the event itself. A busy page handles it later, and possibly the touch and the
+    // lift of a long press right after each other
+    function down(id, x, y, isPrimary, at) {
       if (touches.size > 0 && isPrimary) resetAll('stale pointer'); // a missed finger is still tracked
       if (touches.has(id)) return;
-      touches.set(id, { x, y, x0: x, y0: y });
+      touches.set(id, { x, y, x0: x, y0: y, at });
       const n = touches.size;
       maxTouches = Math.max(maxTouches, n);
       if (n === 1) {
@@ -191,9 +198,7 @@
         if (long === 'none') return; // a long press is then the same as a short one
         longTimer = setTimer(() => {
           longTimer = null;
-          if (mode !== 'pending') return;
-          mode = 'long';
-          click(long === 'middle' ? MIDDLE : RIGHT, first.x, first.y);
+          if (mode === 'pending') longPress(long);
         }, LONG_PRESS_MS);
         return;
       }
@@ -281,7 +286,7 @@
       emit({ t: 'view', ratio, cx0: base.cx, cy0: base.cy, dx: c.x - base.cx, dy: c.y - base.cy });
     }
 
-    function up(id, x, y, cancelled) {
+    function up(id, x, y, cancelled, at) {
       const p = touches.get(id);
       if (!p) return;
       if (!cancelled) { p.x = x; p.y = y; }
@@ -295,6 +300,10 @@
         switch (mode) {
           case 'pending':
             stopLong();
+            if (at - p.at >= LONG_PRESS_MS && pref('long_press') !== 'none') { // the timer had no chance to run
+              longPress(pref('long_press'));
+              break;
+            }
             click(LEFT, p.x0, p.y0);
             lastTap = { t: tm, x: p.x0, y: p.y0 };
             mode = 'idle';
@@ -348,7 +357,7 @@
     return {
       down,
       move,
-      up: (id, x, y) => up(id, x, y, false),
+      up: (id, x, y, at) => up(id, x, y, false, at),
       cancel: (id) => up(id, 0, 0, true),
       reset: () => resetAll(null),
       get mode() { return mode; },
