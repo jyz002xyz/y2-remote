@@ -30,7 +30,7 @@ msgid "admin socket (default: $XDG_RUNTIME_DIR/y2-remote/admin.sock)"
 msgstr "管理用ソケット（既定 $XDG_RUNTIME_DIR/y2-remote/admin.sock）"
 
 msgid "print the settings without opening the window"
-msgstr "画面を開かずに設定の一覧を出す"
+msgstr "画面を開かずに設定の一覧を表示する"
 
 msgid "The gateway is not running: {error}"
 msgstr "ゲートウェイが動いていません: {error}"
@@ -50,7 +50,7 @@ msgid "y2-remote Settings"
 msgstr "y2-remote の設定"
 
 msgid "Reload"
-msgstr "読み直す"
+msgstr "再読み込み"
 
 msgid "Discard Changes"
 msgstr "変更を破棄"
@@ -62,31 +62,31 @@ msgid "The gateway is not running"
 msgstr "ゲートウェイが動いていません"
 
 msgid "Reconnect"
-msgstr "もう一度つなぐ"
+msgstr "再接続"
 
 msgid "Cannot read the settings from the gateway: {error}"
-msgstr "ゲートウェイから設定を読めません: {error}"
+msgstr "ゲートウェイから設定を読み取れません: {error}"
 
 msgid "To change the settings, start the gateway."
-msgstr "設定を変えるには、ゲートウェイを起動してください。"
+msgstr "設定を変更するには、ゲートウェイを起動してください。"
 
 msgid ""
 "Defaults for the items that are not changed on a device. A value changed on "
 "a device takes precedence on that device. Changes take effect from the next "
 "connection."
 msgstr ""
-"端末で変えていない項目に使う既定値です。端末で変えた値は、その端末で優先します。"
-"変えると、次の接続から効きます。"
+"デバイスで変更していない項目に使う既定値です。デバイスで変更した値は、そのデバイス"
+"で優先されます。変更は、次の接続から有効になります。"
 
 msgid "Changes take effect from the next connection (no restart)."
-msgstr "変えると、次の接続から効きます（再起動しません）。"
+msgstr "変更は、次の接続から有効になります（再起動しません）。"
 
 msgid ""
 "Changes restart the gateway (connected devices are disconnected). They are "
 "undone unless you confirm them."
 msgstr ""
-"変えるとゲートウェイを再起動します（接続中の端末は切れます）。確定がなければ元に"
-"戻します。"
+"変更するとゲートウェイを再起動します（接続中のデバイスは切断されます）。確定しな"
+"ければ元に戻します。"
 
 msgid "Status"
 msgstr "状態"
@@ -95,13 +95,13 @@ msgid "Settings file"
 msgstr "設定ファイル"
 
 msgid "Not used (-config none; the settings cannot be changed)"
-msgstr "使わない（-config none。設定は変えられません）"
+msgstr "使用しない（-config none。設定は変更できません）"
 
 msgid "URLs to open"
 msgstr "開ける URL"
 
 msgid "Connected devices"
-msgstr "接続中の端末"
+msgstr "接続中のデバイス"
 
 msgid "Result of the last change"
 msgstr "最後の変更の結果"
@@ -125,13 +125,13 @@ msgid "No changes"
 msgstr "変更はありません"
 
 msgid "Fix the values"
-msgstr "値を直してください"
+msgstr "値を修正してください"
 
 msgid "Cannot check the settings"
-msgstr "確かめられません"
+msgstr "確認できません"
 
 msgid "These values cannot be used"
-msgstr "この値では変えられません"
+msgstr "この値は使用できません"
 
 msgid "{key}: {old} -> {new}"
 msgstr "{key}: {old} → {new}"
@@ -144,7 +144,7 @@ msgid ""
 msgid_plural ""
 "The gateway will be restarted. The {n} connected devices will be "
 "disconnected."
-msgstr[0] "ゲートウェイを再起動します。接続中の端末（{n} 台）は切れます。"
+msgstr[0] "ゲートウェイを再起動します。接続中のデバイス（{n} 台）は切断されます。"
 
 msgid ""
 "If you do not choose \"Keep These Settings\" within {n} second after the "
@@ -152,46 +152,46 @@ msgid ""
 msgid_plural ""
 "If you do not choose \"Keep These Settings\" within {n} seconds after the "
 "restart, the previous settings are restored."
-msgstr[0] "再起動の後 {n} 秒以内に「この設定を残す」を選ばないと、元の設定に戻します。"
+msgstr[0] "再起動後 {n} 秒以内に「この設定を残す」を選ばないと、元の設定に戻します。"
 
 msgid "Warning: {warnings}"
 msgstr "注意: {warnings}"
 
 msgid "Restart the gateway to change the settings?"
-msgstr "再起動して設定を変えますか？"
+msgstr "ゲートウェイを再起動して設定を変更しますか？"
 
 msgid "Cancel"
-msgstr "やめる"
+msgstr "キャンセル"
 
 msgid "Restart and Change"
-msgstr "再起動して変える"
+msgstr "再起動して変更"
 
 msgid "Cannot change the settings"
-msgstr "変えられません"
+msgstr "変更できません"
 
 msgid "Changed (takes effect from the next connection)"
-msgstr "変更しました（次の接続から効きます）"
+msgstr "変更しました（次の接続から有効になります）"
 
 msgid "Restarting the gateway..."
-msgstr "ゲートウェイを起動し直しています…"
+msgstr "ゲートウェイを再起動しています…"
 
 msgid "The previous settings were restored"
 msgstr "元の設定に戻しました"
 
 msgid "Cannot confirm the restart"
-msgstr "再起動を確かめられません"
+msgstr "再起動を確認できません"
 
 msgid ""
 "Check with y2-remotectl status and journalctl --user -u y2-remote-gateway."
 msgstr ""
-"y2-remotectl status と journalctl --user -u y2-remote-gateway で確かめてください。"
+"y2-remotectl status と journalctl --user -u y2-remote-gateway で確認してください。"
 
 msgid "Trying the new settings ({n} second left)"
 msgid_plural "Trying the new settings ({n} seconds left)"
 msgstr[0] "新しい設定を試しています（残り {n} 秒）"
 
 msgid "The previous settings could not be restored; trying again"
-msgstr "元の設定に戻せませんでした。やり直しています"
+msgstr "元の設定に戻せませんでした。再試行しています"
 
 msgid "Confirm or Revert..."
 msgstr "確定・取り消し…"
@@ -203,7 +203,7 @@ msgid ""
 "Started with the new settings. Check that you can connect with them, then "
 "choose \"Keep These Settings\"."
 msgstr ""
-"新しい設定で起動しました。新しい設定でつながることを確かめてから「この設定を残"
+"新しい設定で起動しました。新しい設定で接続できることを確認してから「この設定を残"
 "す」を選んでください。"
 
 msgid "The previous settings will be restored in {n} second."
@@ -223,7 +223,7 @@ msgid "Kept the new settings"
 msgstr "新しい設定を残しました"
 
 msgid "Restoring the previous settings and restarting the gateway"
-msgstr "元の設定に戻し、ゲートウェイを起動し直します"
+msgstr "元の設定に戻し、ゲートウェイを再起動します"
 
 msgid "Cannot confirm or revert"
 msgstr "確定・取り消しができません"
@@ -243,15 +243,15 @@ msgid "Session"
 msgstr "セッション"
 
 msgid "Device Defaults"
-msgstr "端末の既定値"
+msgstr "デバイスの既定値"
 
 # ---- Item labels (by key) ----
 
 msgid "Listen address (IP:port)"
-msgstr "待ち受け（IP:ポート）"
+msgstr "待ち受けアドレス（IP:ポート）"
 
 msgid "ICE IP address"
-msgstr "ICE の IP"
+msgstr "ICE の IP アドレス"
 
 msgid "ICE port"
 msgstr "ICE のポート"
@@ -272,7 +272,7 @@ msgid "TLS private key"
 msgstr "TLS の秘密鍵"
 
 msgid "Idle timeout"
-msgstr "無操作で切るまでの時間"
+msgstr "無操作で切断するまでの時間"
 
 msgid "Idle warning"
 msgstr "無操作の予告"
@@ -281,19 +281,19 @@ msgid "Host keyboard layout"
 msgstr "ホストのキー配列"
 
 msgid "Language"
-msgstr "表示の言語"
+msgstr "表示言語"
 
 msgid "Low-latency playback"
 msgstr "低遅延の再生"
 
 msgid "Draw the host cursor locally"
-msgstr "カーソルを端末の側で描く"
+msgstr "カーソルをデバイス側で描画する"
 
 msgid "Keep the HUD details open"
 msgstr "HUD の詳細を開いておく"
 
 msgid "Committed-text input method"
-msgstr "確定文字列の入れ方"
+msgstr "確定文字列の入力方法"
 
 # ---- Choice values ----
 
@@ -310,7 +310,7 @@ msgid "Clipboard"
 msgstr "クリップボード"
 
 msgid "Browser language"
-msgstr "ブラウザーの言語"
+msgstr "ブラウザの言語"
 
 msgid "English"
 msgstr "English"
@@ -324,19 +324,19 @@ msgid "Default"
 msgstr "既定"
 
 msgid "System settings"
-msgstr "システムの設定"
+msgstr "システム設定"
 
 msgid "User settings"
-msgstr "利用者の設定"
+msgstr "ユーザー設定"
 
 msgid "Command line"
 msgstr "コマンドライン"
 
 msgid "Restarts when changed"
-msgstr "変えると再起動"
+msgstr "変更すると再起動"
 
 msgid "Cannot be changed because it is set on the command line"
-msgstr "コマンドラインで指定しているので変えられません"
+msgstr "コマンドラインで指定されているため変更できません"
 
 msgctxt "list separator"
 msgid ", "
@@ -351,7 +351,7 @@ msgid "Reverted"
 msgstr "元に戻しました"
 
 msgid "Not reverted, because the settings file was edited after the change"
-msgstr "変更の後に設定ファイルが書き換えられていたため、元に戻しませんでした"
+msgstr "変更後に設定ファイルが編集されていたため、元に戻しませんでした"
 
 msgid "Cancelled"
 msgstr "取り消しました"
@@ -372,48 +372,48 @@ msgstr "{message}（{error}）"
 # ---- Checks while typing ----
 
 msgid "Invalid duration (e.g. 30m, 90s): {value}"
-msgstr "時間の書き方が不正です（例 30m、90s）: {value}"
+msgstr "時間の形式が不正です（例 30m、90s）: {value}"
 
 msgid "Enter a port number from 1 to 65535"
-msgstr "ポート番号は 1〜65535 の整数にしてください"
+msgstr "ポート番号は 1〜65535 の整数で入力してください"
 
 msgid "Ports below 1024 cannot be used"
 msgstr "1024 未満のポートは使えません"
 
 msgid "Use the form \"IP:port\""
-msgstr "「IP:ポート」の形で書いてください"
+msgstr "「IP:ポート」の形式で入力してください"
 
 msgid "Use a port from 1024 to 65535"
-msgstr "ポートは 1024〜65535 にしてください"
+msgstr "ポートは 1024〜65535 で指定してください"
 
 msgid "Enter true or false"
-msgstr "true か false にしてください"
+msgstr "true か false を入力してください"
 
 msgid "Choose one of: {choices}"
-msgstr "{choices} のどれかにしてください"
+msgstr "{choices} のいずれかを選んでください"
 
 msgid "Enter an absolute path"
-msgstr "絶対パスで書いてください"
+msgstr "絶対パスで入力してください"
 
 msgid "Cannot be empty"
 msgstr "空にはできません"
 
 msgid "Write a size as an integer with B, KiB, MiB or GiB (e.g. 32MiB)"
-msgstr "大きさは整数と B・KiB・MiB・GiB で書いてください（例：32MiB）"
+msgstr "サイズは整数と B・KiB・MiB・GiB で入力してください（例：32MiB）"
 
 msgid "Write none, or a comma-separated list of text, image, file"
-msgstr "none か、text・image・file をコンマで区切って書いてください"
+msgstr "none か、text・image・file をコンマで区切って入力してください"
 
 msgid "Enter a value from {min} to {max}"
-msgstr "{min} から {max} までの値にしてください"
+msgstr "{min} から {max} までの値を入力してください"
 
 # ---- Clipboard ----
 
 msgid "Device to host (text, image, file or none)"
-msgstr "手元からホストへ（text・image・file または none）"
+msgstr "デバイスからホストへ（text・image・file または none）"
 
 msgid "Host to device (text, image, file or none)"
-msgstr "ホストから手元へ（text・image・file または none）"
+msgstr "ホストからデバイスへ（text・image・file または none）"
 
 msgid "Largest text"
 msgstr "文字の上限"
@@ -431,7 +431,7 @@ msgid "Total per transfer"
 msgstr "1 回の合計の上限"
 
 msgid "Transfer rate"
-msgstr "転送の速さ"
+msgstr "転送速度"
 
 # ---- Admin socket ----
 
@@ -439,7 +439,7 @@ msgid "Cannot connect to the admin socket {path} ({error})"
 msgstr "管理用ソケット {path} に接続できません（{error}）"
 
 msgid "The other end of the admin socket is not this user (UID {uid})"
-msgstr "管理用ソケットの相手が自分ではありません（UID {uid}）"
+msgstr "管理用ソケットの接続相手が、このユーザーではありません（UID {uid}）"
 
 msgid "The response is too large"
 msgstr "応答が大きすぎます"

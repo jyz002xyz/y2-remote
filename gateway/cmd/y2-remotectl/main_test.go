@@ -105,7 +105,7 @@ func TestSetRestartNeedsYesWhenNotTTY(t *testing.T) {
 }
 
 func TestSetRestartDeclined(t *testing.T) {
-	for lang, want := range map[string]string{"en": "Connected clients (2) will be disconnected", "ja": "接続中の端末（2 台）は切れます"} {
+	for lang, want := range map[string]string{"en": "Connected clients (2) will be disconnected", "ja": "接続中のデバイス（2 台）は切断されます"} {
 		t.Run(lang, func(t *testing.T) {
 			sock, got := fakeGateway(t, restartHandler)
 			c, _, errOut := newCLILang(lang, sock, "n\n", true)

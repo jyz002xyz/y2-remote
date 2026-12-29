@@ -36,6 +36,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - With `helper-trust = low` and a `clipboard-rate` below 2 MiB/s, large images and texts always timed out. They now arrive
 - Windows: `tailscale` in the settings now runs only the program in Tailscale's own directory, not one found through `PATH`
 - Windows: the gateway starts again 1 second after a change of the settings that needs a restart, instead of 5
+- The Japanese wording of the pages, the settings app and the commands has been revised
 - Documentation: [how to go back to the previous version](docs/CONFIGURATION.md#going-back-to-the-previous-version)
 
 ## 0.1.0-rc.4

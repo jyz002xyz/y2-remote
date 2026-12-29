@@ -1538,7 +1538,7 @@ func runLifecycle(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(note, "Reload the page") && !strings.Contains(note, "読み込み直して") || !strings.Contains(note, "0badf00d") {
+	if !strings.Contains(note, "Reload the page") && !strings.Contains(note, "再読み込みして") || !strings.Contains(note, "0badf00d") {
 		return fmt.Errorf("[web version] no reload notice or no server version in the Status tab: %q", note)
 	}
 	fmt.Printf("  ✔ [web version] the notice and the Status tab: %s\n", note)
