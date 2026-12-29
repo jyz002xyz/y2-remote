@@ -4967,7 +4967,7 @@
     }, 3000);
     if (!cursorMode || !cursorMode.modes.includes('embedded')) return;
     // Headless Chrome starts as a device without a mouse (touch drawing). Mouse movement switches to mouse drawing
-    await waitFor(() => cursorMode.mode === 'client' && hostCursor.desc.startsWith('overlay'), 8000);
+    await waitFor(() => cursorMode && cursorMode.mode === 'client' && hostCursor.desc.startsWith('overlay'), 8000);
     await moveUntilCss(0.3, 0.3);
     console.log('SELFTEST cursor css applied=' + cssApplied());
     // Host-side movement (every 3 seconds with the mock) draws it on top at that position
