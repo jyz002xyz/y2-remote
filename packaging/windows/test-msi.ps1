@@ -93,8 +93,8 @@ Check 'updated: the configuration is kept' (Test-Path -LiteralPath $conf)
 $checked = (& (Join-Path $inst 'gateway.exe') check-config | Out-String)
 Check 'updated: an administrator can check the configuration' ($LASTEXITCODE -eq 0) $checked
 $products = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-    Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'y2-remote' })
-Check 'updated: one product is registered' ($products.Count -eq 1) "$($products.Count)"
+    Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'y2-remote*' })
+Check 'updated: one product is registered, as a trial version' ($products.Count -eq 1 -and $products[0].DisplayName -eq 'y2-remote (trial version)') "$($products.DisplayName)"
 
 Invoke-Msi '/x' (Resolve-Path -LiteralPath $Update).Path
 Check 'removed: no services' (-not (Get-Service -Name $gw, $la -ErrorAction SilentlyContinue))

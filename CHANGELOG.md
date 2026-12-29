@@ -38,6 +38,8 @@ package for Windows. To update on Linux, install the new .deb in the same way an
 - When undoing a change of the settings was interrupted, "Keep these settings" no longer reports success although the previous settings are in use
 - When the allowed network comes and goes all the time, the audit log no longer fills up with it
 - With `helper-trust = low` and a `clipboard-rate` below 2 MiB/s, large images and texts always timed out. They now arrive
+- On wide screens the settings of the page are in two columns. In one column they did not all fit on a half folded phone with the keyboard open
+- Windows: the installer and the list of installed apps now say "trial version"
 - Windows: `tailscale` in the settings now runs only the program in Tailscale's own directory, not one found through `PATH`
 - Windows: `gateway check-config` works for an administrator. It always refused the configuration of the installed service
 - Windows: the gateway starts again 1 second after a change of the settings that needs a restart, instead of 5
