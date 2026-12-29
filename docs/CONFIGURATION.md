@@ -266,7 +266,8 @@ never enough: the network has to be recognized, and as long as it is not, the ga
 3. If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 from the range (with ufw: `sudo ufw allow in on enp3s0 from 192.168.1.0/24 to any port 8443 proto tcp`,
    and the same for `8444` with `proto tcp` and `proto udp`)
 4. Restart the gateway. If a device cannot connect, run `y2-remote-gateway doctor` on the host: it checks the settings, the network, the ports
-   and the certificate, and says what to do
+   and the certificate, and says what to do. If the page does not open right after you changed the DNS, the device may still remember the
+   old answer: on a phone or tablet, switch airplane mode on and off once
 
 **Before you allow a LAN:**
 
