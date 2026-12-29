@@ -1346,12 +1346,17 @@ func tapElement(ctx context.Context, cdp *client, id string) error {
 
 func tapAt(ctx context.Context, cdp *client, x, y float64) error {
 	pt := []map[string]any{{"x": x, "y": y, "radiusX": 5, "radiusY": 5, "force": 1, "id": 1}}
+	start := time.Now()
 	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt}); err != nil {
 		return err
 	}
 	time.Sleep(80 * time.Millisecond)
 	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}); err != nil {
 		return err
+	}
+	// On a busy machine. It explains a check that fails next: a key repeats after 400 ms, and a long press is no tap
+	if took := time.Since(start); took > 350*time.Millisecond {
+		fmt.Printf("  (this tap took %v)\n", took.Round(time.Millisecond))
 	}
 	time.Sleep(150 * time.Millisecond)
 	return nil
