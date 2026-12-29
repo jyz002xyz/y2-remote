@@ -138,7 +138,23 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
 
 Start with the defaults and open `http://localhost:8443/` (because of WebAuthn, open it as localhost, not 127.0.0.1).
 
-On a machine that other people also log in to, keep in mind that loopback ports are shared by all users of the machine. While the gateway is not running (for example before you log in, or during the second it takes to restart), another user could listen on the same port, and your browser would then talk to their program. The gateway holds the port on both 127.0.0.1 and ::1 and the systemd unit restarts it within seconds, but on a shared machine use the direct TLS setup: another user has no access to the certificate's key, so the browser refuses their program. (`tailscale serve` forwards to the same loopback port, so it has the same limit as the local setup.) If a device opened the address while another program was listening there, delete the site's data in its browser: what that program left can otherwise be shown again.
+On a machine that other people also log in to, keep in mind that loopback ports are shared by all users of the machine. While the gateway is not running (for example before you log in, or during the second it takes to restart), another user could listen on the same port, and your browser would then talk to their program. The gateway holds the port on both 127.0.0.1 and ::1 and the systemd unit restarts it within seconds, but on a shared machine use the direct TLS setup: another user has no access to the certificate's key, so the browser refuses their program. (`tailscale serve` forwards to the same loopback port, so it has the same limit as the local setup.) If a device opened the address while another program was listening there, always delete the site's data in its browser, and do not log in or open an enrollment URL there before that: what that program left can otherwise be shown again, also after the gateway is back. If you already did, follow the steps below.
+
+#### If you logged in on a page of another program
+
+This also applies if you opened an enrollment URL there, even if registering failed. That program may have seen the screen, read what you typed on that page, sent input, or registered a passkey of its own.
+
+1. Do not open the address on any device until step 4. If you use `tailscale serve`, turn it off (`tailscale serve --https=443 off`; on Linux with `sudo`)
+2. Restart the gateway, and check that it is running. This ends all sessions and makes unused enrollment URLs invalid
+3. On each device that opened the address, close every tab of it, and then delete the site's data. A page left open could use your next login
+4. Turn `tailscale serve` on again if you use it, log in with your own admin passkey, and open `/admin`
+5. Keep the passkey marked "(current)": it is the one you just logged in with. Delete every other passkey registered since that program was listening. Go by the dates, not by the names: a passkey registered with your URL carries the name you chose
+
+If you cannot log in with an admin passkey, register one at the host (`y2-remote-gateway enroll --admin --label <a new name>`). A device that still has a passkey for this host may refuse to register another one: use a device that has none, or delete the old passkey on the device first.
+
+Then change every password you typed through that page: that of the host's account, and those of sites and programs you used on the host.
+
+These steps shut that program out of y2-remote. They do not undo what it may have done: input sent to the host can do anything your user can do there. On Windows it also reaches the prompt for administrator rights, so it can take over the whole computer if you are an administrator. If you cannot rule that out, treat the account, or the computer, as taken over. Finding nothing at `/admin` or in the audit log does not prove that nothing happened.
 
 ### serve setup (TLS terminated by tailscale serve)
 

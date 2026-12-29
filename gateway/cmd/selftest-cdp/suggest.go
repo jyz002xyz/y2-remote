@@ -220,6 +220,40 @@ func notebookSuggest(ctx context.Context, cdp *client, lines <-chan string) erro
 		return fmt.Errorf("[suggest] the learned word is not in localStorage: %v", s.Stored)
 	}
 	fmt.Println("  ✔ [suggest] the learned word is kept in localStorage on this device")
+	// Still learning: what is typed on the lock screen or into a password field is not kept, not even once the scene is
+	// normal again and typing goes on
+	for _, scene := range []string{"password", "locked", "unknown"} {
+		if err := js(fmt.Sprintf(`window.__y2SelftestControl({type: 'input_scene', scene: '%s'}), 'ok'`, scene))(); err != nil {
+			return err
+		}
+		drainLines(ctx, lines, 200*time.Millisecond) // lines holds 256, and each key makes about ten
+		if err := typePad(ctx, cdp, "zqx, zqx"); err != nil {
+			return err
+		}
+		drainLines(ctx, lines, 200*time.Millisecond)
+		if _, err := waitSuggest(ctx, cdp, "[suggest] learning on: no word is held in the scene "+scene, func(s sugState) bool {
+			return s.Stop == "scene" && s.Learn && s.WordLen == 0 && s.Learned == 1
+		}); err != nil {
+			return err
+		}
+		if err := js(`window.__y2SelftestControl({type: 'input_scene', scene: 'normal'}), 'ok'`)(); err != nil {
+			return err
+		}
+		if err := typePad(ctx, cdp, ", "); err != nil {
+			return err
+		}
+		kept, err := evaluate(ctx, cdp, `JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])`)
+		if err != nil {
+			return err
+		}
+		if s, err = suggestState(ctx, cdp); err != nil {
+			return err
+		}
+		if s.Learned != 1 || strings.Contains(kept, "zqx") || !strings.Contains(kept, "xylo") {
+			return fmt.Errorf("[suggest] scene %s: %d words are learned, and the page's storage has %s", scene, s.Learned, kept)
+		}
+		fmt.Println("  ✔ [suggest] learning on: nothing typed in the scene " + scene + " is in the page's storage")
+	}
 	if _, err := evaluate(ctx, cdp, `document.getElementById('sug-forget').click(), 'ok'`); err != nil {
 		return err
 	}

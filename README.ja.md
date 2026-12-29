@@ -55,7 +55,7 @@ y2-remote が提供するのは、リモートデスクトップの機能だけ�
 | GNOME（Wayland）を使用するほかのディストリビューション | 未確認。ソースコードからビルドすれば動作する見込みです。Mutter の ScreenCast / RemoteDesktop API、PipeWire、GStreamer を使用します |
 | ヘッドレスセッション | GDM の `gnome-headless-session@.service` が必要です（GDM 50 で確認）。このユニットがない GDM では使用できませんが、普段使用しているデスクトップは共有できます |
 | GNOME 以外のデスクトップ（KDE Plasma、wlroots 系など）、X11 のセッション | **非対応**。Mutter の API を直接使用しているためです |
-| macOS のホスト | 1 台の Mac（macOS 27.3）で動作を確認しました。署名付きのパッケージは、まだ提供していません |
+| macOS のホスト | 1 台の Mac（macOS 27.3）で動作を確認しました。パッケージは、まだ提供していません |
 | Windows のホスト | Windows 11（x64）の試用版があります。Tailscale 経由の接続にのみ対応しています。インストーラーには署名がありません。使用する前に [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md) をお読みください |
 | デバイス | コンピューターの Chrome・Edge・Firefox、iPhone・iPad の Safari。パスキーに対応している必要があります |
 
@@ -248,7 +248,7 @@ Ubuntu のコンテナーの中でビルドします（[release.yml](https://git
 
 - [docs/ARCHITECTURE.ja.md](docs/ARCHITECTURE.ja.md)：設計
 - [docs/IPC.ja.md](docs/IPC.ja.md)：ゲートウェイとヘルパーの間の通信（IPC）の仕様
-- macOS（開発中のため、まだ使用できません）と Windows：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決定事項と OS ごとの違い）、
+- macOS（開発中。パッケージはまだ提供していません）と Windows：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決定事項と OS ごとの違い）、
   [docs/HELPER-MACOS.ja.md](docs/HELPER-MACOS.ja.md)、[docs/HELPER-WINDOWS.ja.md](docs/HELPER-WINDOWS.ja.md)
 
 ## ライセンス

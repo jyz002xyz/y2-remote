@@ -4,6 +4,25 @@
 
 **Status: decided by the owner (2026-12-19); implemented on Linux, macOS and Windows.**
 
+## What to know when typing a password
+
+On a phone or tablet, use one of these:
+
+- **The keyboard of y2-remote** ("Keyboard + trackpad" in the Settings tab), straight into the host's password field. It is part of
+  the page, so nothing typed on it reaches the learning or the predictions of the device's keyboard. While the HUD
+  says "Lock screen" or "Password field", y2-remote's own suggestions and "Learn words" stop too
+- **The "As keys" field** in the Input tab. It is a password field for the device as well
+
+**Do not type a password straight into the host's password field with the device's own keyboard.** The device does not know what the
+field on the host is for: it takes the characters for ordinary text and may suggest or learn them, and a third-party keyboard sees
+them.
+
+The host cannot always recognize a password field, for example a password prompt in a terminal, or a program that runs as
+administrator on Windows. On GNOME this can happen in any password field of a program, because GNOME changes the input source there by
+itself. While the host recognizes the field, the HUD says "Password field" or "Lock screen". When it does not, use the "As keys" field.
+If you use the keyboard of y2-remote there, keep "Learn words" off, as it is by default: when it is on, words of the password may be
+kept on the device.
+
 ## 1. Problem
 
 Committed text (TEXT) is entered through the input method (the IBus engine `y2-remote-commit`) or by pasting from the
@@ -41,10 +60,6 @@ When the scene changes (unlocking, moving the focus), the next input uses the no
 scene quietly in the HUD ("Password field: sent as keystrokes", "Lock screen: sent as keystrokes"). The key-input field
 stays as a fallback.
 
-The device does not know about the scene: its on-screen keyboard treats the text as ordinary text, so it may suggest or
-learn it, and a third-party keyboard sees it. The key-input field is a password field for the device too: use it (or the
-own keyboard of the notebook layout) for passwords typed on a phone or tablet.
-
 ### When the scene cannot be determined
 
 | Situation | Handling |
@@ -52,7 +67,7 @@ own keyboard of the notebook layout) for passwords typed on a phone or tablet.
 | Neither `org.gnome.ScreenSaver` nor logind answers | Lock state `unknown`: input uses the normal path, but the **clipboard is never used** (no clipboard text method, no clipboard sharing), so that a password can never end up on the clipboard. The HUD says "Lock state unknown: use the key-input field for passwords" |
 | IBus is not usable (clipboard text method only) | Password fields in applications cannot be detected (the lock screen still can). The HUD says so once; the key-input field is the fallback |
 | The application does not set the purpose of its password field | Not detected; same fallback. GTK, GNOME Shell (St) and Chromium/Firefox set it |
-| Another input source is selected on the host. GNOME Shell does this by itself while a password field has the focus | The helper cannot see the field. Right before each committed text it switches back and looks again, so committed text is handled as described above (with the clipboard method too, so the input source is switched back there as well). An application may take a moment to say what the field is for: after switching back, and right after a click, Tab or Enter, the helper waits up to 150 ms for that. An application that takes longer gets the text as for an ordinary field. If IBus is gone or does not answer within 2 seconds, the text is handled as for a password field: only characters on the host's keyboard can then be entered, until IBus answers again. After a restart of IBus, the next text makes the helper connect again; 2 seconds later all text arrives as before. Between texts the scene can be `normal`: keys are then counted, clipboard sharing is not paused, and the HUD does not show the password field. Use the key-input field for passwords |
+| Another input source is selected on the host. GNOME Shell does this by itself while a password field has the focus | The helper cannot see the field. Right before each committed text it switches back and looks again, so committed text is handled as described above (with the clipboard method too, so the input source is switched back there as well). An application may take a moment to say what the field is for: after switching back, and right after a click, Tab or Enter, the helper waits up to 150 ms for that. An application that takes longer gets the text as for an ordinary field. If IBus is gone or does not answer within 2 seconds, the text is handled as for a password field: only characters on the host's keyboard can then be entered, until IBus answers again. After a restart of IBus, the next text makes the helper connect again; 2 seconds later all text arrives as before. Whether or not IBus was restarted, the scene can stay `normal` although the committed text is treated as above: keys are then counted, clipboard sharing is not paused, and the HUD does not show the password field. Use the key-input field for passwords |
 
 ### Order of decisions
 
