@@ -336,7 +336,13 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := errors.Join(blind(c.blind), js(`(window.__y2Toasts.length = 0, 'ok')`)); err != nil {
 			return err
 		}
-		back, err = interrupt(true, false, nil, func() error { return js(pasteTextJS(strings.Repeat("p", c.size))) }, nil)
+		var noticed func() error
+		if !c.blind { // a paste this short is done before a page that notices late
+			noticed = func() error {
+				return soon([]check{{"the page noticed the interruption, too", regexp.MustCompile(`^SELFTEST state=disconnected$`)}})
+			}
+		}
+		back, err = interrupt(true, false, nil, func() error { return js(pasteTextJS(strings.Repeat("p", c.size))) }, noticed)
 		if err != nil {
 			return err
 		}
