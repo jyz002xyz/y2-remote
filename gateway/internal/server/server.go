@@ -61,6 +61,7 @@ type Config struct {
 	Socket      string // helper IPC socket
 	AdminSocket string // admin socket (issuing enrollment tokens)
 	HelperTrust string // HelperTrustNormal (also when empty) or HelperTrustLow
+	NoSound     bool   // devices cannot listen to the sound of the host (sound = false)
 
 	// AllowHosts are Host names (without port) accepted in addition to the listen address (and localhost).
 	// In the serve setup, specify the MagicDNS name used by tailscale serve.
@@ -314,6 +315,12 @@ type Server struct {
 	// inputBlocked is the helper's last input_blocked (the host drops injected input, e.g. an elevated window is in
 	// the foreground on Windows). Reset with inputScene; replayed when the control channel opens
 	inputBlocked bool
+	// soundOn is the helper's last sound_state (sound.go)
+	soundOn bool
+	// soundAsked is the last set_sound sent to the helper. soundMu is taken before mu
+	soundMu      sync.Mutex
+	soundAsked   bool
+	soundStopped time.Time // when a helper that sent unwanted sound was last told to stop
 	// stopped is why screen sharing was stopped on the host (reason of capture_closed; "" while it was not). Kept until
 	// a client asks for sharing again (stopped.go); stoppedMu keeps the file in step with it (taken before mu)
 	stopped      string
@@ -475,6 +482,7 @@ func New(cfg Config, log *slog.Logger) (_ *Server, err error) {
 	s.cursor = newCursorRelay(s.cursorTarget)
 	h := gwipc.Handlers{
 		OnVideo:        s.onHelperVideo,
+		OnSound:        s.onHelperSound,
 		OnControl:      s.onHelperControl,
 		OnCursorShape:  s.cursor.onShape,
 		OnCursorState:  s.cursor.onState,
@@ -577,6 +585,7 @@ func (s *Server) updateCapture() {
 	if !want {
 		s.inputScene = "" // the helper reports the scene again when capturing starts
 		s.inputBlocked = false
+		s.soundOn = false
 	}
 	s.mu.Unlock()
 	if s.link != nil { // test servers without a helper connection
@@ -821,7 +830,7 @@ var (
 	publicFiles  = map[string]string{"/login.js": "login.js", "/webauthn.js": "webauthn.js", "/style.css": "style.css", "/i18n.js": "i18n.js", "/i18n/ja.js": "i18n/ja.js", "/session.js": "session.js"}
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
-		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js"}
+		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js"}
 )
 
 // Handler returns the HTTP handler (also used by tests).
@@ -1013,6 +1022,8 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			s.logHelper(s.helperLevel, "helper reports injected input blocked by the host", "blocked", *c.Active)
 		}
 		s.sendToClient(inputBlockedMsg(*c.Active))
+	case ipc.CtrlSoundState:
+		s.setSoundState(*c.Active)
 	case ipc.CtrlInputCounts:
 		s.counts.deliver(*c.Counts)
 	case ipc.CtrlCaptureClosed:
@@ -1077,7 +1088,7 @@ func (s *Server) helperStatusMsg() map[string]any {
 		caps = []string{}
 	}
 	return map[string]any{"type": "helper", "connected": st.Connected, "platform": st.Hello.Platform, "capabilities": caps,
-		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust()}
+		"host_layout_info": s.hostLayout(), "copy_by_tap": s.lowTrust(), "sound": s.soundAvailable()}
 }
 
 func (s *Server) pushHelperStatus() {
@@ -1090,6 +1101,7 @@ func (s *Server) pushHelperStatus() {
 		s.scrollPref = nil
 		s.inputScene = ""
 		s.inputBlocked = false
+		s.soundOn = false
 		s.mu.Unlock()
 		s.cursor.reset()
 		s.counts.reset()
@@ -1705,6 +1717,7 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 			}
 			s.cursor.controlOpen()
 		},
+		OnSound:      func(on bool) { s.onSound(ss, on) },
 		OnCursorOpen: s.cursor.cursorOpen,
 		OnResumeTimeout: func() { // the page connects again by itself
 			ss.end("input_resume_timeout")
@@ -1729,6 +1742,9 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 	}
 	if s.lowTrust() {
 		p.CopyByTapOnly()
+	}
+	if s.soundAllowed() {
+		p.AllowSound()
 	}
 
 	answer, err := p.HandleOffer(offer)

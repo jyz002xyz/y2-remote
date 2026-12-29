@@ -38,6 +38,7 @@ type Status struct {
 // Handlers receive what arrives from the helper. All are called in order from the Link's receive goroutine.
 type Handlers struct {
 	OnVideo   func(*proto.VideoFrame)
+	OnSound   func(*proto.AudioFrame) // sent only by helpers with sound; added 2026-12-27
 	OnControl func(*proto.Control)
 	OnStatus  func(Status)
 	// Cursor shape and state (sent only by helpers with cursor_metadata; added 2026-12-15)
@@ -309,6 +310,10 @@ recv:
 			if l.h.OnVideo != nil {
 				l.h.OnVideo(v)
 			}
+		case *proto.AudioFrame:
+			if l.h.OnSound != nil && remote.Has(proto.CapSound) {
+				l.h.OnSound(v)
+			}
 		case *proto.Control:
 			if l.h.OnControl != nil {
 				l.h.OnControl(v)
@@ -361,6 +366,7 @@ var (
 	ErrNoClipboard   = errors.New("the helper does not support clipboard")
 	ErrNoSecureInput = errors.New("the helper does not support secure_input")
 	ErrNoInputCounts = errors.New("the helper does not support input_counts")
+	ErrNoSound       = errors.New("the helper does not support sound")
 )
 
 // capabilityFor checks the capability needed to send m to a helper that sent hello.
@@ -376,6 +382,9 @@ func capabilityFor(m proto.Message, hello proto.Hello) error {
 		}
 		if (v.Kind == proto.CtrlInputCountsRequest || v.Kind == proto.CtrlKeySource) && !hello.Has(proto.CapInputCounts) {
 			return ErrNoInputCounts
+		}
+		if v.Kind == proto.CtrlSetSound && !hello.Has(proto.CapSound) {
+			return ErrNoSound
 		}
 	}
 	return nil

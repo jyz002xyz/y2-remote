@@ -246,6 +246,9 @@ func (c *cli) status() int {
 		fmt.Fprintln(w, c.tr("  What to do: y2-remote-gateway doctor"))
 	}
 	fmt.Fprintln(w, c.trf("Connected clients: %d", st.Clients))
+	if st.Sound {
+		fmt.Fprintln(w, c.tr("Sound: a device is listening to the sound of this computer"))
+	}
 	if st.Helper {
 		fmt.Fprintln(w, c.tr("Helper: connected"))
 	} else {

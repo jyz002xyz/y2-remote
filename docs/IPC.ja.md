@@ -74,6 +74,7 @@ v0 からの変更点は [7 章](#7-v0-との差分) にまとめた。v0 と v1
 | 0x0A | CURSOR_STATE | helper | なし | バイナリ 13 バイト。2026-12-15 追加 |
 | 0x0B | CLIP_CONTROL | 両方（向きは種別ごとに決まる） | なし | JSON。2026-12-19 追加（9.1 節） |
 | 0x0C | CLIP_DATA | 両方 | なし | バイナリ（14 バイト＋1〜16384 バイト）。2026-12-19 追加（9.1 節） |
+| 0x0D | AUDIO_FRAME | helper | なし | バイナリ（8 バイト＋1〜1276 バイト）。2026-12-27 追加（9.5 節） |
 
 受信側は送信者の役割を確認する。役割が送れない種別を受け取ったら切断する。例：ヘルパーから KEY が届いた、ゲートウェイから VIDEO_FRAME が届いた、など。
 
@@ -96,7 +97,7 @@ JSON の payload はすべて厳格に解釈する。具体的には、UTF-8 と
 | host_layout | string（省略可） | helper だけ（2026-12-19 追加）。helper が調べたホストのキー配列：`us`、`jp`、ほかの xkb の名前（`gb`、`us+dvorak` など）、わからなければ省略。印字できる ASCII で 64 バイトまで。ゲートウェイは `host-layout` が設定されていないときに使う（docs/CONFIGURATION.ja.md） |
 | host_layout_from | string（省略可） | helper だけ。`host_layout` をどこから調べたか（ログ用。例：`mru-sources ibus:anthy -> sources xkb:jp`）。印字できる ASCII で 200 バイトまで |
 
-既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）。
+既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受け取った入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送る。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）、`sound`（2026-12-27 追加。9.5 節）。
 
 `capture_on_demand`：ヘルパーは、接続しただけでは画面の取得と入力の注入を始めず、CONTROL の `capture_start` を受けてから始め、`capture_stop`（または切断）で止める。ゲートウェイは、認証済みのクライアント（画面共有の WebSocket）が 1 つ以上になったときに `capture_start` を、0 になったときに `capture_stop` を送る。ヘルパーが再接続したときは、クライアントがいれば `capture_start` を送り直す。画面の取得をしていない間にヘルパーが受け取った入力は捨てる。宣言しないヘルパー（モックなど）には送らず、従来どおり接続中ずっと映像を受け取る。
 
@@ -444,7 +445,19 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
   ヘルパーが切れるまで状態を保ち、クライアントへ `{"type":"input_blocked","active":…}` を中継し、control チャネルが開いたときに
   `true` を送り直す。クライアントは、続いている間、知らせを出す
 
-### 9.5 引き続き予定（設計のみ）
+### 9.5 ホストの音：AUDIO_FRAME（0x0D）、capability `sound`
+
+2026-12-27 追加。働きは [ARCHITECTURE.ja.md](ARCHITECTURE.ja.md#音) を見てください。
+
+- CONTROL `set_sound`（gateway → helper。`active`：真偽値、必須）：端末がホストの音を求めている、または求めなくなった。`sound` を宣言したヘルパーにだけ送る。
+  `active` が `true` になるまで、ヘルパーは何も取り込まない。画面共有は毎回、音なしで始まる。端末がまだ求めていれば、ゲートウェイがもう一度送る
+- CONTROL `sound_state`（helper → gateway。`active`：真偽値、必須）：ヘルパーがいま音を送っているかどうか。`set_sound` への答えとして送り、取り込みがひとりでに終わったときにも送る。
+  ゲートウェイはクライアントに中継する
+- AUDIO_FRAME（helper → gateway）：時刻（マイクロ秒、uint64 BE。取り込みの始まりからの、音だけの時計）と、Opus のパケット 1 個（48 kHz、ステレオ、20 ms）。
+  ゲートウェイはパケットの中身を変えずに渡す。どの端末も求めていないものは捨て、
+  `active` が `false` の `set_sound` をもう一度送る（多くても 1 秒に 1 回）。`sound` を宣言していないヘルパーからのものは無視する
+
+### 9.6 引き続き予定（設計のみ）
 
 | 項目 | 設計の文書 | 要点 |
 |---|---|---|

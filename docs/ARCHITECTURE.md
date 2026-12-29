@@ -53,6 +53,30 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 - The gateway rejects DataChannels whose reliability settings differ from those defined for their label
 - **Backpressure**: the video queue holds up to 8 frames per peer. On overflow, frames are dropped until the next keyframe, and a keyframe is requested from the helper
 
+### Sound
+
+A device can listen to what the host plays ("Listen to the computer" in the Settings tab; helper-linux only). The microphone is
+never recorded.
+
+- **Off until asked for.** The helper records nothing until a device switches the sound on (`set_sound`), and stops when the device
+  switches it off, disconnects, or screen sharing ends. The switch is off again each time the page is opened. A phone or tablet
+  also stops while its browser is in the background
+- **What is recorded** is the monitor of the host's default output, through PipeWire (`y2-capture --sound`). The host's own
+  speakers go on playing. With a sound card, muting the host or lowering its volume does not change what the device hears.
+  A host without any output has PipeWire's "Dummy Output", which works as well
+- **Who can tell.** On the device, "Sound on" stays in the status line while sound arrives; a tap on it stops the sound. On the
+  host, GNOME shows its screen sharing icon the whole time, and its microphone icon while sound is sent, **but only if the host has
+  a microphone or another input**. `y2-remotectl status` shows it too, and the audit log records `sound_started` and `sound_stopped`
+- **What it can give away.** Notification sounds, calls and videos of whoever uses the host are heard on the device. Opus runs at a
+  constant bit rate (64 kbit/s, 20 ms packets, no pauses in silence), so the size and timing of the encrypted packets do
+  not show what is played (RFC 6562)
+- **Input and video come first.** Sound has a queue of its own of 200 ms, which drops the oldest, and a media stream of its own, so the
+  browser does not delay the video to match it. When video had to be dropped, or 10 % of the sound packets are lost twice in a row,
+  sound pauses for 10 seconds and the device says so
+- **Turning it off for good**: `sound = false` in the gateway's configuration. It is also off with `helper-trust = low`.
+  `sound = false` in the helper's configuration (`helper.conf`) makes the helper refuse, whatever the gateway asks for
+- Listening does not count as activity: the idle disconnect (section 6) also ends the sound
+
 ## 3. Input
 
 - Keys are sent as W3C `KeyboardEvent.code`, and the helper converts them to evdev key codes. The client sends a release only for keys whose press it sent

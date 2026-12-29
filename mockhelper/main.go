@@ -70,6 +70,7 @@ var (
 	passwordKey    string
 	inputCounts    bool
 	noFrames       bool
+	soundOn        bool // -sound (declare sound and send a tone when asked; sound.go)
 )
 
 // cursorModes is -cursor (the list of drawing modes reported with cursor_mode; if empty, cursor_metadata is not
@@ -106,6 +107,7 @@ func main() {
 	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.StringVar(&passwordKey, "password-key", "", "with -input-scene normal, each press of this KeyboardEvent.code switches between the scenes normal and password (empty: never)")
+	flag.BoolVar(&soundOn, "sound", false, "declare sound and send a tone when the gateway asks for it")
 	flag.BoolVar(&inputCounts, "input-counts", false, "declare input_counts and count keys and committed text")
 	flag.BoolVar(&noFrames, "no-frames", false, "start screen sharing as usual but never send a video frame (the host's screen gives no picture; checks the client's notice)")
 	flag.Parse()
@@ -197,6 +199,11 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	if inputCounts {
 		caps = append(caps, ipc.CapInputCounts)
 	}
+	if soundOn {
+		caps = append(caps, ipc.CapSound)
+	}
+	stopSound := func() {}
+	defer func() { stopSound() }()
 	hello := ipc.Hello{Role: ipc.RoleHelper, Platform: helloPlatform, Capabilities: caps}
 	if hostLayout != "" {
 		hello.HostLayout, hello.HostLayoutFrom = hostLayout, "mockhelper -host-layout"
@@ -392,6 +399,15 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 					counts = ipc.InputCounts{}
 					_ = c.Send(&ipc.Control{Kind: ipc.CtrlInputCounts, Counts: &cnt})
 				}
+			case ipc.CtrlSetSound:
+				stopSound()
+				if *v.Active && soundOn {
+					sctx, cancel := context.WithCancel(ctx)
+					stopSound = cancel
+					go sendTone(sctx, ffmpeg, log, func(f *ipc.AudioFrame) error { return c.Send(f) })
+				}
+				log.Info("sound requested", "active", *v.Active)
+				_ = c.Send(&ipc.Control{Kind: ipc.CtrlSoundState, Active: new(*v.Active && soundOn)})
 			case ipc.CtrlKeySource:
 				keyField = v.Source == ipc.KeySourceKeyField
 			case ipc.CtrlHostLayout:

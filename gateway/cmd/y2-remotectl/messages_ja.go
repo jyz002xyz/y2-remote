@@ -52,6 +52,7 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"Allowed network %s: not listening (%s)":                              "許可したネットワーク %s: 待ち受けていません（%s）",
 	"  What to do: y2-remote-gateway doctor":                              "  直し方を調べるには: y2-remote-gateway doctor",
 	"Connected clients: %d":                                               "接続中の端末: %d",
+	"Sound: a device is listening to the sound of this computer":          "音: 端末が、このパソコンの音を聞いています",
 	"Helper: connected":                                                   "ヘルパー: 接続中",
 	"Helper: not connected":                                               "ヘルパー: 未接続",
 	"Configuration file: %s":                                              "設定ファイル: %s",

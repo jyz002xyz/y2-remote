@@ -149,6 +149,30 @@ func TestSetTextMethodNeedsCapability(t *testing.T) {
 	none(t, kinds)
 }
 
+// A helper that does not declare sound is not asked for it
+func TestSetSoundNeedsCapability(t *testing.T) {
+	for _, c := range []struct {
+		caps []string
+		want error
+	}{{[]string{proto.CapTextInput}, ErrNoSound}, {[]string{proto.CapSound}, nil}} {
+		path := filepath.Join(t.TempDir(), "run", "helper.sock")
+		kinds, stopHelper := fakeHelper(t, path, c.caps)
+		defer stopHelper()
+		l, stop := runLink(t, path)
+		defer stop()
+		waitConnected(t, l)
+		on := true
+		if err := l.Send(&proto.Control{Kind: proto.CtrlSetSound, Active: &on}); err != c.want {
+			t.Fatalf("%v: got %v", c.caps, err)
+		}
+		if c.want != nil {
+			none(t, kinds)
+		} else if k := next(t, kinds); k != proto.CtrlSetSound {
+			t.Fatalf("got %s", k)
+		}
+	}
+}
+
 func TestSetTextMethodSent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")
 	kinds, stopHelper := fakeHelper(t, path, []string{proto.CapTextMethodSelect})

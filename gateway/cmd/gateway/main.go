@@ -115,6 +115,7 @@ func runGateway() int {
 	hostLayout := flag.String("host-layout", server.DefaultHostLayout, "host keyboard layout (us or jp), used by the key input field to convert characters to keys")
 	sock := flag.String("socket", defSock, "helper IPC socket")
 	helperTrust := flag.String("helper-trust", server.HelperTrustNormal, "how far the helper is trusted: normal, or low for a helper in another machine that may be taken over (requires -host-layout; nothing copied on the host reaches a device's clipboard without a tap)")
+	sound := flag.Bool("sound", true, "let a device listen to what this computer plays, after it is switched on there (never with -helper-trust low)")
 	adminSock := flag.String("admin-socket", defAdmin, "admin socket (used by gateway enroll)")
 	rpID := flag.String("rp-id", "localhost", "WebAuthn RP ID (with localhost, open http://localhost:<port>)")
 	rpName := flag.String("rp-name", "y2-remote", "WebAuthn RP display name")
@@ -239,7 +240,7 @@ func runGateway() int {
 		level.Set(slog.LevelDebug)
 	}
 	if *devSelftest {
-		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags)["dev-selftest"]; !ok {
+		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags())["dev-selftest"]; !ok {
 			_ = openAudit()
 			return fail(2, "refusing to start", fmt.Errorf("dev-selftest can only be given on the command line"))
 		}
@@ -283,7 +284,7 @@ func runGateway() int {
 		return fail(2, "refusing to start", err)
 	}
 	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
-		Values: conffile.CommandLineValues(os.Args[1:], boolFlags)})
+		Values: conffile.CommandLineValues(os.Args[1:], boolFlags())})
 	mgr = settings.New(mopt)
 	if mgr.Begin() == settings.StartRestart {
 		return reexec(log)
@@ -329,7 +330,7 @@ func runGateway() int {
 	s, err := server.New(server.Config{
 		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
-		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust,
+		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust, NoSound: !*sound,
 		AlsoListen: *alsoListen, TailnetAddr: tailnetAddr(*listen),
 		IdleTimeout: idleT, IdleWarn: idleW, HostLayout: *hostLayout,
 		DevSelftest:  *devSelftest,
@@ -567,8 +568,16 @@ func readLayers(specs []layerSpec) ([]settings.Layer, error) {
 	return out, nil
 }
 
-// boolFlags are the boolean flags (they take no separate value on the command line).
-var boolFlags = map[string]bool{"debug": true, "dev-selftest": true, "client-low-latency": true, "client-cursor-local": true, "client-hud-details": true}
+// boolFlags returns the boolean flags (they take no separate value on the command line).
+func boolFlags() map[string]bool {
+	m := map[string]bool{}
+	flag.VisitAll(func(f *flag.Flag) {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			m[f.Name] = true
+		}
+	})
+	return m
+}
 
 // ExitRestartFailed is the exit code when the gateway cannot re-execute itself (Restart=always in the user unit
 // starts it again).

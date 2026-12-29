@@ -8,6 +8,10 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 - `also-listen = network` listens on Tailscale and on your LAN or VPN at the same time, so that a device at home connects without Tailscale
   ([Over the LAN at home](docs/CONFIGURATION.md#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only
+- "Listen to the computer" in the Settings tab: a device can hear what the host plays. It is off until you switch it on, each time you
+  open the page. The microphone is never recorded. `sound = false` turns it off for all devices ([Sound](docs/ARCHITECTURE.md#sound)).
+  Linux only
+- Headless sessions: the first tap after connecting now arrives. It was always lost before
 
 ## 0.1.0-rc.4
 

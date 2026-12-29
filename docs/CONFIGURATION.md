@@ -45,6 +45,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 | `helper-trust` | `normal` | `low` is for a helper that runs in another machine and may be taken over by what runs there, such as a virtual machine used to open untrusted files. The gateway then takes less from it: text and images copied on the host reach a device's clipboard only after a tap, also in Chrome, and only if they arrive soon after it (10 seconds, more for large images); text that the helper wants to show, such as file names, is not shown in notices; and the keyboard layout it reports is not used, so `host-layout` has to be set. What you see and what you type still go through that machine: do not type passwords there that it must not learn. In the audit log, the numbers of keys and texts typed are still those that the helper reports |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | Time until an idle connection is closed (`0` disables it; minimum `4s`), and how long before that the client is warned (capped at half of `idle-timeout`) |
 | `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | Defaults for per-device settings (low-latency playback, drawing the host cursor on the client, keeping the HUD details open, committed-text input method, UI language: `auto`, `en` or `ja`). A value changed on a device takes precedence on that device ([SETTINGS.md](SETTINGS.md)) |
+| `sound` | `true` | Whether a device may listen to what the host plays (Linux). Nothing is recorded until sound is switched on on the device ([Sound](ARCHITECTURE.md#sound)). Always off with `helper-trust = low` |
 | `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | Clipboard sharing: the kinds a device may send to the host, and receive from the host. A comma-separated list of `text`, `image`, `file`, or `none` to turn the direction off (an empty value is refused; write `none`). A device can only restrict further ([CLIPBOARD.md](CLIPBOARD.md)) |
 | `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | Largest text (`1KiB`–`16MiB`), image (`64KiB`–`256MiB`) and file (`1MiB`–`4GiB`). Sizes are an integer with `B`, `KiB`, `MiB` or `GiB` (no unit: bytes) |
 | `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | Most files per transfer (1–100), and most bytes per transfer, all files together (`1MiB`–`16GiB`) |
@@ -70,6 +71,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | `cursor` | `auto` | `auto` (drawn on the client if y2-capture is available), `embedded` (drawn into the video) |
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
+| `sound` | `true` | Whether the helper sends what the host plays when a device asks for it. `false` refuses it whatever the gateway asks for |
 | `capture-bin`・`gst` | `y2-capture` in the same directory as the helper・`gst-launch-1.0` (from `PATH`) | Executables |
 | `socket`・`debug` | | Same as the gateway |
 

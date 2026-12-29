@@ -35,9 +35,11 @@ const (
 	// Clipboard sharing (both directions, clipboard capability, added 2026-12-19; docs/CLIPBOARD.md)
 	TypeClipControl MsgType = 0x0b
 	TypeClipData    MsgType = 0x0c
+	// Host sound (helper -> gateway, sound capability, added 2026-12-27)
+	TypeAudioFrame MsgType = 0x0d
 
 	typeMin = TypeHello
-	typeMax = TypeClipData
+	typeMax = TypeAudioFrame
 )
 
 func (t MsgType) String() string {
@@ -66,6 +68,8 @@ func (t MsgType) String() string {
 		return "CLIP_CONTROL"
 	case TypeClipData:
 		return "CLIP_DATA"
+	case TypeAudioFrame:
+		return "AUDIO_FRAME"
 	}
 	return fmt.Sprintf("UNKNOWN(0x%02x)", uint8(t))
 }
@@ -125,6 +129,10 @@ const (
 	// kind out of the clipboard policy (the client offers no file transfers), and text and images are shared only
 	// (added 2026-12-20; the Windows helper shares text and images first)
 	CapClipboardFiles = "clipboard_files"
+	// CapSound means the helper can send the sound that the host plays, as AUDIO_FRAME. It records nothing until CONTROL
+	// set_sound asks for it, answers with sound_state, and stops when screen sharing ends or the connection closes
+	// (added 2026-12-27)
+	CapSound = "sound"
 )
 
 // Secure input scenes (CONTROL input_scene)

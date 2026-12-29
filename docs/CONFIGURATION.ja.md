@@ -71,6 +71,7 @@ umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合な�
 | `helper-trust` | `normal` | `low` は、ヘルパーを別のマシンで動作させ、そのマシンのプログラムにヘルパーを乗っ取られるおそれがある場合に使用します（信頼できないファイルを開くための仮想マシンなど）。ゲートウェイがヘルパーから受け取る情報を制限します。ホストでコピーした文字や画像は、Chrome でも、タップするまでデバイスのクリップボードに入りません。タップした後、短時間（10 秒。大きい画像では、より長い時間）のうちに届かない場合は、中止されます。ファイル名など、ヘルパーが表示を求める文字列は、通知に表示されません。ヘルパーが報告するキーボードレイアウトは使用されないため、`host-layout` の設定が必要です。この設定でも、画面の内容と入力した文字はそのマシンを経由します。そのマシンに知られてはならないパスワードは、入力しないでください。監査ログに記録されるキーと文字列の件数は、この設定でもヘルパーが報告した数です |
 | `idle-timeout`・`idle-warn` | `30m`・`1m` | 操作のない接続を切断するまでの時間と、切断の何分前に通知するか。`idle-timeout` に `0` を指定すると、切断されません。最小値は `4s` です。`idle-warn` の上限は `idle-timeout` の半分です |
 | `client-low-latency`・`client-cursor-local`・`client-hud-details`・`client-text-method`・`client-language` | `true`・`true`・`false`・`ibus`・`auto` | デバイスごとの設定の既定値。順に、低遅延の再生、ホストのカーソルのデバイス側での描画、HUD の詳細を開いたままにするか、確定した文字列の入力方式、表示言語（`auto`・`en`・`ja`）です。デバイスで変更した項目は、そのデバイスでは変更後の値が優先されます（[SETTINGS.ja.md](SETTINGS.ja.md)） |
+| `sound` | `true` | ホストで再生されている音を、デバイスで聞けるようにするか（Linux）。デバイスで音をオンにするまで、音は取得されません（[音](ARCHITECTURE.ja.md#音)）。`helper-trust = low` の場合は、常に無効です |
 | `clipboard-to-host`・`clipboard-to-client` | `text,image,file` | クリップボードで共有する種類。前者はデバイスからホスト、後者はホストからデバイスへの共有です。`text`・`image`・`file` をコンマ区切りで記述します。その方向の共有を無効にするには、`none` と記述します（空の値は指定できません）。デバイス側では、ここで許可した範囲をさらに制限することだけができます（[CLIPBOARD.ja.md](CLIPBOARD.ja.md)） |
 | `clipboard-max-text`・`clipboard-max-image`・`clipboard-max-file` | `1MiB`・`32MiB`・`256MiB` | 文字（`1KiB`〜`16MiB`）、画像（`64KiB`〜`256MiB`）、1 つのファイル（`1MiB`〜`4GiB`）のサイズの上限。整数に `B`・`KiB`・`MiB`・`GiB` を付けて記述します。単位を省略した場合はバイトです |
 | `clipboard-max-files`・`clipboard-max-total` | `20`・`1GiB` | 1 回で転送できるファイルの数（1〜100）と、合計サイズ（`1MiB`〜`16GiB`）の上限 |
@@ -97,6 +98,7 @@ umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合な�
 | `cursor` | `auto` | `auto`（y2-capture を使用できる場合は、デバイス側で描画）・`embedded`（映像の中に描画） |
 | `text-method` | `auto` | 確定した文字列の入力方式。`auto`・`ibus`・`clipboard` |
 | `paste-keys` | `ctrl+v` | 文字列の入力にクリップボードを使用する場合の、貼り付けのキー |
+| `sound` | `true` | デバイスから要求されたときに、ホストで再生されている音を送信するか。`false` にすると、ゲートウェイからの要求の内容に関係なく拒否します |
 | `capture-bin`・`gst` | ヘルパーと同じディレクトリの `y2-capture`・`gst-launch-1.0`（`PATH` から検索） | 使用する実行ファイル |
 | `socket`・`debug` | | ゲートウェイと同じ |
 

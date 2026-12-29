@@ -24,6 +24,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// The flags of the test program itself: test.v is boolean, test.run is not
+func TestBoolFlags(t *testing.T) {
+	if m := boolFlags(); !m["test.v"] || m["test.run"] {
+		t.Errorf("%v", m)
+	}
+}
+
 // runMain runs main() with args in a child process with temporary XDG directories and returns stdout and the exit code.
 func runMain(t *testing.T, args ...string) ([]byte, int, string) {
 	t.Helper()

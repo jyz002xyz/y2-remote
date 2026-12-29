@@ -87,6 +87,7 @@
 #include "cursor_meta.h"
 #include "cursor_track.h"
 #include "frame.h"
+#include "sound.h"
 
 #define MAX_PIPELINE_ARGS 256
 #define MAX_ARG_LEN 4096
@@ -853,13 +854,16 @@ static int usage(const char *argv0)
 {
 	fprintf(stderr,
 		"usage: %s --node <ID> [--pw-fd <FD>] [--cursor-fd <FD>] [--fps <N>] [--keepalive-ms <N>] [--embed] [--framed] [--idr-ms <N>] -- <rest of pipeline>\n"
-		"        %s --check\n",
-		argv0, argv0);
+		"        %s --check\n"
+		"        %s --sound | --check-sound   (sound.c)\n",
+		argv0, argv0, argv0);
 	return 2;
 }
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && (strcmp(argv[1], "--sound") == 0 || strcmp(argv[1], "--check-sound") == 0))
+		return y2_sound_main(argv[1][2] == 'c');
 	struct cap c = {.pw_fd = -1, .cursor_fd = -1, .fps = 30, .keepalive_ms = 100};
 	long v;
 	int have_node = 0, check = 0;
