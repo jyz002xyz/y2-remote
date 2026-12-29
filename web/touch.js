@@ -171,20 +171,19 @@
       click(choice === 'middle' ? MIDDLE : RIGHT, first.x, first.y);
     }
 
-    // at (here and in up): the time of the event itself. A busy page handles it later, and possibly the touch and the
-    // lift of a long press right after each other
-    function down(id, x, y, isPrimary, at) {
+    // at (here and in up): the time of the event itself. A busy page handles events late, and then several right after
+    // each other: a long press looked like a tap, and two slow taps like a double tap
+    function down(id, x, y, isPrimary, at = now()) {
       if (touches.size > 0 && isPrimary) resetAll('stale pointer'); // a missed finger is still tracked
       if (touches.has(id)) return;
-      touches.set(id, { x, y, x0: x, y0: y, at });
+      touches.set(id, { x, y, x0: x, y0: y });
       const n = touches.size;
       maxTouches = Math.max(maxTouches, n);
       if (n === 1) {
-        t0 = now();
+        t0 = at;
         maxTouches = 1;
         first = { id, x, y };
-        const tm = now();
-        if (lastTap && tm - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP) {
+        if (lastTap && at - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP) {
           // Second tap of a double tap: send a press at the first tap's position on touch (moving makes it a drag
           // after a double click)
           mode = 'dtap';
@@ -286,13 +285,12 @@
       emit({ t: 'view', ratio, cx0: base.cx, cy0: base.cy, dx: c.x - base.cx, dy: c.y - base.cy });
     }
 
-    function up(id, x, y, cancelled, at) {
+    function up(id, x, y, cancelled, tm = now()) {
       const p = touches.get(id);
       if (!p) return;
       if (!cancelled) { p.x = x; p.y = y; }
       const multiC = touches.size >= 2 && base ? { x: base.cx, y: base.cy } : null;
       touches.delete(id);
-      const tm = now();
       if (cancelled) {
         // Cancelled: release the pressed button and send no click
         abandon(p.x, p.y);
@@ -300,7 +298,7 @@
         switch (mode) {
           case 'pending':
             stopLong();
-            if (at - p.at >= LONG_PRESS_MS && pref('long_press') !== 'none') { // the timer had no chance to run
+            if (tm - t0 >= LONG_PRESS_MS && pref('long_press') !== 'none') { // the timer had no chance to run
               longPress(pref('long_press'));
               break;
             }
