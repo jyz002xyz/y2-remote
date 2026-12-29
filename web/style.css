@@ -419,6 +419,11 @@ body.input-active #video {
   }
   #hud:is([data-layout=below], [data-layout=kbd], [data-layout=notebook]) #tab-settings > .set { margin-top: 0; }
 }
+/* A phone held sideways, or the lower half of a folding one: the panel beside the bar is as high as the window, so the
+   rows are closer, and there is still room when one is pressed to show its whole text */
+@media (max-height: 400px) {
+  #hud[data-layout=side] .tab .set + .set { margin-top: 2px; }
+}
 #hud-details[hidden], #hud [hidden] { display: none; }
 /* "More below": the HUD or the floating Details scroll and there is more under the bottom edge (iOS shows no scroll
    bar). An inset shadow stays at the edge of the box while the content scrolls, and it does not change any size */
