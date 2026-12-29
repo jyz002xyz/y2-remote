@@ -66,6 +66,7 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"reverted because it was not confirmed in time":                      "期限までに確定されず元に戻した",
 	"reverted because the gateway could not start with the new settings": "新しい設定で起動できず元に戻した",
 	"reverted by recover": "recover で元に戻した",
+	"reverted":            "元に戻した",
 	"not reverted, because the configuration file was edited after the change": "変更の後に設定ファイルが書き換えられていたので、元に戻さなかった",
 	"(empty)": "（空）",
 

@@ -30,6 +30,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - When a touch device's clipboard could not be read twice, a box appears: hold a finger on it and choose "Paste" to send text,
   pictures or files ([Clipboard](docs/CLIPBOARD.md))
 - Headless sessions: the first tap after connecting now arrives. It was always lost before
+- A configuration file that you edited after a change of the settings is no longer overwritten when that change is undone
+- When undoing a change of the settings was interrupted, "Keep these settings" no longer reports success although the previous settings are in use
+- When the allowed network comes and goes all the time, the audit log no longer fills up with it
 
 ## 0.1.0-rc.4
 

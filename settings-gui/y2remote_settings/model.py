@@ -75,6 +75,7 @@ REASON_LABELS = {
     "timeout": N_("Not confirmed in time, so the previous settings were restored"),
     "start_failed": N_("Could not start with the new settings, so the previous settings were restored"),
     "recover": N_("Restored with y2-remotectl recover"),
+    "unfinished": N_("The previous settings were restored"),
 }
 
 # "\u00b5s" is the micro sign form of "us" that Go also accepts

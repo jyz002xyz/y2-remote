@@ -33,6 +33,7 @@ const (
 	ReasonStartFailed = "start_failed" // could not start with the new settings
 	ReasonRecover     = "recover"      // reverted with y2-remotectl recover while the gateway was not running
 	ReasonStart       = "start"        // not a revert: found when starting that the file was edited (ResultEdited)
+	ReasonUnfinished  = "unfinished"   // the file had been restored, but not everything was done before the gateway ended
 )
 
 // ResultEdited is the Result of admin.Last when a change was not reverted because the file was edited after it.
@@ -146,6 +147,12 @@ func checkUnedited(p *Pending) error {
 		return nil
 	}
 	return ErrEdited
+}
+
+// restored tells whether the settings file is as it was before the pending change.
+func restored(p *Pending) bool {
+	b, exists, err := readFile(p.File)
+	return err == nil && exists == p.BackupExisted && string(b) == p.Backup
 }
 
 // restoreFile restores the settings file to its content before the pending change (deletes it if it did not exist).

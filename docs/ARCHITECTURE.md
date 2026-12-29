@@ -176,7 +176,8 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
   traffic to itself as if it came in through the interface). A failed check closes the listeners, all connections
   they accepted and the screen sharing; so does the absence of a successful check for 10 seconds, watched separately in case a
   check hangs. The gateway itself keeps running and opens the sockets again when the network is back. The audit log has
-  `network_open`, and `network_closed` with the reason
+  `network_open`, and `network_closed` with the reason. After 20 of these pairs only one a minute is written; the next `network_open` tells
+  how many were left out (`omitted`)
 - `allow-network` can also name a LAN (`gateway/internal/lannet`). The same rule and the same sockets apply; what differs is the check,
   because a LAN's address range identifies nothing:
   - `nm:<uuid>`: NetworkManager (asked over D-Bus; it must run as root) says that this connection is active on the interface. For

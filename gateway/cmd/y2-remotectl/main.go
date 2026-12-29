@@ -293,6 +293,7 @@ func (c *cli) describeLast(l *admin.Last) string {
 		settings.ReasonTimeout:     c.tr("reverted because it was not confirmed in time"),
 		settings.ReasonStartFailed: c.tr("reverted because the gateway could not start with the new settings"),
 		settings.ReasonRecover:     c.tr("reverted by recover"),
+		settings.ReasonUnfinished:  c.tr("reverted"),
 	}[l.Reason]
 	if reason == "" {
 		reason = l.Reason

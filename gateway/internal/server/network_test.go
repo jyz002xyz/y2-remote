@@ -6,11 +6,14 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/rtc"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/vpnnet"
 )
@@ -247,9 +250,66 @@ func TestCloseNetworkEndsSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.engine.Store(e)
-	s.closeNetwork(l, e, "interface_missing")
+	s.closeNetwork(l, e, "interface_missing", true)
 	if ss.endReason != "network_closed" || ss.ctx.Err() == nil || s.engine.Load() != nil {
 		t.Fatalf("reason %q, context %v, engine %v", ss.endReason, ss.ctx.Err(), s.engine.Load())
+	}
+}
+
+// A device on the LAN can make the network open and close all the time. That must not fill the audit log
+func TestNetworkLines(t *testing.T) {
+	now := time.Unix(0, 0)
+	n := newNetworkLines()
+	n.bucket.WithClock(func() time.Time { return now })
+	recorded := 0
+	for range 500 {
+		if ok, fields := n.next(); ok {
+			recorded++
+			if fields != nil {
+				t.Fatalf("fields %v before anything was omitted", fields)
+			}
+		}
+	}
+	if recorded != networkLogBurst {
+		t.Fatalf("%d recorded, want %d", recorded, networkLogBurst)
+	}
+	now = now.Add(61 * time.Second)
+	if ok, fields := n.next(); !ok || fields["omitted"] != 500-networkLogBurst {
+		t.Fatalf("%v %v", ok, fields)
+	}
+	if ok, _ := n.next(); ok {
+		t.Fatal("two records within a minute")
+	}
+}
+
+// An opening that was not recorded is not followed by a record of the closing
+func TestCloseNetworkUnrecorded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	s := newTestServer(t, Config{Listen: "network:8443", ICEPort: 8444, RPID: ts, AllowHosts: []string{ts}, TLSCert: "c", TLSKey: "k",
+		AllowNetwork: []string{"10.8.0.0/24 if:wg0"}})
+	s.log = slog.New(slog.DiscardHandler)
+	a, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.audit = a
+	for _, record := range []bool{false, true} {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := rtc.NewEngine(net.IPv4(127, 0, 0, 1), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.closeNetwork(l, e, "router_differs", record)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(b), "network_closed"); got != record {
+			t.Fatalf("recorded %v, want %v: %s", got, record, b)
+		}
 	}
 }
 

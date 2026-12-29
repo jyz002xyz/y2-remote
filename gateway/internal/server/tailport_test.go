@@ -470,7 +470,7 @@ func TestBothNetworksSession(t *testing.T) {
 		if e := b.engineFor(ss); e == nil || !strings.HasPrefix(e.Addr(), x.local+":") {
 			t.Errorf("%s: wrong engine", x.local)
 		}
-		b.closeNetwork(l, lan, "interface_missing")
+		b.closeNetwork(l, lan, "interface_missing", true)
 		if ended := ss.ctx.Err() != nil; ended != x.ends || (ss.endReason != "") != x.ends {
 			t.Errorf("%s: ended %v (%q)", x.local, ended, ss.endReason)
 		}

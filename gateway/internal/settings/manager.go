@@ -675,6 +675,12 @@ func (m *Manager) Begin() StartAction {
 		m.dropEditedLocked(ReasonStart, "")
 		return StartNormal
 	}
+	if restored(p) { // a revert got halfway before the restart: started with the previous settings already
+		if err := m.finishRevertLocked(); err != nil {
+			m.revertFailed = true // tried again while running (expire)
+		}
+		return StartNormal
+	}
 	if p.Phase == PhaseTrial && !m.opt.Now().Before(p.Deadline) {
 		if m.revertLocked(ReasonTimeout, "", "") == nil {
 			return StartRestart
@@ -683,6 +689,23 @@ func (m *Manager) Begin() StartAction {
 	}
 	m.opt.Log.Info("a settings change is awaiting confirmation", "phase", p.Phase, "keys", keysOf(p.Changes))
 	return StartNormal
+}
+
+// finishRevertLocked ends a pending change whose settings file holds the previous settings already.
+func (m *Manager) finishRevertLocked() error {
+	p := m.pending
+	if err := removePending(m.opt.StateDir); err != nil {
+		m.opt.Log.Error("cannot remove the pending state", "err", err)
+		return err
+	}
+	if m.timer != nil {
+		m.timer.Stop()
+	}
+	m.pending, m.revertFailed = nil, false
+	_ = saveLast(m.opt.StateDir, admin.Last{Result: "reverted", Reason: ReasonUnfinished, At: m.opt.Now()})
+	m.opt.Audit("settings_revert", map[string]any{"reason": ReasonUnfinished, "changes": p.Changes})
+	m.opt.Log.Warn("the previous settings had been restored already; the change is no longer pending", "file", p.File)
+	return nil
 }
 
 // StartFailed is called when starting fails. If a change is pending, it is reverted and true is returned (the caller
@@ -797,6 +820,11 @@ func (m *Manager) Confirm(by string) error {
 			return fmt.Errorf("cannot write the settings file: %w", err)
 		}
 		m.tried = nil
+	} else if restored(m.pending) { // nothing to keep: see Begin
+		if err := m.finishRevertLocked(); err != nil {
+			return err
+		}
+		return ErrNoTrial
 	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		return err

@@ -366,6 +366,9 @@ msgstr "新しい設定では起動できなかったため、元に戻しまし
 msgid "Restored with y2-remotectl recover"
 msgstr "y2-remotectl recover で元に戻しました"
 
+msgid "The previous settings were restored"
+msgstr "元の設定に戻しました"
+
 msgid "{message} ({error})"
 msgstr "{message}（{error}）"
 

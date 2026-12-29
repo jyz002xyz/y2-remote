@@ -675,6 +675,46 @@ func TestConfirmAfterHalfRevert(t *testing.T) {
 	}
 }
 
+// A revert that restored the file but could not remove the pending state, followed by a restart: the gateway runs with
+// the previous settings, so there is nothing left to confirm
+func TestBeginAfterHalfRevert(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	if err := os.WriteFile(e.file, []byte("ice-port = 8444\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layers, err := readTestLayer(e.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m3 := New(Options{Defaults: testDefaults, Layers: layers, WritePath: e.file, StateDir: e.state, Trial: time.Minute, Now: e.clock,
+		Audit: func(ev string, f map[string]any) {
+			e.mu.Lock()
+			e.audit = append(e.audit, auditRec{ev, f})
+			e.mu.Unlock()
+		}})
+	if a := m3.Begin(); a != StartNormal {
+		t.Fatalf("Begin: %v", a)
+	}
+	m3.Listening()
+	if err := m3.Confirm("t"); !errors.Is(err, ErrNoTrial) {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if p, err := LoadPending(e.state); p != nil || err != nil {
+		t.Fatalf("pending %+v %v", p, err)
+	}
+	if l := LoadLast(e.state); l == nil || l.Result != "reverted" || l.Reason != ReasonUnfinished {
+		t.Fatalf("last %+v", l)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	last := e.audit[len(e.audit)-1]
+	if last.event != "settings_revert" {
+		t.Fatalf("the last record is %q", last.event)
+	}
+}
+
 // Another gateway with the same state directory does not overwrite the pending state
 func TestSetKeepsForeignPending(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
