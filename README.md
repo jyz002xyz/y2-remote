@@ -225,7 +225,7 @@ inside an Ubuntu container ([release.yml](https://github.com/jyz002xyz/y2-remote
 - [docs/SETTINGS.md](docs/SETTINGS.md): changing settings while running (`y2-remotectl` CLI and `y2-remote-settings` GUI)
 - [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
 - [docs/WINDOWS.md](docs/WINDOWS.md): Windows hosts (trial version): checking the installer, setup, update and removal
-- macOS (in progress, not usable yet) and Windows: [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and
+- macOS (in progress, no package yet) and Windows: [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and
   differences), [docs/HELPER-MACOS.md](docs/HELPER-MACOS.md), [docs/HELPER-WINDOWS.md](docs/HELPER-WINDOWS.md)
 - [docs/CLIPBOARD.md](docs/CLIPBOARD.md): clipboard sharing (Linux, macOS; text and images on Windows)
 - [docs/SECURE-INPUT.md](docs/SECURE-INPUT.md): secure input on the lock screen and in password fields

@@ -248,7 +248,7 @@ Ubuntu のコンテナーの中でビルドします（[release.yml](https://git
 
 - [docs/ARCHITECTURE.ja.md](docs/ARCHITECTURE.ja.md)：設計
 - [docs/IPC.ja.md](docs/IPC.ja.md)：ゲートウェイとヘルパーの間の通信（IPC）の仕様
-- macOS（開発中のため、まだ使用できません）と Windows：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決定事項と OS ごとの違い）、
+- macOS（開発中。パッケージはまだ提供していません）と Windows：[docs/PLATFORMS.ja.md](docs/PLATFORMS.ja.md)（決定事項と OS ごとの違い）、
   [docs/HELPER-MACOS.ja.md](docs/HELPER-MACOS.ja.md)、[docs/HELPER-WINDOWS.ja.md](docs/HELPER-WINDOWS.ja.md)
 
 ## ライセンス
