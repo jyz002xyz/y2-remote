@@ -408,6 +408,17 @@ body.input-active #video {
 #hud .tab .acts { margin-bottom: 4px; }
 #hud .tab .acts button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
 #hud .tab .set + .set { margin-top: 6px; }
+/* The settings take the whole width of the window in these places. Each fits on a phone, so two are next to each other on
+   a wide screen: in one column they did not all fit above the keyboard of a half folded phone */
+@media (min-width: 780px) {
+  #hud:is([data-layout=below], [data-layout=kbd], [data-layout=notebook]) #tab-settings:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 16px;
+    align-items: center;
+  }
+  #hud:is([data-layout=below], [data-layout=kbd], [data-layout=notebook]) #tab-settings > .set { margin-top: 0; }
+}
 #hud-details[hidden], #hud [hidden] { display: none; }
 /* "More below": the HUD or the floating Details scroll and there is more under the bottom edge (iOS shows no scroll
    bar). An inset shadow stays at the edge of the box while the content scrolls, and it does not change any size */

@@ -38,6 +38,7 @@ var hudSizes = []hudSize{
 	{"duo-narrow", 382, 830, true, 0, false},
 	{"duo-narrow-ja", 382, 830, true, 0, true},
 	{"duo-open-ja", 816, 902, true, 0, true},
+	{"duo-half-folded-keyboard-ja", 816, 902, true, 451, true},
 	{"iphone-landscape-ja", 844, 390, true, 0, true},
 	{"iphone-portrait-ja", 390, 844, true, 0, true},
 }
