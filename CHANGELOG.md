@@ -8,6 +8,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 - `also-listen = network` listens on Tailscale and on your LAN or VPN at the same time, so that a device at home connects without Tailscale
   ([Over the LAN at home](docs/CONFIGURATION.md#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only
+
+## 0.1.0-rc.4
+
+The fourth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and that there is a
+package for Windows. To update on Linux, install the new .deb in the same way and restart the services as your user
+([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
+
 - `helper-trust = low` is for a host that may be taken over, such as a virtual machine used to open untrusted files: nothing copied
   there reaches your device's clipboard without a tap ([Configuration](docs/CONFIGURATION.md))
 - "Gestures…" in the Settings tab chooses what a long press, a three-finger tap and four-finger swipes do, and the speed and direction
@@ -21,7 +28,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - Windows 11 (x64) hosts: a trial version, through Tailscale only. The installer is not signed: read
   [docs/WINDOWS.md](docs/WINDOWS.md) before opening it
 - Windows: a sign at the top of the screen says that it is being shared, and its button stops that. The screen is not shared
-  without the sign ([The sign on the screen](docs/WINDOWS.md#the-sign-on-the-screen))
+  without the sign; the exceptions, such as Task View and the lock screen, are in
+  [The sign on the screen](docs/WINDOWS.md#the-sign-on-the-screen)
 - Windows and macOS: the gateway refuses to start with `listen = network:…`, which is implemented on Linux only. It ran without
   listening before
 - Windows: `gateway enroll` and `y2-remotectl` now have to be run as administrator
