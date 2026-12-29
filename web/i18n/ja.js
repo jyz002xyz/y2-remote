@@ -142,7 +142,7 @@
     '(wide window)': '（広い画面）',
     'Suggestions': '候補',
     'Learn words': '入力した単語を学習する',
-    'Forget learned words': '学習した単語を削除',
+    'Forget learned words': '学習内容を削除',
     'Learned words forgotten': '学習した単語を削除しました',
     'This word cannot be typed with the host keyboard layout': 'この単語は、ホストのキー配列では入力できません',
     'Gestures…': '指の操作…',

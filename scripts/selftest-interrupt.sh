@@ -4,7 +4,7 @@
 # directories as XDG_*, separate ports (18493/18494 by default). selftest-chrome.sh runs it beside its other checks; it
 # also runs alone, in about a minute.
 #
-# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound|autokbd|practice]
+# Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)] [windows|low-trust|sound|autokbd|practice|reach]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
 # low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default), and the warning
@@ -15,6 +15,8 @@
 # 18553/18554 by default).
 # practice: no interruptions; does the exercises of the practice page, during which the gateway must see no connection
 # (ports 18543/18544 by default). Y2_HUD_SHOTS=DIR keeps screenshots of it.
+# reach: no interruptions; every control of the panel must be usable on many screens and with larger text (ports
+# 18573/18574 by default). Y2_HUD_SHOTS=DIR keeps screenshots of it, Y2_REACH_ONLY=REGEXP takes only some screens.
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -45,6 +47,11 @@ case ${2:-} in
   practice)
     port=${Y2_SELFTEST_PRACTICE_PORT:-18543}
     cdp_args=(-practice ${Y2_HUD_SHOTS:+-hud-shots "$Y2_HUD_SHOTS"}) interrupt=0 want_timeouts=0 want_clients=2
+    ;;
+  reach)
+    port=${Y2_SELFTEST_REACH_PORT:-18573}
+    mock_args=(-sound -fit-screen -text-fields)
+    cdp_args=(-reach -reach-only "${Y2_REACH_ONLY:-}" ${Y2_HUD_SHOTS:+-hud-shots "$Y2_HUD_SHOTS"}) interrupt=0 want_timeouts=0
     ;;
   *) echo "unknown variant $2" >&2; exit 2 ;;
 esac
