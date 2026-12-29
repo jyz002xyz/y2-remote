@@ -155,7 +155,7 @@ func dragGripMouse(ctx context.Context, cdp *client, x, y float64) error {
 		return err
 	}
 	time.Sleep(200 * time.Millisecond)
-	return nil
+	return nextFrames(ctx, cdp)
 }
 
 var (
