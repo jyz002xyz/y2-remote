@@ -324,6 +324,7 @@ func TestSoundEndsWithConnection(t *testing.T) {
 
 // With also-listen, the sound reaches a device on either network
 func TestSoundOnBothNetworks(t *testing.T) {
+	needLoopbacks(t)
 	r := newSoundRig(t, bothConfig(), ipc.CapSound)
 	lan := r.engine.Load() // where the test's devices connect
 	other, err := rtc.NewEngine(net.IPv4(127, 0, 0, 2), 0)

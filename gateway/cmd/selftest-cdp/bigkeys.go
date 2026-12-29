@@ -329,10 +329,8 @@ func bigKeysInput(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err != nil {
 			return err
 		}
-		for range 2 {
-			if err := quickTap(ctx, cdp, x, y); err != nil {
-				return err
-			}
+		if err := doubleTap(ctx, cdp, [2]float64{x, y}, [2]float64{x, y}); err != nil {
+			return err
 		}
 		time.Sleep(400 * time.Millisecond)
 		return tap("p-abc", "k-KeyC", "p-fn", "k-F5", "m-ctrl", "p-abc")

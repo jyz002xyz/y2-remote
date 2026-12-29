@@ -88,26 +88,33 @@ func checkToastPlace(ctx context.Context, cdp *client, name string, kb bool) err
 	return nil
 }
 
-// tapRowButton taps the key row's button with data-id id (hold: how long the finger stays down).
-func tapRowButton(ctx context.Context, cdp *client, id string, hold time.Duration) error {
+// rowButton finds the middle of the key row's button with data-id id.
+func rowButton(ctx context.Context, cdp *client, id string) (at [2]float64, err error) {
 	// the row scrolls sideways: bring the button into view first (F5 is beyond the screen's width)
 	js := fmt.Sprintf(`(() => { const b = document.querySelector('#keyrow button[data-id=%q]'); if (!b) return 'none';
 	  b.scrollIntoView({block: 'nearest', inline: 'nearest'}); const r = b.getBoundingClientRect(); return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2}); })()`, id)
 	v, err := evaluate(ctx, cdp, js)
 	if err != nil {
-		return err
+		return at, err
 	}
 	var p struct{ X, Y float64 }
 	if err := json.Unmarshal([]byte(v), &p); err != nil {
-		return fmt.Errorf("the key row has no button %s (%s)", id, v)
+		return at, fmt.Errorf("the key row has no button %s (%s)", id, v)
 	}
-	pt := []map[string]any{{"x": p.X, "y": p.Y, "radiusX": 5, "radiusY": 5, "force": 1, "id": 1}}
-	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt}); err != nil {
+	return [2]float64{p.X, p.Y}, nil
+}
+
+// tapRowButton taps the key row's button with data-id id (hold: how long the finger stays down).
+func tapRowButton(ctx context.Context, cdp *client, id string, hold time.Duration) error {
+	at, err := rowButton(ctx, cdp, id)
+	if err != nil {
+		return err
+	}
+	if err := touchEvent(ctx, cdp, "touchStart", at); err != nil {
 		return err
 	}
 	time.Sleep(hold)
-	_, err = cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}})
-	return err
+	return touchEvent(ctx, cdp, "touchEnd")
 }
 
 func activeID(ctx context.Context, cdp *client) (string, error) {
@@ -224,11 +231,12 @@ func runKeyrow(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 
 	// 3. Ctrl locked (two quick taps), Tab twice, unlocked: Ctrl stays down on the host meanwhile
-	for i := 0; i < 2; i++ {
-		if err := tapRowButton(ctx, cdp, "ctrl", 40*time.Millisecond); err != nil {
-			return err
-		}
-		time.Sleep(60 * time.Millisecond)
+	ctrl, err := rowButton(ctx, cdp, "ctrl")
+	if err != nil {
+		return err
+	}
+	if err := doubleTap(ctx, cdp, ctrl, ctrl); err != nil {
+		return err
 	}
 	if err := expect(ctx, lines, []check{
 		{"[key row] two quick taps locked Ctrl", regexp.MustCompile(`^SELFTEST keyrow ctrl locked$`)},

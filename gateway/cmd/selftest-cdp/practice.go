@@ -110,7 +110,13 @@ func runPractice(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error { return shot("click") },
 		tap(640, 390),
 		func() error { return wait("a tap", step("double")) },
-		tap(640, 390), tap(640, 390),
+		func() error {
+			p, err := at(640, 390)
+			if err != nil {
+				return err
+			}
+			return doubleTap(ctx, cdp, p, p)
+		},
 		func() error { return wait("a double tap", step("right")) },
 		func() error {
 			time.Sleep(500 * time.Millisecond) // not a third tap
