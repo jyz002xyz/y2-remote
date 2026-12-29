@@ -103,7 +103,13 @@ func relayJS(port int) string {
 	    f[5] = '%d';
 	    return add.call(this, { ...c, candidate: f.join(' ') });
 	  };
-	  Object.defineProperty(P, 'onicecandidate', { set() {}, get() { return null; } });
+	  // The answer can have the gateway's address too, if it was found by then. It also comes as a candidate of its own.
+	  // Left in, Chrome goes around the relay when that stops
+	  const remote = P.setRemoteDescription;
+	  P.setRemoteDescription = function (d) {
+	    return remote.call(this, { type: d.type, sdp: d.sdp.replace(/a=(candidate:.*|end-of-candidates)\r\n/g, '') });
+	  };
+	  Object.defineProperty(P, 'onicecandidate',{ set() {}, get() { return null; } });
 	  Object.defineProperty(P, 'onconnectionstatechange', { set(f) {
 	    this.addEventListener('connectionstatechange', (ev) => { if (!o.blind || this.connectionState !== 'disconnected') f(ev); });
 	  } });
