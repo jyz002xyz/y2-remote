@@ -95,8 +95,11 @@ body.input-active #video {
 }
 #hud[data-layout=side] .tools { white-space: normal; }
 #hud[data-layout=side] .tools button:not([hidden]) { display: block; width: 100%; margin: 0 0 6px; }
-/* Narrow column: the summary (frame rate, host OS) on its own line under the connection state */
-#hud[data-layout=side] .st-line .sum { display: block; font-size: 12px; }
+/* Narrow column: the summary (frame rate, host OS) on its own line under the connection state, and both under the grip. The
+   height must not depend on the texts: with "9 fps" in place of "30 fps" the buttons moved up, under a finger about to press */
+#hud[data-layout=side] .st-line { display: block; max-width: 100%; }
+#hud[data-layout=side] .st-line .sum { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hud[data-layout=side] .st-line .sum::after { content: "\200b"; } /* a line also while it is empty */
 
 /* Where the user moved it with the grip. app.js sets left and top (never outside the screen edges and safe areas) */
 #hud[data-layout=free] {
