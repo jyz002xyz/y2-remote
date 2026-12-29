@@ -61,7 +61,7 @@ the gateway then listens on that VPN or LAN instead of Tailscale.
      connections end at once. For that, register a second administrator passkey on another device beforehand (or run `y2-remote-gateway enroll --admin` at the host)
 4. **Someone sees the enrollment URL or a QR code of it.** Until it is used or 10 minutes have passed, they can register their own passkey, if they can reach the host
    - Less likely: do not show or send it to anyone
-   - Less damage: it works only once, so your own registration then fails. If it does, or after registering in any case, look at `/admin` for passkeys you do not know
+   - Less damage: it works only once, so your own registration then fails. If it does, or after registering in any case, look at `/admin` for passkeys you do not know. Go by the number and the dates: theirs carries the name you chose for yours
    - On your own network: every device in it can reach the host. Register your devices while nobody else is in the network
 5. **A malicious program runs on the host as your user.** It can see the screen and send input, with or without y2-remote (next section)
    - Less likely: install only software you trust, and keep the system updated

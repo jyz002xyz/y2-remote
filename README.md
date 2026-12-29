@@ -55,7 +55,7 @@ Logs and the audit log are always in English.
 | Other GNOME (Wayland) distributions | Expected to work when built from source (unverified). Uses the Mutter ScreenCast / RemoteDesktop APIs, PipeWire, and GStreamer |
 | Headless session | Requires GDM's `gnome-headless-session@.service` (verified with GDM 50). Not available on GDM versions without this unit; sharing the regular desktop still works |
 | Non-GNOME desktops (KDE Plasma, wlroots-based, etc.), X11 sessions | **Not supported** (the Mutter APIs are used directly) |
-| macOS hosts | Works on the one Mac it was tried on (macOS 27.3). No signed package is provided yet |
+| macOS hosts | Works on the one Mac it was tried on (macOS 27.3). No package is provided yet |
 | Windows hosts | Trial version for Windows 11 (x64), through Tailscale only. The installer is not signed: read [docs/WINDOWS.md](docs/WINDOWS.md) first |
 | Clients | Chrome, Edge, Firefox (desktop); Safari on iPhone/iPad. Passkey support is required |
 
