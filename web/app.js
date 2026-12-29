@@ -5111,7 +5111,7 @@
       const j = await r.json().catch(() => ({}));
       if (selftest) console.log(`SELFTEST settings_${action} status=${r.status}`);
       // still pending when it could not be done (500): the banner and its buttons stay
-      if (r.ok || j.error === 'no_trial') hideSettingsTrial();
+      if (r.ok || j.error === 'no_trial' || j.error === 'edited') hideSettingsTrial();
       if (r.ok) {
         showToast(action === 'confirm' ? msg('The new settings were kept.')
           : msg('Reverting to the previous settings. The page reconnects when the gateway has restarted.'), TOAST_MS, 'settings');

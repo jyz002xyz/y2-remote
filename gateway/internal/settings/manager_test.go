@@ -726,6 +726,84 @@ func TestBeginExpiredAndForeign(t *testing.T) {
 	}
 }
 
+// A settings file that was edited after the change is never overwritten or removed, on any of the ways back
+func TestEditedFileIsLeft(t *testing.T) {
+	const edited = "ice-port = 9000\n# mine\n"
+	for _, old := range []string{"ice-port = 8444\n", ""} {
+		for name, back := range map[string]func(*testing.T, *env, *Manager){
+			"timeout": func(t *testing.T, e *env, m *Manager) { e.advance(2 * time.Minute); m.expire() },
+			"start failed": func(t *testing.T, e *env, m *Manager) {
+				if m.StartFailed(errors.New("x")) {
+					t.Fatal("asked to restart")
+				}
+			},
+			"request": func(t *testing.T, e *env, m *Manager) {
+				if err := m.Revert("t"); !errors.Is(err, ErrEdited) {
+					t.Fatalf("Revert: %v", err)
+				}
+			},
+			"next start": func(t *testing.T, e *env, _ *Manager) {
+				e.advance(2 * time.Minute)
+				m := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Now: e.clock, Prober: fakeProber{}})
+				if a := m.Begin(); a != StartNormal || m.Trial() != nil || m.StartFailed(errors.New("x")) {
+					t.Fatalf("Begin %v, trial %v", a, m.Trial())
+				}
+			},
+			"recover": func(t *testing.T, e *env, _ *Manager) {
+				if _, err := Recover(e.state, e.file, e.clock()); !errors.Is(err, ErrEdited) {
+					t.Fatalf("Recover: %v", err)
+				}
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				e := newEnv(t, old, nil)
+				if resp := e.m.Set(ch("ice-port=18444"), true, "t"); resp.Error != "" {
+					t.Fatal(resp.Error)
+				}
+				m := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Trial: time.Minute, Now: e.clock,
+					Prober: fakeProber{}, Restart: func() { e.restarts <- struct{}{} }})
+				m.Begin()
+				m.Listening()
+				if m.Trial() == nil {
+					t.Fatal("nothing is pending")
+				}
+				if err := os.WriteFile(e.file, []byte(edited), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				back(t, e, m)
+				if got := e.read(); got != edited {
+					t.Fatalf("the edited file became %q", got)
+				}
+				if p, err := LoadPending(e.state); p != nil || err != nil {
+					t.Fatalf("still pending: %+v %v", p, err)
+				}
+				if l := LoadLast(e.state); l == nil || l.Result != ResultEdited {
+					t.Fatalf("last %+v", l)
+				}
+				select {
+				case <-e.restarts:
+					t.Fatal("restarted")
+				case <-time.After(20 * time.Millisecond):
+				}
+			})
+		}
+	}
+}
+
+// The state of a version that did not record what it wrote is reverted as before
+func TestRevertWithoutDigest(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	m2.pending.Written = ""
+	if err := os.WriteFile(e.file, []byte("ice-port = 9000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Revert("t"); err != nil || e.read() != "ice-port = 8444\n" {
+		t.Fatalf("Revert: %v, %q", err, e.read())
+	}
+}
+
 func TestRecover(t *testing.T) {
 	e := newEnv(t, "", nil)
 	if resp := e.m.Set(ch("ice-port=18444"), true, "t"); resp.Error != "" {

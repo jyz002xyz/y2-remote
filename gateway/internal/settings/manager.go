@@ -581,7 +581,7 @@ func (m *Manager) Set(changes []admin.Change, restartOK bool, by string) admin.R
 		}
 		// Save the original content before writing (so it can be restored if the process dies midway)
 		pd := &Pending{Version: 1, Phase: PhaseApplying, File: m.opt.WritePath, Backup: string(old), BackupExisted: existed,
-			Changes: p.res.Changes, By: by, Created: m.opt.Now(), TrialSeconds: int(m.opt.Trial / time.Second)}
+			Written: digest(content), Changes: p.res.Changes, By: by, Created: m.opt.Now(), TrialSeconds: int(m.opt.Trial / time.Second)}
 		if err := savePending(m.opt.StateDir, pd); err != nil {
 			return errResp("", "cannot save the pending state: %v", err)
 		}
@@ -671,6 +671,10 @@ func (m *Manager) Begin() StartAction {
 		return StartNormal
 	}
 	m.pending = p
+	if errors.Is(checkUnedited(p), ErrEdited) { // started with the edited file: there is no change left to try
+		m.dropEditedLocked(ReasonStart, "")
+		return StartNormal
+	}
 	if p.Phase == PhaseTrial && !m.opt.Now().Before(p.Deadline) {
 		if m.revertLocked(ReasonTimeout, "", "") == nil {
 			return StartRestart
@@ -735,6 +739,9 @@ func (m *Manager) revertOrRetryLocked(reason, cause string) {
 	if m.revertLocked(reason, "", cause) == nil {
 		go m.opt.Restart()
 		return
+	}
+	if m.pending == nil {
+		return // the file was edited: nothing to try again
 	}
 	m.timer = time.AfterFunc(revertRetry, m.expire)
 }
@@ -813,7 +820,9 @@ func (m *Manager) Revert(by string) error {
 	if m.pending == nil || m.pending.Phase != PhaseTrial || m.restarting {
 		return ErrNoTrial
 	}
-	if err := m.revertLocked(ReasonRequest, by, ""); err != nil {
+	if err := m.revertLocked(ReasonRequest, by, ""); errors.Is(err, ErrEdited) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("cannot restore the settings file: %w", err)
 	}
 	return nil
@@ -834,7 +843,12 @@ func (m *Manager) revertLocked(reason, by, cause string) error {
 	if tried == nil {
 		tried, _ = os.ReadFile(p.File) // on an error there is nothing to keep, and restoring the file is what counts
 	}
-	if err := restoreFile(p); err != nil {
+	if err := restoreFile(p); errors.Is(err, ErrEdited) {
+		if derr := m.dropEditedLocked(reason, by); derr != nil {
+			return failed(derr)
+		}
+		return err
+	} else if err != nil {
 		// Keep the state (tried again later, at the next start or with y2-remotectl recover)
 		m.opt.Log.Error("cannot restore the settings file", "file", p.File, "err", err)
 		return failed(err)
@@ -861,6 +875,28 @@ func (m *Manager) revertLocked(reason, by, cause string) error {
 	_ = saveLast(m.opt.StateDir, admin.Last{Result: "reverted", Reason: reason, By: by, Error: cause, At: m.opt.Now()})
 	m.opt.Audit("settings_revert", rec)
 	m.opt.Log.Warn("settings change reverted; previous settings restored", "reason", reason, "error", cause)
+	return nil
+}
+
+// dropEditedLocked ends the pending change without touching the settings file, which was edited after the change. The
+// gateway keeps the settings it runs with until it is restarted.
+func (m *Manager) dropEditedLocked(reason, by string) error {
+	p := m.pending
+	if err := removePending(m.opt.StateDir); err != nil {
+		m.opt.Log.Error("cannot remove the pending state", "err", err)
+		return err
+	}
+	if m.timer != nil {
+		m.timer.Stop()
+	}
+	m.pending, m.tried, m.revertFailed = nil, nil, false
+	rec := map[string]any{"reason": reason, "changes": p.Changes}
+	if by != "" {
+		rec["by"] = by
+	}
+	_ = saveLast(m.opt.StateDir, admin.Last{Result: ResultEdited, Reason: reason, By: by, At: m.opt.Now()})
+	m.opt.Audit("settings_revert_skipped", rec)
+	m.opt.Log.Warn("the settings file was edited after the change; it is left as it is, and the change is no longer pending", "file", p.File, "reason", reason)
 	return nil
 }
 

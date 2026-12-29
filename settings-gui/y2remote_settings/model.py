@@ -312,6 +312,8 @@ def describe_last(last):
         return ""
     if last.get("result") == "confirmed":
         return _("Confirmed")
+    if last.get("result") == "edited":
+        return _("Not reverted, because the settings file was edited after the change")
     reason = REASON_LABELS.get(last.get("reason", ""))
     msg = _(reason) if reason else _("Reverted")
     if last.get("error"):

@@ -134,7 +134,7 @@ type Trial struct {
 
 // Last is the result of the last confirmation or revert.
 type Last struct {
-	Result string    `json:"result"` // confirmed, reverted
+	Result string    `json:"result"` // confirmed, reverted, edited (not reverted: the file was edited after the change)
 	Reason string    `json:"reason,omitempty"`
 	By     string    `json:"by,omitempty"`
 	Error  string    `json:"error,omitempty"`

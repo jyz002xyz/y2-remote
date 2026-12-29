@@ -137,6 +137,10 @@ type Info struct {
 // ErrNoTrial means there is no settings change awaiting confirmation (Confirm and RevertAndRestart of SettingsHooks).
 var ErrNoTrial = errors.New("no change is awaiting confirmation")
 
+// ErrEdited means that a change was not reverted because the settings file was edited after it. The change is no longer
+// pending (RevertAndRestart of SettingsHooks).
+var ErrEdited = errors.New("the settings file was edited after the change, so it was left as it is; the change is no longer pending")
+
 // SettingsHooks expose the pending-confirmation state and confirm/revert from clients (connects the Manager in
 // gateway/internal/settings).
 type SettingsHooks interface {
@@ -257,6 +261,9 @@ func (s *Server) handleSettings(revert bool) func(http.ResponseWriter, *http.Req
 		switch {
 		case errors.Is(err, ErrNoTrial):
 			writeJSONError(w, http.StatusConflict, "no_trial", err.Error())
+			return
+		case errors.Is(err, ErrEdited):
+			writeJSONError(w, http.StatusConflict, "edited", err.Error())
 			return
 		case err != nil && revert: // the change is still pending
 			s.log.Error("a client could not revert the settings change", "session", audit.Ref(ss.ID), "err", err)
