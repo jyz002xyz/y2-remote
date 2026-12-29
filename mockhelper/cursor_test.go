@@ -2,36 +2,10 @@ package main
 
 import (
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
-
-// A pretended host-side move comes one interval after input: not before, and without waiting for another interval.
-func TestHostMoveWaitsAfterInput(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const every = 3 * time.Second
-		moved := make(chan time.Time, 9)
-		m := newMockCursor(func(msg ipc.Message) error {
-			if s, ok := msg.(*ipc.CursorState); ok && s.HostMoved {
-				moved <- time.Now()
-			}
-			return nil
-		}, []string{ipc.CursorModeClient}, 1280, 720)
-		stop := make(chan struct{})
-		defer close(stop)
-		start := time.Now()
-		go m.runHostMoves(stop, every)
-		time.Sleep(2900 * time.Millisecond) // just before the first move
-		m.injected(0.1, 0.1)
-		for i, want := range []time.Duration{2900*time.Millisecond + every, 2900*time.Millisecond + 2*every} {
-			if got := (<-moved).Sub(start); got != want {
-				t.Fatalf("host-side move %d after %v, want %v", i+1, got, want)
-			}
-		}
-	})
-}
 
 func TestMockCursor(t *testing.T) {
 	var got []ipc.Message
@@ -79,6 +53,11 @@ func TestMockCursor(t *testing.T) {
 		t.Fatal("host-side move not marked as host")
 	}
 	got = nil
+	m.hold()
+	m.hostMove(2 * time.Second)
+	if len(got) != 0 {
+		t.Fatal("a host-side move while held")
+	}
 	if m.setMode(ipc.CursorModeEmbedded) != ipc.CursorModeEmbedded {
 		t.Fatal("mode did not switch")
 	}

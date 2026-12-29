@@ -93,8 +93,9 @@ pids+=("$practice_pid")
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
 # input_blocked (selftest-cdp checks that the notice is shown and hidden; 2026-12-20). -capture-closed-key F23: F23
-# reports that screen sharing was stopped on the host (selftest-cdp checks that it stays stopped until "Reconnect")
-env "${envs[@]}" "$bin"/mockhelper -ime-reverted -input-blocked-key F24 -capture-closed-key F23 >"$tmp/mock.log" 2>&1 &
+# reports that screen sharing was stopped on the host (selftest-cdp checks that it stays stopped until "Reconnect").
+# -hold-cursor-key F22: F22 keeps the host cursor where it is (selftest-cdp checks positions next to it)
+env "${envs[@]}" "$bin"/mockhelper -ime-reverted -input-blocked-key F24 -capture-closed-key F23 -hold-cursor-key F22 >"$tmp/mock.log" 2>&1 &
 pids+=($!)
 # -debug: log the text input path (the src of input messages) to check it. -dev-selftest: let the client run its
 # selftests (#selftest)

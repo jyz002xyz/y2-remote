@@ -90,7 +90,7 @@ type mockCursor struct {
 	mode string
 	x, y float32
 	sent map[uint32]bool
-	last time.Time // when input last moved the cursor
+	held bool // no more host-side moves (-hold-cursor-key)
 }
 
 func newMockCursor(send func(ipc.Message) error, modes []string, vw, vh int) *mockCursor {
@@ -152,24 +152,23 @@ func (m *mockCursor) injected(x, y float32) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.x, m.y = x, y
-	m.last = time.Now()
 	_ = m.stateLocked(false)
 }
 
-// quietFor tells how much of d is left since input last moved the cursor (0 or less: none).
-func (m *mockCursor) quietFor(now time.Time, d time.Duration) time.Duration {
+// hold ends the pretended host-side moves of this connection.
+func (m *mockCursor) hold() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.last.IsZero() {
-		return 0
-	}
-	return d - now.Sub(m.last)
+	m.held = true
 }
 
 // hostMove pretends the cursor moved on the host side (t is the elapsed time; it goes around a circle).
 func (m *mockCursor) hostMove(t time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.held {
+		return
+	}
 	a := t.Seconds()
 	m.x = float32(0.5 + 0.3*math.Cos(a))
 	m.y = float32(0.5 + 0.3*math.Sin(a))
@@ -198,29 +197,20 @@ func (m *mockCursor) stateLocked(host bool) error {
 	return m.send(&ipc.CursorState{Visible: true, HostMoved: host, ID: id, X: m.x, Y: m.y})
 }
 
-// runHostMoves pretends a host-side move one interval after the last move or the last input, whichever was later (does
-// nothing if every is 0). Right after input it must not move: with a mouse the page puts the text being composed next to
-// the host cursor, so a move between a click and the check of the position made that check fail. It must not take longer
-// than the interval either: the page's self-test waits for a move after its own (selftestCursor, 5 seconds).
+// runHostMoves pretends a host-side move every interval (does nothing if every is 0).
 func (m *mockCursor) runHostMoves(stop <-chan struct{}, every time.Duration) {
 	if every <= 0 {
 		return
 	}
 	t0 := time.Now()
-	next := time.NewTimer(every)
-	defer next.Stop()
+	tk := time.NewTicker(every)
+	defer tk.Stop()
 	for {
 		select {
 		case <-stop:
 			return
-		case <-next.C:
-			now := time.Now()
-			if left := m.quietFor(now, every); left > 0 {
-				next.Reset(left)
-				continue
-			}
+		case now := <-tk.C:
 			m.hostMove(now.Sub(t0))
-			next.Reset(every)
 		}
 	}
 }
