@@ -35,6 +35,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - When the allowed network comes and goes all the time, the audit log no longer fills up with it
 - With `helper-trust = low` and a `clipboard-rate` below 2 MiB/s, large images and texts always timed out. They now arrive
 - Windows: `tailscale` in the settings now runs only the program in Tailscale's own directory, not one found through `PATH`
+- Windows: `gateway check-config` works for an administrator. It always refused the configuration of the installed service
 - Windows: the gateway starts again 1 second after a change of the settings that needs a restart, instead of 5
 - The Japanese wording of the pages, the settings app and the commands has been revised
 - Documentation: [how to go back to the previous version](docs/CONFIGURATION.md#going-back-to-the-previous-version)

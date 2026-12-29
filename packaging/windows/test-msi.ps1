@@ -90,6 +90,8 @@ Invoke-Msi '/i' (Resolve-Path -LiteralPath $Update).Path
 Test-Installed 'updated'
 Check 'updated: the program was replaced' ((Get-FileHash -LiteralPath (Join-Path $inst 'gateway.exe')).Hash -ne $hash) "$first"
 Check 'updated: the configuration is kept' (Test-Path -LiteralPath $conf)
+$checked = (& (Join-Path $inst 'gateway.exe') check-config | Out-String)
+Check 'updated: an administrator can check the configuration' ($LASTEXITCODE -eq 0) $checked
 $products = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'y2-remote' })
 Check 'updated: one product is registered' ($products.Count -eq 1) "$($products.Count)"

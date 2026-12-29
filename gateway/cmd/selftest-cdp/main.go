@@ -1347,16 +1347,21 @@ func tapElement(ctx context.Context, cdp *client, id string) error {
 func tapAt(ctx context.Context, cdp *client, x, y float64) error {
 	pt := []map[string]any{{"x": x, "y": y, "radiusX": 5, "radiusY": 5, "force": 1, "id": 1}}
 	start := time.Now()
-	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt}); err != nil {
+	// The finger is lifted without waiting for the page to handle the touch: on a busy machine that can take longer than
+	// a key's repeat or a long press, and the tap would be none
+	down, err := cdp.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt})
+	if err != nil {
 		return err
 	}
 	time.Sleep(80 * time.Millisecond)
 	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}); err != nil {
 		return err
 	}
-	// On a busy machine. It explains a check that fails next: a key repeats after 400 ms, and a long press is no tap
-	if took := time.Since(start); took > 350*time.Millisecond {
-		fmt.Printf("  (this tap took %v)\n", took.Round(time.Millisecond))
+	if _, err := down(); err != nil {
+		return err
+	}
+	if took := time.Since(start); took > 350*time.Millisecond { // explains a check that fails next
+		fmt.Printf("  (the page took %v to handle this tap)\n", took.Round(time.Millisecond))
 	}
 	time.Sleep(150 * time.Millisecond)
 	return nil
@@ -2170,6 +2175,15 @@ type cdpMsg struct {
 }
 
 func (cl *client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	wait, err := cl.send(ctx, method, params)
+	if err != nil {
+		return nil, err
+	}
+	return wait()
+}
+
+// send sends a command; wait returns its result.
+func (cl *client) send(ctx context.Context, method string, params any) (wait func() (json.RawMessage, error), err error) {
 	cl.mu.Lock()
 	cl.nextID++
 	id := cl.nextID
@@ -2184,17 +2198,19 @@ func (cl *client) call(ctx context.Context, method string, params any) (json.Raw
 	if err := cl.c.Write(ctx, websocket.MessageText, b); err != nil {
 		return nil, err
 	}
-	select {
-	case r := <-ch:
-		var m cdpMsg
-		_ = json.Unmarshal(r, &m)
-		if m.Error != nil {
-			return nil, errors.New(m.Error.Message)
+	return func() (json.RawMessage, error) {
+		select {
+		case r := <-ch:
+			var m cdpMsg
+			_ = json.Unmarshal(r, &m)
+			if m.Error != nil {
+				return nil, errors.New(m.Error.Message)
+			}
+			return m.Result, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		return m.Result, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	}, nil
 }
 
 func (cl *client) readLoop(ctx context.Context, lines chan<- string) {
