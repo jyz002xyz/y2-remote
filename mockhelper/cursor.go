@@ -156,11 +156,14 @@ func (m *mockCursor) injected(x, y float32) {
 	_ = m.stateLocked(false)
 }
 
-// movedWithin reports whether input moved the cursor less than d ago.
-func (m *mockCursor) movedWithin(now time.Time, d time.Duration) bool {
+// quietFor tells how much of d is left since input last moved the cursor (0 or less: none).
+func (m *mockCursor) quietFor(now time.Time, d time.Duration) time.Duration {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return !m.last.IsZero() && now.Sub(m.last) < d
+	if m.last.IsZero() {
+		return 0
+	}
+	return d - now.Sub(m.last)
 }
 
 // hostMove pretends the cursor moved on the host side (t is the elapsed time; it goes around a circle).
@@ -195,24 +198,29 @@ func (m *mockCursor) stateLocked(host bool) error {
 	return m.send(&ipc.CursorState{Visible: true, HostMoved: host, ID: id, X: m.x, Y: m.y})
 }
 
-// runHostMoves pretends a host-side move every interval (does nothing if every is 0). It leaves the cursor alone for one
-// interval after input: with a mouse the page puts the text being composed next to the host cursor, so a move between a
-// click and the check of the position made that check fail.
+// runHostMoves pretends a host-side move one interval after the last move or the last input, whichever was later (does
+// nothing if every is 0). Right after input it must not move: with a mouse the page puts the text being composed next to
+// the host cursor, so a move between a click and the check of the position made that check fail. It must not take longer
+// than the interval either: the page's self-test waits for a move after its own (selftestCursor, 5 seconds).
 func (m *mockCursor) runHostMoves(stop <-chan struct{}, every time.Duration) {
 	if every <= 0 {
 		return
 	}
 	t0 := time.Now()
-	tk := time.NewTicker(every)
-	defer tk.Stop()
+	next := time.NewTimer(every)
+	defer next.Stop()
 	for {
 		select {
 		case <-stop:
 			return
-		case now := <-tk.C:
-			if !m.movedWithin(now, every) {
-				m.hostMove(now.Sub(t0))
+		case <-next.C:
+			now := time.Now()
+			if left := m.quietFor(now, every); left > 0 {
+				next.Reset(left)
+				continue
 			}
+			m.hostMove(now.Sub(t0))
+			next.Reset(every)
 		}
 	}
 }
