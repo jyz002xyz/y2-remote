@@ -17,8 +17,9 @@ On a phone or tablet, use one of these:
 field on the host is for: it takes the characters for ordinary text and may suggest or learn them, and a third-party keyboard sees
 them.
 
-The host cannot always recognize a password field, for example a password prompt in a terminal, a password field on GNOME
-while another input source is selected, or a program that runs as administrator on Windows. While it does, the HUD says "Password field" or "Lock screen". When it does not, use the "As keys" field.
+The host cannot always recognize a password field, for example a password prompt in a terminal, or a program that runs as
+administrator on Windows. On GNOME this can happen in any password field of a program, because GNOME changes the input source there by
+itself. While the host recognizes the field, the HUD says "Password field" or "Lock screen". When it does not, use the "As keys" field.
 If you use the keyboard of y2-remote there, keep "Learn words" off, as it is by default: when it is on, words of the password may be
 kept on the device.
 

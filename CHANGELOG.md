@@ -4,7 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
-## Unreleased
+## 0.1.0-rc.4
+
+The fourth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and that there is a
+package for Windows. To update on Linux, install the new .deb in the same way and restart the services as your user
+([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
 
 - `helper-trust = low` is for a host that may be taken over, such as a virtual machine used to open untrusted files: nothing copied
   there reaches your device's clipboard without a tap ([Configuration](docs/CONFIGURATION.md))
