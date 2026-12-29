@@ -204,6 +204,10 @@ Get-WinEvent -MaxEvents 50 -FilterHashtable @{ LogName = 'Application'; Provider
 Download and check the new version as in section 2, and open it. Settings and passkeys stay. Connected devices are
 disconnected. If the update fails, the old version is put back.
 
+**Look at the version in the file name before you open it.** Windows does not tell the pre-releases of one version (such as 0.1.0-rc.4 and
+0.1.0-rc.5) and that version itself apart: an older one is installed over a newer one without a warning, and the list of installed
+apps shows 0.1.0 for all of them.
+
 y2-remote is stopped while it is updated. If other people have an account on the computer, turn the forwarding off before, and on
 again afterwards, as in [Stop y2-remote](#stop-y2-remote).
 
@@ -214,7 +218,7 @@ Releases on the repository's page.
 
 1. `tailscale serve --https=443 off`, if nothing else of yours uses it. Otherwise Tailscale goes on forwarding to a port that
    any program on the computer could then use
-2. Settings → Apps → Installed apps → y2-remote → Uninstall. This removes the programs, the services and the firewall rules
+2. Settings → Apps → Installed apps → y2-remote (trial version) → Uninstall. This removes the programs, the services and the firewall rules
 3. Your settings, the registered passkeys and the audit log stay in `%ProgramData%\y2-remote`. Part of it is open to the gateway's
    service only, so an administrator has to take it over before deleting it. To delete all of it for good, in PowerShell as
    administrator:

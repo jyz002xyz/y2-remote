@@ -13,7 +13,8 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
      xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
-  <Package Name="y2-remote" Manufacturer="y2-remote" Version="$(MsiVersion)" Language="1033" Scope="perMachine"
+  <!-- The name is what the installer's window and the list of installed apps show -->
+  <Package Name="y2-remote (trial version)" Manufacturer="y2-remote" Version="$(MsiVersion)" Language="1033" Scope="perMachine"
            UpgradeCode="9712d986-0fd9-4be8-b5ea-b055743bb7c4">
     <SummaryInformation Description="y2-remote $(DisplayVersion)" />
 
@@ -66,9 +67,10 @@
                        OnInstall="yes" OnReinstall="yes">
           <RequiredPrivilege Name="changeNotify" />
         </ServiceConfig>
-        <!-- A settings change that needs a restart ends the service with exit code 75; this starts it again -->
+        <!-- A settings change that needs a restart ends the service with exit code 75; this starts it again. Soon: until
+             then the port is free for other accounts -->
         <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
-                            ThirdFailureActionType="restart" ResetPeriodInDays="1" RestartServiceDelayInSeconds="5" />
+                            ThirdFailureActionType="restart" ResetPeriodInDays="1" RestartServiceDelayInSeconds="1" />
       </ServiceInstall>
       <ServiceControl Id="GatewayControl" Name="y2-remote-gateway" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
     </Component>

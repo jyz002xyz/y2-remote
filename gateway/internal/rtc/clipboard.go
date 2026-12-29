@@ -31,7 +31,8 @@ const (
 	// ClipStallTimeout aborts a transfer that made no progress for this long (both sides get clip_abort timeout).
 	ClipStallTimeout = 30 * time.Second
 	// With CopyByTapOnly, text and images have to arrive soon after the tap (clip_fetch): within clipTapTime plus the
-	// time their size takes at clipTapRate. They are what was tapped for, not something that comes much later.
+	// time their size takes at clipTapRate, or at the server's rate if that is lower (the helper sends no faster). They
+	// are what was tapped for, not something that comes much later.
 	clipTapTime = 10 * time.Second
 	clipTapRate = 2 << 20 // bytes/second
 	// ClipMaxClientBuffered is the most the gateway buffers on the clipboard channel towards the client. A transfer
@@ -565,7 +566,11 @@ func (t *ClipTracker) FromHelper(m ipc.Message) ([]clipOut, error) {
 		}
 		x.items, x.state, x.last = c.Items, stOffered, now
 		if !x.until.IsZero() { // text and images have one item
-			x.until = x.until.Add(time.Duration(c.Items[0].Size) * time.Second / clipTapRate)
+			rate := int64(clipTapRate)
+			if t.server.Rate > 0 {
+				rate = min(rate, t.server.Rate)
+			}
+			x.until = x.until.Add(time.Duration(c.Items[0].Size) * time.Second / time.Duration(rate))
 		}
 		return []clipOut{{client: c}}, nil
 	case ipc.ClipReject:

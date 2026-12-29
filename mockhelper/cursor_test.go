@@ -53,6 +53,11 @@ func TestMockCursor(t *testing.T) {
 		t.Fatal("host-side move not marked as host")
 	}
 	got = nil
+	m.hold()
+	m.hostMove(2 * time.Second)
+	if len(got) != 0 {
+		t.Fatal("a host-side move while held")
+	}
 	if m.setMode(ipc.CursorModeEmbedded) != ipc.CursorModeEmbedded {
 		t.Fatal("mode did not switch")
 	}

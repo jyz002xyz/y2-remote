@@ -28,23 +28,23 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
   y2-remotectl status [--json]                       ゲートウェイの状態
   y2-remotectl config list [--json]                  設定の一覧
   y2-remotectl config get <項目> [--json]             1 つの項目
-  y2-remotectl config set <項目>=<値> … [--yes]       設定を変える（再起動が要る変更は確認する）
+  y2-remotectl config set <項目>=<値> … [--yes]       設定を変更する（再起動が必要な変更は確認する）
   y2-remotectl config unset <項目> … [--yes]          既定に戻す
   y2-remotectl config confirm                        確定待ちの変更を確定する
   y2-remotectl config revert [--yes]                 確定待ちの変更を取り消す
-  y2-remotectl recover                               ゲートウェイが止まっているときに、確定待ちの前の設定ファイルに戻す
-  y2-remotectl shell [status] [--json]               端末を開けるか、どのパスキーに許しているか
-  y2-remotectl shell allow <パスキー>                 このパソコンの端末を開くことを、パスキーに許す
+  y2-remotectl recover                               ゲートウェイの停止中に、設定ファイルを確定待ちの変更の前に戻す
+  y2-remotectl shell [status] [--json]               ターミナルを使用できるかと、許可しているパスキーを表示する
+  y2-remotectl shell allow <パスキー>                 このコンピューターのターミナルを開くことを、パスキーに許可する
   y2-remotectl shell deny <パスキー>                  その許可を取り消す
-  y2-remotectl shell close                           開いている端末をすべて切る
+  y2-remotectl shell close                           開いているターミナルをすべて切断する
 共通のフラグ:
-  --json            JSON で出す
-  --yes             確認を省く（端末でないときは、再起動が要る変更に必須）
+  --json            JSON で出力する
+  --yes             確認を省略する（ターミナル以外から実行するときは、再起動が必要な変更に必須）
   --admin-socket P  管理用ソケット（既定 $XDG_RUNTIME_DIR/y2-remote/admin.sock）
   --config FILE     recover だけ：ゲートウェイを -config 付きで起動しているときの設定ファイル
-終了コード: 0 成功、1 失敗、2 使い方・値の誤り、3 ゲートウェイに接続できない、4 確認で取りやめた
+終了コード: 0 成功、1 失敗、2 使い方・値の誤り、3 ゲートウェイに接続できない、4 確認でキャンセルした
 `,
-	"Write changes as key=value: %q":      "「項目=値」の形で書いてください: %q",
+	"Write changes as key=value: %q":      "「項目=値」の形式で指定してください: %q",
 	"y2-remotectl: invalid arguments: %s": "y2-remotectl: 引数が不正です: %s",
 
 	// shell
@@ -66,25 +66,25 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 
 	// connection
 	"You may not manage the gateway. On Windows, run this from a terminal opened as administrator.": "ゲートウェイを管理する権限がありません。Windows では、管理者として開いたターミナルから実行してください。",
-	"The gateway is not running (cannot connect to the admin socket).":                              "ゲートウェイが起動していません（管理用ソケットに接続できません）。",
+	"The gateway is not running (cannot connect to the admin socket).":                              "ゲートウェイが動いていません（管理用ソケットに接続できません）。",
 	"To start it: systemctl --user start y2-remote-gateway.service":                                 "起動するには: systemctl --user start y2-remote-gateway.service",
 
 	// status
-	"Gateway: running (PID %d, version %s, started %s)":                   "ゲートウェイ: 動作中（PID %d、版 %s、起動 %s）",
+	"Gateway: running (PID %d, version %s, started %s)":                   "ゲートウェイ: 動作中（PID %d、バージョン %s、起動 %s）",
 	"Allowed network %s: listening":                                       "許可したネットワーク %s: 待ち受け中",
-	"Tailscale: listening":                                                "Tailscale: 待ち受けています",
+	"Tailscale: listening":                                                "Tailscale: 待ち受け中",
 	"Tailscale: not listening (%s)":                                       "Tailscale: 待ち受けていません（%s）",
 	"Allowed network %s: not listening (%s)":                              "許可したネットワーク %s: 待ち受けていません（%s）",
-	"  What to do: y2-remote-gateway doctor":                              "  直し方を調べるには: y2-remote-gateway doctor",
-	"Connected clients: %d":                                               "接続中の端末: %d",
-	"Sound: a device is listening to the sound of this computer":          "音: 端末が、このパソコンの音を聞いています",
+	"  What to do: y2-remote-gateway doctor":                              "  対処方法を調べるには: y2-remote-gateway doctor",
+	"Connected clients: %d":                                               "接続中のデバイス: %d",
+	"Sound: a device is listening to the sound of this computer":          "音: デバイスが、このコンピューターの音を聞いています",
 	"Helper: connected":                                                   "ヘルパー: 接続中",
 	"Helper: not connected":                                               "ヘルパー: 未接続",
 	"Configuration file: %s":                                              "設定ファイル: %s",
-	"Configuration file: none (-config none; settings cannot be changed)": "設定ファイル: 使わない（-config none。設定は変えられません）",
+	"Configuration file: none (-config none; settings cannot be changed)": "設定ファイル: 使用しない（-config none。設定は変更できません）",
 	"Last change: %s (%s)":                                                "最後の変更の結果: %s（%s）",
 	"Pending: %d s left (keep: y2-remotectl config confirm, undo: y2-remotectl config revert)":                                                                               "確定待ち: 残り %d 秒（確定: y2-remotectl config confirm、取り消し: y2-remotectl config revert）",
-	"Pending: the previous settings could not be restored; trying again (check the free space and the settings file, or keep the new settings: y2-remotectl config confirm)": "確定待ち: 元の設定に戻せませんでした。やり直しています（空き容量と設定ファイルを確かめてください。新しい設定を残すなら: y2-remotectl config confirm）",
+	"Pending: the previous settings could not be restored; trying again (check the free space and the settings file, or keep the new settings: y2-remotectl config confirm)": "確定待ち: 元の設定に戻せませんでした。再試行しています（空き容量と設定ファイルを確認してください。新しい設定を残すなら: y2-remotectl config confirm）",
 	"Pending: starting with the new settings": "確定待ち: 新しい設定で起動しています",
 	"kept (%s)": "確定（%s）",
 	"undone":    "取り消し",
@@ -92,44 +92,44 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"reverted because the gateway could not start with the new settings": "新しい設定で起動できず元に戻した",
 	"reverted by recover": "recover で元に戻した",
 	"reverted":            "元に戻した",
-	"not reverted, because the configuration file was edited after the change": "変更の後に設定ファイルが書き換えられていたので、元に戻さなかった",
+	"not reverted, because the configuration file was edited after the change": "変更後に設定ファイルが編集されていたため、元に戻さなかった",
 	"(empty)": "（空）",
 
 	// list
 	"default":             "既定",
-	"system settings":     "システムの設定",
-	"user settings":       "利用者の設定",
+	"system settings":     "システム設定",
+	"user settings":       "ユーザー設定",
 	"configuration file":  "設定ファイル",
 	"command line":        "コマンドライン",
-	"Unknown setting: %s": "知らない項目です: %s",
+	"Unknown setting: %s": "不明な項目です: %s",
 	"# Server settings":   "# サーバーの設定",
-	"# Client defaults":   "# 端末の既定値",
+	"# Client defaults":   "# デバイスの既定値",
 	"restart":             "再起動",
 	"locked":              "変更不可",
 
 	// set / confirm / revert / recover
-	"Cannot ask because this is not run from a terminal. Add --yes.": "端末から実行していないので確認できません。--yes を付けてください。",
+	"Cannot ask because this is not run from a terminal. Add --yes.": "ターミナルから実行していないため確認できません。--yes を付けてください。",
 	"yes":                         "はい",
-	"Cancelled.":                  "取りやめました。",
+	"Cancelled.":                  "キャンセルしました。",
 	"Cannot change the settings:": "変更できません:",
 	"Note:":                       "注意:",
 	"This change restarts the gateway. Connected clients (%d) will be disconnected.\n" +
-		"Unless you keep it within %d s after the restart (y2-remotectl config confirm, the settings app, or a client connected with the new settings), the previous settings are restored. Continue?": "この変更にはゲートウェイの再起動が要ります。接続中の端末（%d 台）は切れます。\n" +
-		"再起動の後 %d 秒以内に確定（y2-remotectl config confirm、GUI、新しい設定で接続した端末）しないと、元の設定に戻します。続けますか？",
-	"Changed (takes effect for new connections).": "変更しました（新しい接続から効きます）。",
-	"Restarting the gateway...":                   "ゲートウェイを起動し直しています…",
+		"Unless you keep it within %d s after the restart (y2-remotectl config confirm, the settings app, or a client connected with the new settings), the previous settings are restored. Continue?": "この変更にはゲートウェイの再起動が必要です。接続中のデバイス（%d 台）は切断されます。\n" +
+		"再起動後 %d 秒以内に確定（y2-remotectl config confirm、設定アプリ、新しい設定で接続したデバイス）しないと、元の設定に戻します。続けますか？",
+	"Changed (takes effect for new connections).": "変更しました（次の接続から有効になります）。",
+	"Restarting the gateway...":                   "ゲートウェイを再起動しています…",
 	"Started with the new settings.":              "新しい設定で起動しました。",
-	"The gateway could not start with the new settings; the previous settings were restored (%s).":                             "新しい設定では起動できず、元の設定に戻しました（%s）。",
-	"Could not confirm that the gateway restarted. Check with y2-remotectl status and journalctl --user -u y2-remote-gateway.": "ゲートウェイの再起動を確かめられませんでした。y2-remotectl status と journalctl --user -u y2-remote-gateway で確かめてください。",
+	"The gateway could not start with the new settings; the previous settings were restored (%s).":                             "新しい設定では起動できなかったため、元の設定に戻しました（%s）。",
+	"Could not confirm that the gateway restarted. Check with y2-remotectl status and journalctl --user -u y2-remote-gateway.": "ゲートウェイの再起動を確認できませんでした。y2-remotectl status と journalctl --user -u y2-remote-gateway で確認してください。",
 	"Kept the settings change.":   "設定の変更を確定しました。",
 	"There is no pending change.": "確定待ちの変更はありません。",
-	"This restores the previous settings and restarts the gateway. Connected clients (%d) will be disconnected. Continue?": "元の設定に戻してゲートウェイを起動し直します。接続中の端末（%d 台）は切れます。続けますか？",
-	"Restoring the previous settings and restarting the gateway.":                                                          "元の設定に戻し、ゲートウェイを起動し直します。",
+	"This restores the previous settings and restarts the gateway. Connected clients (%d) will be disconnected. Continue?": "元の設定に戻してゲートウェイを再起動します。接続中のデバイス（%d 台）は切断されます。続けますか？",
+	"Restoring the previous settings and restarting the gateway.":                                                          "元の設定に戻し、ゲートウェイを再起動します。",
 	"The gateway is running. Use y2-remotectl config revert instead.":                                                      "ゲートウェイが動いています。y2-remotectl config revert を使ってください。",
-	"Cannot tell whether the gateway has stopped. Stop it first:":                                                          "ゲートウェイが止まっているか確かめられません。先に止めてください:",
+	"Cannot tell whether the gateway has stopped. Stop it first:":                                                          "ゲートウェイが停止しているか確認できません。先に停止してください:",
 	"If the gateway is started with -config, give the same file with --config.":                                            "ゲートウェイを -config 付きで起動しているときは、同じファイルを --config で指定してください。",
 	"Cannot restore:": "元に戻せません:",
-	"The configuration file %s was edited after the change, so it was left as it is. The change is no longer pending.": "設定ファイル %s は、変更の後に書き換えられていたので、そのまま残しました。確定待ちは終わりました。",
-	"Restored the configuration file %s to its content before the change.":                                             "設定ファイル %s を、変更の前の内容に戻しました。",
+	"The configuration file %s was edited after the change, so it was left as it is. The change is no longer pending.": "設定ファイル %s は、変更後に編集されていたため、そのまま残しました。確定待ちは終了しました。",
+	"Restored the configuration file %s to its content before the change.":                                             "設定ファイル %s を、変更前の内容に戻しました。",
 	"  %s: %s (undone value %s)": "  %s: %s（取り消した値 %s）",
 }

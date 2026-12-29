@@ -26,7 +26,7 @@
 - GDM の `gnome-headless-session@.service` が要ります。GDM 50 で確認しました。このユニットがない GDM では使えません
 - 同じユーザーが、ホストの前でのログインとヘッドレスセッションを同時に使うことはできません。GDM が拒否します
 - 自動ログインで始まるので、GNOME のログイン鍵束は開かれません。画面のロックを解除するには、ユーザーのパスワードが要ります。
-  パスワードは、y2-remote の「鍵入力」の欄から送れます
+  パスワードは、y2-remote の「キー入力」の欄から送れます
 - Ubuntu では、「Failed: The connection is closed」と出てユニットを開始できないことがあります。DynamicUser が使う一時的な UID の名前を、
   システムバス（dbus-daemon）が調べられないためです。そのときは、先に `headless-static-user.sh` を実行してください
 

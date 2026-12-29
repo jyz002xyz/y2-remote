@@ -83,6 +83,26 @@ s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bi
   fail "the test program could not hold port $1"
 }
 
+# Take port $1 as soon as nobody listens on port $2 any more. The process is there before that: on a busy machine Python
+# can take longer to start than the gateway takes to restart
+hold_port_after() {
+  python3 -c 'import socket,sys,time
+port,old,ready=int(sys.argv[1]),int(sys.argv[2]),sys.argv[3]
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+open(ready, "w").close()
+while True:
+    try: socket.create_connection(("127.0.0.1", old), 2).close()
+    except ConnectionRefusedError: break
+    time.sleep(0.02)
+s.bind(("127.0.0.1", port)); s.listen(); time.sleep(600)' "$1" "$2" "$tmp/holder.ready" &
+  pids+=($!)
+  for _ in $(seq 100); do
+    [[ -e $tmp/holder.ready ]] && return
+    sleep 0.1
+  done
+  fail "the test program for port $1 does not start"
+}
+
 cat >"$conf" <<EOF
 # Test configuration file (this comment must survive)
 listen = 127.0.0.1:$p1
@@ -183,10 +203,9 @@ cmp -s "$conf" "$tmp/conf.before" || fail "undo did not restore the configuratio
 ok "undo (config revert) restores the previous settings"
 
 # 6. Cannot start with the new settings (the port is taken during the restart)
+hold_port_after "$p4" "$p1"
 ctl config set listen=127.0.0.1:"$p4" --yes >"$tmp/ctl6.out" 2>&1 &
 ctlpid=$!
-for _ in $(seq 1 50); do answers "$p1" || break; sleep 0.05; done
-hold_port "$p4"
 set +e
 wait "$ctlpid"; c6=$?
 set -e

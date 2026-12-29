@@ -206,7 +206,7 @@ JSON。`type` で種別を表す。未知の種別と、種別に合わないフ
 | `text_method` | helper → gateway | method、methods（1〜2 個、重複なし、method を含む） | 現在の確定文字列の入れ方と、使える方法（同上） |
 | `set_cursor_mode` | gateway → helper | mode（`client` / `embedded`） | カーソルの描き方の切り替えを求める（`cursor_metadata` のヘルパーだけに送る。2026-12-15 追加） |
 | `cursor_mode` | helper → gateway | mode、modes（1〜2 個、重複なし、mode を含む） | 現在のカーソルの描き方と、使える描き方。画面共有の開始時と変更時に送る（同上） |
-| `ime_reverted` | helper → gateway | なし | ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていたため、確定文字列を渡す前に y2-remote-commit に戻したことの知らせ（2026-12-19 追加）。戻すたびに送る。ゲートウェイはクライアントの control チャネルへ `{"type":"ime_reverted"}` を中継し、クライアントは接続ごとに一度だけ「ホストの入力ソースは使えません。日本語は手元の IME で変換・確定してください」と数秒出す。capability は要らない（送らないヘルパーとはこれまでどおり） |
+| `ime_reverted` | helper → gateway | なし | ホストの入力ソース（IBus のグローバルエンジン）が外から変えられていたため、確定文字列を渡す前に y2-remote-commit に戻したことの知らせ（2026-12-19 追加）。戻すたびに送る。ゲートウェイはクライアントの control チャネルへ `{"type":"ime_reverted"}` を中継し、クライアントは接続ごとに一度だけ「ホストの入力ソースは使えません。日本語はこのデバイスの IME で変換・確定してください」と数秒出す。capability は要らない（送らないヘルパーとはこれまでどおり） |
 | `text_undelivered` | helper → gateway | なし | ホストでフォーカスのある文字の入力先がないため、確定文字列を捨てたことの知らせ（helper-linux：IBus のエンジンにフォーカスのある入力先がない。2026-12-21 追加）。1 秒に 1 回まで。文字の中身は含まない。ゲートウェイはクライアントの control チャネルへ `{"type":"text_undelivered"}` を中継し（ログには出さない）、クライアントは「ホストで文字の入力欄が選ばれていないため、文字を送れませんでした」と数秒出す。capability は要らない |
 | `scroll_pref` | helper → gateway | natural（真偽値、必須。ほかの種別では指定しない） | ホストのタッチパッドの「自然なスクロール」の設定（2026-12-15 追加）。ヘルパーは画面の取得の開始時に知らせる（読めなければ知らせない）。ゲートウェイはクライアントへ中継し、最後の通知を覚えておいて control チャネルが開いたときにも送る。クライアントは 2 本指のスクロールの向きをこれに合わせる |
 
@@ -478,7 +478,7 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
 
 ### 9.7 ホストの入力欄のフォーカス：capability `text_field`
 
-2026-12-28 追加。自前のキーボードを自動で出し入れするために使う（[SETTINGS.ja.md](SETTINGS.ja.md#自前のキーボード) の「自動で出す」）。
+2026-12-28 追加。自前のキーボードを自動で出し入れするために使う（[SETTINGS.ja.md](SETTINGS.ja.md#自前のキーボード) の「自動で表示」）。
 
 - CONTROL `watch_field`（gateway → helper。`active`：真偽値、必須）：入力欄にフォーカスがあるかを端末が知りたい、または知らなくてよくなった。
   `text_field` を宣言したヘルパーにだけ送り、`helper-trust = low` のときは送らない。`active` が `true` になるまで、ヘルパーは何も知らせない。

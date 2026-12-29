@@ -496,7 +496,7 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	defer c.CloseNow()
 	c.SetReadLimit(64 << 20)
 	cdp := &client{c: c, pending: map[int]chan json.RawMessage{}}
-	lines := make(chan string, 256)
+	lines := make(chan string, 1<<14) // a check that does not read them can go on for long (readLoop)
 	go cdp.readLoop(ctx, lines)
 
 	if err := emulateLanguage(ctx, cdp); err != nil {
@@ -1353,14 +1353,48 @@ func tapElement(ctx context.Context, cdp *client, id string) error {
 	return tapAt(ctx, cdp, p.X, p.Y)
 }
 
+// doubleTap taps at a and then at b, 60 ms down and 60 ms up, without waiting for the page in between: it takes two taps
+// for one double tap only when they come within 300 ms (touch.js DOUBLE_TAP_MS, softkeys.js DOUBLE_MS).
+func doubleTap(ctx context.Context, cdp *client, a, b [2]float64) error {
+	var waits []func() (json.RawMessage, error)
+	for _, p := range [][2]float64{a, b} {
+		for _, ev := range []map[string]any{
+			{"type": "touchStart", "touchPoints": touchPoints(p)}, {"type": "touchEnd", "touchPoints": touchPoints()},
+		} {
+			wait, err := cdp.send(ctx, "Input.dispatchTouchEvent", ev)
+			if err != nil {
+				return err
+			}
+			waits = append(waits, wait)
+			time.Sleep(60 * time.Millisecond)
+		}
+	}
+	for _, wait := range waits {
+		if _, err := wait(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func tapAt(ctx context.Context, cdp *client, x, y float64) error {
 	pt := []map[string]any{{"x": x, "y": y, "radiusX": 5, "radiusY": 5, "force": 1, "id": 1}}
-	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt}); err != nil {
+	start := time.Now()
+	// The finger is lifted without waiting for the page to handle the touch: on a busy machine that can take longer than
+	// a key's repeat or a long press, and the tap would be none
+	down, err := cdp.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt})
+	if err != nil {
 		return err
 	}
 	time.Sleep(80 * time.Millisecond)
 	if _, err := cdp.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}); err != nil {
 		return err
+	}
+	if _, err := down(); err != nil {
+		return err
+	}
+	if took := time.Since(start); took > 350*time.Millisecond { // explains a check that fails next
+		fmt.Printf("  (the page took %v to handle this tap)\n", took.Round(time.Millisecond))
 	}
 	time.Sleep(150 * time.Millisecond)
 	return nil
@@ -1542,7 +1576,7 @@ func runLifecycle(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(note, "Reload the page") && !strings.Contains(note, "読み込み直して") || !strings.Contains(note, "0badf00d") {
+	if !strings.Contains(note, "Reload the page") && !strings.Contains(note, "再読み込みして") || !strings.Contains(note, "0badf00d") {
 		return fmt.Errorf("[web version] no reload notice or no server version in the Status tab: %q", note)
 	}
 	fmt.Printf("  ✔ [web version] the notice and the Status tab: %s\n", note)
@@ -1721,10 +1755,7 @@ func runGestures(ctx context.Context, cdp *client, lines <-chan string) error {
 	// Fingers are placed on the left and lower parts of the video, away from the HUD controls (top right)
 	// Double tap: two left button presses at the same position
 	p := pt(0.25, 0.5)
-	if err := tapAt(ctx, cdp, p[0], p[1]); err != nil {
-		return err
-	}
-	if err := tapAt(ctx, cdp, p[0]+6, p[1]+4); err != nil { // sent at the first position even if slightly off
+	if err := doubleTap(ctx, cdp, p, [2]float64{p[0] + 6, p[1] + 4}); err != nil { // sent at the first position even if slightly off
 		return err
 	}
 	if err := expectCount(ctx, lines, "[gesture] double tap: two left clicks arrived at the same position (the first one)",
@@ -2161,6 +2192,7 @@ type client struct {
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan json.RawMessage
+	fingers []func() (json.RawMessage, error) // fingers put down whose answers are not read yet (call)
 }
 
 type cdpMsg struct {
@@ -2173,7 +2205,57 @@ type cdpMsg struct {
 	} `json:"error"`
 }
 
+// call sends a command and waits for its result. A finger that goes down is not waited for: a real one does not wait for
+// the page either, and on a busy machine three fingers put down "at once" can come more than the 100 ms of a gesture
+// apart. The answer is read with the next command of another kind, so that what is asked about the page then includes
+// it. Moves are waited for: Chrome makes one of those that the page has not handled yet, and a short slide that comes as
+// one move does not move the pointer (its first part only tells that it is a slide).
 func (cl *client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	const touch = "Input.dispatchTouchEvent"
+	lift := false
+	if p, ok := params.(map[string]any); ok && method == touch {
+		if p["type"] == "touchStart" {
+			wait, err := cl.send(ctx, method, params)
+			if err == nil {
+				cl.mu.Lock()
+				cl.fingers = append(cl.fingers, wait)
+				cl.mu.Unlock()
+			}
+			return nil, err
+		}
+		lift = true
+	}
+	if !lift {
+		if err := cl.settle(); err != nil {
+			return nil, err
+		}
+	}
+	wait, err := cl.send(ctx, method, params)
+	if err != nil {
+		return nil, err
+	}
+	if err := cl.settle(); err != nil {
+		return nil, err
+	}
+	return wait()
+}
+
+// settle waits until the page has handled the fingers that call did not wait for.
+func (cl *client) settle() error {
+	cl.mu.Lock()
+	waits := cl.fingers
+	cl.fingers = nil
+	cl.mu.Unlock()
+	for _, wait := range waits {
+		if _, err := wait(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// send sends a command; wait returns its result.
+func (cl *client) send(ctx context.Context, method string, params any) (wait func() (json.RawMessage, error), err error) {
 	cl.mu.Lock()
 	cl.nextID++
 	id := cl.nextID
@@ -2188,21 +2270,31 @@ func (cl *client) call(ctx context.Context, method string, params any) (json.Raw
 	if err := cl.c.Write(ctx, websocket.MessageText, b); err != nil {
 		return nil, err
 	}
-	select {
-	case r := <-ch:
-		var m cdpMsg
-		_ = json.Unmarshal(r, &m)
-		if m.Error != nil {
-			return nil, errors.New(m.Error.Message)
+	return func() (json.RawMessage, error) {
+		select {
+		case r := <-ch:
+			var m cdpMsg
+			_ = json.Unmarshal(r, &m)
+			if m.Error != nil {
+				return nil, errors.New(m.Error.Message)
+			}
+			return m.Result, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		return m.Result, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	}, nil
 }
 
+// readLoop passes the answers to their callers and the page's console lines to lines. When lines is full it waits, and no
+// answer arrives either: the check that runs then ends with "context deadline exceeded" although the page is well. So it
+// says when many are waiting.
 func (cl *client) readLoop(ctx context.Context, lines chan<- string) {
+	many := 256
 	for {
+		if len(lines) >= many {
+			fmt.Printf("  (%d console lines are waiting to be read; room for %d)\n", len(lines), cap(lines))
+			many *= 2
+		}
 		_, b, err := cl.c.Read(ctx)
 		if err != nil {
 			return

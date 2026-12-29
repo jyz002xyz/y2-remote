@@ -90,6 +90,7 @@ type mockCursor struct {
 	mode string
 	x, y float32
 	sent map[uint32]bool
+	held bool // no more host-side moves (-hold-cursor-key)
 }
 
 func newMockCursor(send func(ipc.Message) error, modes []string, vw, vh int) *mockCursor {
@@ -154,10 +155,20 @@ func (m *mockCursor) injected(x, y float32) {
 	_ = m.stateLocked(false)
 }
 
+// hold ends the pretended host-side moves of this connection.
+func (m *mockCursor) hold() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.held = true
+}
+
 // hostMove pretends the cursor moved on the host side (t is the elapsed time; it goes around a circle).
 func (m *mockCursor) hostMove(t time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.held {
+		return
+	}
 	a := t.Seconds()
 	m.x = float32(0.5 + 0.3*math.Cos(a))
 	m.y = float32(0.5 + 0.3*math.Sin(a))

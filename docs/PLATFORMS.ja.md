@@ -50,7 +50,7 @@ macOS と Windows の CI のランナーで動きます。表は設計です。�
 | サービスの管理 | systemd のユーザーユニット | launchd の LaunchAgent（利用者ごと、`gui/<uid>` ドメイン） | サービスコントロールマネージャー（ゲートウェイと起動役のサービス） |
 | 異常終了の後の再起動（SR-06） | `RestartSec=1` | `KeepAlive` と `ThrottleInterval` 1（launchd の既定は 10 秒待つ） | 回復の操作：1 秒後に再起動 |
 | ループバックでの待ち受け（SR-01） | 127.0.0.1 と ::1 を同じポートで | 同じ（共通のコード） | 同じ。加えて、ほかのアカウントが同じポートを bind できないよう、待ち受けるすべてのソケットに `SO_EXCLUSIVEADDRUSE` を付ける |
-| Tailscale のアドレス（`listen = tailscale`） | `tailscale ip -4` | アプリのバンドルの中の Tailscale の CLI、または 100.64.0.0/10 のインターフェースのアドレス | `tailscale ip -4` |
+| Tailscale のアドレス（`listen = tailscale`） | `tailscale ip -4` | アプリのバンドルの中の Tailscale の CLI、または 100.64.0.0/10 のインターフェースのアドレス | `tailscale ip -4`。Program Files の中の Tailscale のディレクトリにあるものを実行し（`PATH` からは探さない）、管理者以外が書き込める場合は実行しない |
 | ファイルの安全（SR-09） | `O_NOFOLLOW`、開いた記述子での確認、アトミックな rename | 同じコード（darwin にも同じ呼び出しがある） | `FILE_FLAG_OPEN_REPARSE_POINT` を付けた `CreateFile` と再解析ポイントの確認、`GetSecurityInfo` での所有者と DACL の確認、明示的なセキュリティ記述子でのファイルの作成、アトミックな置き換えには `MoveFileEx` |
 | プロセスの強化（SR-14） | `NoNewPrivileges`、seccomp、`UMask=0077`、任意で `ProtectSystem`… | Hardened Runtime、LaunchAgent での `Umask` 0077、必要以上の entitlement を付けない。ゲートウェイの App Sandbox は要検討 | 仮想サービスアカウント、最小限の必要な特権の一覧、制限付きのサービス SID（要確認）、プロセスの緩和策のポリシー（動的なコードなし、古い仕組みでの DLL の差し込みなし、Microsoft の署名付きの DLL のみ、リモートのイメージなし） |
 

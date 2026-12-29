@@ -122,8 +122,14 @@ func clickAt(ctx context.Context, cdp *client, x, y float64) error {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	time.Sleep(120 * time.Millisecond) // wait for the repositioning in requestAnimationFrame
-	return nil
+	time.Sleep(120 * time.Millisecond)
+	return nextFrames(ctx, cdp) // the page puts things in their place in requestAnimationFrame
+}
+
+// nextFrames waits until the page has drawn two frames. That can take seconds on a busy machine.
+func nextFrames(ctx context.Context, cdp *client) error {
+	_, err := evaluateAwait(ctx, cdp, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r('ok'))))`)
+	return err
 }
 
 // dragGripMouse grabs the HUD grip with the mouse, moves it so that the grip's center ends at (x, y), and releases.
@@ -149,7 +155,7 @@ func dragGripMouse(ctx context.Context, cdp *client, x, y float64) error {
 		return err
 	}
 	time.Sleep(200 * time.Millisecond)
-	return nil
+	return nextFrames(ctx, cdp)
 }
 
 var (
@@ -167,7 +173,9 @@ func compose(ctx context.Context, cdp *client, lines <-chan string, name string)
 	if err := expect(ctx, lines, []check{{name + ": showed the composition text (4 characters)", reCompose}}); err != nil {
 		return imeGeom{}, err
 	}
-	time.Sleep(50 * time.Millisecond)
+	if err := nextFrames(ctx, cdp); err != nil {
+		return imeGeom{}, err
+	}
 	return imeGeomNow(ctx, cdp)
 }
 
@@ -232,6 +240,17 @@ func runIME(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
+	// The text goes next to the host cursor: from here on it must move only with our own mouse
+	if err := pressMockKey(ctx, cdp, holdCursorKey, 133); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[Japanese] the mock keeps its cursor still", regexp.MustCompile(`^SELFTEST echo KEY ` + holdCursorKey + ` up `)}}); err != nil {
+		return err
+	}
+	if err := nextFrames(ctx, cdp); err != nil {
+		return err
+	}
+
 	// 1. 1x zoom: the composition text appears below the clicked position and disappears on commit
 	if err := clickVideo(ctx, cdp, 0.3, 0.4); err != nil {
 		return err
@@ -258,7 +277,9 @@ func runIME(ctx context.Context, cdp *client, lines <-chan string) error {
 	if _, err := evaluate(ctx, cdp, `window.__y2SelftestView(2, -200, -150)`); err != nil {
 		return err
 	}
-	time.Sleep(100 * time.Millisecond)
+	if err := nextFrames(ctx, cdp); err != nil {
+		return err
+	}
 	if err := clickVideo(ctx, cdp, 0.45, 0.5); err != nil {
 		return err
 	}

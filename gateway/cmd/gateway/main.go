@@ -644,8 +644,20 @@ func reexec(log *slog.Logger) int {
 	return ExitRestartFailed
 }
 
-// tailscaleCmd is the command that gets the Tailscale IPv4 address (replaced in tests).
-var tailscaleCmd = []string{"tailscale", "ip", "-4"}
+// tailscaleCmd is run instead of the tailscale command if it is set (tests only).
+var tailscaleCmd []string
+
+// runTailscale returns what the tailscale command prints.
+func runTailscale(ctx context.Context, args ...string) ([]byte, error) {
+	if tailscaleCmd != nil {
+		return exec.CommandContext(ctx, tailscaleCmd[0], tailscaleCmd[1:]...).Output()
+	}
+	p, err := tailscaleProgram()
+	if err != nil {
+		return nil, err
+	}
+	return exec.CommandContext(ctx, p, args...).Output()
+}
 
 // resolveTailscale replaces a value whose host is tailscale (tailscale:<port> for -listen, tailscale for -ice-ip)
 // with the first address from `tailscale ip -4`. Other values are returned unchanged.
@@ -698,7 +710,7 @@ func resolveTailscaleContext(ctx context.Context, v string, withPort bool) (stri
 	if host != "tailscale" {
 		return v, nil
 	}
-	out, err := exec.CommandContext(ctx, tailscaleCmd[0], tailscaleCmd[1:]...).Output()
+	out, err := runTailscale(ctx, "ip", "-4")
 	if err != nil {
 		return "", fmt.Errorf("cannot get the Tailscale IPv4 address (waiting for tailscaled to start): %w", err)
 	}
@@ -725,7 +737,7 @@ func checkTailnet(listen, iceIP string) error {
 func tailscaleIPs() []net.IP {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tailscaleCmd[0], "ip").Output()
+	out, err := runTailscale(ctx, "ip")
 	if err != nil {
 		return nil
 	}
