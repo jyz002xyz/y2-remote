@@ -1173,7 +1173,7 @@
     if (ev.pointerType === 'touch') {
       // Touch goes to the recognizer (turned into clicks, drags, right clicks, scrolling, zoom and so on; web/touch.js)
       attempt('setPointerCapture', () => video.setPointerCapture(ev.pointerId));
-      touchRec.down(ev.pointerId, ev.clientX, ev.clientY, ev.isPrimary);
+      touchRec.down(ev.pointerId, ev.clientX, ev.clientY, ev.isPrimary, ev.timeStamp);
       return;
     }
     if (ev.pointerType !== 'mouse') {
@@ -1206,7 +1206,7 @@
     if (selftest) console.log(`SELFTEST pointer ${ev.type} type=${ev.pointerType} id=${ev.pointerId} active=${activePointer} target=${ev.target.id || ev.target.tagName}`);
     if (ev.pointerType === 'touch') {
       if (ev.type === 'pointercancel') touchRec.cancel(ev.pointerId); // cancel coordinates are unreliable
-      else touchRec.up(ev.pointerId, ev.clientX, ev.clientY);
+      else touchRec.up(ev.pointerId, ev.clientX, ev.clientY, ev.timeStamp);
       return;
     }
     if (ev.pointerType !== 'mouse') {
