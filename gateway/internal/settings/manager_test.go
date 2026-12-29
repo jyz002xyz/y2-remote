@@ -715,6 +715,27 @@ func TestBeginAfterHalfRevert(t *testing.T) {
 	}
 }
 
+// Confirming after a revert that got halfway does not write over a file that was edited meanwhile
+func TestConfirmAfterHalfRevertLeavesEditedFile(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	m2.tried = []byte(e.read()) // what a revert that got halfway leaves
+	const edited = "ice-port = 8444\n# mine\n"
+	if err := os.WriteFile(e.file, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Confirm("t"); !errors.Is(err, ErrEdited) {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if got := e.read(); got != edited {
+		t.Fatalf("the edited file became %q", got)
+	}
+	if m2.Trial() != nil || !m2.Edited() {
+		t.Fatalf("trial %v, edited %v", m2.Trial(), m2.Edited())
+	}
+}
+
 // Another gateway with the same state directory does not overwrite the pending state
 func TestSetKeepsForeignPending(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
@@ -785,7 +806,7 @@ func TestEditedFileIsLeft(t *testing.T) {
 			"next start": func(t *testing.T, e *env, _ *Manager) {
 				e.advance(2 * time.Minute)
 				m := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Now: e.clock, Prober: fakeProber{}})
-				if a := m.Begin(); a != StartNormal || m.Trial() != nil || m.StartFailed(errors.New("x")) {
+				if a := m.Begin(); a != StartNormal || m.Trial() != nil || m.Edited() || m.StartFailed(errors.New("x")) {
 					t.Fatalf("Begin %v, trial %v", a, m.Trial())
 				}
 			},
@@ -811,6 +832,10 @@ func TestEditedFileIsLeft(t *testing.T) {
 					t.Fatal(err)
 				}
 				back(t, e, m)
+				// The gateway that runs goes on with the change, and says so
+				if want := name != "next start" && name != "recover"; m.Edited() != want {
+					t.Fatalf("Edited: %v, want %v", m.Edited(), want)
+				}
 				if got := e.read(); got != edited {
 					t.Fatalf("the edited file became %q", got)
 				}

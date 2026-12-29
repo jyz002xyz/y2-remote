@@ -176,13 +176,27 @@ func (s *Store) AdminCount() int {
 	return n
 }
 
+// Count returns the number of credentials.
+func (s *Store) Count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.data.Credentials)
+}
+
 // Add adds a credential and saves the file.
 func (s *Store) Add(r Record) error {
+	_, err := s.add(r, false)
+	return err
+}
+
+// add is Add. With first, the credential becomes an administrator if there is no other one. Returns whether it is one.
+func (s *Store) add(r Record, first bool) (admin bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.indexLocked(r.Credential.ID) >= 0 {
-		return ErrDuplicate
+		return false, ErrDuplicate
 	}
+	r.Admin = r.Admin || first && len(s.data.Credentials) == 0
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = s.now()
 	}
@@ -190,9 +204,9 @@ func (s *Store) Add(r Record) error {
 	s.data.Credentials = append(append([]Record(nil), prev...), r)
 	if err := s.saveLocked(); err != nil {
 		s.data.Credentials = prev
-		return err
+		return false, err
 	}
-	return nil
+	return r.Admin, nil
 }
 
 // UpdateAfterLogin saves the credential (signature counter, flags) after a successful login.

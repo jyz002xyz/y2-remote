@@ -269,6 +269,10 @@ if command -v gtk4-broadwayd >/dev/null && /usr/bin/python3 -c 'import gi; gi.re
     echo "  GUI checks ($lang): $(grep -c '^GUI-SELFTEST ok' "$tmp/gui-$lang.log")"
     grep -q "ice-port = $np" "$conf" || fail "the setting confirmed in the GUI is not in the configuration file ($lang)"
     ctl config set ice-port=$ice client-hud-details=false --yes >/dev/null && ctl config confirm >/dev/null
+    env -u DBUS_SESSION_BUS_ADDRESS -u LC_ALL -u LC_MESSAGES PYTHONDONTWRITEBYTECODE=1 "${envs[@]}" "${lenv[@]}" \
+      GDK_BACKEND=broadway BROADWAY_DISPLAY="$bd" /usr/bin/python3 "$gui/tests/guide_smoke.py" "$lang" >"$tmp/guide-$lang.log" 2>&1 ||
+      { cat "$tmp/guide-$lang.log" >&2; fail "the setup guide test failed ($lang)"; }
+    echo "  setup guide checks ($lang): $(grep -c '^GUI-SELFTEST ok' "$tmp/guide-$lang.log")"
   done
   ok "GUI window (broadway; English and Japanese: immediate change, restart confirmation, confirming from the pending dialog, no gateway)"
 else

@@ -91,6 +91,10 @@ What y2-remote keeps where, and how to remove it: [docs/CONFIGURATION.md, sectio
 
 ## First steps
 
+**With a guide:** after installing the package, open "y2-remote Settings" and press "Set Up y2-remote", or run `y2-remote-settings --guide`. It
+checks what is missing, shows every file before it writes it, and ends with a QR code for your device. It never runs a command as root: it
+shows the command to you instead. The steps below do the same by hand.
+
 The shortest way to operate the desktop you normally use from a phone or another computer. You need Tailscale on this machine and on the device
 ([how to install it](https://tailscale.com/download); log in on both before you start), with [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled in your tailnet.
 
@@ -223,6 +227,7 @@ inside an Ubuntu container ([release.yml](https://github.com/jyz002xyz/y2-remote
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): configuration and usage
 - [docs/SETTINGS.md](docs/SETTINGS.md): changing settings while running (`y2-remotectl` CLI and `y2-remote-settings` GUI)
+- [docs/TERMINAL.md](docs/TERMINAL.md): a terminal on the host (an experiment, off by default)
 - [docs/IPC.md](docs/IPC.md): specification of the IPC between the gateway and the helper
 - [docs/WINDOWS.md](docs/WINDOWS.md): Windows hosts (trial version): checking the installer, setup, update and removal
 - macOS (in progress, no package yet) and Windows: [docs/PLATFORMS.md](docs/PLATFORMS.md) (decisions and

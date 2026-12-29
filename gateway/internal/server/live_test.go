@@ -18,6 +18,7 @@ type fakeHooks struct {
 
 func (f *fakeHooks) TrialDeadline() (time.Time, bool) { return f.deadline, f.trial }
 func (f *fakeHooks) RevertFailed() bool               { return f.broken != nil }
+func (f *fakeHooks) Edited() bool                     { return errors.Is(f.broken, ErrEdited) }
 func (f *fakeHooks) Confirm(by string) error {
 	if !f.trial {
 		return ErrNoTrial
@@ -108,8 +109,17 @@ func TestSettingsAPIWriteFails(t *testing.T) {
 		t.Fatalf("settings_trial %v", tr)
 	}
 	hooks.broken = nil
-	if tr := s.sessionExtra(true)["settings_trial"].(map[string]any); tr["revert_failed"] != false {
+	ex := s.sessionExtra(true)
+	if tr := ex["settings_trial"].(map[string]any); tr["revert_failed"] != false {
 		t.Fatalf("settings_trial %v", tr)
+	}
+	if ex["settings_edited"] != nil {
+		t.Fatal("settings_edited without an edited file")
+	}
+	// The file was edited, and the change goes on: admins are told
+	hooks.trial, hooks.broken = false, ErrEdited
+	if s.sessionExtra(true)["settings_edited"] != true || s.sessionExtra(false)["settings_edited"] != nil {
+		t.Fatal("settings_edited is for admins")
 	}
 }
 

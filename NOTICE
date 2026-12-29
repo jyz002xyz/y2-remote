@@ -8,6 +8,11 @@ linked into the y2-remote binaries, their versions and license texts are
 listed in THIRD_PARTY_LICENSES.md (MIT, BSD-2-Clause, BSD-3-Clause, ISC and
 Apache-2.0).
 
+The terminal of the browser client uses xterm.js (@xterm/xterm 6.0.0 and
+@xterm/addon-unicode11 0.9.0, MIT). The files in web/vendor/xterm/ are
+unchanged copies from the npm packages; their licenses are next to them and
+in THIRD_PARTY_LICENSES.md.
+
 The word suggestion dictionary of the browser client (web/dict/en.*.txt,
 built by scripts/dict-en/build.sh) contains:
   - words from SCOWL (Spell Checker Oriented Word Lists) 2020.12.07,

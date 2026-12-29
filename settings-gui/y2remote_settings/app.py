@@ -15,6 +15,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from . import APP_ID, protocol  # noqa: E402
+from .glyphs import follow_language  # noqa: E402
 from .i18n import _, ngettext  # noqa: E402
 from .model import PAGES, SettingsModel, describe_last, local_check, restart_outcome, revert_failed, trial_of  # noqa: E402
 
@@ -40,6 +41,7 @@ def trial_left_text(left):
 
 class SettingsWindow(Adw.ApplicationWindow):
     def __init__(self, app, socket_path=None):
+        follow_language()
         super().__init__(application=app, title=_("y2-remote Settings"))
         self.set_default_size(720, 640)
         self.model = SettingsModel(socket_path=socket_path)
@@ -81,7 +83,13 @@ class SettingsWindow(Adw.ApplicationWindow):
         retry = Gtk.Button(label=_("Reconnect"), halign=Gtk.Align.CENTER)
         retry.add_css_class("pill")
         retry.connect("clicked", lambda *_a: self.reload())
-        self.down_page.set_child(retry)
+        setup = Gtk.Button(label=_("Set Up y2-remote"), halign=Gtk.Align.CENTER)
+        setup.add_css_class("pill")
+        setup.connect("clicked", lambda *_a: self.open_guide())
+        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        buttons.append(retry)
+        buttons.append(setup)
+        self.down_page.set_child(buttons)
 
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.content.append(self.stack)
@@ -114,6 +122,10 @@ class SettingsWindow(Adw.ApplicationWindow):
             f"<small>{GLib.markup_escape_text(detail)}</small>")
         self.toolbar.set_content(self.down_page)
         self.banner.set_revealed(False)
+
+    def open_guide(self):
+        from .guide_app import open_guide
+        open_guide(self.get_application(), self.model.socket_path)
 
     def build_pages(self):
         for child in list(self._stack_children()):

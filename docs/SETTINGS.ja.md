@@ -106,13 +106,13 @@ CLI と GUI が、ゲートウェイとやり取りする形式です。使う�
 
 | `cmd` | 要求のフィールド | 応答 |
 |---|---|---|
-| `status` | ― | `status`：版、PID、起動時刻、待ち受けの URL、接続中の端末の数、ヘルパーの接続、設定ファイルと、それに書けるかどうか、`trial`（確定待ちの状態。元の設定に戻せていない間は `revert_failed` が真）、`last`（最後に確定したか元に戻したときの結果）、`trial_period_s`（確定を待つ秒数）。`listen = network:…` のときは、`network` と `network_state`（`open` か、待ち受けていない理由。例：`interface_missing`）も。`also-listen` のときは、さらに `tailnet_state`（Tailscale の側の同じもの）も |
+| `status` | ― | `status`：版、PID、起動時刻、待ち受けの URL、接続中の端末の数、登録済みのパスキーの数（`passkeys`）、ヘルパーの接続、設定ファイルと、それに書けるかどうか、`trial`（確定待ちの状態。元の設定に戻せていない間は `revert_failed` が真）、`last`（最後に確定したか元に戻したときの結果）、`trial_period_s`（確定を待つ秒数）。`listen = network:…` のときは、`network` と `network_state`（`open` か、待ち受けていない理由。例：`interface_missing`）も。`also-listen` のときは、さらに `tailnet_state`（Tailscale の側の同じもの）も |
 | `config_get` | ― | `items`：項目ごとに `key`、`label`（表示名）、`kind`（`server`・`client`）、`type`、`value`、`default`、`source`（`default`・`system`・`user`・`file`・`command-line`）、`restart`、`locked`、`choices`、`min`、`max` |
 | `config_validate` | `changes` | `result`：`ok`、`errors`（項目と理由）、`warnings`、`restart`（再起動が要るか）、`changes`（項目と、変更前後の値） |
 | `config_set` | `changes`、`restart_ok` | 検証してから書く。再起動が要るのに `restart_ok` が偽なら、何も書かずに `code: restart_required` を返す。再起動が要るときは、応答を返してから再起動する |
 | `config_confirm` | ― | 確定待ちの変更を確定する（なければ `code: no_trial`） |
 | `config_revert` | ― | 確定待ちの変更を取り消し、元の設定に戻して再起動する |
-| `enroll` | `admin`、`label` | パスキーの登録用のトークン（以前から変わらない） |
+| `enroll` | `admin`、`first`、`label` | パスキーの登録用のトークン。`first` を付けると、登録が終わる時点でほかのパスキーがないときだけ管理者になり、前に `first` で発行したトークンは使えなくなる |
 
 `changes` は、次の形で書きます。
 `[{"key":"ice-port","value":"8450"}, {"key":"allow-host","value":"a.example.net,b.example.net"}, {"key":"idle-warn","reset":true}]`
@@ -156,7 +156,7 @@ CLI と GUI が、ゲートウェイとやり取りする形式です。使う�
 - ディスクの空きがないなどの理由で元の設定を書き戻せないとき、ゲートウェイは新しい設定のまま動き続け、書き戻しをやり直します。
   その間は、ブラウザ、設定のアプリ、`y2-remotectl status` にそう出ます。新しい設定を残すこともできます
 - 確定待ちの間に設定ファイルを自分で書き換えたときは、そのファイルを残します。ゲートウェイは元の内容で上書きせず、確定待ちを終えます。
-  動いているゲートウェイは、起動し直すまで、いまの設定のままです。このことは、ログと `last`（`edited`）に残ります
+  動いているゲートウェイは、起動し直すまで、いまの設定のままです。このことは、ログと `last`（`edited`）に残り、管理者のブラウザにも表示されます
 - 最後の結果（確定したか元に戻したかと、その理由）は `settings-last.json` に残ります。`status` の `last` で見られます
 
 ### 再起動の方法
@@ -231,6 +231,18 @@ y2-remotectl recover [--config FILE] # ゲートウェイが動いていない�
 3. 再起動が要る変更なら、確認の画面が出ます。再起動した後は、残り時間と「この設定を残す」「元に戻す」が出るので、どちらかを選びます
 
 ゲートウェイが動いていないときは、そのことと起動の方法（`systemctl --user start y2-remote-gateway.service`）を表示します。
+そこで「y2-remote を使い始める」を押すか、`y2-remote-settings --guide` を実行すると、はじめて使うときの案内が開きます。
+
+- 足りないものを、`tailscale status`、`y2-remote-gateway networks --json`、`y2-remote-gateway doctor --json` で調べます
+- 使う画面は、パソコンの前にいないときにも使うかどうかで勧めます。使うなら遠隔専用の画面（ヘッドレスセッション）、使わないならいつもの画面です
+- 途中で閉じても、次に開いたときに続きから進められます。答えは `$XDG_STATE_HOME/y2-remote/guide.json`（なければ `~/.local/state/y2-remote/guide.json`）に残し、登録用の URL ができたら消します
+- 「書いて、始める」を押すまで、そのほかには何も変えません。押すと、`gateway.conf` とヘルパーの `seat0.conf` を書き、2 つのサービスを有効にして、登録用の URL を QR コードで出します
+- 確定待ちの変更が残っている間と、Tailscale Funnel がゲートウェイか 443 番のポートをインターネットに公開している間は、先に進みません
+- ゲートウェイが、見せたものと違う設定で始まったときは、サービスを止めて、違う項目を知らせます
+- `gateway.conf` の、ほかの項目の行は残します。前のファイルは、名前の後ろに `.日時.old` を付けて残します
+- 管理者の権限が要るコマンドは、見せるだけです。何が変わるかと、元に戻す方法も一緒に出します
+- うまくいかないときは「原因を調べる」を押します。`y2-remote-gateway doctor` が調べた結果を、その場で見られます
+- ゲートウェイが動いている間は、設定を変えません。できるのは端末を足すことだけです
 
 表示の言語は、環境に従います（gettext と同じく `LANGUAGE`、`LC_ALL`、`LC_MESSAGES`、`LANG`）。日本語のロケールなら日本語、それ以外なら英語です。
 

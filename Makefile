@@ -27,7 +27,7 @@ PKG_WEB := /usr/share/y2-remote/web
 PKG_DOC := /usr/share/doc/y2-remote
 ROOT := dist/root
 
-.PHONY: all build capture test test-go test-web test-gui test-capture test-scripts selftest check-version stage deb rpm licenses clean
+.PHONY: all build capture test test-go test-web test-gui test-capture test-scripts selftest check-version stage deb deb-terminal rpm licenses clean
 
 all: build
 
@@ -112,8 +112,8 @@ stage: check-version
 	for f in contrib/system/*.sh contrib/system/README.md contrib/system/README.ja.md; do \
 		case $$f in */test-*) ;; *) install -m 0644 "$$f" $(ROOT)/usr/share/y2-remote/contrib/system/ ;; esac; done
 	install -m 0644 contrib/system/systemd/* $(ROOT)/usr/share/y2-remote/contrib/system/systemd/
-	for u in y2-remote-gateway y2-remote-helper; do \
-		sed -e 's|@WORKDIR@|%h|g' -e 's|@GATEWAY@|/usr/bin/y2-remote-gateway|g' \
+	for u in y2-remote-gateway y2-remote-helper y2-remote-shell; do \
+		sed -e 's|@WORKDIR@|%h|g' -e 's|@GATEWAY@|/usr/bin/y2-remote-gateway|g' -e 's|@GATEWAYBIN@|/usr/bin/y2-remote-gateway|g' \
 			-e 's|@HELPER@|/usr/libexec/y2-remote/helper-linux|g' \
 			-e 's|@IS_HEADLESS@|/usr/libexec/y2-remote/is-headless-session|g' \
 			deploy/systemd-user/$$u.service > $(ROOT)/usr/lib/systemd/user/$$u.service; \
@@ -132,6 +132,11 @@ stage: check-version
 deb: stage
 	VERSION=$(VERSION) RELEASE=$(RELEASE) ARCH=$(ARCH) $(NFPM) package -f packaging/nfpm.yaml -p deb \
 		-t dist/y2-remote_$(VERSION)_$(ARCH).deb
+
+# Only the gateway and the terminals, for a server without a desktop (docs/TERMINAL.md)
+deb-terminal: stage
+	VERSION=$(VERSION) RELEASE=$(RELEASE) ARCH=$(ARCH) $(NFPM) package -f packaging/nfpm-terminal.yaml -p deb \
+		-t dist/y2-remote-terminal_$(VERSION)_$(ARCH).deb
 
 rpm: stage
 	VERSION=$(VERSION) RELEASE=$(RELEASE) ARCH=$(ARCH) $(NFPM) package -f packaging/nfpm.yaml -p rpm -t dist/

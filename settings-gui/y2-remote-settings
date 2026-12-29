@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--admin-socket", metavar="PATH",
                     help=_("admin socket (default: $XDG_RUNTIME_DIR/y2-remote/admin.sock)"))
     ap.add_argument("--list", action="store_true", help=_("print the settings without opening the window"))
+    ap.add_argument("--guide", action="store_true", help=_("open the guide that sets up y2-remote for the first time"))
     args = ap.parse_args()
     if args.list:
         from y2remote_settings import protocol
@@ -57,7 +58,10 @@ def main():
             print(_("{key} = {value}  ({details})").format(key=key, value=it.value, details=it.subtitle()))
         return 0
     try:
-        from y2remote_settings.app import run
+        if args.guide:
+            from y2remote_settings.guide_app import run
+        else:
+            from y2remote_settings.app import run
     except (ImportError, ValueError) as e:
         print(_("The Python bindings for GTK4 and libadwaita were not found: {error}").format(error=e), file=sys.stderr)
         print("Ubuntu: python3-gi gir1.2-gtk-4.0 gir1.2-adw-1; Fedora: python3-gobject gtk4 libadwaita", file=sys.stderr)

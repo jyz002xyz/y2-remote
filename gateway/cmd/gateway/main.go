@@ -4,10 +4,11 @@
 // Usage:
 //
 //	gateway [flags]                           start the gateway
-//	gateway enroll [--admin] [--label NAME]   ask the running gateway to issue an enrollment token
+//	gateway enroll [--admin | --first] [--label NAME]   ask the running gateway to issue an enrollment token
 //	gateway check-idle [-idle-timeout DUR]    check the idle disconnect timing
 //	gateway check-config [flags]              print the settings that would take effect, and check them
-//	gateway service-layout                    Windows: create (as an elevated administrator) or check the service layout
+//	gateway shell-service [flags]             run the service that opens terminals (shell.go; docs/TERMINAL.md)
+//	gateway service-layout                  Windows: create (as an elevated administrator) or check the service layout
 //
 // On Windows the same executable is also the service y2-remote-gateway (service_windows.go).
 //
@@ -36,10 +37,13 @@ import (
 	"syscall"
 	"time"
 
+	"rsc.io/qr"
+
 	"github.com/jyz002xyz/y2-remote/gateway/internal/admin"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/audit"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/settings"
+	"github.com/jyz002xyz/y2-remote/gateway/internal/shell"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
@@ -75,9 +79,16 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "check-config" || os.Args[1] == "doctor") {
 		// The rest is parsed exactly like the gateway's own arguments
 		checkConfig, checkDoctor = true, os.Args[1] == "doctor"
-		if checkDoctor {
+		rest := os.Args[2:]
+		if checkDoctor && len(rest) > 0 && rest[0] == "--json" {
+			doctorJSON, rest = true, rest[1:]
+		} else if checkDoctor {
 			newReport(os.Stdout).private() // first, so that it is there however the command ends
 		}
+		os.Args = append(os.Args[:1:1], rest...)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "shell-service" { // the rest as above
+		shellService = true
 		os.Args = append(os.Args[:1:1], os.Args[2:]...)
 	}
 	os.Exit(runGateway())
@@ -90,6 +101,9 @@ var checkConfig bool
 
 // checkDoctor is set, with checkConfig, by "gateway doctor [flags]": print findings for people instead (doctor.go).
 var checkDoctor bool
+
+// doctorJSON is set by "gateway doctor --json [flags]": print the findings for programs.
+var doctorJSON bool
 
 func defaultPaths() (sock, adminSock string) {
 	sock, err := ipc.DefaultSocketPath()
@@ -116,6 +130,9 @@ func runGateway() int {
 	sock := flag.String("socket", defSock, "helper IPC socket")
 	helperTrust := flag.String("helper-trust", server.HelperTrustNormal, "how far the helper is trusted: normal, or low for a helper in another machine that may be taken over (requires -host-layout; nothing copied on the host reaches a device's clipboard without a tap)")
 	sound := flag.Bool("sound", true, "let a device listen to what this computer plays, after it is switched on there (never with -helper-trust low)")
+	shellOn := flag.Bool("shell", false, "let passkeys that were allowed to (y2-remotectl shell allow) open a terminal on this computer, through the service y2-remote-shell (Linux only)")
+	shellLocked := flag.Bool("shell-when-locked", false, "with -shell: also while the desktop is locked or its owner is not logged in to it")
+	shellSock := flag.String("shell-socket", "", "socket of the service that opens terminals (default: shell.sock next to the default admin socket)")
 	adminSock := flag.String("admin-socket", defAdmin, "admin socket (used by gateway enroll)")
 	rpID := flag.String("rp-id", "localhost", "WebAuthn RP ID (with localhost, open http://localhost:<port>)")
 	rpName := flag.String("rp-name", "y2-remote", "WebAuthn RP display name")
@@ -194,7 +211,7 @@ func runGateway() int {
 	var mgr *settings.Manager
 	fail := func(code int, msg string, err error) int {
 		log.Error(msg, "err", err)
-		if checkConfig {
+		if checkConfig || shellService {
 			return code
 		}
 		if mgr == nil {
@@ -208,7 +225,7 @@ func runGateway() int {
 	}
 	// openAudit uses its own error variable so that calling it does not overwrite the caller's err
 	openAudit := func() error {
-		if aud != nil || checkConfig {
+		if aud != nil || checkConfig || shellService {
 			return nil
 		}
 		p := *auditPath
@@ -252,6 +269,21 @@ func runGateway() int {
 	}
 	if checkConfig {
 		return printConfig(confFiles, allowHosts, allowNetwork)
+	}
+	if shellService {
+		// The gateway checks these settings, too; here they decide which Origins are accepted
+		addr := *listen
+		if *alsoListen == "" {
+			if addr, err = resolveTailscale(addr, true); err != nil {
+				return fail(1, "cannot start (-listen)", err)
+			}
+		}
+		explicit := map[string]bool{}
+		flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+		cert, key := tlsFiles(addr, *tlsCert, *tlsKey, explicit["tls-cert"] || explicit["tls-key"])
+		return runShellService(shellConfig{on: *shellOn, whenLocked: *shellLocked, socket: *shellSock, credDir: *credDir,
+			server: server.Config{Listen: addr, ICEPort: *icePort, AllowHosts: allowHosts, RPID: *rpID, TLSCert: cert, TLSKey: key,
+				AllowNetwork: allowNetwork, AlsoListen: *alsoListen}}, log.With("component", "shell"))
 	}
 	if err := openAudit(); err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start (audit log):", err)
@@ -327,8 +359,18 @@ func runGateway() int {
 		return 1
 	}
 
+	shellPath := ""
+	if *shellOn {
+		if shellPath, err = shell.SocketPath(*shellSock); err != nil {
+			return fail(2, "refusing to start", err)
+		}
+	} else if *shellLocked {
+		log.Warn("shell-when-locked is not used because shell is off")
+	}
+
 	s, err := server.New(server.Config{
-		Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
+		ShellSocket: shellPath,
+		Listen:      *listen, ICEPort: *icePort, ICEIP: *iceIP, WebDir: *web, Socket: *sock, AdminSocket: *adminSock,
 		AllowHosts: allowHosts, RPID: *rpID, RPName: *rpName, TLSCert: *tlsCert, TLSKey: *tlsKey,
 		CredDir: *credDir, Audit: aud, AllowNetwork: allowNetwork, HelperTrust: *helperTrust, NoSound: !*sound,
 		AlsoListen: *alsoListen, TailnetAddr: tailnetAddr(*listen),
@@ -387,6 +429,7 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 	var firstErr error
 	doc := &doctor{report: newReport(os.Stdout), now: time.Now(), lookup: net.DefaultResolver.LookupHost, ufwConf: "/etc/ufw/ufw.conf",
 		tailnet: tailnetAddr(flag.Lookup("listen").Value.String())}
+	doc.json = doctorJSON
 	problem := func(err error) {
 		out["error"] = err.Error()
 		code, firstErr = 1, err
@@ -517,6 +560,7 @@ type settingsHooks struct {
 
 func (h settingsHooks) TrialDeadline() (time.Time, bool) { return h.m.TrialDeadline() }
 func (h settingsHooks) RevertFailed() bool               { return h.m.RevertFailed() }
+func (h settingsHooks) Edited() bool                     { return h.m.Edited() }
 func (h settingsHooks) Confirm(by string) error          { return h.m.Confirm(by) }
 
 func (h settingsHooks) RevertAndRestart(by string) error {
@@ -743,10 +787,12 @@ func runEnroll(args []string) int {
 	_, defAdmin := defaultPaths()
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
 	isAdmin := fs.Bool("admin", false, "issue a token that enrolls an administrator (can list and delete credentials)")
+	first := fs.Bool("first", false, "issue a token that enrolls an administrator only if no passkey is registered yet; an earlier token issued with --first is no longer valid")
 	label := fs.String("label", "", "label for the passkey to enroll (e.g. phone, security-key)")
 	adminSock := fs.String("admin-socket", defAdmin, "the gateway's admin socket")
+	asJSON := fs.Bool("json", false, "print the URLs and a QR code of the first one for programs")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway enroll [--admin] [--label NAME]")
+		fmt.Fprintln(fs.Output(), "Usage: y2-remote-gateway enroll [--admin | --first] [--label NAME] [--json]")
 		fmt.Fprintln(fs.Output(), "Asks the running gateway to issue a single-use enrollment token valid for 10 minutes, and prints the enrollment URL.")
 		fs.PrintDefaults()
 	}
@@ -755,10 +801,21 @@ func runEnroll(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	r, err := admin.Enroll(*adminSock, *isAdmin, *label)
+	r, err := admin.Enroll(*adminSock, *isAdmin, *first, *label)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cannot issue an enrollment token:", err)
 		return 1
+	}
+	if *asJSON {
+		out := map[string]any{"urls": r.URLs, "expires": r.Expires.Unix(), "admin": r.Admin}
+		if len(r.URLs) > 0 {
+			if out["qr"], err = qrRows(r.URLs[0]); err != nil {
+				fmt.Fprintln(os.Stderr, "cannot draw the QR code:", err)
+				return 1
+			}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(out)
+		return 0
 	}
 	kind := "regular"
 	if r.Admin {
@@ -773,6 +830,26 @@ func runEnroll(args []string) int {
 		fmt.Println("  " + u)
 	}
 	return 0
+}
+
+// qrRows draws a QR code, without the margin of 4 modules it needs: one string per row, with 1 for dark.
+func qrRows(text string) ([]string, error) {
+	q, err := qr.Encode(text, qr.L)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]string, q.Size)
+	for y := range rows {
+		b := make([]byte, q.Size)
+		for x := range b {
+			b[x] = '0'
+			if q.Black(x, y) {
+				b[x] = '1'
+			}
+		}
+		rows[y] = string(b)
+	}
+	return rows, nil
 }
 
 // multiFlag is a string flag that can be given more than once.

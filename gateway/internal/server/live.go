@@ -129,6 +129,8 @@ type Info struct {
 	Helper  bool     // whether the helper is connected
 	Sound   bool     // whether a device receives the sound of the host now
 
+	Passkeys int // registered passkeys for the RP ID
+
 	Network      string // the allowed network ("" unless listening on one)
 	NetworkState string // "open", or why it is closed (vpnnet.Reason and network.go)
 	TailnetState string // likewise for Tailscale (tailport.go); "" unless listening there and on the allowed network
@@ -147,6 +149,8 @@ type SettingsHooks interface {
 	TrialDeadline() (time.Time, bool)
 	// RevertFailed reports whether the previous settings could not be restored so far
 	RevertFailed() bool
+	// Edited reports whether a change goes on without having been confirmed, because the settings file was edited after it
+	Edited() bool
 	Confirm(by string) error
 	// RevertAndRestart reverts to the previous settings and restarts shortly afterwards (so the HTTP response can be sent)
 	RevertAndRestart(by string) error
@@ -196,6 +200,9 @@ func (s *Server) Info() Info {
 	i := Info{URLs: s.plan.Origins, Listen: s.cfg.Listen, Clients: s.clients, Sound: s.soundOn}
 	s.mu.Unlock()
 	i.Sound = i.Sound && s.soundWanted()
+	if s.auth != nil {
+		i.Passkeys = s.auth.Store.Count()
+	}
 	if e := s.engine.Load(); e != nil {
 		i.ICE = e.Addr()
 	}
@@ -219,10 +226,16 @@ func (s *Server) sessionExtra(admin bool) map[string]any {
 	if s.soundAllowed() {
 		res["sound"] = true // the page offers an audio line, so that sound can start without a new negotiation
 	}
+	if s.cfg.ShellSocket != "" {
+		res["shell"] = true // terminals can be asked for (whether this passkey may open one, the service decides)
+	}
 	if s.plan.Tailnet {
 		res["two_networks"] = true // a device may move from one to the other while connected
 	}
 	if admin && s.cfg.Settings != nil {
+		if s.cfg.Settings.Edited() {
+			res["settings_edited"] = true
+		}
 		if d, ok := s.cfg.Settings.TrialDeadline(); ok {
 			res["settings_trial"] = map[string]any{
 				"deadline":     d.UTC().Format(time.RFC3339),

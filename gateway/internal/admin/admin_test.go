@@ -18,10 +18,10 @@ import (
 func TestEnrollOverSocket(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "rt", "y2-remote")
 	path := filepath.Join(dir, "admin.sock")
-	var gotAdmin bool
+	var gotAdmin, gotFirst bool
 	var gotLabel string
-	srv, err := Listen(path, func(a bool, l string) (Response, error) {
-		gotAdmin, gotLabel = a, l
+	srv, err := Listen(path, func(a, f bool, l string) (Response, error) {
+		gotAdmin, gotFirst, gotLabel = a, f, l
 		if l == "bad" {
 			return Response{}, errors.New("invalid label")
 		}
@@ -48,14 +48,17 @@ func TestEnrollOverSocket(t *testing.T) {
 		}
 	}
 
-	r, err := Enroll(path, true, "security-key")
+	if _, err := Enroll(path, false, true, ""); err != nil || gotAdmin || !gotFirst {
+		t.Fatalf("first: admin=%v first=%v %v", gotAdmin, gotFirst, err)
+	}
+	r, err := Enroll(path, true, false, "security-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !gotAdmin || gotLabel != "security-key" || r.Token != "tok" || len(r.URLs) != 1 || !r.Admin {
+	if !gotAdmin || gotFirst || gotLabel != "security-key" || r.Token != "tok" || len(r.URLs) != 1 || !r.Admin {
 		t.Fatalf("response %+v (admin=%v label=%q)", r, gotAdmin, gotLabel)
 	}
-	if _, err := Enroll(path, false, "bad"); err == nil {
+	if _, err := Enroll(path, false, false, "bad"); err == nil {
 		t.Fatal("the gateway-side error was not propagated")
 	}
 
@@ -68,7 +71,7 @@ func TestEnrollOverSocket(t *testing.T) {
 // Invalid requests get an error response and the listener keeps going
 func TestBadRequests(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "admin.sock")
-	srv, err := Listen(path, func(bool, string) (Response, error) { return Response{Token: "t"}, nil }, slog.New(slog.DiscardHandler))
+	srv, err := Listen(path, func(bool, bool, string) (Response, error) { return Response{Token: "t"}, nil }, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,20 +91,20 @@ func TestBadRequests(t *testing.T) {
 			t.Errorf("%q: response %q", req, buf[:n])
 		}
 	}
-	if r, err := Enroll(path, false, ""); err != nil || r.Token != "t" {
+	if r, err := Enroll(path, false, false, ""); err != nil || r.Token != "t" {
 		t.Fatalf("should still work after invalid requests: %v", err)
 	}
 }
 
 func TestEnrollWithoutGateway(t *testing.T) {
-	if _, err := Enroll(filepath.Join(t.TempDir(), "none.sock"), false, ""); err == nil {
+	if _, err := Enroll(filepath.Join(t.TempDir(), "none.sock"), false, false, ""); err == nil {
 		t.Fatal("want an error without a gateway")
 	}
 }
 
 func TestSettingsHandlerOverSocket(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "admin.sock")
-	srv, err := Listen(path, func(bool, string) (Response, error) { return Response{}, nil }, slog.New(slog.DiscardHandler))
+	srv, err := Listen(path, func(bool, bool, string) (Response, error) { return Response{}, nil }, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

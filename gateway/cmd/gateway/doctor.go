@@ -35,6 +35,7 @@ type doctor struct {
 }
 
 func runDoctor(confErr error, d *doctor) int {
+	defer d.flush()
 	if confErr != nil {
 		d.sayFail("The gateway would not start with these settings: %v", confErr)
 		return 1
@@ -183,6 +184,7 @@ func (d *doctor) ports(addr netip.Addr) {
 		}
 		if err != nil {
 			d.sayWarn("Port %d/%s is in use", port, network)
+			d.mark("port_in_use")
 			d.sayHint("This is as it should be if the gateway is running now. If not, another program uses the port: stop it, or change listen or ice-port")
 		} else {
 			d.sayOK("Port %d/%s is free", port, network)
@@ -211,7 +213,7 @@ func (d *doctor) firewall(addr netip.Addr) {
 		port  int
 		proto string
 	}{{d.plan.ListenPort, "tcp"}, {d.icePort, "tcp"}, {d.icePort, "udp"}} {
-		fmt.Fprintf(d.w, "         sudo ufw allow from %s to %s port %d proto %s\n", d.plan.Network.Range(), addr, p.port, p.proto)
+		d.sayRun(fmt.Sprintf("sudo ufw allow from %s to %s port %d proto %s", d.plan.Network.Range(), addr, p.port, p.proto))
 	}
 }
 

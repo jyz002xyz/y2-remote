@@ -147,10 +147,13 @@ test('no Japanese characters in web/ outside web/i18n/ja.js (except the language
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
+      if (e.isDirectory()) {
+        if (p !== path.join(WEB, 'vendor')) walk(p); // files of other projects, unchanged (vendor.test.js)
+      }
       // the romaji table of the Japanese input (and its tests) is data in kana, not UI text
       else if (/\.(js|html|css)$/.test(e.name) && ![path.join(WEB, 'i18n', 'ja.js'), path.join(WEB, 'romaji.js'),
-        path.join(WEB, 'test', 'romaji.test.js'), path.join(WEB, 'flick.js'), path.join(WEB, 'test', 'flick.test.js')].includes(p)) files.push(p);
+        path.join(WEB, 'test', 'romaji.test.js'), path.join(WEB, 'flick.js'), path.join(WEB, 'test', 'flick.test.js'),
+        path.join(WEB, 'test', 'terminal.test.js')].includes(p)) files.push(p);
     }
   };
   walk(WEB);

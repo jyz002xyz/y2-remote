@@ -234,20 +234,33 @@ func (s *Service) EnrollURLs(token string) []string {
 	return out
 }
 
-// IssueEnroll issues an enrollment token (called from the admin socket).
-func (s *Service) IssueEnroll(admin bool, label string) (token string, e EnrollToken, err error) {
+// IssueEnroll issues an enrollment token (called from the admin socket). With first, the passkey becomes an
+// administrator if it is the first one, and an earlier token of this kind is no longer valid. The Admin that is
+// returned says what applies now.
+func (s *Service) IssueEnroll(admin, first bool, label string) (token string, e EnrollToken, err error) {
+	if admin && first {
+		return "", EnrollToken{}, errors.New("admin and first cannot be used together")
+	}
 	if label != "" {
 		if err := ValidateLabel(label); err != nil {
 			return "", EnrollToken{}, err
 		}
 	}
-	token, e, err = s.Tokens.Issue(admin, label)
+	if first {
+		token, e, err = s.Tokens.IssueFirst(label)
+	} else {
+		token, e, err = s.Tokens.Issue(admin, label)
+	}
 	if err != nil {
 		return "", EnrollToken{}, err
 	}
-	s.audit.Write("enroll_token_issued", map[string]any{"admin": admin, "label": label, "expires": e.Expires.UTC().Format(time.RFC3339), "rp_id": s.cfg.RPID})
+	e.Admin = s.makesAdmin(e)
+	s.audit.Write("enroll_token_issued", map[string]any{"admin": e.Admin, "label": label, "expires": e.Expires.UTC().Format(time.RFC3339), "rp_id": s.cfg.RPID})
 	return token, e, nil
 }
+
+// makesAdmin reports whether a passkey registered now with the token would be an administrator.
+func (s *Service) makesAdmin(e EnrollToken) bool { return e.Admin || e.First && s.Store.Count() == 0 }
 
 // Register registers the handlers under /api/.
 func (s *Service) Register(mux *http.ServeMux) {
@@ -515,7 +528,7 @@ func (s *Service) handleRegisterBegin(w http.ResponseWriter, r *http.Request, bo
 		writeErr(w, http.StatusInternalServerError, "internal", "Cannot begin registration")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ceremony": id, "options": opts, "label": tok.Label, "admin": tok.Admin})
+	writeJSON(w, http.StatusOK, map[string]any{"ceremony": id, "options": opts, "label": tok.Label, "admin": s.makesAdmin(tok)})
 }
 
 type finishReq struct {
@@ -559,23 +572,24 @@ func (s *Service) handleRegisterFinish(w http.ResponseWriter, r *http.Request, b
 	if label == "" {
 		label = "Passkey " + s.now().Format("2006-01-02 15:04")
 	}
-	if err := s.Store.Add(Record{Credential: *cred, Label: label, Admin: tok.Admin}); err != nil {
+	admin, err := s.Store.add(Record{Credential: *cred, Label: label, Admin: tok.Admin}, tok.First)
+	if err != nil {
 		s.log.Error("cannot save credential", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", "Cannot save the credential")
 		return
 	}
 	s.Limiter.Success(key)
-	ss, err := s.startSession(w, r, cred.ID, tok.Admin)
+	ss, err := s.startSession(w, r, cred.ID, admin)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "Cannot create a session")
 		return
 	}
 	s.audit.Write("register_success", map[string]any{
-		"credential": EncodeID(cred.ID), "label": label, "admin": tok.Admin,
+		"credential": EncodeID(cred.ID), "label": label, "admin": admin,
 		"session": audit.Ref(ss.ID), "source": key, "remote": r.RemoteAddr,
 	})
-	s.log.Info("passkey registered", "label", label, "admin", tok.Admin)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": tok.Admin, "label": label, "binding": ss.Binding})
+	s.log.Info("passkey registered", "label", label, "admin", admin)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "admin": admin, "label": label, "binding": ss.Binding})
 }
 
 func (s *Service) handleLoginBegin(w http.ResponseWriter, r *http.Request, body []byte) {

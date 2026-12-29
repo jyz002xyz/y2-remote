@@ -1,0 +1,35 @@
+# y2-remote terminals (user unit): opens a shell for a device after its passkey was confirmed (docs/TERMINAL.md).
+# Off unless you switch it on: set shell = true in gateway.conf, restart the gateway, allow a passkey with
+# `y2-remotectl shell allow <passkey>`, and run `systemctl --user enable --now y2-remote-shell.service`.
+# It reads the same settings files as the gateway. It does not listen on the network.
+# If you add options to ExecStart of y2-remote-gateway.service, add them here too.
+[Unit]
+Description=y2-remote terminals
+Documentation=https://github.com/jyz002xyz/y2-remote
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+WorkingDirectory=@WORKDIR@
+ExecStart=@GATEWAYBIN@ shell-service
+Restart=on-failure
+RestartSec=1
+RestartSteps=5
+RestartMaxDelaySec=10
+# do not retry on a configuration error, for example when shell = true is not set
+RestartPreventExitStatus=2
+TimeoutStopSec=10
+# The shell itself runs in a unit of its own (y2-remote-terminal.service), started by the service manager, so that
+# these restrictions do not apply to it (sudo would not work) and it goes on when this service restarts
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=default.target

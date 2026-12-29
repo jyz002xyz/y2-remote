@@ -20,6 +20,7 @@ The security model is described in [SECURITY.md](../SECURITY.md), configuration 
 | Gateway (`gateway/`, `y2-remote-gateway` in packages) | Go (no cgo) | WebRTC (Pion), WebAuthn (passkeys), signaling, login sessions, audit log, serving the static client | None |
 | Helper (`helper-linux/`) | Go (no cgo) | Screen capture, H.264 encoding, input injection, committed-text input | **Yes (this process only)** |
 | y2-capture (`capture/`) | C | Receives video and cursor metadata from PipeWire and feeds them to the front of the GStreamer pipeline (a child process of the helper) | Only the PipeWire node handed over by the helper |
+| Terminals (`y2-remote-gateway shell-service`; off by default) | Go (no cgo) | A process of its own that opens a shell for passkeys that are allowed to, and checks them itself ([TERMINAL.md](TERMINAL.md)) | None, but a shell can do anything that the user can |
 | Client (`web/`) | Plain HTML / JavaScript | Login, enrollment and admin pages, video display, input sending, HUD | ― |
 | Mock helper (`mockhelper/`) | Go | For testing. Sends test video and logs the input it receives | None |
 | IPC (`ipc/`) | Go | Codec shared by the gateway and helper, and config file loading | ― |
@@ -150,9 +151,9 @@ The key-input field and the rule above use the host keyboard layout (us or jp):
 - **RP ID and allowed Origins**: `rp-id` (default `localhost`). Allowed Origins are derived from the `allow-host` names (with a port when listening with TLS on a port other than 443).
   If the RP ID is not the same as, or a parent domain of, the host of an allowed Origin, startup is refused
 - **Credentials**: `~/.config/y2-remote/credentials/<RP ID>.json` (0600). It contains no secrets, but modifying it is equivalent to granting access, so its integrity is protected
-- **Enrollment tokens**: issued with `y2-remote-gateway enroll [--admin] [--label NAME]` through the admin socket (0600, UID checked). Single use, valid for 10 minutes.
+- **Enrollment tokens**: issued with `y2-remote-gateway enroll [--admin | --first] [--label NAME]` through the admin socket (0600, UID checked). Single use, valid for 10 minutes.
   They are passed in the URL fragment (`/enroll#token=…`) so they are not left in server logs. The gateway keeps only their hash in memory
-- **Administrators**: only passkeys registered with a token issued with `--admin` are administrators. Admin operations (list, change label, delete) require re-authentication within the last 5 minutes
+- **Administrators**: only passkeys registered with a token issued with `--admin` are administrators, or with `--first` if no passkey was registered before. Admin operations (list, change label, delete) require re-authentication within the last 5 minutes
 - **Login sessions**: a 32-byte random ID is held in a cookie (`HttpOnly`, `SameSite=Strict`; named `__Host-y2_session` over HTTPS and `y2_session` otherwise). Sessions have a 12-hour absolute lifetime and a 30-minute idle timeout
 - **Session binding**: cookies are shared by every port of a host, so the cookie alone is not enough. At login the gateway also returns a second random value, which the client keeps in the Origin's own storage (`localStorage`) and sends with every API request (`X-Y2-Binding` header) and with `/ws` (as a WebSocket subprotocol). The session is also tied to the Origin it was created from. Only page loads (which cannot carry a header) use the cookie alone, to choose between the login page and the client
 - State-changing APIs require an exact Origin match and JSON. `/ws` requires a valid session with its binding and an exact Origin match

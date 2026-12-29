@@ -379,7 +379,7 @@
     if (url !== '/api/session') return realFetch(url, opt);
     let s = { authenticated: true };
     try { s = await (await realFetch(url, opt)).json(); } catch (_) { /* no gateway */ }
-    for (const k of ['settings_trial', 'sound', 'two_networks']) delete s[k];
+    for (const k of ['settings_trial', 'settings_edited', 'sound', 'two_networks', 'shell']) delete s[k];
     return new Response(JSON.stringify(s), { headers: { 'Content-Type': 'application/json' } });
   };
 

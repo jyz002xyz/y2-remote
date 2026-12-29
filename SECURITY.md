@@ -102,6 +102,19 @@ The protections come in this order:
 - y2-remote does not give the gateway screen or input privileges (only the helper has them), and does not use mechanisms such as uinput that can inject input across sessions
   (because permissions via the input group or udev rules would allow injecting input into every session, including the login screen and the lock screen)
 
+### Terminals (an experiment, off by default)
+
+A terminal is worth more to an attacker than the screen: it is quick, and little of it can be seen on the host. What has to go wrong before
+somebody else gets one ([docs/TERMINAL.md](docs/TERMINAL.md)):
+
+- `shell = true`, the running service `y2-remote-shell.service`, and a permission for the passkey. All three are given on the host only
+- An answer of that passkey, with user verification, to a challenge that the service itself made and checks. A stolen login session of the
+  page (its cookies) is not enough
+- An unlocked desktop, unless `shell-when-locked = true` or the computer has no desktop
+
+What remains: a gateway that has been taken over can use an answer that you give for a terminal of your own. An unlocked device in the hands
+of somebody who knows its PIN opens a terminal, as it opens the screen. Programs of the same user (A5) can give themselves the permission.
+
 ### Input and logging
 
 - Logs and the audit log do not record input contents (key types, committed text) or per-event timestamps. The audit log records only per-connection counts per input path
@@ -123,5 +136,7 @@ The protections come in this order:
 ## Dependencies
 
 - Go modules are pinned with `go.sum`. Bundled modules and their licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
+- The page uses no external libraries, except for the terminal: unchanged copies of xterm.js, whose checksums the tests compare. They are served
+  only while terminals are switched on, and loaded when one is opened
 - y2-capture (C) is built with hardening options (stack protection, `_FORTIFY_SOURCE=3`, PIE, RELRO with immediate binding, warnings as errors),
   and the parts that handle received data are tested with AddressSanitizer, UndefinedBehaviorSanitizer, and fuzzing (`make -C capture check`)

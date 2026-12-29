@@ -95,6 +95,9 @@ type Manager struct {
 	restarting bool
 	// revertFailed is set while the pending change could not be reverted (shown to the owner; tried again later)
 	revertFailed bool
+	// edited is set when the pending change was dropped because the settings file was edited: this process goes on with
+	// settings that nobody confirmed, and that are not those in the file
+	edited bool
 	// tried is the content of the settings file with the pending change, kept when the previous content was written back
 	// but the revert could not be completed: Confirm needs it (nil otherwise)
 	tried []byte
@@ -805,6 +808,14 @@ func (m *Manager) RevertFailed() bool {
 	return m.pending != nil && m.revertFailed
 }
 
+// Edited reports whether the gateway runs with a change that was neither confirmed nor reverted, because the settings
+// file was edited meanwhile. It is over with the next start.
+func (m *Manager) Edited() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.edited
+}
+
 // ErrNoTrial means there is no change awaiting confirmation.
 var ErrNoTrial = server.ErrNoTrial
 
@@ -816,6 +827,14 @@ func (m *Manager) Confirm(by string) error {
 		return ErrNoTrial
 	}
 	if m.tried != nil { // a revert got halfway: the settings to keep are no longer in the file
+		if err := checkUnedited(m.pending); errors.Is(err, ErrEdited) {
+			if derr := m.dropEditedLocked(ReasonRequest, orUnknown(by)); derr != nil {
+				return derr
+			}
+			return err
+		} else if err != nil {
+			return fmt.Errorf("cannot read the settings file: %w", err)
+		}
 		if err := conffile.WriteAtomic(m.pending.File, m.tried); err != nil {
 			return fmt.Errorf("cannot write the settings file: %w", err)
 		}
@@ -918,6 +937,7 @@ func (m *Manager) dropEditedLocked(reason, by string) error {
 		m.timer.Stop()
 	}
 	m.pending, m.tried, m.revertFailed = nil, nil, false
+	m.edited = reason != ReasonStart
 	rec := map[string]any{"reason": reason, "changes": p.Changes}
 	if by != "" {
 		rec["by"] = by
@@ -941,7 +961,7 @@ func (m *Manager) Status() admin.Status {
 	}
 	if m.info != nil {
 		i := m.info.Info()
-		st.URLs, st.Clients, st.Helper, st.Sound = i.URLs, i.Clients, i.Helper, i.Sound
+		st.URLs, st.Clients, st.Passkeys, st.Helper, st.Sound = i.URLs, i.Clients, i.Passkeys, i.Helper, i.Sound
 		st.Network, st.NetworkState, st.TailnetState = i.Network, i.NetworkState, i.TailnetState
 	}
 	return st

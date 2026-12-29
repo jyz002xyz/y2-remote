@@ -94,6 +94,10 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 
 ## 最初の手順
 
+**案内を使用する場合**：パッケージをインストールした後、「y2-remote の設定」を開いて「y2-remote を使い始める」を押すか、`y2-remote-settings --guide` を実行します。
+不足しているものを調べ、作成するファイルの内容をすべて表示してから書き込み、最後にデバイス用の QR コードを表示します。root 権限が必要なコマンドは、画面に表示するだけで、案内が実行することはありません。
+以下は、同じ設定を手動で行う手順です。
+
 普段使用しているデスクトップを、スマートフォンや別のコンピューターから操作できるようにするための、最も短い手順です。
 
 始める前に、次の準備をします。
@@ -237,6 +241,7 @@ Ubuntu のコンテナーの中でビルドします（[release.yml](https://git
 
 - [docs/CONFIGURATION.ja.md](docs/CONFIGURATION.ja.md)：設定と使用方法
 - [docs/SETTINGS.ja.md](docs/SETTINGS.ja.md)：動作中に設定を変更する方法（コマンドの `y2-remotectl` と、設定アプリの `y2-remote-settings`）
+- [docs/TERMINAL.ja.md](docs/TERMINAL.ja.md)：ホストのターミナルの使用方法（試験的な機能。既定ではオフ）
 - [docs/CLIPBOARD.ja.md](docs/CLIPBOARD.ja.md)：クリップボードの共有（Linux と macOS。Windows は文字と画像のみ）
 - [docs/SECURE-INPUT.ja.md](docs/SECURE-INPUT.ja.md)：ロック画面やパスワード入力欄に、安全に入力する仕組み
 - [docs/WINDOWS.ja.md](docs/WINDOWS.ja.md)：Windows のホスト（試用版）。インストーラーの検証、設定、アップデート、アンインストール

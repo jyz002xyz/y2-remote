@@ -71,6 +71,8 @@ def steps(application):
     yield 0.2
     keys = [i["key"] for i in protocol.call({"cmd": "config_get"}, sock)["items"]]
     check(sorted(win.rows) == sorted(keys), f"there is a row for every item ({len(win.rows)} rows)")
+    check(all(r.get_pango_context().get_language().to_string() == lang for r in win.rows.values() if r.get_mapped()),
+          "the rows have the glyphs of their language")
     check(win.toolbar.get_content() is win.content, "the settings page is shown")
     check(win.get_title() == _("y2-remote Settings"), f"the window title is translated ({win.get_title()})")
     check(page_title(win, "connection") == _("Connection") and page_title(win, "client") == _("Device Defaults"),

@@ -84,13 +84,13 @@ One line of JSON per request and one line of JSON per response (a request may ha
 
 | `cmd` | Request fields | Response |
 |---|---|---|
-| `status` | ― | `status`: version, PID, start time, listen URLs, number of connected clients, helper connection, configuration file and whether it is writable, `trial` (pending confirmation; `revert_failed` is true while the previous settings could not be restored), `last` (result of the last confirmation or revert), `trial_period_s` (seconds a change waits for confirmation); with `listen = network:…` also `network` and `network_state` (`open`, or why the gateway does not listen, such as `interface_missing`); with `also-listen` these and `tailnet_state` (the same for Tailscale) |
+| `status` | ― | `status`: version, PID, start time, listen URLs, number of connected clients, number of registered passkeys (`passkeys`), helper connection, configuration file and whether it is writable, `trial` (pending confirmation; `revert_failed` is true while the previous settings could not be restored), `last` (result of the last confirmation or revert), `trial_period_s` (seconds a change waits for confirmation); with `listen = network:…` also `network` and `network_state` (`open`, or why the gateway does not listen, such as `interface_missing`); with `also-listen` these and `tailnet_state` (the same for Tailscale) |
 | `config_get` | ― | `items`: per key, `key`, `label` (display name), `kind` (`server`, `client`), `type`, `value`, `default`, `source` (`default`, `system`, `user`, `file`, `command-line`), `restart`, `locked`, `choices`, `min`, `max` |
 | `config_validate` | `changes` | `result`: `ok`, `errors` (key and reason), `warnings`, `restart` (whether a restart is needed), `changes` (keys with old and new values) |
 | `config_set` | `changes`, `restart_ok` | Validates and writes. If a restart is needed and `restart_ok` is false, nothing is written and `code: restart_required` is returned. When a restart is needed, the gateway restarts after sending the response |
 | `config_confirm` | ― | Confirms the pending change (`code: no_trial` if nothing is pending) |
 | `config_revert` | ― | Cancels the pending change, restores the previous settings, and restarts |
-| `enroll` | `admin`, `label` | (unchanged) enrollment token |
+| `enroll` | `admin`, `first`, `label` | Enrollment token. With `first`, the passkey is an administrator only if none is registered when the enrollment completes, and an earlier token issued this way is no longer valid |
 
 `changes` looks like `[{"key":"ice-port","value":"8450"}, {"key":"allow-host","value":"a.example.net,b.example.net"}, {"key":"idle-warn","reset":true}]`
 (values are strings; list values are comma-separated; `reset` restores the default). Error responses carry `error` (a message) and `code`
@@ -128,7 +128,8 @@ Example:
 - If the previous settings cannot be written back (for example because the disk is full), the gateway keeps running with the new ones
   and tries again. The browser, the settings app and `y2-remotectl status` say so, and the new settings can still be kept
 - If you edit the configuration file yourself while a change is pending, your file stays: the gateway does not write the previous contents
-  over it, and the change is no longer pending. A running gateway keeps the settings it has until you restart it. This is recorded in the log and in `last` (`edited`)
+  over it, and the change is no longer pending. A running gateway keeps the settings it has until you restart it. This is recorded in the log and in `last` (`edited`),
+  and the browser says so to admins
 - The last result (confirmed or reverted, and why) is kept in `settings-last.json` and shown in `last` of `status`
 
 ### How the gateway restarts
@@ -196,6 +197,14 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - Pages "Connection", "Authentication and certificates", "Session", "Device defaults" and "Clipboard" edit server settings and device defaults together; "Apply" validates before sending
 - Changes that need a restart show a confirmation dialog; after the restart, the remaining time and "Keep These Settings" / "Revert" are shown
 - When the gateway is not running, it says so and shows how to start it (`systemctl --user start y2-remote-gateway.service`)
+- "Set Up y2-remote" there, or `y2-remote-settings --guide`, opens a guide for the first setup. It uses `tailscale status`, `y2-remote-gateway networks --json`
+  and `y2-remote-gateway doctor --json` to see what is missing. It recommends a separate (headless) session if you also want to use the computer when you are not in
+  front of it, and your usual desktop if not. Up to "Write and Start" it changes nothing; it only keeps your answers in `$XDG_STATE_HOME/y2-remote/guide.json`
+  (`~/.local/state` by default) so that you can close it and go on later, and removes them once there is an enrollment URL. Then it writes `gateway.conf` and the helper's `seat0.conf`
+  drop-in (lines with other keys stay, and the files that were there are kept with `.<date>.old` at the end of their names), enables the two user services, and shows
+  the enrollment URL as a QR code. It does not go on while a change of the settings waits for confirmation, or while Tailscale Funnel publishes
+  the gateway or port 443; if the gateway does not start with the settings that were shown, it stops the services again and says which ones differ. Commands that need root are only shown, with what they change and how to undo it. "Look for the Cause"
+  shows what `y2-remote-gateway doctor` finds. While a gateway is running, it changes no settings and only adds devices
 - `io.github.jyz002xyz.Y2RemoteSettings.desktop` is installed so that it can be started from the application list
 - The language follows the environment (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, as in gettext): Japanese for a Japanese locale, otherwise English.
   Translations use gettext (`settings-gui/po/ja.po`, installed as `/usr/share/locale/ja/LC_MESSAGES/y2-remote-settings.mo`); untranslated text is shown in English

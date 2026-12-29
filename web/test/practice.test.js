@@ -133,7 +133,8 @@ test('nonsense in a position is ignored', () => {
 });
 
 // A page in which practice.js and app.js run as scripts. has: what the canvas can draw, broken: practice.js did not load
-function page({ roundRect = true, broken = false } = {}) {
+// session: what the gateway answers for /api/session
+function page({ roundRect = true, broken = false, session } = {}) {
   const used = [];
   const any = new Proxy({}, { get: (_, k) => (k === 'measureText' ? () => ({ width: 1 }) : k === 'roundRect' && !roundRect ? undefined : () => {}), set: () => true });
   const boxes = [];
@@ -142,7 +143,8 @@ function page({ roundRect = true, broken = false } = {}) {
   const w = {
     WebSocket: Real, RTCPeerConnection: Real, Storage, EventTarget, Event, URL, performance, setTimeout, clearTimeout,
     console: { error: (m) => used.push(m) },
-    fetch: async (u) => { used.push('fetch ' + u); },
+    Response,
+    fetch: async (u) => { used.push('fetch ' + u); return session && new Response(JSON.stringify(session)); },
     requestAnimationFrame: () => {},
     matchMedia: () => ({ matches: true }),
     location: { protocol: 'https:', assign() {} },
@@ -172,6 +174,11 @@ test('practice takes the place of the connection, also where the canvas cannot d
     for (const k of ['y2-remote.ja-words', 'other']) { s.setItem(k, ''); s.removeItem(k); }
     assert.deepEqual(used, ['set other', 'remove other'], 'the words that were learned stay as they are');
   }
+});
+
+test('nothing that needs the computer is offered: no terminal, no sound', async () => {
+  const { w } = page({ session: { authenticated: true, conv: true, shell: true, sound: true, two_networks: true, settings_trial: {}, settings_edited: true } });
+  assert.equal(await (await w.fetch('/api/session')).text(), '{"authenticated":true,"conv":true}');
 });
 
 test('without practice.js the practice page does not connect to the computer', () => {
