@@ -68,7 +68,7 @@ body.input-active #video {
   top: calc(8px + env(safe-area-inset-top));
   right: calc(8px + env(safe-area-inset-right));
   max-width: min(calc(100vw - 16px), 380px);
-  max-height: calc(100vh - 16px - env(safe-area-inset-top));
+  max-height: calc(var(--y2-h) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   border-radius: 6px;
 }
 
@@ -77,7 +77,7 @@ body.input-active #video {
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: 100vh;
+  max-height: var(--y2-h);
   padding-left: calc(10px + env(safe-area-inset-left));
   padding-right: calc(10px + env(safe-area-inset-right));
   padding-bottom: calc(6px + env(safe-area-inset-bottom));
@@ -101,7 +101,7 @@ body.input-active #video {
 /* Where the user moved it with the grip. app.js sets left and top (never outside the screen edges and safe areas) */
 #hud[data-layout=free] {
   max-width: min(calc(100vw - 16px), 380px);
-  max-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height: calc(var(--y2-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   border-radius: 6px;
 }
 /* Keep the bar with the grip visible when Details are open and the HUD scrolls */
@@ -339,6 +339,12 @@ body.input-active #video {
   --y2-sa-right: env(safe-area-inset-right, 0px);
   --y2-sa-bottom: env(safe-area-inset-bottom, 0px);
   --y2-sa-left: env(safe-area-inset-left, 0px);
+  --y2-h: 100vh; /* the height of the window */
+}
+/* In Safari on an iPhone 100vh is the height without the browser's bars, also while they are shown: a panel that high
+   ends below the window, where it cannot be scrolled to */
+@supports (height: 100dvh) {
+  :root { --y2-h: 100dvh; }
 }
 
 /* When Details do not fit in the free space, they float outside the bar over the video (only while open) */
@@ -351,7 +357,7 @@ body.input-active #video {
   overflow-y: auto;
 }
 #hud[data-layout=below].details-float #hud-details { left: 0; right: 0; bottom: 100%; max-height: 60vh; }
-#hud[data-layout=side].details-float #hud-details { right: 100%; top: 0; width: min(360px, 70vw); max-height: 100vh; }
+#hud[data-layout=side].details-float #hud-details { right: 100%; top: 0; margin-top: 0; width: min(360px, 70vw); max-height: calc(var(--y2-h) - env(safe-area-inset-bottom)); }
 #hud[data-layout=overlay].details-float #hud-details { right: 0; top: 100%; width: min(360px, calc(100vw - 16px)); max-height: 70vh; }
 
 #hud .status { margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -403,6 +409,12 @@ body.input-active #video {
 #hud .tab > div.nbface:not(.links):not(.clip) { white-space: normal; }
 #hud .nbface label { display: inline-block; white-space: nowrap; }
 #hud .nbface select { margin-bottom: 3px; }
+/* ... and in these the control at the end does not leave the row (the panel beside the bar of a phone held sideways, larger
+   text): a list gets narrower, a button goes below, so that it always says what it does */
+#hud .tab > .set:is(.fit, .lang, .sug, .hudpos):not([hidden]), #hud .fit > label { display: flex; align-items: center; gap: 0 4px; }
+#hud .tab > .set:is(.sug, .hudpos) { flex-wrap: wrap; }
+#hud :where(.fit, .lang, .sug, .hudpos) > *, #hud .fit > label > span { flex: none; }
+#hud .fit > label, #hud .fit select, #hud .lang > select { flex: 0 1 auto; min-width: 0; }
 /* A row pressed to show its whole text (app.js; one at a time) */
 #hud .tab > div.open:not(.links):not(.clip) { white-space: normal; overflow-wrap: anywhere; }
 #hud .tab .acts { margin-bottom: 4px; }
@@ -467,6 +479,8 @@ html:lang(en) #hud .label { min-width: 5em; }
 
 /* Field sent as keystrokes (for passwords) */
 #hud .kf { margin-top: 4px; }
+#hud .kf:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; } /* "Send" below when there is no room */
+#hud .kf > .kf-status { flex: 0 0 100%; min-width: 0; }
 #hud .kf input[type=password] { width: 9em; font-size: 16px; /* prevents iOS auto-zoom */ }
 #hud .kf label { margin-left: 4px; }
 #hud .lowlat label { margin-right: 4px; }

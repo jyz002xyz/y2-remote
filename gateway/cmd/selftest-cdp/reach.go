@@ -1,0 +1,297 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var (
+	checkReach bool   // -reach
+	reachOnly  string // -reach-only: a regular expression for the names of the screens
+)
+
+// reachScreen is a screen on which every control of the panel must be usable, if need be after scrolling the panel.
+type reachScreen struct {
+	name                     string
+	w, h                     int
+	top, right, bottom, left int // the safe area: the notch and the home indicator
+	text                     int // the size of the text in percent (0: as it is)
+}
+
+// reachScreens: an iPhone upright and sideways, in the browser (its bars take some of the height) and on the home
+// screen, a small one, a folding phone open, half folded sideways and closed, and an iPad both ways and in a narrow
+// window. Then larger text: "zoom" is a page shown larger, which leaves it fewer pixels; "text" enlarges only the text.
+var reachScreens = []reachScreen{
+	{"iphone-portrait", 393, 660, 0, 0, 0, 0, 0},
+	{"iphone-portrait-home-screen", 393, 852, 59, 0, 34, 0, 0},
+	{"iphone-landscape", 852, 340, 0, 59, 21, 59, 0},
+	{"iphone-landscape-home-screen", 852, 393, 0, 59, 21, 59, 0},
+	{"iphone-small-portrait", 375, 553, 0, 0, 0, 0, 0},
+	{"iphone-small-landscape", 667, 325, 0, 0, 0, 0, 0},
+	{"folding-open", 816, 902, 0, 0, 0, 0, 0},
+	{"folding-low", 951, 368, 0, 0, 0, 0, 0},
+	{"folding-closed", 382, 830, 0, 0, 0, 0, 0},
+	{"ipad-portrait", 820, 1106, 0, 0, 20, 0, 0},
+	{"ipad-landscape", 1180, 746, 0, 0, 20, 0, 0},
+	{"ipad-split", 375, 1106, 0, 0, 20, 0, 0},
+	{"iphone-portrait-zoom-125", 314, 528, 0, 0, 0, 0, 0},
+	{"iphone-landscape-zoom-125", 682, 272, 0, 47, 17, 47, 0},
+	{"iphone-portrait-text-130", 393, 660, 0, 0, 0, 0, 130},
+	{"iphone-landscape-text-130", 852, 340, 0, 59, 21, 59, 130},
+	{"ipad-portrait-text-130", 820, 1106, 0, 0, 20, 0, 130},
+}
+
+// reachJS goes through the controls of the bar, the tabs and the shown tab. Each is brought into view by scrolling only
+// what a finger can scroll (overflow auto or scroll), and must then be inside the safe area with nothing over its
+// middle. It returns those that are not, and how far the panel had to scroll.
+const reachJS = `((sa) => {
+  const hud = document.getElementById('hud'), d = document.getElementById('hud-details');
+  const panel = [...d.querySelectorAll('.tab')].find((p) => !p.hidden);
+  const r = (e) => e.getBoundingClientRect();
+  const scrolls = (e, axis) => /^(auto|scroll)$/.test(getComputedStyle(e)['overflow' + axis]);
+  const all = [...hud.querySelectorAll('.tools button, #hud-tabs [role=tab]'), ...panel.querySelectorAll('button, input, select, a')]
+    .filter((e) => e.getClientRects().length > 0);
+  const boxes = [];
+  for (let e = panel; e && e !== document.documentElement; e = e.parentElement) boxes.push(e);
+  const bad = [];
+  for (const e of all) {
+    for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const b = r(e), q = r(p);
+      if (scrolls(p, 'Y')) p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < q.top ? b.top - q.top - 4 : 0;
+      if (scrolls(p, 'X')) p.scrollLeft += b.right > q.right ? b.right - q.right + 4 : b.left < q.left ? b.left - q.left - 4 : 0;
+    }
+    const b = r(e), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    const name = e.id || e.tagName.toLowerCase() + ':' + e.textContent.trim().slice(0, 24);
+    const where = [b.left, b.top, b.right, b.bottom].map(Math.round).join(',');
+    // A row that is too long shows "…" in place of the control at its end, which still answers elementFromPoint
+    let row = e.parentElement;
+    while (row !== hud && (getComputedStyle(row).overflowX !== 'hidden' || (b.right <= r(row).right + 1 && b.left >= r(row).left - 1))) row = row.parentElement;
+    if (row !== hud) {
+      bad.push(name + ' is cut off by its row (' + where + ')');
+    } else if (b.width < 24 && e.type !== 'checkbox') {
+      bad.push(name + ' is only ' + Math.round(b.width) + ' px wide');
+    } else if (b.left < sa.left - 1 || b.top < sa.top - 1 || b.right > innerWidth - sa.right + 1 || b.bottom > innerHeight - sa.bottom + 1) {
+      bad.push(name + ' leaves the screen (' + where + ')');
+    } else if (!hit || !(hit === e || e.contains(hit) || (hit.control && hit.control === e) || (hit.closest('label') && hit.closest('label').contains(e)))) {
+      bad.push(name + ' is under ' + (hit ? hit.id || hit.tagName.toLowerCase() : 'nothing') + ' (' + where + ')');
+    }
+  }
+  const box = boxes.find((e) => scrolls(e, 'Y') && e.scrollHeight > e.clientHeight + 1);
+  let swipe = null;
+  if (box) { box.scrollTop = 0; const b = r(box); swipe = {id: box.id, x: b.left + b.width / 2, y: b.top + b.height * 0.75, dy: -b.height * 0.5, more: box.scrollHeight - box.clientHeight}; }
+  const last = all[all.length - 1];
+  return JSON.stringify({tab: panel.dataset.tab, layout: hud.dataset.layout, controls: all.length, last: last.id || last.textContent.trim(), bad, swipe,
+    font: parseFloat(getComputedStyle(last).fontSize), lastHeight: Math.round(r(last).height), width: innerWidth, height: innerHeight,
+    tabs: [...document.querySelectorAll('#hud-tabs [role=tab]')].filter((b) => !b.hidden).map((b) => b.dataset.tab)});
+})(%s)`
+
+type reached struct {
+	Tab      string   `json:"tab"`
+	Tabs     []string `json:"tabs"`
+	Layout   string   `json:"layout"`
+	Controls int      `json:"controls"`
+	Last     string   `json:"last"`
+	Bad      []string `json:"bad"`
+	Width    int      `json:"width"`
+	Height   int      `json:"height"`
+	Swipe    *struct {
+		ID   string  `json:"id"`
+		X    float64 `json:"x"`
+		Y    float64 `json:"y"`
+		DY   float64 `json:"dy"`
+		More float64 `json:"more"`
+	} `json:"swipe"`
+}
+
+// textProbeJS is the width of a text set in the size of the panel: it shows that enlarging the text has an effect.
+const textProbeJS = `(() => { const e = document.getElementById('tab-btn-settings'), g = document.createRange(); g.selectNodeContents(e);
+  return String(g.getBoundingClientRect().width); })()`
+
+// runReach checks on each of reachScreens, in English and in Japanese, that every control of every tab can be used, down
+// to the last one: hudfit.go checks that the tabs need no scrolling on the common screens, this one that nothing is out
+// of reach on the others. All screens are gone through before it fails, so that one run shows everything.
+func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
+	fmt.Println("--- every control of the panel is within reach")
+	if hudShots != "" {
+		if err := os.MkdirAll(hudShots, 0o700); err != nil {
+			return err
+		}
+	}
+	if _, err := cdp.call(ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5}); err != nil {
+		return err
+	}
+	only, err := regexp.Compile(reachOnly)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	n := 0
+	for _, s := range reachScreens {
+		if !only.MatchString(s.name) {
+			continue
+		}
+		n++
+		insets := map[string]any{"top": s.top, "right": s.right, "bottom": s.bottom, "left": s.left}
+		if _, err := cdp.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": s.w, "height": s.h, "deviceScaleFactor": 2, "mobile": true}); err != nil {
+			return err
+		}
+		if _, err := cdp.call(ctx, "Emulation.setSafeAreaInsetsOverride", map[string]any{"insets": insets}); err != nil {
+			return err
+		}
+		sa, err := json.Marshal(insets)
+		if err != nil {
+			return err
+		}
+		for _, lang := range []string{"en", "ja"} {
+			if err := setHudLang(ctx, cdp, lang); err != nil {
+				return err
+			}
+			time.Sleep(400 * time.Millisecond) // the page places its parts again
+			if err := setTextSize(ctx, cdp, s); err != nil {
+				return err
+			}
+			swiped := 0
+			tabs := []string{"status"}
+			for i := 0; i < len(tabs); i++ {
+				if err := openReachTab(ctx, cdp, tabs[i]); err != nil {
+					failed = append(failed, fmt.Sprintf("%s (%s), tab %s: %v", s.name, lang, tabs[i], err))
+					continue
+				}
+				time.Sleep(250 * time.Millisecond)
+				v, err := evaluate(ctx, cdp, fmt.Sprintf(reachJS, sa))
+				if err != nil {
+					return err
+				}
+				var f reached
+				if err := json.Unmarshal([]byte(v), &f); err != nil {
+					return fmt.Errorf("cannot go through the controls: %s", v)
+				}
+				if f.Width != s.w || f.Height != s.h {
+					return fmt.Errorf("[reach] %s: the page is %dx%d, want %dx%d", s.name, f.Width, f.Height, s.w, s.h)
+				}
+				if i == 0 {
+					tabs = append(f.Tabs, "gestures", "buttons")
+				}
+				if f.Swipe != nil {
+					// It must also scroll under a finger, not only from the script
+					swiped++
+					if err := gesture(ctx, cdp, [][2]float64{{f.Swipe.X, f.Swipe.Y}}, 0, f.Swipe.DY, 1, 12); err != nil {
+						return err
+					}
+					time.Sleep(200 * time.Millisecond)
+					top, err := evaluate(ctx, cdp, fmt.Sprintf(`String(document.getElementById(%q).scrollTop > 0)`, f.Swipe.ID))
+					if err != nil {
+						return err
+					}
+					if top != "true" {
+						f.Bad = append(f.Bad, fmt.Sprintf("#%s has %.0f px more below but does not scroll under a finger", f.Swipe.ID, f.Swipe.More))
+					}
+				}
+				if hudShots != "" {
+					if err := saveShot(ctx, cdp, filepath.Join(hudShots, fmt.Sprintf("reach-%s-%s-%s.png", s.name, lang, tabs[i]))); err != nil {
+						return err
+					}
+				}
+				if f.Tab != tabs[i] || f.Controls == 0 {
+					f.Bad = append(f.Bad, fmt.Sprintf("the tab shown is %s with %d controls", f.Tab, f.Controls))
+				}
+				for _, b := range f.Bad {
+					failed = append(failed, fmt.Sprintf("%s (%s, %s), tab %s: %s", s.name, lang, f.Layout, tabs[i], b))
+				}
+				drainLines(ctx, lines, time.Millisecond)
+			}
+			if len(tabs) < 5 {
+				failed = append(failed, fmt.Sprintf("%s (%s): only the tabs %v", s.name, lang, tabs))
+			}
+			fmt.Printf("  %s %dx%d %s: went through %s (%d of them scroll)\n", s.name, s.w, s.h, lang, strings.Join(tabs, ", "), swiped)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("[reach] %d out of reach:\n    %s", len(failed), strings.Join(failed, "\n    "))
+	}
+	if n == 0 {
+		return fmt.Errorf("[reach] no screen matches %q", reachOnly)
+	}
+	fmt.Printf("  ✔ [reach] on %d screens, in English and Japanese, every control of every tab can be used\n", n)
+	return nil
+}
+
+// openReachTab opens the panel and shows tab t by tapping, after scrolling to what it taps where a finger can scroll.
+func openReachTab(ctx context.Context, cdp *client, t string) error {
+	tap := func(id string) error {
+		if _, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const e = document.getElementById(%q);
+		  for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+		    if (!/^(auto|scroll)$/.test(getComputedStyle(p).overflowY)) continue;
+		    const b = e.getBoundingClientRect(), q = p.getBoundingClientRect();
+		    p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < q.top ? b.top - q.top - 4 : 0;
+		  } return 'ok'; })()`, id)); err != nil {
+			return err
+		}
+		if err := tapElement(ctx, cdp, id); err != nil {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+		return nil
+	}
+	if closed, err := evaluate(ctx, cdp, `String(document.getElementById('hud-details').hidden)`); err != nil {
+		return err
+	} else if closed == "true" {
+		if err := tap("hud-more"); err != nil {
+			return err
+		}
+	}
+	btn := "tab-btn-" + t
+	if inSettings := map[string]string{"gestures": "gest-open", "buttons": "sc-open"}[t]; inSettings != "" {
+		if err := tap("tab-btn-settings"); err != nil {
+			return err
+		}
+		btn = inSettings
+	}
+	if err := tap(btn); err != nil {
+		return err
+	}
+	got, err := evaluate(ctx, cdp, `(() => { const p = [...document.querySelectorAll('#hud-details .tab')].find((e) => !e.hidden);
+	  return document.getElementById('hud-details').hidden ? 'closed' : (p ? p.dataset.tab : 'none'); })()`)
+	if err == nil && got != t {
+		err = fmt.Errorf("tapping %s shows %q", btn, got)
+	}
+	return err
+}
+
+// setTextSize enlarges the text of the page only, as a browser's setting for the text size does.
+func setTextSize(ctx context.Context, cdp *client, s reachScreen) error {
+	set := func(v string) (float64, error) {
+		if _, err := evaluate(ctx, cdp, fmt.Sprintf(`(document.documentElement.style.setProperty('-webkit-text-size-adjust', %q), window.dispatchEvent(new Event('resize')), 'ok')`, v)); err != nil {
+			return 0, err
+		}
+		time.Sleep(300 * time.Millisecond)
+		w, err := evaluate(ctx, cdp, textProbeJS)
+		if err != nil {
+			return 0, err
+		}
+		var f float64
+		_, err = fmt.Sscan(w, &f)
+		return f, err
+	}
+	if err := openReachTab(ctx, cdp, "status"); err != nil {
+		return err
+	}
+	before, err := set("100%")
+	if err != nil || s.text == 0 {
+		return err
+	}
+	after, err := set(fmt.Sprintf("%d%%", s.text))
+	if err != nil {
+		return err
+	}
+	if after < before*1.1 {
+		return fmt.Errorf("[reach] %s: the text did not get larger (%.1f px wide, then %.1f)", s.name, before, after)
+	}
+	return nil
+}

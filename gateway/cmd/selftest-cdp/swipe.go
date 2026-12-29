@@ -17,6 +17,13 @@ import (
 
 // swipePad draws a finger over keys of the own keyboard. With check, it is called while the finger is still down.
 func swipePad(ctx context.Context, cdp *client, check func() error, ids ...string) error {
+	return swipePadSteps(ctx, cdp, check, 8, ids...)
+}
+
+// swipePadSteps moves the finger in the given number of steps from one key to the next. A step is due 12 ms after the
+// one before it was due, not after its reply: the reply comes with the next frame of the page (16.7 ms), and 12 ms more
+// left under 5 ms to be in time for the frame after it. Missing it a few times made a drag 100 ms longer.
+func swipePadSteps(ctx context.Context, cdp *client, check func() error, steps int, ids ...string) error {
 	type pt struct{ x, y float64 }
 	var at []pt
 	for _, id := range ids {
@@ -34,10 +41,12 @@ func swipePad(ctx context.Context, cdp *client, check func() error, ids ...strin
 	if err := touch("touchStart", at[0]); err != nil {
 		return err
 	}
+	due := time.Now()
 	for i := 1; i < len(at); i++ {
-		for k := 1; k <= 8; k++ {
-			time.Sleep(12 * time.Millisecond)
-			f := float64(k) / 8
+		for k := 1; k <= steps; k++ {
+			due = due.Add(12 * time.Millisecond)
+			time.Sleep(time.Until(due))
+			f := float64(k) / float64(steps)
 			if err := touch("touchMove", pt{at[i-1].x + (at[i].x-at[i-1].x)*f, at[i-1].y + (at[i].y-at[i-1].y)*f}); err != nil {
 				return err
 			}
@@ -55,6 +64,9 @@ func swipePad(ctx context.Context, cdp *client, check func() error, ids ...strin
 	time.Sleep(100 * time.Millisecond)
 	return nil
 }
+
+// dragSteps is for the drags that must be over before a held key repeats (REPEAT_DELAY_MS in web/softkeys.js).
+const dragSteps = 5
 
 func letterKeys(word string) []string {
 	var ids []string
@@ -108,7 +120,8 @@ func notebookSwipe(ctx context.Context, cdp *client, lines <-chan string) error 
 		return err
 	}
 	drainLines(ctx, lines, 300*time.Millisecond)
-	if err := swipePad(ctx, cdp, nil, letterKeys("the")...); err != nil {
+	// (in as few steps as the drags below that are not swipes: from a letter, such a drag is one)
+	if err := swipePadSteps(ctx, cdp, nil, dragSteps, letterKeys("the")...); err != nil {
 		return err
 	}
 	if err := expect(ctx, lines, []check{{"[swipe] after the chosen word and its space: no second space", regexp.MustCompile(`^SELFTEST swipe words=\d+ keys=3 `)}}); err != nil {
@@ -139,7 +152,7 @@ func notebookSwipe(ctx context.Context, cdp *client, lines <-chan string) error 
 		for try := 1; ; try++ {
 			drainLines(ctx, lines, 300*time.Millisecond)
 			start := time.Now()
-			if err := swipePad(ctx, cdp, nil, ids...); err != nil {
+			if err := swipePadSteps(ctx, cdp, nil, dragSteps, ids...); err != nil {
 				return err
 			}
 			// (swipePad waits 100 ms after lifting the finger)

@@ -89,6 +89,10 @@ pids+=("$autokbd_pid")
 Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 180 practice >"$tmp/practice.log" 2>&1 &
 practice_pid=$!
 pids+=("$practice_pid")
+# Every control of the panel on many screens
+Y2_SELFTEST_BIN="$bin" ./scripts/selftest-interrupt.sh 300 reach >"$tmp/reach.log" 2>&1 &
+reach_pid=$!
+pids+=("$reach_pid")
 
 # -ime-reverted: report "the host input source was switched back" every time committed text arrives with the IBus
 # method (to check that the notice appears only once per connection). -input-blocked-key F24: each F24 press toggles
@@ -672,6 +676,9 @@ cat "$tmp/autokbd.log"
 echo "=== the practice page (ran beside the checks above)"
 wait "$practice_pid" || status=1
 cat "$tmp/practice.log"
+echo "=== every control within reach (ran beside the checks above)"
+wait "$reach_pid" || status=1
+cat "$tmp/reach.log"
 
 if ((status == 0)); then echo "result: OK"; else echo "result: FAILED" >&2; fi
 exit "$status"
