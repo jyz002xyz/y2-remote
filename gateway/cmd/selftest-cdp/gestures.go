@@ -162,10 +162,12 @@ func runGestureUse(ctx context.Context, cdp *client, lines <-chan string) error 
 	if err := setGesture(ctx, cdp, lines, "swipe_up", "overview"); err != nil {
 		return err
 	}
-	for range 2 {
-		if err := tapPadKey(ctx, cdp, "m-meta"); err != nil {
-			return err
-		}
+	mx, my, err := padKeyPoint(ctx, cdp, "m-meta")
+	if err != nil {
+		return err
+	}
+	if err := doubleTap(ctx, cdp, [2]float64{mx, my}, [2]float64{mx, my}); err != nil {
+		return err
 	}
 	super := func(want string) error {
 		got, err := evaluate(ctx, cdp, `document.querySelector('#nb-kbd button[data-id=m-meta]').dataset.state`)
