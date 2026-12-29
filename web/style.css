@@ -411,9 +411,9 @@ body.input-active #video {
 #hud .nbface select { margin-bottom: 3px; }
 /* ... and in these the control at the end does not leave the row (the panel beside the bar of a phone held sideways, larger
    text): a list gets narrower, a button goes below, so that it always says what it does */
-#hud .tab > .set:is(.fit, .lang, .sug, .hudpos):not([hidden]), #hud .fit > label { display: flex; align-items: center; gap: 0 4px; }
-#hud .tab > .set:is(.sug, .hudpos) { flex-wrap: wrap; }
-#hud :where(.fit, .lang, .sug, .hudpos) > *, #hud .fit > label > span { flex: none; }
+#hud .tab > .set:is(.fit, .lang, .nb, .sug, .hudpos):not([hidden]), #hud .fit > label { display: flex; align-items: center; gap: 0 4px; }
+#hud .tab > .set:is(.nb, .sug, .hudpos) { flex-wrap: wrap; }
+#hud :where(.fit, .lang, .nb, .sug, .hudpos) > *, #hud .fit > label > span { flex: none; }
 #hud .fit > label, #hud .fit select, #hud .lang > select { flex: 0 1 auto; min-width: 0; }
 /* A row pressed to show its whole text (app.js; one at a time) */
 #hud .tab > div.open:not(.links):not(.clip) { white-space: normal; overflow-wrap: anywhere; }
