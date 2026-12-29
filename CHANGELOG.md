@@ -19,7 +19,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - Windows 11 (x64) hosts: a trial version, through Tailscale only. The installer is not signed: read
   [docs/WINDOWS.md](docs/WINDOWS.md) before opening it
 - Windows: a sign at the top of the screen says that it is being shared, and its button stops that. The screen is not shared
-  without the sign ([The sign on the screen](docs/WINDOWS.md#the-sign-on-the-screen))
+  without the sign; the exceptions, such as Task View and the lock screen, are in
+  [The sign on the screen](docs/WINDOWS.md#the-sign-on-the-screen)
 - Windows and macOS: the gateway refuses to start with `listen = network:…`, which is implemented on Linux only. It ran without
   listening before
 - Windows: `gateway enroll` and `y2-remotectl` now have to be run as administrator

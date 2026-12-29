@@ -4,6 +4,24 @@
 
 **Status: decided by the owner (2026-12-19); implemented on Linux, macOS and Windows.**
 
+## What to know when typing a password
+
+On a phone or tablet, use one of these:
+
+- **The keyboard of y2-remote** ("Keyboard + trackpad" in the Settings tab), straight into the host's password field. It is part of
+  the page, so nothing typed on it reaches the learning or the predictions of the device's keyboard. On the lock screen and in
+  password fields, y2-remote's own suggestions and "Learn words" stop too
+- **The "As keys" field** in the Input tab. It is a password field for the device as well
+
+**Do not type a password straight into the host's password field with the device's own keyboard.** The device does not know what the
+field on the host is for: it takes the characters for ordinary text and may suggest or learn them, and a third-party keyboard sees
+them.
+
+The host cannot always recognize a password field, for example a password prompt in a terminal, or a program that runs as
+administrator on Windows. While it does, the HUD says "Password field" or "Lock screen". When it does not, use the "As keys" field.
+If you use the keyboard of y2-remote there, keep "Learn words" off, as it is by default: when it is on, words of the password may be
+kept on the device.
+
 ## 1. Problem
 
 Committed text (TEXT) is entered through the input method (the IBus engine `y2-remote-commit`) or by pasting from the
@@ -40,10 +58,6 @@ In a secure input scene the helper:
 When the scene changes (unlocking, moving the focus), the next input uses the normal path at once. The client shows the
 scene quietly in the HUD ("Password field: sent as keystrokes", "Lock screen: sent as keystrokes"). The key-input field
 stays as a fallback.
-
-The device does not know about the scene: its on-screen keyboard treats the text as ordinary text, so it may suggest or
-learn it, and a third-party keyboard sees it. The key-input field is a password field for the device too: use it (or the
-own keyboard of the notebook layout) for passwords typed on a phone or tablet.
 
 ### When the scene cannot be determined
 

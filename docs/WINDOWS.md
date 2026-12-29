@@ -131,6 +131,15 @@ programs of the computer cannot change these settings.
 To connect after a restart before anybody has signed in, also turn on "Run unattended" in Tailscale's preferences. Without
 it, Tailscale connects only once somebody signs in.
 
+### Typing from a device
+
+- **Japanese shows as boxes (□)**: on an English Windows this happens in programs whose font has no Japanese characters, such as
+  Notepad with its default font, Consolas. The text itself is correct. In the program's settings, choose a font that has them, such
+  as Yu Gothic UI or MS Gothic
+- **Passwords**: type them straight into the password field with the keyboard of y2-remote ("Keyboard + trackpad" in the Settings
+  tab), or send them from the "As keys" field in the Input tab. Do not type them into the host's password field with the device's own
+  keyboard: the device may suggest or learn them ([Secure input](SECURE-INPUT.md#what-to-know-when-typing-a-password))
+
 ### The sign on the screen
 
 "This screen is being shared" and the button "Stop sharing" are shown while a device sees the screen. Drag the sign away if it
@@ -145,6 +154,8 @@ covers something; it stays on the main monitor. It is part of the picture on the
   network
 - y2-remote does not share your desktop without the sign. If the sign cannot be shown for about 3 seconds, or something hides it
   again and again for that long, sharing stops, and the device says that it was stopped on the host. Press "Reconnect" there
+- One exception: while Task View (Windows key + Tab) is open, the sign cannot be seen, but sharing goes on. The sign is back when
+  Task View is closed
 - The lock screen, the sign-in screen and the prompts of User Account Control are shared without a sign. Behind such a prompt
   Windows shows a dimmed picture of the desktop
 - The sign tells the person at the computer. It does not hold back whoever has a registered passkey and wants to hide it, for
@@ -201,6 +212,13 @@ Releases on the repository's page.
 1. `tailscale serve --https=443 off`, if nothing else of yours uses it. Otherwise Tailscale goes on forwarding to a port that
    any program on the computer could then use
 2. Settings → Apps → Installed apps → y2-remote → Uninstall. This removes the programs, the services and the firewall rules
-3. Your settings, the registered passkeys and the audit log stay in `%ProgramData%\y2-remote`. To delete them for good, in a
-   terminal as administrator: `Remove-Item -Recurse "$env:ProgramData\y2-remote"`
+3. Your settings, the registered passkeys and the audit log stay in `%ProgramData%\y2-remote`. Part of it is open to the gateway's
+   service only, so an administrator has to take it over before deleting it. To delete all of it for good, in PowerShell as
+   administrator:
+
+   ```powershell
+   takeown /F "$env:ProgramData\y2-remote" /R /A /D Y
+   icacls "$env:ProgramData\y2-remote" /reset /T /C /Q
+   Remove-Item -Recurse -Force "$env:ProgramData\y2-remote"
+   ```
 4. Delete the passkey on your devices too
