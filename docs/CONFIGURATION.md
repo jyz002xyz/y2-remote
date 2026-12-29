@@ -176,9 +176,9 @@ This also applies if you opened an enrollment URL there, even if registering fai
 
 If you cannot log in with an admin passkey, register one at the host (`y2-remote-gateway enroll --admin --label <a new name>`). A device that still has a passkey for this host may refuse to register another one: use a device that has none, or delete the old passkey on the device first.
 
-Then change every password you typed through that page: that of the host's account, and those of sites and programs you used on the host.
+Then change every password you typed or pasted through that page: that of the host's account, and those of sites and programs you used on the host. Change them from another computer that you trust, not from the host.
 
-These steps shut that program out of y2-remote. They do not undo what it may have done: input sent to the host can do anything your user can do there. On Windows it also reaches the prompt for administrator rights, so it can take over the whole computer if you are an administrator. If you cannot rule that out, treat the account, or the computer, as taken over. Finding nothing at `/admin` or in the audit log does not prove that nothing happened.
+These steps shut that program out of y2-remote. They do not undo what it may have done: input sent to the host can do anything your user can do there. If your user is an administrator (on Linux: may use `sudo`), or if you entered an administrator's password through that page, it may have taken over the whole computer. On Windows, input also reaches the prompt for administrator rights. If you cannot rule that out, treat the account, or the computer, as taken over. Finding nothing at `/admin` or in the audit log does not prove that nothing happened.
 
 ### serve setup (TLS terminated by tailscale serve)
 
@@ -395,6 +395,23 @@ Install the .deb of the new version. The running gateway and helper are not rest
 ```sh
 systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
 ```
+
+### Going back to the previous version
+
+If a new version does not work for you, you can install the .deb of the version you used before. Download it from its
+[release](https://github.com/jyz002xyz/y2-remote/releases) and check it in the same way as before.
+
+1. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway that finds a
+   setting it does not know refuses to start, and says which one in its log
+2. Install the older package, and restart the services. Connected devices are disconnected
+
+   ```sh
+   sudo apt install --allow-downgrades ./y2-remote_<version>_amd64.deb
+   systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+   ```
+
+Your passkeys, the other settings and a headless session stay. Go back by one version only: more has not been tried. The older version does not have
+the fixes of the newer one, so update again when the problem is solved.
 
 ### Removing
 

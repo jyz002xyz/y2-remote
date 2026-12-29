@@ -66,9 +66,10 @@
                        OnInstall="yes" OnReinstall="yes">
           <RequiredPrivilege Name="changeNotify" />
         </ServiceConfig>
-        <!-- A settings change that needs a restart ends the service with exit code 75; this starts it again -->
+        <!-- A settings change that needs a restart ends the service with exit code 75; this starts it again. Soon: until
+             then the port is free for other accounts -->
         <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
-                            ThirdFailureActionType="restart" ResetPeriodInDays="1" RestartServiceDelayInSeconds="5" />
+                            ThirdFailureActionType="restart" ResetPeriodInDays="1" RestartServiceDelayInSeconds="1" />
       </ServiceInstall>
       <ServiceControl Id="GatewayControl" Name="y2-remote-gateway" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
     </Component>

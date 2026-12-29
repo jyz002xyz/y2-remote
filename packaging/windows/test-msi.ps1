@@ -44,6 +44,8 @@ function Test-Installed([string]$When) {
     $flag = (& sc.exe qfailureflag $n) -join "`n"
     Check "${When}: $n is started again after an exit code" ($flag -match 'FAILURE_ACTIONS_ON_NONCRASH_FAILURES:\s+TRUE') $flag
   }
+  $failure = (& sc.exe qfailure $gw) -join "`n"
+  Check "${When}: the gateway is started again after 1 second" (([regex]::Matches($failure, '= 1000 ')).Count -eq 3) $failure
   $g = Get-CimInstance Win32_Service -Filter "Name='$gw'"
   Check "${When}: the gateway has its own account" ($g.StartName -eq "NT SERVICE\$gw") $g.StartName
   $privs = (& sc.exe qprivs $gw) -join "`n"
