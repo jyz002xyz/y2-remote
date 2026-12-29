@@ -50,6 +50,11 @@ var inputBlockedKey string
 // sharing was stopped on the host; the video goes on, so that a client that still shows it is noticed)
 var captureClosedKey string
 
+// holdCursorKey is -hold-cursor-key (this key code ends the pretended host-side moves of the cursor on this connection).
+// With a mouse the page puts the text being composed next to the host cursor, so a check of that position fails when the
+// cursor moves by itself in between.
+var holdCursorKey string
+
 // naturalScroll is -natural-scroll (the host scroll direction reported with scroll_pref).
 var naturalScroll bool
 
@@ -103,6 +108,7 @@ func main() {
 	flag.StringVar(&helloPlatform, "platform", ipc.PlatformMock, "platform to report in HELLO (for tests of what the client shows per host OS: mock, linux-wayland, windows, macos)")
 	flag.StringVar(&inputBlockedKey, "input-blocked-key", "", "each press of this KeyboardEvent.code toggles input_blocked (empty: never sent)")
 	flag.StringVar(&captureClosedKey, "capture-closed-key", "", "each press of this KeyboardEvent.code sends capture_closed, as if screen sharing was stopped on the host (empty: never sent)")
+	flag.StringVar(&holdCursorKey, "hold-cursor-key", "", "this KeyboardEvent.code ends the pretended host-side moves of the cursor on this connection (empty: never)")
 	flag.BoolVar(&naturalScroll, "natural-scroll", true, "\"natural scrolling\" setting to report with scroll_pref")
 	cursorFlag := flag.String("cursor", "client,embedded", "cursor drawing modes to report (the first is the initial mode; none means cursor_metadata is not declared)")
 	flag.DurationVar(&cursorHostMove, "cursor-host-move", 3*time.Second, "interval at which the cursor pretends to move on the host side (0 disables)")
@@ -384,6 +390,9 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 			}
 			s := describeKey(v)
 			fmt.Println(s)
+			if v.Down && holdCursorKey != "" && v.Code == holdCursorKey && cur != nil {
+				cur.hold() // before the echo: whoever sees it knows that no more moves are sent
+			}
 			echo.now(s)
 			if v.Down && inputBlockedKey != "" && v.Code == inputBlockedKey {
 				inputBlocked = !inputBlocked

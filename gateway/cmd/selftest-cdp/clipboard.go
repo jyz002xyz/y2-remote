@@ -671,6 +671,9 @@ const inputBlockedKey = "F24"
 // captureClosedKey is the key that makes the mock helper report capture_closed (mockhelper -capture-closed-key).
 const captureClosedKey = "F23"
 
+// holdCursorKey is the key that ends the mock helper's pretended moves of the cursor (mockhelper -hold-cursor-key).
+const holdCursorKey = "F22"
+
 // pressMockKey presses a key that the mock helper takes as a command.
 func pressMockKey(ctx context.Context, cdp *client, key string, vk int) error {
 	// Keys reach the gateway only when no form control has the focus (onDocKey)

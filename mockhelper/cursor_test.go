@@ -7,21 +7,6 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 )
 
-// The pretended host-side moves leave the cursor alone for a while after input.
-func TestHostMoveWaitsAfterInput(t *testing.T) {
-	m := newMockCursor(func(ipc.Message) error { return nil }, []string{ipc.CursorModeClient}, 1280, 720)
-	if m.movedWithin(time.Now(), time.Hour) {
-		t.Fatal("moved without any input")
-	}
-	m.injected(0.1, 0.1)
-	if !m.movedWithin(time.Now(), time.Hour) {
-		t.Fatal("the input was not noticed")
-	}
-	if m.movedWithin(time.Now().Add(2*time.Hour), time.Hour) {
-		t.Fatal("still waiting long after the input")
-	}
-}
-
 func TestMockCursor(t *testing.T) {
 	var got []ipc.Message
 	send := func(m ipc.Message) error {
@@ -68,6 +53,11 @@ func TestMockCursor(t *testing.T) {
 		t.Fatal("host-side move not marked as host")
 	}
 	got = nil
+	m.hold()
+	m.hostMove(2 * time.Second)
+	if len(got) != 0 {
+		t.Fatal("a host-side move while held")
+	}
 	if m.setMode(ipc.CursorModeEmbedded) != ipc.CursorModeEmbedded {
 		t.Fatal("mode did not switch")
 	}

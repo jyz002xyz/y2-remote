@@ -240,6 +240,17 @@ func runIME(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
+	// The text goes next to the host cursor: from here on it must move only with our own mouse
+	if err := pressMockKey(ctx, cdp, holdCursorKey, 133); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[Japanese] the mock keeps its cursor still", regexp.MustCompile(`^SELFTEST echo KEY ` + holdCursorKey + ` up `)}}); err != nil {
+		return err
+	}
+	if err := nextFrames(ctx, cdp); err != nil {
+		return err
+	}
+
 	// 1. 1x zoom: the composition text appears below the clicked position and disappears on commit
 	if err := clickVideo(ctx, cdp, 0.3, 0.4); err != nil {
 		return err

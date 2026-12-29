@@ -90,7 +90,7 @@ type mockCursor struct {
 	mode string
 	x, y float32
 	sent map[uint32]bool
-	last time.Time // when input last moved the cursor
+	held bool // no more host-side moves (-hold-cursor-key)
 }
 
 func newMockCursor(send func(ipc.Message) error, modes []string, vw, vh int) *mockCursor {
@@ -152,21 +152,23 @@ func (m *mockCursor) injected(x, y float32) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.x, m.y = x, y
-	m.last = time.Now()
 	_ = m.stateLocked(false)
 }
 
-// movedWithin reports whether input moved the cursor less than d ago.
-func (m *mockCursor) movedWithin(now time.Time, d time.Duration) bool {
+// hold ends the pretended host-side moves of this connection.
+func (m *mockCursor) hold() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return !m.last.IsZero() && now.Sub(m.last) < d
+	m.held = true
 }
 
 // hostMove pretends the cursor moved on the host side (t is the elapsed time; it goes around a circle).
 func (m *mockCursor) hostMove(t time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.held {
+		return
+	}
 	a := t.Seconds()
 	m.x = float32(0.5 + 0.3*math.Cos(a))
 	m.y = float32(0.5 + 0.3*math.Sin(a))
@@ -195,9 +197,7 @@ func (m *mockCursor) stateLocked(host bool) error {
 	return m.send(&ipc.CursorState{Visible: true, HostMoved: host, ID: id, X: m.x, Y: m.y})
 }
 
-// runHostMoves pretends a host-side move every interval (does nothing if every is 0). It leaves the cursor alone for one
-// interval after input: with a mouse the page puts the text being composed next to the host cursor, so a move between a
-// click and the check of the position made that check fail.
+// runHostMoves pretends a host-side move every interval (does nothing if every is 0).
 func (m *mockCursor) runHostMoves(stop <-chan struct{}, every time.Duration) {
 	if every <= 0 {
 		return
@@ -210,9 +210,7 @@ func (m *mockCursor) runHostMoves(stop <-chan struct{}, every time.Duration) {
 		case <-stop:
 			return
 		case now := <-tk.C:
-			if !m.movedWithin(now, every) {
-				m.hostMove(now.Sub(t0))
-			}
+			m.hostMove(now.Sub(t0))
 		}
 	}
 }
