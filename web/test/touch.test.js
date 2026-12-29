@@ -93,7 +93,7 @@ test('long press on a busy page: the lift is handled before the timer, and the t
     r.up(1, 52, 61, to);
     assert.equal(r.mode, 'idle');
     assert.equal(r.held, 0);
-    r.down(2, 50, 60, true, to + 100); // after a long press this is no second tap
+    r.down(2, 50, 60, true, to && to + 100); // after a long press this is no second tap
     return out.filter((a) => a.t === 'button').map((a) => `${a.b}@${a.x},${a.y}`).join(' ');
   };
   const choice = (v) => ({ pref: (k) => (k === 'long_press' ? v : 'middle') });
@@ -102,6 +102,21 @@ test('long press on a busy page: the lift is handled before the timer, and the t
   assert.equal(run(200, 900, choice('middle')), '4@50,60 0@50,60');
   assert.equal(run(200, 900, choice('none')), '1@50,60 0@50,60 1@50,60', 'set to nothing: a tap');
   assert.equal(run(undefined, undefined), '1@50,60 0@50,60 1@50,60', 'without times: as the timer says');
+});
+
+test('double tap on a busy page: the times of the events count, not when they are handled', () => {
+  const run = (gap, late) => {
+    let t = 1000;
+    const out = [];
+    const r = T.createRecognizer({ emit: (a) => out.push(a), now: () => t, setTimer: () => 1, clearTimer: () => {} });
+    r.down(1, 100, 100, true, 200);
+    r.up(1, 100, 100, 260);
+    t += late;
+    r.down(2, 105, 100, true, 260 + gap);
+    return r.mode;
+  };
+  assert.equal(run(T.DOUBLE_TAP_MS + 50, 0), 'pending', 'two slow taps handled at once are no double tap');
+  assert.equal(run(120, 900), 'dtap', 'a double tap whose second half is handled late is one');
 });
 
 test('two-finger tap: right click when the last finger lifts (at the fingers\' center)', () => {

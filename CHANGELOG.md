@@ -42,7 +42,7 @@ package for Windows. To update on Linux, install the new .deb in the same way an
 - On a phone held sideways, some lists and buttons of the Settings tab were hidden behind "…" (the language among them), and the last ones
   were under the home indicator of an iPhone. The same happened with larger text
 - On a phone held sideways, the buttons of the bar moved when the frame rate changed between one and two digits, so a tap could press the wrong one
-- A long press on the picture is a right click also when the page is busy at that moment. It could become a left click
+- When the page was busy, a long press on the picture could become a left click instead of a right click, and two slow taps a double click
 - Windows: the installer and the list of installed apps now say "trial version"
 - Windows: `tailscale` in the settings now runs only the program in Tailscale's own directory, not one found through `PATH`
 - Windows: `gateway check-config` works for an administrator. It always refused the configuration of the installed service
