@@ -99,6 +99,7 @@ func main() {
 		if v, ok := conffile.Explicit(os.Args[1:], "socket"); ok { // the arguments may not have been parsed yet
 			socks = append(socks, v)
 		}
+		socks = append(socks, conffile.Peek("helper", os.Args[1:], "socket")...) // nor the configuration files read
 		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, socks...)
 		os.Exit(code)
 	}
@@ -140,6 +141,9 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	log.Info("config files", "files", confFiles)
+	if conffile.OldUnit() {
+		log.Warn(conffile.OldUnitNotice)
+	}
 	for _, w := range conffile.DirWarnings(confFiles) {
 		log.Warn("config file directory is not private", "detail", w)
 	}

@@ -407,6 +407,10 @@ Install the .deb of the new version. The running gateway and helper are not rest
 systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
 ```
 
+If you copied a whole unit to `~/.config/systemd/user/`, your copy goes on being used after an update: make it again from the new one in
+`/usr/lib/systemd/user/` (drop-ins need nothing). With a unit of 0.1.0-rc.5 or older, a service is not started again after a crash,
+and says so in its log (`the user unit is from an older version`).
+
 ### Going back to the previous version
 
 If a new version does not work for you, you can install the .deb of the version you used before. Download it from its

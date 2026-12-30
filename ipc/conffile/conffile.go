@@ -40,6 +40,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/jyz002xyz/y2-remote/ipc"
@@ -53,8 +54,56 @@ const None = "none"
 
 // ExitCode is the exit code of the gateway and the helper for a mistake in the configuration (EX_CONFIG of sysexits.h).
 // The user units do not restart after it (RestartPreventExitStatus=). It must not be 2: a Go program that crashes
-// (panic) ends with 2, and has to be started again.
-const ExitCode = 78
+// (panic) ends with 2, and has to be started again. Under an older unit (OldUnit) it is 2 all the same.
+var ExitCode = exitCode()
+
+const (
+	unitEnv  = "Y2_REMOTE_NO_RESTART_ON"
+	exitConf = 78
+)
+
+func exitCode() int {
+	if OldUnit() {
+		return 2
+	}
+	return exitConf
+}
+
+// OldUnit reports whether systemd started this program from a unit that does not know exitConf: that of 0.1.0-rc.5 or
+// older, before `systemctl --user daemon-reload` or as a copy that somebody made. It restarts the program after every
+// exit code but 2, so a mistake in the configuration has to end with 2 there. The units say what they know in unitEnv.
+func OldUnit() bool {
+	return os.Getenv("SYSTEMD_EXEC_PID") == strconv.Itoa(os.Getpid()) && os.Getenv(unitEnv) != strconv.Itoa(exitConf)
+}
+
+// OldUnitNotice is what to log then.
+const OldUnitNotice = "the user unit is from an older version, so this service is not started again after a crash; run `systemctl --user daemon-reload` and restart it, and replace the unit if you have a copy in ~/.config/systemd/user (docs/CONFIGURATION.md, Updating)"
+
+// Peek returns the values of key in the configuration files that Load would read, whatever mistakes there are in them.
+func Peek(name string, args []string, key string) (vals []string) {
+	paths := Paths(name)
+	if p, ok := ExplicitPath(args); ok {
+		paths = []string{p}
+		if p == None {
+			return nil
+		}
+	}
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		if checkOwner(f, p) == nil {
+			for sc := bufio.NewScanner(f); sc.Scan(); {
+				if k, v, ok, err := parseLine(sc.Text()); ok && err == nil && k == key {
+					vals = append(vals, v)
+				}
+			}
+		}
+		f.Close()
+	}
+	return vals
+}
 
 // Paths returns the default configuration files for name (gateway, helper) in read order.
 func Paths(name string) []string {

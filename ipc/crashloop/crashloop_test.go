@@ -60,6 +60,20 @@ func TestBegin(t *testing.T) {
 	start(true)()
 }
 
+func TestUnit(t *testing.T) {
+	for in, want := range map[string]string{
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/y2-remote-gateway.service\n": "y2-remote-gateway",
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/second.service\n":            "second",
+		"0::/user.slice/user-1000.slice/session-3.scope\n":                                       "gateway",
+		"0::/.service\n": "gateway",
+		"":               "gateway",
+	} {
+		if got := unit(in, "gateway"); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
 // Outside a service nothing is noted
 func TestBeginNoService(t *testing.T) {
 	dir := t.TempDir()

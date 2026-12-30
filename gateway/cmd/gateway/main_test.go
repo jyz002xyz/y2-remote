@@ -170,6 +170,9 @@ func TestConfigurationErrorExitCode(t *testing.T) {
 		if !slices.Contains(prevent, strconv.Itoa(conffile.ExitCode)) || slices.Contains(prevent, "2") {
 			t.Errorf("%s: RestartPreventExitStatus=%v", u, prevent)
 		}
+		if !strings.Contains(string(b), "\nEnvironment=Y2_REMOTE_NO_RESTART_ON="+strconv.Itoa(conffile.ExitCode)+"\n") {
+			t.Errorf("%s: does not tell the program what it knows (conffile.OldUnit)", u)
+		}
 	}
 }
 

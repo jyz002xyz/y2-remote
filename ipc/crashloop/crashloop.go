@@ -30,7 +30,21 @@ func Begin(name string) (end func(), err error) {
 	if serr != nil || os.Getenv("SYSTEMD_EXEC_PID") != strconv.Itoa(os.Getpid()) {
 		return func() {}, nil
 	}
-	return begin(filepath.Join(filepath.Dir(sock), name+".starts"), time.Now())
+	b, _ := os.ReadFile("/proc/self/cgroup")
+	return begin(filepath.Join(filepath.Dir(sock), unit(string(b), name)+".starts"), time.Now())
+}
+
+// unit returns the name of the unit this program runs in, or else name: a second gateway or helper of the same user, in
+// a unit of its own, has its own crashes.
+func unit(cgroup, name string) string {
+	for l := range strings.Lines(cgroup) {
+		if _, p, ok := strings.Cut(strings.TrimSpace(l), "::"); ok {
+			if u, ok := strings.CutSuffix(filepath.Base(p), ".service"); ok && u != "" {
+				return u
+			}
+		}
+	}
+	return name
 }
 
 func begin(path string, now time.Time) (end func(), err error) {

@@ -169,6 +169,9 @@ func runGateway() int {
 	// earlier errors can be logged too)
 	var level slog.LevelVar
 	log := slog.New(slog.NewTextHandler(logOutput, &slog.HandlerOptions{Level: &level}))
+	if conffile.OldUnit() {
+		log.Warn(conffile.OldUnitNotice)
+	}
 
 	// The file settings changes are written to, and the pending-confirmation state (decided before reading the
 	// configuration files, so a pending change can be reverted even if they cannot be read)
