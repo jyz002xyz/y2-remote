@@ -25,7 +25,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
   The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines; for these, a later file adds to the earlier one instead of overriding it
 - Startup is refused (exit code 78; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself.
-  If the gateway cannot use a value (a `listen` address that is not allowed, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again
+  If the gateway cannot use a value (a `listen` address that is not allowed, a mistake in `rp-id`, `allow-host` or `allow-network`, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again and again: look for `refusing to start` in the log. `y2-remote-gateway check-config` finds such mistakes before you restart the gateway
 - After a crash, the user units start the gateway again within 1 to 10 seconds, and the helper after 5 seconds. One that crashes 5 times within 10 minutes is not started
   again (exit code 78; the log says so). Look in the log for the cause, then run `systemctl --user start y2-remote-gateway.service` (or `y2-remote-helper.service`).
   A service that you stopped yourself is not started again.
@@ -70,7 +70,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 
 | Key | Default | Description |
 |---|---|---|
-| `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual`. The user unit starts the helper with `-capture auto`, which takes precedence: to use another value, change `ExecStart` in a drop-in |
+| `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual`. The user unit starts the helper with `-capture auto`, which takes precedence: to use another value, change `ExecStart` in a drop-in (`own-config.conf` below does so: with it, the value in `helper.conf` counts) |
 | `virtual-size` | `1280x720` | Size of the virtual monitor, unless the device asks for its own ([The size of the screen](ARCHITECTURE.md#the-size-of-the-screen)) |
 | `monitor` | primary monitor | Connector name of the physical monitor (e.g. `eDP-1`) |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | Video fps, x264enc target bitrate (kbps), width to scale down to |
@@ -125,8 +125,9 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
 - Both units restrict themselves with settings that work in any user service manager (`NoNewPrivileges=`,
   `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `UMask=0077`, and for the gateway also `MemoryDenyWriteExecute=`).
   File system sandboxing (`ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`) is an optional drop-in for each
-  unit, because in a user unit it needs unprivileged user namespaces, which some distributions restrict (the service
-  would then fail to start with status 226/NAMESPACE). Run this in the source tree, or in `/usr/share/doc/y2-remote` when installed from the package:
+  unit, because in a user unit it needs unprivileged user namespaces, which some distributions restrict.
+  **With the default settings of Ubuntu 26.04 it has no effect**: the services start without it, and nothing tells you. Elsewhere a service may fail to start with status 226/NAMESPACE.
+  So check the result with the last command below. Run this in the source tree, or in `/usr/share/doc/y2-remote` when installed from the package:
 
   ```sh
   mkdir -p ~/Downloads && mkdir -p -m 0700 ~/Downloads/y2-remote   # files from devices; it must exist before the helper starts
@@ -136,9 +137,12 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   systemctl --user daemon-reload
   systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
   systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # if one failed to start, remove its sandbox.conf
+  for u in gateway helper; do   # "ro": the restriction works. "rw": it has no effect
+    awk -v u=$u '$5 == "/" {print u ": " substr($6, 1, 2)}' /proc/$(systemctl --user show -p MainPID --value y2-remote-$u.service)/mountinfo
+  done
   ```
 
-  With them, the gateway can write only to the runtime directory, `~/.config/y2-remote` and `~/.local/state/y2-remote`;
+  If the last command prints `ro`, the gateway can write only to the runtime directory, `~/.config/y2-remote` and `~/.local/state/y2-remote`;
   the helper only to the runtime directory, `~/.local/state/y2-remote`, `~/.cache` (GStreamer and driver caches) and
   `~/Downloads/y2-remote` (files received from devices; if the folder did not exist when the helper started, it refuses them)
 

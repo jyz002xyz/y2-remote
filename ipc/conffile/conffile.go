@@ -4,8 +4,9 @@
 //
 //	# comment
 //	listen = tailscale:8443
+//	# flags that accept multiple values are repeated on separate lines
 //	allow-host = host1.example.ts.net
-//	allow-host = host1.example.net   # flags that accept multiple values are repeated on separate lines
+//	allow-host = host1.example.net
 //
 // A key is the name of a command-line flag (without the leading -). Whitespace around the value and surrounding
 // "..." quotes are removed. A # in the middle of a line does not start a comment (it can be part of the value).

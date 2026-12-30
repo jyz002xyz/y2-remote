@@ -39,7 +39,8 @@
 - 所有者以外のユーザーが、設定ファイルに書き込める（`chmod go-w` で修正します）
 - 設定ファイルの所有者が、root でも自分でもない
 
-許可されていない `listen` のアドレスや、読み取れない証明書など、ゲートウェイが値を使用できない場合は、終了コード 1 で終了し、ユーザーユニットが再起動を繰り返します。
+許可されていない `listen` のアドレス、`rp-id`・`allow-host`・`allow-network` の書き間違い、読み取れない証明書など、ゲートウェイが値を使用できない場合は、終了コード 1 で終了し、ユーザーユニットが再起動を繰り返します。
+この場合は、ログの `refusing to start` の行で原因を確認してください。`y2-remote-gateway check-config` を使用すると、ゲートウェイを再起動する前に間違いを見つけられます。
 
 異常終了した場合は、ユーザーユニットが、ゲートウェイを 1〜10 秒後に、ヘルパーを 5 秒後に再起動します。10 分以内に 5 回異常終了すると、それ以上は再起動しません（終了コード 78。理由はログに記録されます）。
 その場合は、ログで原因を確認してから、`systemctl --user start y2-remote-gateway.service`（ヘルパーの場合は `y2-remote-helper.service`）で起動してください。
@@ -100,7 +101,7 @@ umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合な�
 
 | キー | 既定値 | 説明 |
 |---|---|---|
-| `capture` | `auto` | 取得する画面。`auto`（物理モニターがない場合は仮想モニター）・`monitor`・`virtual`。ユーザーユニットは `-capture auto` を付けてヘルパーを起動し、そちらが優先されます。変更する場合は、ドロップインで `ExecStart` を上書きします |
+| `capture` | `auto` | 取得する画面。`auto`（物理モニターがない場合は仮想モニター）・`monitor`・`virtual`。ユーザーユニットは `-capture auto` を付けてヘルパーを起動し、そちらが優先されます。変更する場合は、ドロップインで `ExecStart` を上書きします（後述の `own-config.conf` を追加した場合は、`helper.conf` の値が使用されます） |
 | `virtual-size` | `1280x720` | 仮想モニターのサイズ。デバイスが自分に合わせたサイズを要求した場合は、そのサイズになります（[画面の大きさ](ARCHITECTURE.ja.md#画面の大きさ)） |
 | `monitor` | プライマリモニター | 取得する物理モニターのコネクター名（例：`eDP-1`） |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | 映像のフレームレート、x264enc の目標ビットレート（kbps）、映像を縮小するときの幅 |
@@ -160,7 +161,10 @@ systemctl --user daemon-reload && systemctl --user restart y2-remote-helper.serv
 ゲートウェイでは `MemoryDenyWriteExecute=` も）。これらは、どの環境のユーザーユニットでも有効な設定です。
 
 さらに、書き込み可能なファイルも制限できます（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=`）。この制限には、一般ユーザーが使用できるユーザー名前空間が必要です。
-ユーザー名前空間を制限しているディストリビューションでは、サービスがステータス 226/NAMESPACE で起動に失敗します。そのため、必要な場合にだけドロップインを追加する方式にしています。
+ユーザー名前空間を制限しているディストリビューションでは使用できないため、必要な場合にだけドロップインを追加する方式にしています。
+
+**Ubuntu 26.04 の標準の設定では、この制限は効きません。** サービスは制限のない状態で起動し、エラーも表示されません。ほかの環境では、サービスがステータス 226/NAMESPACE で起動に失敗することがあります。
+追加した後は、次の最後のコマンドで、制限が効いていることを必ず確認してください。
 
 次のコマンドは、ソースコードのディレクトリで実行します。パッケージをインストールした場合は、`/usr/share/doc/y2-remote` で実行します。
 
@@ -172,9 +176,12 @@ cp deploy/systemd-user/y2-remote-helper-sandbox.conf ~/.config/systemd/user/y2-r
 systemctl --user daemon-reload
 systemctl --user restart y2-remote-gateway.service y2-remote-helper.service
 systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # 起動に失敗したサービスの sandbox.conf を削除する
+for u in gateway helper; do   # ro：制限が効いている。rw：効いていない
+  awk -v u=$u '$5 == "/" {print u ": " substr($6, 1, 2)}' /proc/$(systemctl --user show -p MainPID --value y2-remote-$u.service)/mountinfo
+done
 ```
 
-ドロップインを追加した後に書き込めるのは、次の場所だけです。
+最後のコマンドで `ro` と表示された場合、書き込めるのは次の場所だけです。
 
 - ゲートウェイ：ランタイムディレクトリ、`~/.config/y2-remote`、`~/.local/state/y2-remote`
 - ヘルパー：ランタイムディレクトリ、`~/.local/state/y2-remote`、`~/.cache`（GStreamer とドライバーのキャッシュ）、
