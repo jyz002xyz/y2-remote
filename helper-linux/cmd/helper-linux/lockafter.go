@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"net"
@@ -125,20 +126,30 @@ func lockFor(log *slog.Logger, d desk, sock string) {
 	}
 }
 
-// lockWatchArg, with the socket after it, makes this program run lockWatch instead of the helper.
+// lockWatchArg, with the socket after it, makes this program run lockWatch instead of the helper. After an update the
+// helper that still runs starts the new program with it: what it means has to stay the same.
 const lockWatchArg = "-lock-watch"
 
 // lockWatch runs beside a helper that is being restarted (lockAtExit). The next one may never get to run (systemd cannot
 // start it, or does not try any more): lockGrace after the lock was due, it is done from here. A next helper that did
-// run has removed the note or written another time into it, or is still at it.
-func lockWatch(log *slog.Logger, d desk, sock string) {
+// run has removed the note or written another time into it, or is still at it. ready tells the helper that it can leave
+// the lock to this one; until then it does not.
+func lockWatch(log *slog.Logger, d desk, sock string, ready func() error) {
+	// The text of the note is compared, not the time that readNote makes of it: that is another one each time if the clock
+	// was set back
+	was, err := os.ReadFile(lockNote(sock))
 	_, left, ok := readNote(lockNote(sock))
-	if !ok {
+	if err != nil || !ok {
 		return
 	}
+	if err := ready(); err != nil {
+		log.Warn("cannot tell systemd that this program is ready", "err", err)
+	}
 	time.Sleep(time.Until(left.Add(lockDelay + lockGrace)))
-	if _, now, ok := readNote(lockNote(sock)); ok && now.Equal(left) {
+	if now, err := os.ReadFile(lockNote(sock)); err == nil && bytes.Equal(now, was) {
 		lockFor(log, d, sock)
+	} else {
+		log.Info("not locking: a helper has run since")
 	}
 }
 
