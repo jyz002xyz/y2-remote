@@ -27,6 +27,7 @@
 
 - 1 行に 1 項目ずつ、`キー = 値` の形式で記述します。キーは、フラグの名前から先頭の `-` を除いたものです
 - `#` で始まる行と空行は無視されます。値全体を `"…"` で囲むこともできます
+- 行の途中の `#` は、コメントの始まりではなく、値の一部として扱われます
 - 複数回指定できるキー（`allow-host`）は、1 行に 1 つずつ記述します。このキーでは、後から読み込んだファイルの値が前の値を上書きせず、すべて追加されます
 - `-config <パス>` を指定すると、1 と 2 の代わりに、指定したファイルだけを読み込みます。`-config none` を指定すると、設定ファイルを読み込みません（テスト用）
 
@@ -37,6 +38,8 @@
 - 不明なキー、無効な値、または `キー = 値` の形式になっていない行がある
 - 所有者以外のユーザーが、設定ファイルに書き込める（`chmod go-w` で修正します）
 - 設定ファイルの所有者が、root でも自分でもない
+
+許可されていない `listen` のアドレスや、読み取れない証明書など、ゲートウェイが値を使用できない場合は、終了コード 1 で終了し、ユーザーユニットが再起動を繰り返します。
 
 設定ファイルのあるディレクトリに所有者以外のユーザーが書き込める場合は、起動しますが、ログに「configuration file directory is not private」という警告が記録されます。
 umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合などに起こります。`chmod go-w` で修正してください。
@@ -91,7 +94,7 @@ umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合な�
 
 | キー | 既定値 | 説明 |
 |---|---|---|
-| `capture` | `auto` | 取得する画面。`auto`（物理モニターがない場合は仮想モニター）・`monitor`・`virtual` |
+| `capture` | `auto` | 取得する画面。`auto`（物理モニターがない場合は仮想モニター）・`monitor`・`virtual`。ユーザーユニットは `-capture auto` を付けてヘルパーを起動し、そちらが優先されます。変更する場合は、ドロップインで `ExecStart` を上書きします |
 | `virtual-size` | `1280x720` | 仮想モニターのサイズ。デバイスが自分に合わせたサイズを要求した場合は、そのサイズになります（[画面の大きさ](ARCHITECTURE.ja.md#画面の大きさ)） |
 | `monitor` | プライマリモニター | 取得する物理モニターのコネクター名（例：`eDP-1`） |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | 映像のフレームレート、x264enc の目標ビットレート（kbps）、映像を縮小するときの幅 |
@@ -111,6 +114,8 @@ umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合な�
 
 - デバイスの接続中、または切断されてから 1 分以内にヘルパーを停止または再起動した場合は、すぐにロックします。
   異常終了などでヘルパーがロックせずに終了した場合は、ヘルパーが再び起動するまで、ロックされません。再び起動したヘルパーが、起動から 1 分以内にロックします
+- デバイスの接続中に、ホスト側で共有を停止した場合（トップバーの停止ボタン）も、1 分後にロックします
+- ロックが必要な状態で、設定の誤りによってヘルパーが起動できない場合は、終了する前にロックします
 - **ホストの物理画面のデスクトップは、ロックしません。** GNOME は、物理画面のデスクトップがロックされている間、その画面を共有しないため、ホストの前で解除するまで誰も接続できなくなるからです。
   必要な場合は、自分でロックするか、GNOME の自動ロック（設定 →「プライバシーとセキュリティ」→「画面ロック」）を使用してください。
   ヘルパーが物理画面のデスクトップで動作している場合、この設定は効果がありません。その場合は、ゲートウェイの接続時にログに記録します
@@ -154,6 +159,7 @@ systemctl --user daemon-reload && systemctl --user restart y2-remote-helper.serv
 次のコマンドは、ソースコードのディレクトリで実行します。パッケージをインストールした場合は、`/usr/share/doc/y2-remote` で実行します。
 
 ```sh
+mkdir -p ~/Downloads && mkdir -p -m 0700 ~/Downloads/y2-remote   # デバイスから受信したファイルの保存先。ヘルパーの起動前に作成しておく
 mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
 cp deploy/systemd-user/y2-remote-gateway-sandbox.conf ~/.config/systemd/user/y2-remote-gateway.service.d/sandbox.conf
 cp deploy/systemd-user/y2-remote-helper-sandbox.conf ~/.config/systemd/user/y2-remote-helper.service.d/sandbox.conf
@@ -165,7 +171,8 @@ systemctl --user status y2-remote-gateway.service y2-remote-helper.service   # �
 ドロップインを追加した後に書き込めるのは、次の場所だけです。
 
 - ゲートウェイ：ランタイムディレクトリ、`~/.config/y2-remote`、`~/.local/state/y2-remote`
-- ヘルパー：ランタイムディレクトリ、`~/.local/state/y2-remote`、`~/.cache`（GStreamer とドライバーのキャッシュ）
+- ヘルパー：ランタイムディレクトリ、`~/.local/state/y2-remote`、`~/.cache`（GStreamer とドライバーのキャッシュ）、
+  `~/Downloads/y2-remote`（デバイスから受信したファイル。ヘルパーの起動時にこのフォルダーがなかった場合は、受信を拒否します）
 
 パッケージをインストールした場合、このドロップインを追加すると、サービスは `config file /etc/y2-remote/… is owned by uid 65534` というエラーで起動しません。
 ユーザー名前空間の中では、root が所有するファイルの所有者を確認できないためです。次のコマンドで、自分の設定ファイルだけを読み込むように変更してください。
@@ -300,9 +307,12 @@ allow-host = host1.rd.example.net
 1. 使用するネットワークに接続した状態で、`y2-remote-gateway networks` を実行します。許可できるネットワークごとに、設定ファイルに記述する行が表示されます
 
    ```ini
-   allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666                            # Wi-Fi
-   allow-network = 192.168.1.0/24 nm:9a7b5c3d-1111-2222-3333-444455556666 router:02:00:5e:10:00:01   # 有線
-   allow-network = 192.168.1.0/24 if:enp3s0 router:02:00:5e:10:00:01                                 # 有線（NetworkManager を使用していない場合）
+   # Wi-Fi
+   allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666
+   # 有線
+   allow-network = 192.168.1.0/24 nm:9a7b5c3d-1111-2222-3333-444455556666 router:02:00:5e:10:00:01
+   # 有線（NetworkManager を使用していない場合）
+   allow-network = 192.168.1.0/24 if:enp3s0 router:02:00:5e:10:00:01
    ```
 
 2. 表示された行のうち 1 行を、`listen = network:8443` とともに `gateway.conf` に記述します。`rp-id` と `allow-host` は、VPN の場合と同じです。
@@ -344,7 +354,8 @@ Tailscale と、許可したネットワークの両方で、同時に待ち受�
 ```ini
 listen = tailscale:8443
 also-listen = network
-allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666     # y2-remote-gateway networks で表示された行
+# y2-remote-gateway networks で表示された行
+allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666
 rp-id = rd.example.net
 allow-host = host1.rd.example.net
 ```

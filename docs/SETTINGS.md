@@ -20,7 +20,7 @@ The configuration file format itself is described in [CONFIGURATION.md](CONFIGUR
 
 ## 2. Settings
 
-In the "Applies" column, **live** means the change takes effect while the gateway keeps running, from the next connection (the idle disconnect from its next check).
+In the "Applies" column, **live** means the change takes effect while the gateway keeps running, from the next connection.
 **Restart** means the gateway restarts and waits for confirmation (section 4).
 
 ### Server settings

@@ -31,7 +31,8 @@ There are two ways:
 | Who reaches the login page | The devices of your tailnet | **Every device in the network** |
 | How to set it up | The steps below | [Your own VPN](docs/CONFIGURATION.md#your-own-vpn-wireguard), [Your own LAN](docs/CONFIGURATION.md#your-own-lan-wi-fi-or-wired) (Linux only) |
 
-If you are not sure, use Tailscale.
+If you are not sure, use Tailscale. On Linux you can also use both at once:
+[over the LAN at home, over Tailscale elsewhere](docs/CONFIGURATION.md#over-the-lan-at-home-over-tailscale-elsewhere).
 
 Languages: the browser client, the settings app and `y2-remotectl` are shown in English by default and in Japanese for a Japanese
 browser or locale (the browser client can also be switched in the Settings tab of the HUD; see [docs/SETTINGS.md](docs/SETTINGS.md)).

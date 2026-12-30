@@ -6,17 +6,28 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 ## Unreleased
 
+- An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
+  time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only
+- "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
+  missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs
+  them ([Installation](README.md#installation-packages))
+- The settings window in Japanese no longer shows "、" and "。" in the middle of their squares on a system without a Japanese locale
+
+## 0.1.0-rc.5
+
+The fifth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and can send their sound,
+and that there is a package for Windows. To update on Linux, install the new .deb in the same way and restart the services as your user
+([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
+
 - `also-listen = network` listens on Tailscale and on your LAN or VPN at the same time, so that a device at home connects without Tailscale
   ([Over the LAN at home](docs/CONFIGURATION.md#over-the-lan-at-home-over-tailscale-elsewhere)). Linux only
 - "Listen to the computer" in the Settings tab: a device can hear what the host plays. It is off until you switch it on, each time you
   open the page. The microphone is never recorded. `sound = false` turns it off for all devices ([Sound](docs/ARCHITECTURE.md#sound)).
   Linux only
-- An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
-  time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only
 - **The own keyboard behaves differently.** A slide on the keys now moves the pointer, and a tap right after it clicks. The trackpad below the
   keys is a low bar, and the keys are taller ([Client](docs/SETTINGS.md#8-client)). To have it as it was, set "Slide on the keys" to "Types
   English words" and "Trackpad" to "Full height" in the Settings tab. Swipe typing now works only with that choice
-- "Fit to this device" in the Settings tab gives a host without a monitor a screen in the shape of your phone, tablet or window, with
+- "Fit to this device" in the Settings tab gives a headless session a screen in the shape of your phone, tablet or window, with
   text that can be read, also after turning the device. Off by default. Windows that had to shrink do not grow back
   ([The size of the screen](docs/ARCHITECTURE.md#the-size-of-the-screen)). Linux only
 - `lock-after-use = headless` in `helper.conf` locks a headless session a minute after the last device has left; you unlock it from a device.
@@ -28,9 +39,6 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   leave it. Off unless you switch it on ([Client](docs/SETTINGS.md#8-client)). Linux only
 - "Practice" in the Settings tab, and "Log in and practice first" on the login page: seven short exercises for the touch gestures and the
   keyboard, with a computer that exists only in the browser. Your own computer is not used ([Client](docs/SETTINGS.md#8-client))
-- "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
-  missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs
-  them ([Installation](README.md#installation-packages))
 - When there is no picture, the page says why if the computer can tell: its screen is off (Linux), screen recording is not allowed
   (macOS), or capturing failed
 - When a touch device's clipboard could not be read twice, a box appears: hold a finger on it and choose "Paste" to send text,
@@ -41,8 +49,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   virtual machines of ChromeOS (`100.115.92.0/23`), or of an interface that is not a tunnel and not named `tailscale…`
 - When undoing a change of the settings was interrupted, "Keep these settings" no longer reports success although the previous settings are in use
 - When the allowed network comes and goes all the time, the audit log no longer fills up with it
-- The settings window in Japanese no longer shows "、" and "。" in the middle of their squares on a system without a Japanese locale
 - With `helper-trust = low` and a `clipboard-rate` below 2 MiB/s, large images and texts always timed out. They now arrive
+- On wide screens the settings of the page are in two columns. In one column they did not all fit on a half folded phone with the keyboard open
+- On a phone held sideways, some lists and buttons of the Settings tab were hidden behind "…" (the language among them), and the last ones
+  were under the home indicator of an iPhone. The same happened with larger text
+- On a phone held sideways, the buttons of the bar moved when the frame rate changed between one and two digits, so a tap could press the wrong one
+- When the page was busy, a long press on the picture could become a left click instead of a right click, and two slow taps a double click
+- Windows: the installer and the list of installed apps now say "trial version"
 - Windows: `tailscale` in the settings now runs only the program in Tailscale's own directory, not one found through `PATH`
 - Windows: `gateway check-config` works for an administrator. It always refused the configuration of the installed service
 - Windows: the gateway starts again 1 second after a change of the settings that needs a restart, instead of 5
