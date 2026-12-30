@@ -21,11 +21,18 @@ import (
 type fakeOpener struct {
 	mu       sync.Mutex
 	sessions []*fakeSession
-	err      error // Open fails with it
+	err      error         // Open fails with it
+	hold     chan struct{} // Open takes until this is closed (nil: no time)
 }
 
 func (o *fakeOpener) Name() string { return "fake" }
 func (o *fakeOpener) Open(context.Context) (backend.Session, error) {
+	o.mu.Lock()
+	hold := o.hold
+	o.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.err != nil {
