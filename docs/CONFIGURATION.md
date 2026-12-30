@@ -25,11 +25,11 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
   The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines; for these, a later file adds to the earlier one instead of overriding it
 - Startup is refused (exit code 78; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself.
-  If the gateway cannot use a value (a `listen` address that is not allowed, a mistake in `rp-id`, `allow-host` or `allow-network`, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again and again: look for `refusing to start` in the log. `y2-remote-gateway check-config` finds such mistakes before you restart the gateway
+  If the gateway cannot use a value (a `listen` address that is not allowed, a mistake in `rp-id`, `allow-host` or `allow-network`, an `idle-timeout` that is too short, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again and again: look for `refusing to start` in the log. `y2-remote-gateway check-config` finds such mistakes before you restart the gateway
 - After a crash, the user units start the gateway again within 1 to 10 seconds, and the helper after 5 seconds. One that crashes 5 times within 10 minutes is not started
   again (exit code 78; the log says so). Look in the log for the cause, then run `systemctl --user start y2-remote-gateway.service` (or `y2-remote-helper.service`).
-  A service that you stopped yourself is not started again.
-  When the gateway was started again, every device has to log in again. When only the helper was, the screen is shared again with the devices that are logged in, without a new login.
+  A service that you stopped yourself is not started again. If a change of the settings was still waiting to be confirmed, the gateway goes back to the settings before it and starts once more.
+  When the gateway was started again, every device has to log in again. When only the helper was, the devices that are logged in get the screen, input and clipboard back without a new login, and the sound, too, if it was on.
   If the sharing had been stopped on the host, it stays stopped in both cases, until someone presses "Reconnect" on a device
 - The files that were read are shown in the "configuration files" line of the startup log
 - If the directory holding a file that was read is writable by others (for example a `~/.config/y2-remote` made by hand with umask 002), startup continues but the log has a "configuration file directory is not private" warning; fix it with `chmod go-w`. When the gateway itself writes the file (the settings feature), it makes the directory 0700 (removes group and other permissions) and refuses to write through a symbolic link
@@ -89,7 +89,7 @@ With `lock-after-use = headless`, the helper locks a headless session one minute
 with your password. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
 
 - When the helper is stopped or restarted while a device is connected, or in that minute, it locks at once. If it ended without locking (it
-  crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started
+  crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started, unless a device is still connected then
 - If you stop the sharing on the host while a device is connected (the stop button in the top bar), it locks a minute later, too
 - If a lock is due but the helper does not start, because of a wrong setting or because it crashed 5 times within 10 minutes, it locks before
   it ends. If that fails (GNOME does not answer, for example), the session stays open until you start the helper yourself
@@ -395,7 +395,7 @@ Installing the package alone does not apply them. Read the contents and run only
 | `~/.local/state/y2-remote/` | Audit log, a pending settings change, and input diagnostics (only what you sent with "Save diagnostics") | kept | kept |
 | `~/.config/systemd/user/y2-remote-*.service.d/` | Your drop-ins (section 2) | kept | kept |
 | `~/Downloads/y2-remote/` | Files received through clipboard sharing | kept | kept |
-| `$XDG_RUNTIME_DIR/y2-remote/` | Sockets (gone after logging out) | kept | kept |
+| `$XDG_RUNTIME_DIR/y2-remote/` | Sockets, the record of crashes, and the note that a lock is due (gone after logging out) | kept | kept |
 
 The scripts in contrib/system change more places, listed in [contrib/system/README.md](../contrib/system/README.md) with how to undo each.
 
@@ -407,6 +407,8 @@ Install the .deb of the new version. The running gateway and helper are not rest
 ```sh
 systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
 ```
+
+This does not start a service that had stopped (after a wrong setting or too many crashes): start it with `systemctl --user start`.
 
 If you copied a whole unit to `~/.config/systemd/user/`, your copy goes on being used after an update: make it again from the new one in
 `/usr/lib/systemd/user/` (drop-ins need nothing). With a unit of 0.1.0-rc.5 or older, a service is not started again after a crash,

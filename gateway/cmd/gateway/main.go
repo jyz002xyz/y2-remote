@@ -84,11 +84,7 @@ func main() {
 		os.Exit(runGateway())
 	}
 	end, err := crashloop.Begin("gateway")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "not starting the gateway again:", err)
-		os.Exit(conffile.ExitCode)
-	}
-	endRun = end
+	endRun, crashed = end, err
 	code := runGateway()
 	endRun()
 	os.Exit(code)
@@ -96,6 +92,9 @@ func main() {
 
 // endRun notes that this process does not end in a crash (crashloop).
 var endRun = func() {}
+
+// crashed is set if the gateway crashed too often to start again (crashloop).
+var crashed error
 
 // checkConfig is set by "gateway check-config [flags]": read the configuration files and flags as the gateway would,
 // print the settings that would take effect (JSON) and exit, without listening, opening the admin socket or the audit
@@ -217,7 +216,9 @@ func runGateway() int {
 		}
 		if mgr == nil {
 			mgr = settings.New(mopt)
-			mgr.Begin()
+			if mgr.Begin() == settings.StartRestart {
+				return reexec(log)
+			}
 		}
 		if mgr.StartFailed(fmt.Errorf("%s: %w", msg, err)) {
 			return reexec(log)
@@ -244,6 +245,10 @@ func runGateway() int {
 		return nil
 	}
 
+	if crashed != nil { // because of a change that is pending, perhaps: then it starts again with the settings before
+		_ = openAudit()
+		return fail(conffile.ExitCode, "not starting the gateway again", crashed)
+	}
 	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
 	if err != nil {
 		_ = openAudit()
