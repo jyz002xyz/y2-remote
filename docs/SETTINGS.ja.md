@@ -193,7 +193,7 @@ systemctl --user start y2-remote-gateway.service
 | `settings_change` | `by`、`restart`、`changes`（項目名と、変更前後の値）、`file`（書き込んだファイル） |
 | `settings_trial` | 新しい設定で待ち受けを開始しました。`deadline`、`changes` |
 | `settings_confirm` | `by`（`y2-remotectl`・`y2-remote-settings`・`client`）、`changes` |
-| `settings_revert` | `reason`（`request`・`timeout`・`start_failed`）、`by`、`changes`、`error`（起動できなかった理由）。確定待ちの間に異常終了を繰り返した場合も `start_failed` です。この場合の行は、`audit-log` で別の場所を指定していても、既定の場所の監査ログに記録されます |
+| `settings_revert` | `reason`（`request`・`timeout`・`start_failed`）、`by`、`changes`、`error`（起動できなかった理由）。変更を確定する前に、10 分以内の異常終了が 5 回に達した場合も `start_failed` です。この場合と、設定ファイルを読み取れない場合は、`audit-log` で別の場所を指定していても、`settings_…` の行は既定の場所の監査ログに記録されます |
 | `settings_revert_failed` | 元の設定を書き戻せませんでした（記録は 1 回だけです。書き戻しは再試行します）。`reason`、`error` |
 | `settings_revert_skipped` | 変更の後に設定ファイルが編集されていたため、元に戻しませんでした。`reason`（上と同じ。起動時に検出した場合は `start`）、`by`、`changes` |
 | `prefs_changed` | パスキーの指の操作の設定を保存しました（8 章）。`credential`、`platform`、`changed`（変更された項目の名前だけ。値は記録しません） |
