@@ -136,7 +136,7 @@ test('nonsense in a position is ignored', () => {
 function page({ roundRect = true, broken = false } = {}) {
   const used = [];
   const any = new Proxy({}, { get: (_, k) => (k === 'measureText' ? () => ({ width: 1 }) : k === 'roundRect' && !roundRect ? undefined : () => {}), set: () => true });
-  const boxes = [];
+  const boxes = [], forget = { disabled: false };
   class Real { constructor() { used.push('connected'); } }
   class Storage { setItem(k) { used.push('set ' + k); } removeItem(k) { used.push('remove ' + k); } }
   const w = {
@@ -149,6 +149,7 @@ function page({ roundRect = true, broken = false } = {}) {
     document: {
       createElement: () => ({ getContext: () => any, setAttribute() {} }),
       querySelector: (s) => (s === 'script[src$="/practice.js"]' ? {} : null),
+      getElementById: (id) => (id === 'sug-forget' ? forget : null),
       body: { appendChild: (b) => boxes.push(b.textContent) },
     },
     Y2I18n: { t: (k) => k, msg: (key, vars) => ({ key, vars }), text: (m) => m.key },
@@ -159,18 +160,19 @@ function page({ roundRect = true, broken = false } = {}) {
   vm.createContext(w);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), w);
   if (!broken) run('practice.js');
-  return { w, used, boxes, run, Real };
+  return { w, used, boxes, run, Real, forget };
 }
 
 test('practice takes the place of the connection, also where the canvas cannot draw round corners', () => {
   for (const roundRect of [true, false]) {
-    const { w, used, Real } = page({ roundRect });
+    const { w, used, Real, forget } = page({ roundRect });
     assert.ok(w.Y2Practice, String(roundRect));
     assert.notEqual(w.WebSocket, Real);
     assert.notEqual(w.RTCPeerConnection, Real);
     const s = new w.Storage();
     for (const k of ['y2-remote.ja-words', 'other']) { s.setItem(k, ''); s.removeItem(k); }
     assert.deepEqual(used, ['set other', 'remove other'], 'the words that were learned stay as they are');
+    assert.ok(forget.disabled, 'and the button does not say that they are forgotten');
   }
 });
 

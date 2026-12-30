@@ -93,6 +93,38 @@ func runButtons(ctx context.Context, cdp *client, lines <-chan string) error {
 	}); err != nil {
 		return err
 	}
+	// A modifier that is on "once" in the key row goes with the button, and is off after it
+	keyrow := func() error {
+		_, err := evaluate(ctx, cdp, `document.getElementById('keyrow-on').click(), 'ok'`)
+		time.Sleep(300 * time.Millisecond)
+		return err
+	}
+	if err := keyrow(); err != nil {
+		return err
+	}
+	allowShiftUp = true // its press is sent, too
+	defer func() { allowShiftUp = false }()
+	if err := tapRowButton(ctx, cdp, "shift", 60*time.Millisecond); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[buttons] Shift in the key row: once", regexp.MustCompile(`^SELFTEST keyrow shift once$`)}}); err != nil {
+		return err
+	}
+	if err := tap(0); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[buttons] Shift goes with the button", keyEcho("Delete", "down", "shift,ctrl,alt")},
+		{"[buttons] nothing stays pressed", regexp.MustCompile(`^SELFTEST echo KEY \w+ up mods=\[\] `)},
+	}); err != nil {
+		return err
+	}
+	if v, err := evaluate(ctx, cdp, `String(document.querySelectorAll('#keyrow [data-state=once], #keyrow [data-state=locked]').length)`); err != nil || v != "0" {
+		return fmt.Errorf("[buttons] Shift is still on in the key row after the button (%s, %v)", v, err)
+	}
+	if err := keyrow(); err != nil {
+		return err
+	}
 
 	if err := openHudTab(ctx, cdp, "buttons"); err != nil {
 		return err

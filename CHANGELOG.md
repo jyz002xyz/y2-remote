@@ -35,6 +35,8 @@ package for Windows. To update on Linux, install the new .deb in the same way an
   pictures or files ([Clipboard](docs/CLIPBOARD.md))
 - Headless sessions: the first tap after connecting now arrives. It was always lost before
 - A configuration file that you edited after a change of the settings is no longer overwritten when that change is undone
+- The check that a Tailscale address in `listen` belongs to Tailscale is stricter. The gateway now refuses to start with an address of the
+  virtual machines of ChromeOS (`100.115.92.0/23`), or of an interface that is not a tunnel and not named `tailscale…`
 - When undoing a change of the settings was interrupted, "Keep these settings" no longer reports success although the previous settings are in use
 - When the allowed network comes and goes all the time, the audit log no longer fills up with it
 - With `helper-trust = low` and a `clipboard-rate` below 2 MiB/s, large images and texts always timed out. They now arrive
