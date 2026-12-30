@@ -42,6 +42,7 @@ type soundTrack struct {
 	dropped func() uint64 // video frames dropped so far on this connection
 	slow    func(bool)    // the connection became too slow for sound, or sound goes on
 	now     func() time.Time
+	ssrc    uint32 // its number in the reports of the browser
 
 	mu      sync.Mutex
 	q       chan *ipc.AudioFrame
@@ -179,6 +180,9 @@ func (p *Peer) addSound(offer string) error {
 		p.log.Info("sound paused or resumed because of the speed of the connection", "paused", slow)
 		p.SendControl(map[string]any{"type": "sound_slow", "slow": slow})
 	})
+	if enc := sender.GetParameters().Encodings; len(enc) > 0 {
+		t.ssrc = uint32(enc[0].SSRC)
+	}
 	p.mu.Lock()
 	p.sound = t
 	p.mu.Unlock()
@@ -190,14 +194,24 @@ func (p *Peer) addSound(offer string) error {
 			}
 			for _, pkt := range pkts {
 				if rr, ok := pkt.(*rtcp.ReceiverReport); ok {
-					for _, r := range rr.Reports {
-						t.report(r.FractionLost)
+					for _, lost := range lossOf(rr, t.ssrc) {
+						t.report(lost)
 					}
 				}
 			}
 		}
 	}()
 	return nil
+}
+
+// lossOf returns the loss that the report tells about the stream ssrc: a browser may put the video's into the same one.
+func lossOf(rr *rtcp.ReceiverReport, ssrc uint32) (lost []uint8) {
+	for _, r := range rr.Reports {
+		if r.SSRC == ssrc {
+			lost = append(lost, r.FractionLost)
+		}
+	}
+	return lost
 }
 
 func (p *Peer) soundTrack() *soundTrack {

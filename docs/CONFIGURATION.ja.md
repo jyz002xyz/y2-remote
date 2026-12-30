@@ -101,7 +101,7 @@ umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合な�
 | `monitor` | プライマリモニター | 取得する物理モニターのコネクター名（例：`eDP-1`） |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | 映像のフレームレート、x264enc の目標ビットレート（kbps）、映像を縮小するときの幅 |
 | `encoder` | `auto` | `auto`（VA-API を使用できる場合は VA-API、できない場合は x264enc）・`va`・`x264` |
-| `cursor` | `auto` | `auto`（y2-capture を使用できる場合は、デバイス側で描画）・`embedded`（映像の中に描画） |
+| `cursor` | `auto` | `auto`（y2-capture を使用できる場合は、デバイス側で描画）・`embedded`（映像の中に描画。y2-capture を使用しないため、音も送信できません） |
 | `text-method` | `auto` | 確定した文字列の入力方式。`auto`・`ibus`・`clipboard` |
 | `paste-keys` | `ctrl+v` | 文字列の入力にクリップボードを使用する場合の、貼り付けのキー |
 | `sound` | `true` | デバイスから要求されたときに、ホストで再生されている音を送信するか。`false` にすると、ゲートウェイからの要求の内容に関係なく拒否します |
@@ -474,6 +474,9 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
    sudo apt install --allow-downgrades ./y2-remote_<バージョン>_amd64.deb
    systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
    ```
+
+2 で削除し忘れた設定があってサービスが起動しない場合は、`journalctl --user -u y2-remote-gateway -u y2-remote-helper` で設定の名前を確認できます。
+その設定を削除してから、`systemctl --user start` でサービスを起動してください。`try-restart` は、動作していないサービスには何もしません。
 
 パスキー、そのほかの設定、ヘッドレスセッションは維持されます。戻すのは、1 つ前のバージョンまでにしてください。それより前のバージョンに戻せるかどうかは、確認していません。
 前のバージョンには、新しいバージョンで行われた修正が含まれていません。問題が解決したら、再びアップデートしてください。

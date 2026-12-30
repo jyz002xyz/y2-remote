@@ -1102,8 +1102,8 @@
   }
 
   (function loop() {
+    requestAnimationFrame(loop); // first: an exception below must not end the loop, or scrolling would stop for good
     flushMotion();
-    requestAnimationFrame(loop);
   })();
 
   function updatePos(ev) {
@@ -3237,7 +3237,7 @@
         else b.style.flexGrow = String(k.w);
         b.textContent = padLabel(k);
         if (k.kind === 'ios') b.setAttribute('aria-label', I.t('iOS keyboard'));
-        if (k.code === 'Space') b.setAttribute('aria-label', 'Space');
+        if (k.code === 'Space') b.setAttribute('aria-label', I.t('Space'));
         if (flick && k.code === 'Space') b.textContent = I.t('Space');
         if (k.kind === 'layout') b.setAttribute('aria-label', flick ? I.t('QWERTY keys') : I.t('12-key layout'));
         if (k.kind === 'kmod') b.setAttribute('aria-label', I.t('Voiced or small kana'));

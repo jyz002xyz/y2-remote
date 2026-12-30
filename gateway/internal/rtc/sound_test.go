@@ -1,6 +1,7 @@
 package rtc
 
 import (
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
@@ -243,6 +245,19 @@ func TestSoundInAnswer(t *testing.T) {
 		}
 		if (p.soundTrack() != nil) != c.want {
 			t.Errorf("%+v: track %v", c, p.soundTrack())
+		} else if c.want && !strings.Contains(line, fmt.Sprintf("a=ssrc:%d ", p.soundTrack().ssrc)) {
+			t.Errorf("the browser gets another number than %d:\n%s", p.soundTrack().ssrc, line)
 		}
+	}
+}
+
+// The loss of the video, in the same report, does not pause the sound
+func TestLossOf(t *testing.T) {
+	rr := &rtcp.ReceiverReport{Reports: []rtcp.ReceptionReport{{SSRC: 1, FractionLost: 200}, {SSRC: 2, FractionLost: 3}}}
+	if got := lossOf(rr, 2); len(got) != 1 || got[0] != 3 {
+		t.Errorf("%v", got)
+	}
+	if got := lossOf(rr, 7); len(got) != 0 {
+		t.Errorf("%v", got)
 	}
 }

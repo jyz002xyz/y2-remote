@@ -72,7 +72,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | `monitor` | primary monitor | Connector name of the physical monitor (e.g. `eDP-1`) |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | Video fps, x264enc target bitrate (kbps), width to scale down to |
 | `encoder` | `auto` | `auto` (VA-API if available, otherwise x264enc), `va`, `x264` |
-| `cursor` | `auto` | `auto` (drawn on the client if y2-capture is available), `embedded` (drawn into the video) |
+| `cursor` | `auto` | `auto` (drawn on the client if y2-capture is available), `embedded` (drawn into the video; y2-capture is not used then, so there is no sound either) |
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
 | `sound` | `true` | Whether the helper sends what the host plays when a device asks for it. `false` refuses it whatever the gateway asks for |
@@ -417,6 +417,9 @@ If a new version does not work for you, you can install the .deb of the version 
    sudo apt install --allow-downgrades ./y2-remote_<version>_amd64.deb
    systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
    ```
+
+If a service refused to start because of a setting that step 2 left behind, `journalctl --user -u y2-remote-gateway -u y2-remote-helper` names
+the setting. Remove it, and start the service with `systemctl --user start`: `try-restart` does nothing for a service that is not running.
 
 Your passkeys, the other settings and a headless session stay. Go back by one version only: more has not been tried. The older version does not have
 the fixes of the newer one, so update again when the problem is solved.

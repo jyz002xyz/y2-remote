@@ -472,7 +472,7 @@ Added 2026-12-27. What it does: [ARCHITECTURE.md](ARCHITECTURE.md#sound).
   sharing starts without sound; the gateway asks again if the device still wants it
 - CONTROL `sound_state` (helper → gateway, field `active`: boolean, required): whether the helper sends sound now. It answers
   `set_sound`, and is also sent when recording ends by itself. The gateway relays it to the client
-- AUDIO_FRAME (helper → gateway): time in microseconds (uint64 BE, on a clock of its own that starts with the recording), then one
+- AUDIO_FRAME (helper → gateway): time in microseconds (uint64 BE, the host's monotonic clock; not the clock of the video's frames), then one
   Opus packet (48 kHz, stereo, 20 ms). The gateway passes the packet on unchanged. It drops frames that no device asked for
   and then sends `set_sound` with `active` = `false` again, at most once a second. It ignores frames from a helper that did not declare `sound`
 

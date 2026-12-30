@@ -70,6 +70,7 @@ never recorded.
 - **Who can tell.** On the device, "Sound on" stays in the status line while sound arrives; a tap on it stops the sound. On the
   host, GNOME shows its screen sharing icon the whole time, and its microphone icon while sound is sent, **but only if the host has
   a microphone or another input**. `y2-remotectl status` shows it too, and the audit log records `sound_started` and `sound_stopped`
+  (what a device asked for, also when the host could not record)
 - **What it can give away.** Notification sounds, calls and videos of whoever uses the host are heard on the device. Opus runs at a
   constant bit rate (64 kbit/s, 20 ms packets, no pauses in silence), so the size and timing of the encrypted packets do
   not show what is played (RFC 6562)

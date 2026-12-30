@@ -16,7 +16,8 @@ The configuration file format itself is described in [CONFIGURATION.md](CONFIGUR
   live in one place in the gateway (`gateway/internal/settings`)
 - The safety rules are the same as at startup (listening on anything other than loopback without TLS is refused, etc.). In addition, changes
   reject ports below 1024, ports used by other programs, and using the same port for listening and ICE
-- Settings that need a restart are restarted only after confirmation, and **are reverted unless confirmed** (section 4)
+- Settings that need a restart are restarted only after confirmation, and **are reverted unless confirmed** (section 4). The exception: if
+  you edit the configuration file yourself meanwhile, even on another line, nothing is reverted
 
 ## 2. Settings
 
