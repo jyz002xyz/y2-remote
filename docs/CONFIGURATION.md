@@ -403,9 +403,11 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 If a new version does not work for you, you can install the .deb of the version you used before. Download it from its
 [release](https://github.com/jyz002xyz/y2-remote/releases) and check it in the same way as before.
 
-1. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway that finds a
-   setting it does not know refuses to start, and says which one in its log
-2. Install the older package, and restart the services. Connected devices are disconnected
+1. Run `y2-remotectl status`. If a change of the settings is pending, keep it (`y2-remotectl config confirm`) or undo it
+   (`y2-remotectl config revert`) first. Otherwise the older gateway may put the settings of step 2 back later, and then not start
+2. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway or helper
+   that finds a setting it does not know refuses to start, and says which one in its log
+3. Install the older package, and restart the services. Connected devices are disconnected
 
    ```sh
    sudo apt install --allow-downgrades ./y2-remote_<version>_amd64.deb

@@ -2869,10 +2869,10 @@
     showModStates();
   }
 
-  // "Once" modifiers end when something outside the row (and the notebook layout's own keyboard, which shares them) is
-  // touched (a tap on the video or the trackpad is not meant to be Ctrl+tap)
+  // "Once" modifiers end when something outside the row (and the notebook layout's own keyboard and the person's own
+  // buttons, which use them) is touched (a tap on the video or the trackpad is not meant to be Ctrl+tap)
   document.addEventListener('pointerdown', (ev) => {
-    if (!softMods || keyrow.contains(ev.target) || nbEl.contains(ev.target) && ev.target.closest('#nb-kbd')) return;
+    if (!softMods || keyrow.contains(ev.target) || ev.target.closest && ev.target.closest('#nb-kbd, #sc-bar button')) return;
     if (softMods.dropOnce()) showModStates();
   }, true);
 

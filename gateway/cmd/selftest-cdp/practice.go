@@ -107,6 +107,9 @@ func runPractice(ctx context.Context, cdp *client, lines <-chan string) error {
 		call("Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5}),
 		call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": true}),
 		func() error { return open("on a phone: connected to the computer of the page") },
+		func() error {
+			return wait("learned words cannot be forgotten here, and the button does not say so", `document.getElementById('sug-forget').disabled`)
+		},
 		func() error { return shot("click") },
 		tap(640, 390),
 		func() error { return wait("a tap", step("double")) },
