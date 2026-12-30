@@ -101,6 +101,9 @@ type Manager struct {
 	// tried is the content of the settings file with the pending change, kept when the previous content was written back
 	// but the revert could not be completed: Confirm needs it (nil otherwise)
 	tried []byte
+	// back is set when this process started with the previous settings, but the pending state could not be removed: there
+	// is nothing left to confirm
+	back bool
 }
 
 // New creates a Manager.
@@ -680,7 +683,7 @@ func (m *Manager) Begin() StartAction {
 	}
 	if restored(p) { // a revert got halfway before the restart: started with the previous settings already
 		if err := m.finishRevertLocked(); err != nil {
-			m.revertFailed = true // tried again while running (expire)
+			m.revertFailed, m.back = true, true // tried again while running (expire)
 		}
 		return StartNormal
 	}
@@ -694,7 +697,7 @@ func (m *Manager) Begin() StartAction {
 	return StartNormal
 }
 
-// finishRevertLocked ends a pending change whose settings file holds the previous settings already.
+// finishRevertLocked ends a pending change of which this process uses nothing: it started with the previous settings.
 func (m *Manager) finishRevertLocked() error {
 	p := m.pending
 	if err := removePending(m.opt.StateDir); err != nil {
@@ -704,7 +707,7 @@ func (m *Manager) finishRevertLocked() error {
 	if m.timer != nil {
 		m.timer.Stop()
 	}
-	m.pending, m.revertFailed = nil, false
+	m.pending, m.revertFailed, m.back = nil, false, false
 	_ = saveLast(m.opt.StateDir, admin.Last{Result: "reverted", Reason: ReasonUnfinished, At: m.opt.Now()})
 	m.opt.Audit("settings_revert", map[string]any{"reason": ReasonUnfinished, "changes": p.Changes})
 	m.opt.Log.Warn("the previous settings had been restored already; the change is no longer pending", "file", p.File)
@@ -762,6 +765,12 @@ var revertRetry = 30 * time.Second
 // revertOrRetryLocked reverts the pending change and restarts. If it cannot be reverted (the settings file cannot be
 // written), the gateway keeps running and tries again later.
 func (m *Manager) revertOrRetryLocked(reason, cause string) {
+	if m.back { // only the state is left to remove
+		if m.finishRevertLocked() != nil {
+			m.timer = time.AfterFunc(revertRetry, m.expire)
+		}
+		return
+	}
 	if m.revertLocked(reason, "", cause) == nil {
 		go m.opt.Restart()
 		return
@@ -826,6 +835,12 @@ func (m *Manager) Confirm(by string) error {
 	if m.pending == nil || m.pending.Phase != PhaseTrial || m.restarting {
 		return ErrNoTrial
 	}
+	if m.back {
+		if err := m.finishRevertLocked(); err != nil {
+			return fmt.Errorf("the previous settings are in use again, but the state of the change cannot be removed: %w", err)
+		}
+		return ErrNoTrial
+	}
 	if m.tried != nil { // a revert got halfway: the settings to keep are no longer in the file
 		if err := checkUnedited(m.pending); errors.Is(err, ErrEdited) {
 			if derr := m.dropEditedLocked(ReasonRequest, orUnknown(by)); derr != nil {
@@ -839,11 +854,11 @@ func (m *Manager) Confirm(by string) error {
 			return fmt.Errorf("cannot write the settings file: %w", err)
 		}
 		m.tried = nil
-	} else if restored(m.pending) { // nothing to keep: see Begin
-		if err := m.finishRevertLocked(); err != nil {
+	} else if restored(m.pending) { // somebody wrote the previous settings back: this process still uses the new ones
+		if err := m.dropEditedLocked(ReasonRequest, orUnknown(by)); err != nil {
 			return err
 		}
-		return ErrNoTrial
+		return ErrEdited
 	}
 	if err := removePending(m.opt.StateDir); err != nil {
 		return err
@@ -887,7 +902,7 @@ func (m *Manager) revertLocked(reason, by, cause string) error {
 		return err
 	}
 	tried := m.tried
-	if tried == nil {
+	if tried == nil && !restored(p) { // the previous settings are nothing to keep
 		tried, _ = os.ReadFile(p.File) // on an error there is nothing to keep, and restoring the file is what counts
 	}
 	if err := restoreFile(p); errors.Is(err, ErrEdited) {
@@ -936,8 +951,8 @@ func (m *Manager) dropEditedLocked(reason, by string) error {
 	if m.timer != nil {
 		m.timer.Stop()
 	}
-	m.pending, m.tried, m.revertFailed = nil, nil, false
-	m.edited = reason != ReasonStart
+	m.edited = reason != ReasonStart && !m.back
+	m.pending, m.tried, m.revertFailed, m.back = nil, nil, false, false
 	rec := map[string]any{"reason": reason, "changes": p.Changes}
 	if by != "" {
 		rec["by"] = by

@@ -715,6 +715,68 @@ func TestBeginAfterHalfRevert(t *testing.T) {
 	}
 }
 
+// As above, and the state cannot be removed at the start and at the next try either: confirming never says that the new
+// settings were kept, and nothing restarts for it
+func TestHalfRevertStaysHalf(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs file permissions that apply to this user")
+	}
+	defer func(d time.Duration) { revertRetry = d }(revertRetry)
+	revertRetry = time.Hour
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	if err := os.WriteFile(e.file, []byte("ice-port = 8444\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(e.state, 0o700) })
+	if err := os.Chmod(e.state, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	m3 := New(Options{Defaults: testDefaults, WritePath: e.file, StateDir: e.state, Trial: time.Minute, Now: e.clock,
+		Restart: func() { t.Error("restarted") }})
+	if a := m3.Begin(); a != StartNormal || !m3.RevertFailed() {
+		t.Fatalf("Begin: %v, failed %v", a, m3.RevertFailed())
+	}
+	e.advance(2 * time.Minute)
+	m3.expire()
+	if err := m3.Confirm("t"); err == nil || errors.Is(err, ErrNoTrial) || !strings.Contains(err.Error(), "previous settings are in use") {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if err := os.Chmod(e.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m3.Confirm("t"); !errors.Is(err, ErrNoTrial) {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if l := LoadLast(e.state); l == nil || l.Result != "reverted" || m3.Trial() != nil || m3.Edited() {
+		t.Fatalf("last %+v, trial %v, edited %v", l, m3.Trial(), m3.Edited())
+	}
+	if got := e.read(); got != "ice-port = 8444\n" {
+		t.Fatalf("the file: %q", got)
+	}
+}
+
+// Somebody writes the previous settings back by hand and then confirms: this process goes on with the new ones, and the
+// record says so
+func TestConfirmAfterRestoreByHand(t *testing.T) {
+	e := newEnv(t, "ice-port = 8444\n", nil)
+	m2 := restartFlow(t, e)
+	m2.Listening()
+	if err := os.WriteFile(e.file, []byte("ice-port = 8444\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Confirm("t"); !errors.Is(err, ErrEdited) {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if l := LoadLast(e.state); l == nil || l.Result != ResultEdited || !m2.Edited() || m2.Trial() != nil {
+		t.Fatalf("last %+v, edited %v, trial %v", l, m2.Edited(), m2.Trial())
+	}
+	if got := e.read(); got != "ice-port = 8444\n" {
+		t.Fatalf("the file: %q", got)
+	}
+}
+
 // Confirming after a revert that got halfway does not write over a file that was edited meanwhile
 func TestConfirmAfterHalfRevertLeavesEditedFile(t *testing.T) {
 	e := newEnv(t, "ice-port = 8444\n", nil)
