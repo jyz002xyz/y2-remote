@@ -91,7 +91,8 @@ with your password. If a device comes back before that (you loaded the page agai
 - When the helper is stopped or restarted while a device is connected, or in that minute, it locks at once. If it ended without locking (it
   crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started
 - If you stop the sharing on the host while a device is connected (the stop button in the top bar), it locks a minute later, too
-- If a lock is due but the helper cannot start because of a wrong setting, it locks before it ends
+- If a lock is due but the helper does not start, because of a wrong setting or because it crashed 5 times within 10 minutes, it locks before
+  it ends. If that fails (GNOME does not answer, for example), the session stays open until you start the helper yourself
 - **The desktop in front of the machine is never locked**: GNOME does not share that one while it is locked, so nobody could connect until
   someone had unlocked it at the machine. Lock it yourself, or let GNOME do it (Settings → Privacy & Security → Screen Lock). If the helper
   runs in that desktop, the setting does nothing, and the log says so when the gateway connects
