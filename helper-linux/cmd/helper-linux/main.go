@@ -118,12 +118,12 @@ func main() {
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
 		os.Exit(0)
 	} else if err != nil {
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 
 	level := slog.LevelInfo
@@ -139,43 +139,43 @@ func main() {
 	paste, err := inject.PasteKeys(*pasteSpec)
 	if err != nil {
 		log.Error("invalid paste keys", "err", err)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	if *fps < 1 || *fps > 60 {
 		log.Error("fps must be between 1 and 60", "fps", *fps)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	vw, vh, err := parseSize(*virtualSize)
 	if err != nil {
 		log.Error("invalid -virtual-size", "err", err)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	switch *capture {
 	case mutter.CaptureAuto, mutter.CaptureMonitor, mutter.CaptureVirtual:
 	default:
 		log.Error("-capture must be auto, monitor or virtual", "capture", *capture)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	switch *encoder {
 	case video.Auto, video.VA, video.X264:
 	default:
 		log.Error("-encoder must be auto, va or x264", "encoder", *encoder)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	switch *textMethod {
 	case "auto", "ibus", "clipboard":
 	default:
 		log.Error("-text-method must be auto, ibus or clipboard", "text_method", *textMethod)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	switch *lockAfter {
 	case lockOff, lockHeadless:
 	case lockAny:
 		log.Error("-lock-after-use any is not in this version: locking the desktop in front of the machine is not reliable enough yet. Use headless (locks only a headless session) or off", "lock_after_use", *lockAfter)
-		fail(2)
+		fail(conffile.ExitCode)
 	default:
 		log.Error("-lock-after-use must be off or headless", "lock_after_use", *lockAfter)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	if _, err := exec.LookPath(*gst); err != nil {
 		log.Error("gst-launch-1.0 not found (see scripts/setup-helper-linux.sh)", "err", err)
@@ -183,7 +183,7 @@ func main() {
 	}
 	if *cursorMode != cursorAuto && *cursorMode != cursorEmbedded {
 		log.Error("-cursor must be auto or embedded", "cursor", *cursorMode)
-		fail(2)
+		fail(conffile.ExitCode)
 	}
 	capPath := ""
 	if *cursorMode == cursorAuto {

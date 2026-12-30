@@ -24,8 +24,9 @@ Restart=always
 RestartSec=1
 RestartSteps=5
 RestartMaxDelaySec=10
-# do not retry on a configuration error (an error in the settings file or a value; exit code 2)
-RestartPreventExitStatus=2
+# do not retry on a configuration error (an error in the settings file or a value; exit code 78). Not 2: a crash of a Go
+# program ends with that
+RestartPreventExitStatus=78
 # wait for the shutdown work (release_all, recording the end of sessions)
 TimeoutStopSec=15
 # Hardening that works in any user service manager (seccomp and no_new_privs; no namespaces needed). Sockets: UNIX

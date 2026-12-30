@@ -23,7 +23,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 - The format is one `key = value` per line. Keys are the flag names (without the leading `-`). Lines starting with `#` and empty lines are ignored.
   A `#` later in a line does not start a comment: it becomes part of the value.
   The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines; for these, a later file adds to the earlier one instead of overriding it
-- Startup is refused (exit code 2; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
+- Startup is refused (exit code 78; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself.
   If the gateway cannot use a value (a `listen` address that is not allowed, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again
 - The files that were read are shown in the "configuration files" line of the startup log
@@ -310,7 +310,9 @@ rp-id = rd.example.net
 allow-host = host1.rd.example.net
 ```
 
-Both use the same ports. Leave out `ice-ip`. What to think of before you allow a LAN, and the firewall, are as for the LAN alone.
+Both use the same ports. If Tailscale stops and its address turns up in another network, the gateway notices within 10 seconds and
+closes that side; until then, the login page can be reached from there. Leave out `ice-ip`. What to think of before you allow a LAN,
+and the firewall, are as for the LAN alone.
 
 **Keep one name.** The certificate and the passkeys then stay as they are, and bookmarks and logins are shared between home and elsewhere:
 

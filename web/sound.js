@@ -8,7 +8,7 @@
   'use strict';
 
   // create({ box, row, mark, note, send, msg, setText, log })
-  //   box: the switch; row: shown when the computer can send its sound; mark: shown while sound arrives; note: why not
+  //   box: the switch; row: shown when the computer can send its sound; mark: shown while the computer records its sound; note: why not
   //   send(on): asks the gateway (set_sound) and returns whether the message could be sent
   window.Y2Sound = { create, stereo };
 
@@ -47,7 +47,9 @@
 
     function show() {
       o.box.checked = wanted;
-      o.mark.hidden = !(wanted && active && !slow);
+      // Also while it is paused: the computer goes on recording, and the sound comes back by itself
+      o.mark.hidden = !(wanted && active);
+      o.setText(o.mark, slow ? o.msg('Sound paused') : o.msg('Sound on'));
       if (!wanted) return;
       if (slow) o.setText(o.note, o.msg('Paused: the connection is too slow for the sound'));
       else o.setText(o.note, '');

@@ -2,7 +2,7 @@
 
 [日本語版](HELPER-MACOS.ja.md)
 
-**Status: reviewed by the owner (2026-12-19); implementation in progress (skeleton).** Minimum version: macOS 14 (D1).
+**Status: reviewed by the owner (2026-12-19); implementation in progress (not released).** Minimum version: macOS 14 (D1).
 Decisions common to macOS and Windows are in [PLATFORMS.md](PLATFORMS.md).
 Items marked **(verify)** are assumptions to be checked on a real Mac before or during implementation.
 

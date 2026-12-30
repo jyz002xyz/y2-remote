@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
+	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 )
 
 // TestMain lets the tests run the gateway's main() in a child process (Y2_TEST_GATEWAY_MAIN=1).
@@ -130,6 +133,50 @@ func TestCheckConfig(t *testing.T) {
 	out, code, stderr = runMain(t, "check-config", "-config", conf, "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem")
 	if v := parse(out, code, stderr); code != 1 || v.Error == "" {
 		t.Fatalf("unreadable certificate: exit %d %q", code, v.Error)
+	}
+}
+
+// A mistake in the configuration ends with the exit code after which the user units do not restart. A crash (2) must not
+func TestConfigurationErrorExitCode(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "gateway.conf")
+	if err := os.WriteFile(conf, []byte("no-such-key = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-config", conf},
+		{"-config", "none", "-no-such-flag"},
+		{"-config", "none", "-ice-port", "x"},
+		{"-config", "none", "extra"},
+		{"-config", "none", "-settings-trial", "1ns"},
+	} {
+		if _, code, stderr := runMain(t, append([]string{"check-config"}, args...)...); code != conffile.ExitCode || stderr == "" {
+			t.Errorf("%q: exit %d: %s", args, code, stderr)
+		}
+	}
+	if _, code, _ := runMain(t, "-h"); code != 0 {
+		t.Errorf("-h: exit %d", code)
+	}
+	// The terminal service, with shell = true not set
+	cmd := exec.Command(os.Args[0], "shell-service", "-config", "none")
+	d := t.TempDir()
+	cmd.Env = append(os.Environ(), "Y2_TEST_GATEWAY_MAIN=1", "Y2_TEST_SANDBOX=1", "XDG_RUNTIME_DIR="+d, "XDG_CONFIG_HOME="+d, "XDG_STATE_HOME="+d)
+	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != conffile.ExitCode {
+		t.Errorf("shell-service: exit %d: %s", cmd.ProcessState.ExitCode(), out)
+	}
+	for _, u := range []string{"gateway", "helper", "shell"} {
+		b, err := os.ReadFile("../../../deploy/systemd-user/y2-remote-" + u + ".service")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var prevent []string
+		for l := range strings.Lines(string(b)) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "RestartPreventExitStatus="); ok {
+				prevent = append(prevent, strings.Fields(v)...)
+			}
+		}
+		if !slices.Contains(prevent, strconv.Itoa(conffile.ExitCode)) || slices.Contains(prevent, "2") {
+			t.Errorf("%s: RestartPreventExitStatus=%v", u, prevent)
+		}
 	}
 }
 

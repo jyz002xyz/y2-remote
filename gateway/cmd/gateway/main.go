@@ -21,6 +21,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -121,6 +122,7 @@ func defaultPaths() (sock, adminSock string) {
 
 func runGateway() int {
 	defSock, defAdmin := defaultPaths()
+	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError) // a mistake in the arguments ends with conffile.ExitCode, too
 	listen := flag.String("listen", "127.0.0.1:8443", "HTTP/WebSocket listen address (IP:port on loopback or in the Tailscale address range, or network:port for the network given by -allow-network; -tls-cert/-tls-key are required for non-loopback)")
 	icePort := flag.Int("ice-port", 8444, "ICE (UDP/TCP) port")
 	iceIP := flag.String("ice-ip", "", "IP used for ICE (loopback or the Tailscale address range; defaults to the -listen IP; only host candidates for that IP are offered)")
@@ -178,7 +180,7 @@ func runGateway() int {
 	stateDir, err := settings.StateDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
-		return 2
+		return conffile.ExitCode
 	}
 	var aud *audit.Log
 	defer func() {
@@ -246,12 +248,16 @@ func runGateway() int {
 	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
 	if err != nil {
 		_ = openAudit()
-		return fail(2, "refusing to start", err)
+		return fail(conffile.ExitCode, "refusing to start", err)
 	}
-	flag.Parse()
+	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		return conffile.ExitCode
+	}
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())
-		return 2
+		return conffile.ExitCode
 	}
 	if *debug {
 		level.Set(slog.LevelDebug)
@@ -259,13 +265,13 @@ func runGateway() int {
 	if *devSelftest {
 		if _, ok := conffile.CommandLineValues(os.Args[1:], boolFlags())["dev-selftest"]; !ok {
 			_ = openAudit()
-			return fail(2, "refusing to start", fmt.Errorf("dev-selftest can only be given on the command line"))
+			return fail(conffile.ExitCode, "refusing to start", fmt.Errorf("dev-selftest can only be given on the command line"))
 		}
 		log.Warn("development selftests are enabled (-dev-selftest); do not use this for normal operation")
 	}
 	if err := settings.ValidateTrial(*trial); err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
-		return 2
+		return conffile.ExitCode
 	}
 	if checkConfig {
 		return printConfig(confFiles, allowHosts, allowNetwork)
@@ -313,7 +319,7 @@ func runGateway() int {
 	}
 	mopt.Defaults["allow-host"] = ""
 	if mopt.Layers, err = readLayers(layerSpecs); err != nil {
-		return fail(2, "refusing to start", err)
+		return fail(conffile.ExitCode, "refusing to start", err)
 	}
 	mopt.Layers = append(mopt.Layers, settings.Layer{Source: settings.SourceCommandLine,
 		Values: conffile.CommandLineValues(os.Args[1:], boolFlags())})
@@ -323,7 +329,7 @@ func runGateway() int {
 	}
 	for _, k := range validatedKeys() {
 		if err := settings.ValidateValue(k, flag.Lookup(k).Value.String()); err != nil {
-			return fail(2, "refusing to start", fmt.Errorf("-%s: %w", k, err))
+			return fail(conffile.ExitCode, "refusing to start", fmt.Errorf("-%s: %w", k, err))
 		}
 	}
 
@@ -348,7 +354,7 @@ func runGateway() int {
 		return fail(1, "refusing to start", err)
 	}
 	if err := server.CheckHelperTrust(*helperTrust, explicit["host-layout"]); err != nil {
-		return fail(2, "refusing to start", err)
+		return fail(conffile.ExitCode, "refusing to start", err)
 	}
 	if _, onNetwork, _ := server.NetworkListenPort(*listen); !onNetwork && *alsoListen == "" && len(allowNetwork) > 0 {
 		log.Warn("allow-network is not used because listen is not network:<port> and also-listen is not network")

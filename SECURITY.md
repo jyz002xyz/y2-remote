@@ -82,7 +82,7 @@ a VPN or LAN that you allowed (`allow-network`): instead of Tailscale with `list
 10. **You install a fake package**
     - Less likely: download only from this repository's Releases, and check the file with `gh attestation verify` ([Installation](README.md#installation-packages)). `SHA256SUMS` alone does not show a fake
 11. **It is used in a way it is not made for**: on the public internet, or one host shared by several people. The protections above assume neither
-12. **Whoever is connected hears what the host plays**: the calls, notification sounds and videos of the person in front of it. Only after switching the sound on, but the host shows little of it ([ARCHITECTURE.md](docs/ARCHITECTURE.md#sound))
+12. **Whoever is connected hears what the host plays**: the calls, notification sounds and videos of the person in front of it. Only after switching the sound on, but the host shows little of it, and it works while the host is locked, too ([ARCHITECTURE.md](docs/ARCHITECTURE.md#sound))
     - Less likely: if other people use the host, turn the sound off for good with `sound = false`
     - Less damage: the microphone is never recorded, and the audit log records when a device listened
 

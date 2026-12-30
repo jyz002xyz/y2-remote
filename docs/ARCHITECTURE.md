@@ -61,7 +61,9 @@ never recorded.
 
 - **Off until asked for.** The helper records nothing until a device switches the sound on (`set_sound`), and stops when the device
   switches it off, disconnects, or screen sharing ends. The switch is off again each time the page is opened. A phone or tablet
-  also stops while its browser is in the background
+  also stops while its browser is in the background, unless its browser says that a mouse, a trackpad or a pen is the main input
+- **Also while the host is locked.** A headless session can be used while it is locked, so whoever is logged in to y2-remote can listen to
+  it without the password of the host
 - **What is recorded** is the monitor of the host's default output, through PipeWire (`y2-capture --sound`). The host's own
   speakers go on playing. With a sound card, muting the host or lowering its volume does not change what the device hears.
   A host without any output has PipeWire's "Dummy Output", which works as well
@@ -73,7 +75,7 @@ never recorded.
   not show what is played (RFC 6562)
 - **Input and video come first.** Sound has a queue of its own of 200 ms, which drops the oldest, and a media stream of its own, so the
   browser does not delay the video to match it. When video had to be dropped, or 10 % of the sound packets are lost twice in a row,
-  sound pauses for 10 seconds and the device says so
+  sound pauses for 10 seconds and the device says so ("Sound paused"). The host goes on recording during the pause
 - **Turning it off for good**: `sound = false` in the gateway's configuration. It is also off with `helper-trust = low`.
   `sound = false` in the helper's configuration (`helper.conf`) makes the helper refuse, whatever the gateway asks for
 - Listening does not count as activity: the idle disconnect (section 6) also ends the sound

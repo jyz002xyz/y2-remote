@@ -16,8 +16,8 @@ Restart=on-failure
 RestartSec=1
 RestartSteps=5
 RestartMaxDelaySec=10
-# do not retry on a configuration error, for example when shell = true is not set
-RestartPreventExitStatus=2
+# do not retry on a configuration error, for example when shell = true is not set (not 2: a crash ends with that)
+RestartPreventExitStatus=78
 TimeoutStopSec=10
 # The shell itself runs in a unit of its own (y2-remote-terminal.service), started by the service manager, so that
 # these restrictions do not apply to it (sudo would not work) and it goes on when this service restarts

@@ -13,6 +13,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/shell"
 	"github.com/jyz002xyz/y2-remote/ipc"
+	"github.com/jyz002xyz/y2-remote/ipc/conffile"
 )
 
 // shellService is set by "gateway shell-service [flags]": read the configuration like the gateway, and run the service
@@ -30,12 +31,12 @@ type shellConfig struct {
 func runShellService(c shellConfig, log *slog.Logger) int {
 	if !c.on {
 		log.Error("refusing to start: terminals are off (set shell = true in gateway.conf)")
-		return 2
+		return conffile.ExitCode
 	}
 	sock, err := shell.SocketPath(c.socket)
 	if err != nil {
 		log.Error("refusing to start", "err", err)
-		return 2
+		return conffile.ExitCode
 	}
 	plan, err := server.MakePlan(c.server)
 	if err != nil {

@@ -59,7 +59,7 @@ test('without the permission of the gateway there is no audio line and no switch
   assert.equal(p.row.hidden, true);
 });
 
-test('nothing is asked for until the switch is on, and the mark is there only while sound arrives', () => {
+test('nothing is asked for until the switch is on, and the mark is there while the computer records', () => {
   const p = page();
   p.snd.allow(true);
   p.snd.track({});
@@ -73,11 +73,14 @@ test('nothing is asked for until the switch is on, and the mark is there only wh
   assert.equal(p.mark.hidden, true, 'the computer has not said that it sends it');
   p.snd.state(true);
   assert.equal(p.mark.hidden, false);
+  assert.equal(p.mark.text, 'Sound on');
   p.snd.slow(true);
-  assert.equal(p.mark.hidden, true);
+  assert.equal(p.mark.hidden, false, 'the computer goes on recording during a pause');
+  assert.equal(p.mark.text, 'Sound paused');
   assert.match(p.note.text, /^Paused/);
   p.snd.slow(false);
   assert.equal(p.mark.hidden, false);
+  assert.equal(p.mark.text, 'Sound on');
   assert.equal(p.note.text, '');
   p.snd.stop();
   assert.deepEqual(p.sent, [true, false]);
