@@ -405,7 +405,11 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// 6. That connection is one of an older page. It keeps the behaviour it had: old input arrives, nothing is held
+	// 6. That connection is one of an older page. It keeps the behaviour it had: old input arrives, nothing is held.
+	// Only the gateway notices: a page that does, sends nothing until it is connected again, and the key would be lost
+	if err := blind(true); err != nil {
+		return err
+	}
 	back, err = interrupt(true, false, nil, func() error { return press("o") }, nil)
 	if err != nil {
 		return err
