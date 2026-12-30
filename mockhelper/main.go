@@ -78,7 +78,6 @@ var (
 	fitScreen      bool   // -fit-screen (declare fit_screen: the video gets the size that the client asks for)
 	noPicture      string // -no-picture (the reason to report with no_picture; empty: none)
 	soundOn        bool   // -sound (declare sound and send a tone when asked; sound.go)
-	locksOut       bool   // -locks-out
 	textFields     bool   // -text-fields
 )
 
@@ -117,7 +116,6 @@ func main() {
 	flag.BoolVar(&clipboardFiles, "clipboard-files", true, "with -clipboard, also declare clipboard_files (false: text and images only)")
 	flag.StringVar(&inputScene, "input-scene", "", "declare secure_input and report this input scene (normal, locked, password, unknown); in locked and password, text other than printable ASCII is refused with secure_input_refused")
 	flag.StringVar(&passwordKey, "password-key", "", "with -input-scene normal, each press of this KeyboardEvent.code switches between the scenes normal and password (empty: never)")
-	flag.BoolVar(&locksOut, "locks-out", false, "declare locks_out: the page warns that the computer locks itself after use")
 	flag.BoolVar(&textFields, "text-fields", false, "declare text_field: a click in the left half of the screen goes to a text field, one in the right half leaves it (reported while the gateway asks for it)")
 	flag.BoolVar(&soundOn, "sound", false, "declare sound and send a tone when the gateway asks for it")
 	flag.BoolVar(&fitScreen, "fit-screen", false, "declare fit_screen (and capture_on_demand, which it goes with): the video gets the size that the client asks for")
@@ -222,9 +220,6 @@ func serve(ctx context.Context, nc net.Conn, ffmpeg string, params VideoParams, 
 	}
 	if fitScreen {
 		caps = append(caps, ipc.CapFitScreen, ipc.CapCaptureOnDemand)
-	}
-	if locksOut {
-		caps = append(caps, ipc.CapLocksOut)
 	}
 	if textFields {
 		caps = append(caps, ipc.CapTextField)
