@@ -91,8 +91,8 @@ itself ends. If the helper ended without locking (it crashed, for example), the 
   there once. The page says so when you connect. Do not choose it if you use that desktop while you are away
 - When systemd restarts the helper while a device is connected, or in the minute after it has left (`systemctl --user restart`, after an update
   for example), the desktop in front of the machine is not locked at once, also when the gateway is restarted with it: a device that connects
-  again before the minute is over can go on. If the helper cannot start again (a mistake in its settings, for example), it locks before it
-  gives up. A headless session is locked at once. When the helper is stopped while a device is connected, either is locked at once, even if
+  again before the minute is over can go on. If the helper cannot start again because of a mistake in its settings, it locks before it
+  gives up. If systemd cannot start it at all, the desktop is locked about 15 seconds after that minute. A headless session is locked at once. When the helper is stopped while a device is connected, either is locked at once, even if
   someone is using the machine
 - `any` does not lock if someone uses the machine's own keyboard or mouse in that minute
 - After sharing was stopped on the machine (the stop button in the top bar), the desktop is locked a minute later, too: sharing also stops
@@ -404,9 +404,11 @@ If a new version does not work for you, you can install the .deb of the version 
 [release](https://github.com/jyz002xyz/y2-remote/releases) and check it in the same way as before.
 
 1. Run `y2-remotectl status`. If a change of the settings is pending, keep it (`y2-remotectl config confirm`) or undo it
-   (`y2-remotectl config revert`) first. Otherwise the older gateway may put the settings of step 2 back later, and then not start
+   (`y2-remotectl config revert`) first. If the gateway is not running, run `y2-remotectl recover` instead: it undoes a pending change, and
+   does nothing if there is none. Otherwise the older gateway may put the settings of step 2 back later, and then not start
 2. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway or helper
-   that finds a setting it does not know refuses to start, and says which one in its log
+   that finds a setting it does not know refuses to start, and says which one in its log. If you used `lock-after-use`, lock the desktop
+   yourself when you have finished: 0.1.0-rc.4 and older do not do it
 3. Install the older package, and restart the services. Connected devices are disconnected
 
    ```sh

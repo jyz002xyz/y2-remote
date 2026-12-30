@@ -3,6 +3,7 @@ package scene
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -47,6 +48,25 @@ func TestJobOf(t *testing.T) {
 	for _, v := range []any{nil, []any{uint32(0), dbus.ObjectPath("/")}, []any{"7", dbus.ObjectPath("/")}, []any{uint32(7), "/"}} {
 		if p, ok := jobOf(v); ok {
 			t.Errorf("%v: %q", v, p)
+		}
+	}
+}
+
+// The types that systemd wants for StartTransientUnit
+func TestLaterProps(t *testing.T) {
+	props := laterProps("/bin/x", []string{"-a", "b"})
+	if s := dbus.SignatureOf("", "", props, []transientAux{}).String(); s != "ssa(sv)a(sa(sv))" {
+		t.Error(s)
+	}
+	for _, p := range props {
+		if p.Name != "ExecStart" {
+			continue
+		}
+		if s := p.Value.Signature().String(); s != "a(sasb)" {
+			t.Error(s)
+		}
+		if e := p.Value.Value().([]transientExec); len(e) != 1 || e[0].Path != "/bin/x" || !slices.Equal(e[0].Args, []string{"/bin/x", "-a", "b"}) {
+			t.Errorf("%+v", e)
 		}
 	}
 }

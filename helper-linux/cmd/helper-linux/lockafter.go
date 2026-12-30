@@ -31,6 +31,7 @@ type desk interface {
 	Idle(ctx context.Context) (time.Duration, error)
 	Seated(ctx context.Context) (bool, error)
 	Restarting(ctx context.Context) (bool, error)
+	Later(ctx context.Context, args ...string) error
 }
 
 // afterUse locks the desktop lockDelay after the last device left. A device that comes back in that time (the page was
@@ -53,6 +54,7 @@ var (
 	lockDelay  = time.Minute
 	lockRetry  = 10 * time.Second
 	lockSettle = 3 * time.Second // GNOME says that the screen is locked when the lock screen has slid in
+	lockGrace  = 15 * time.Second
 )
 
 const lockTries = 5
@@ -120,6 +122,23 @@ func lockFor(log *slog.Logger, d desk, sock string) {
 			return // the note stays
 		}
 		time.Sleep(lockRetry)
+	}
+}
+
+// lockWatchArg, with the socket after it, makes this program run lockWatch instead of the helper.
+const lockWatchArg = "-lock-watch"
+
+// lockWatch runs beside a helper that is being restarted (lockAtExit). The next one may never get to run (systemd cannot
+// start it, or does not try any more): lockGrace after the lock was due, it is done from here. A next helper that did
+// run has removed the note or written another time into it, or is still at it.
+func lockWatch(log *slog.Logger, d desk, sock string) {
+	_, left, ok := readNote(lockNote(sock))
+	if !ok {
+		return
+	}
+	time.Sleep(time.Until(left.Add(lockDelay + lockGrace)))
+	if _, now, ok := readNote(lockNote(sock)); ok && now.Equal(left) {
+		lockFor(log, d, sock)
 	}
 }
 
@@ -257,7 +276,8 @@ func (a *afterUse) due(h *helper, d time.Duration, try int) {
 // that main gives it. Only the desktop in front of the machine is left alone if the helper is being restarted, maybe from
 // the very device that was connected, which would be locked out: the note stays, and the next helper locks when the minute
 // is over, unless the device comes back. It does not matter whether the device seems to have left before: the gateway may
-// be restarted together with the helper, and end first. Without a next helper or a note nobody would lock.
+// be restarted together with the helper, and end first. Without a next helper or a note nobody would lock, and without
+// lockWatch nobody would if the next helper does not get to run: then it is locked now.
 func (h *helper) lockAtExit() {
 	a := &h.after
 	a.mu.Lock()
@@ -280,8 +300,15 @@ func (h *helper) lockAtExit() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		seated, err := a.desk.Seated(ctx)
 		restarting, rerr := a.desk.Restarting(ctx)
+		wait := (seated || err != nil) && rerr == nil && restarting && h.keepNote(left)
+		if wait {
+			if err := a.desk.Later(ctx, lockWatchArg, strings.TrimSuffix(a.note, lockNoteSuffix)); err != nil {
+				h.log.Warn("locking now, although the helper is being restarted: nothing would do it if it did not run again", "err", err)
+				wait = false
+			}
+		}
 		cancel()
-		if (seated || err != nil) && rerr == nil && restarting && h.keepNote(left) {
+		if wait {
 			h.log.Info("not locking yet, as the helper is being restarted: it does it when it runs again, unless a device connects")
 			return
 		}

@@ -3,6 +3,7 @@ package scene
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -102,6 +103,74 @@ func (Desk) Restarting(ctx context.Context) (bool, error) {
 	}
 	kind, err := get(job, sdJob, "JobType")
 	return kind == "restart", err
+}
+
+// Later starts this program again with args, as a unit of its own, so that it stays when this process and its unit end.
+// It reports an error unless the program runs.
+func (Desk) Later(ctx context.Context, args ...string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	c, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	sd := c.Object(sdName, sdPath)
+	name := fmt.Sprintf("y2-remote-helper-lock-%d-%d.service", os.Getpid(), time.Now().UnixNano())
+	if err := sd.CallWithContext(ctx, sdManager+".StartTransientUnit", dbus.FlagNoAutoStart, name, "fail", laterProps(exe, args), []transientAux{}).Err; err != nil {
+		return err
+	}
+	for { // the unit is active when the program was executed (Type=exec), and gone if that failed
+		var unit dbus.ObjectPath
+		if err := sd.CallWithContext(ctx, sdManager+".GetUnit", dbus.FlagNoAutoStart, name).Store(&unit); err != nil {
+			return err
+		}
+		var v dbus.Variant
+		if err := c.Object(sdName, unit).CallWithContext(ctx, propIface+".Get", dbus.FlagNoAutoStart, sdUnit, "ActiveState").Store(&v); err != nil {
+			return err
+		}
+		switch s, _ := v.Value().(string); s {
+		case "active":
+			return nil
+		case "activating":
+		default:
+			return fmt.Errorf("the unit %s is %s", name, s)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// Arguments of StartTransientUnit.
+type (
+	transientProp struct {
+		Name  string
+		Value dbus.Variant
+	}
+	transientExec struct {
+		Path          string
+		Args          []string
+		IgnoreFailure bool
+	}
+	transientAux struct {
+		Name  string
+		Props []transientProp
+	}
+)
+
+func laterProps(exe string, args []string) []transientProp {
+	return []transientProp{
+		{"Description", dbus.MakeVariant("y2-remote: lock the desktop after use if the helper does not run again")},
+		{"Type", dbus.MakeVariant("exec")},
+		{"ExecStart", dbus.MakeVariant([]transientExec{{exe, append([]string{exe}, args...), false}})},
+		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
+		{"NoNewPrivileges", dbus.MakeVariant(true)},
+	}
 }
 
 // jobOf reads the Job property of a unit: (0, "/") without a job.
