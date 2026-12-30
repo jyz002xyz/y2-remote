@@ -44,6 +44,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
+	"github.com/jyz002xyz/y2-remote/ipc/crashloop"
 )
 
 // defaultWebDir is the default location of the static client. Packages override it with
@@ -80,9 +81,21 @@ func main() {
 			newReport(os.Stdout).private() // first, so that it is there however the command ends
 		}
 		os.Args = append(os.Args[:1:1], os.Args[2:]...)
+		os.Exit(runGateway())
 	}
-	os.Exit(runGateway())
+	end, err := crashloop.Begin("gateway")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "not starting the gateway again:", err)
+		os.Exit(conffile.ExitCode)
+	}
+	endRun = end
+	code := runGateway()
+	endRun()
+	os.Exit(code)
 }
+
+// endRun notes that this process does not end in a crash (crashloop).
+var endRun = func() {}
 
 // checkConfig is set by "gateway check-config [flags]": read the configuration files and flags as the gateway would,
 // print the settings that would take effect (JSON) and exit, without listening, opening the admin socket or the audit
@@ -600,6 +613,7 @@ func reexec(log *slog.Logger) int {
 	exe, err := os.Executable()
 	if err == nil {
 		log.Info("restarting the gateway")
+		endRun()
 		err = syscall.Exec(exe, os.Args, os.Environ())
 	}
 	log.Error("cannot restart the gateway; exiting so the user unit restarts it", "err", err, "exit", ExitRestartFailed)

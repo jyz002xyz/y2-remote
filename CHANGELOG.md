@@ -8,7 +8,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 - The gateway and the helper are started again after a crash. The user units took a crash for a mistake in the configuration, after which
   they do not restart: the computer could then not be reached until someone restarted the service. A mistake in the configuration now ends
-  with exit code 78 instead of 2. The change needs `systemctl --user daemon-reload` after the update, as in the instructions
+  with exit code 78 instead of 2. After 5 crashes within 10 minutes they stay stopped
+  ([Configuration files](docs/CONFIGURATION.md#configuration-files)). The change needs `systemctl --user daemon-reload` after the update, as in the instructions
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
 

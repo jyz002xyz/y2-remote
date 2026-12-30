@@ -73,6 +73,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/clipshare"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
+	"github.com/jyz002xyz/y2-remote/ipc/crashloop"
 	"github.com/jyz002xyz/y2-remote/ipc/keychars"
 )
 
@@ -91,7 +92,9 @@ func main() {
 	}
 	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError) // a mistake in the arguments goes through fail, too
 	sock := flag.String("socket", defSock, "IPC socket to listen on")
+	endRun, crashed := crashloop.Begin("helper")
 	fail := func(code int) {
+		endRun()
 		socks := []string{*sock, defSock}
 		if v, ok := conffile.Explicit(os.Args[1:], "socket"); ok { // the arguments may not have been parsed yet
 			socks = append(socks, v)
@@ -115,12 +118,17 @@ func main() {
 	lockAfter := flag.String("lock-after-use", lockOff, "lock a headless session a minute after the last device has left: off / headless (it can be unlocked from a device; the desktop in front of the machine is never locked)")
 	debug := flag.Bool("debug", false, "write debug logs (input type and code; never the content of TEXT)")
 	flag.String(conffile.FlagName, "", "config file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("helper"), " and ")+")")
+	if crashed != nil {
+		fmt.Fprintln(os.Stderr, "not starting the helper again:", crashed)
+		fail(conffile.ExitCode)
+	}
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "refusing to start:", err)
 		fail(conffile.ExitCode)
 	}
 	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
+		endRun()
 		os.Exit(0)
 	} else if err != nil {
 		fail(conffile.ExitCode)
@@ -271,6 +279,7 @@ func main() {
 		}
 	}
 	log.Info("exited")
+	endRun()
 }
 
 // defaultVirtualSize is the default size of the virtual monitor, chosen as follows:

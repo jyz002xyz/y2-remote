@@ -26,6 +26,11 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 - Startup is refused (exit code 78; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself.
   If the gateway cannot use a value (a `listen` address that is not allowed, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again
+- After a crash, the user units start the gateway again within 1 to 10 seconds, and the helper after 5 seconds. One that crashes 5 times within 10 minutes is not started
+  again (exit code 78; the log says so). Look in the log for the cause, then run `systemctl --user start y2-remote-gateway.service` (or `y2-remote-helper.service`).
+  A service that you stopped yourself is not started again.
+  When the gateway was started again, every device has to log in again. When only the helper was, the screen is shared again with the devices that are logged in, without a new login.
+  If the sharing had been stopped on the host, it stays stopped in both cases, until someone presses "Reconnect" on a device
 - The files that were read are shown in the "configuration files" line of the startup log
 - If the directory holding a file that was read is writable by others (for example a `~/.config/y2-remote` made by hand with umask 002), startup continues but the log has a "configuration file directory is not private" warning; fix it with `chmod go-w`. When the gateway itself writes the file (the settings feature), it makes the directory 0700 (removes group and other permissions) and refuses to write through a symbolic link
 - `y2-remote-gateway check-config [flags]` reads the configuration files and flags as the gateway would and prints, as JSON, the settings that would take effect (with `tailscale` resolved, and the effective TLS files, ICE address, allowed Origins and idle timing), and what a logged-in client receives (`effective.client`: the keyboard layout and the device defaults). It also reads the TLS certificate. It does not listen or touch the running gateway; the exit code is 0 if the gateway could start with these settings
