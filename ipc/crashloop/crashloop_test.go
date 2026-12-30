@@ -5,7 +5,16 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jyz002xyz/y2-remote/ipc"
 )
+
+func TestMain(m *testing.M) {
+	done := ipc.TestSandbox()
+	code := m.Run()
+	done()
+	os.Exit(code)
+}
 
 func TestBegin(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "y2-remote", "gateway.starts")
