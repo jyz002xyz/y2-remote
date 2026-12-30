@@ -4,6 +4,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
+## Unreleased
+
+- The gateway and the helper are started again after a crash. The user units took a crash for a mistake in the configuration, after which
+  they do not restart: the computer could then not be reached until someone restarted the service. A mistake in the configuration now ends
+  with exit code 78 instead of 2. The change needs `systemctl --user daemon-reload` after the update, as in the instructions
+
 ## 0.1.0-rc.5
 
 The fifth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and can send their sound,

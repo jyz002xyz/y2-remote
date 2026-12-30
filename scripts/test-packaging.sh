@@ -129,7 +129,7 @@ done
 for u in gateway helper; do
   f=$work/x/usr/lib/systemd/user/y2-remote-$u.service
   grep -v '^#' "$f" | grep -q '@' && ng "y2-remote-$u.service has an unsubstituted @...@" || ok "every @...@ in y2-remote-$u.service is substituted"
-  grep -q 'RestartPreventExitStatus=2' "$f" && ok "y2-remote-$u.service: no restart on a configuration error (2)" || ng "y2-remote-$u.service has no RestartPreventExitStatus=2"
+  grep -qE '^RestartPreventExitStatus=78( 3)?$' "$f" && ok "y2-remote-$u.service: no restart on a configuration error (78), but after a crash (2)" || ng "y2-remote-$u.service: RestartPreventExitStatus"
 done
 grep -qx 'ExecStart=/usr/bin/y2-remote-gateway' "$work/x/usr/lib/systemd/user/y2-remote-gateway.service" && ok "the gateway's ExecStart" || ng "the gateway's ExecStart"
 grep -qx 'ExecCondition=/usr/libexec/y2-remote/is-headless-session' "$work/x/usr/lib/systemd/user/y2-remote-helper.service" && ok "the helper's ExecCondition" || ng "the helper's ExecCondition"

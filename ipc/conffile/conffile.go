@@ -50,6 +50,11 @@ const FlagName = "config"
 // None is the -config value that disables reading configuration files.
 const None = "none"
 
+// ExitCode is the exit code of the gateway and the helper for a mistake in the configuration (EX_CONFIG of sysexits.h).
+// The user units do not restart after it (RestartPreventExitStatus=). It must not be 2: a Go program that crashes
+// (panic) ends with 2, and has to be started again.
+const ExitCode = 78
+
 // Paths returns the default configuration files for name (gateway, helper) in read order.
 func Paths(name string) []string {
 	ps := []string{filepath.Join(SystemDir, name+".conf")}
