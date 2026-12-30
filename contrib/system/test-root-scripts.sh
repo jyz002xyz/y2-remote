@@ -18,7 +18,7 @@
 set -u
 if [[ ${Y2_ROOTTEST_NS:-} != 1 ]]; then
   if [[ ${Y2_SKIP_IF_NO_USERNS:-} == 1 ]] && ! unshare -rm true 2>/dev/null; then
-    echo "cannot create a user namespace; skipping this test (Y2_SKIP_IF_NO_USERNS=1)"
+    echo "SKIP script/test-root-scripts: cannot create a user namespace (Y2_SKIP_IF_NO_USERNS=1)"
     exit 0
   fi
   exec env Y2_ROOTTEST_NS=1 unshare -rm "$0" "$@"

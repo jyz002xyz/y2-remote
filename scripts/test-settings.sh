@@ -295,7 +295,7 @@ if command -v gtk4-broadwayd >/dev/null && /usr/bin/python3 -c 'import gi; gi.re
   done
   ok "GUI window (broadway; English and Japanese: immediate change, restart confirmation, confirming from the pending dialog, no gateway)"
 else
-  echo "(gtk4-broadwayd or the GTK4/libadwaita Python bindings are missing; skipping the GUI window test)"
+  echo "SKIP script/test-settings (the GUI window): gtk4-broadwayd or the GTK4/libadwaita Python bindings are missing"
 fi
 
 # 10. Audit log

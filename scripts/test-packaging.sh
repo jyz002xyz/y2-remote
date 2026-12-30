@@ -61,12 +61,12 @@ done
 nfpm=$(command -v nfpm || true)
 [[ -n $nfpm ]] || nfpm=$HOME/go/bin/nfpm
 if [[ ! -x $nfpm ]]; then
-  echo "=== nfpm not found; skipping the package tests"
+  echo "SKIP script/test-packaging (the package): nfpm not found"
   result
   exit "$status"
 fi
 if ! pkg-config --exists libpipewire-0.3 gstreamer-app-1.0 2>/dev/null; then
-  echo "=== y2-capture cannot be built; skipping the package tests"
+  echo "SKIP script/test-packaging (the package): y2-capture cannot be built"
   result
   exit "$status"
 fi

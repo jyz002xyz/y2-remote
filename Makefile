@@ -27,7 +27,7 @@ PKG_WEB := /usr/share/y2-remote/web
 PKG_DOC := /usr/share/doc/y2-remote
 ROOT := dist/root
 
-.PHONY: all build capture test test-go test-web test-gui test-capture test-scripts selftest check-version stage deb deb-terminal rpm licenses clean
+.PHONY: all build capture test test-runner test-go test-web test-gui test-capture test-scripts selftest check-version stage deb deb-terminal rpm licenses clean
 
 all: build
 
@@ -47,7 +47,13 @@ capture:
 	$(MAKE) -C capture out/y2-capture
 	install -m 0755 capture/out/y2-capture bin/y2-capture
 
-test: test-go test-web test-gui test-capture test-scripts
+test: test-runner test-go test-web test-gui test-capture test-scripts
+
+# Runs go test, node --test or unittest, and names each skipped test in a line "SKIP <kind>/<name>: <reason>"
+RUN_TESTS := python3 $(CURDIR)/scripts/run-tests.py
+
+test-runner:
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_run_tests.py
 
 # Go tests run with temporary XDG_RUNTIME_DIR, XDG_CONFIG_HOME and XDG_STATE_HOME, so that no test can reach the
 # resident gateway's or helper's sockets, configuration or state (the test binaries also refuse to: ipc.GuardDefaultPath).
@@ -56,18 +62,18 @@ test-go:
 	t=$$(mktemp -d) && mkdir -m 700 "$$t/run" "$$t/config" "$$t/state" && GOENV=$$(go env GOENV) && \
 	for m in ipc gateway helper-linux helper-windows mockhelper; do \
 		(cd $$m && export GOENV XDG_RUNTIME_DIR="$$t/run" XDG_CONFIG_HOME="$$t/config" XDG_STATE_HOME="$$t/state" && \
-			go vet ./... && go test -race -count=1 ./...) || { rm -rf "$$t"; exit 1; }; \
+			go vet ./... && $(RUN_TESTS) go -race -count=1 ./...) || { rm -rf "$$t"; exit 1; }; \
 	done; \
 	rm -rf "$$t"
 
 # One file per node --test run (node 22 does not accept a directory)
 test-web:
-	for f in web/test/*.test.js; do node --test "$$f" || exit 1; done
+	for f in web/test/*.test.js; do $(RUN_TESTS) js "$$f" || exit 1; done
 
 # The parts of the settings GUI (y2-remote-settings) that do not depend on GTK, including the translations (test_i18n.py).
 # Standard library only
 test-gui:
-	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s settings-gui/tests -p 'test_*.py'
+	PYTHONDONTWRITEBYTECODE=1 $(RUN_TESTS) python discover -s settings-gui/tests -p 'test_*.py'
 
 test-capture:
 	$(MAKE) -C capture check
