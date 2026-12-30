@@ -21,6 +21,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - With `also-listen`, the gateway looks at the owner of its Tailscale address at every connection, not only every 10 seconds
 - A settings change on trial: if you write the previous settings back into the file yourself and then choose to keep the change, the status
   now says that the file was edited. It said "reverted" while the new settings were still in use
+- Your own buttons show the keys they send below their name
+- Right after the keyboard has opened or closed by itself, or the buttons of the bar have moved because of the host's clipboard, a tap does
+  nothing for 0.4 seconds: it was aimed at what was there before
 - Windows: `gateway.exe`, run by hand, does not start with the service's settings, and its `check-config` and `doctor` open only files on
   this computer for them ([Configuration](docs/CONFIGURATION.md))
 

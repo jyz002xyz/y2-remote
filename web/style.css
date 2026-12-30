@@ -150,7 +150,8 @@ body.input-active #video {
 #hud .sc-mods label { min-height: 28px; }
 /* The person's own shortcut buttons, under the bar's buttons */
 #hud .sc-bar { margin-top: 4px; white-space: nowrap; overflow-x: auto; }
-#hud .sc-bar button { min-height: 32px; min-width: 40px; max-width: 160px; padding: 4px 10px; margin: 0 6px 0 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+#hud .sc-bar button { min-height: 32px; min-width: 40px; max-width: 260px; padding: 4px 10px; margin: 0 6px 0 0; font-size: 14px; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+#hud .sc-bar small { display: block; color: #9ab; font-size: 10px; }
 #hud[data-layout=side] .sc-bar { white-space: normal; }
 #hud[data-layout=side] .sc-bar button { max-width: 100%; margin: 0 6px 6px 0; }
 #gest-state { color: #9ab; font-size: 12px; }

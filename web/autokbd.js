@@ -95,7 +95,29 @@
     };
   }
 
-  const api = { create, ASK_MS, HIDE_MS, STAY_MS, AGAIN_MS, BUSY_MS };
+  const SETTLE_MS = 400; // less than the time in which a person sees what moved and aims again
+
+  // createGuard({ now }) drops the taps that were aimed at what was there before the page moved by itself, at a time that
+  // the host can choose: moved(where) is told what moved ('all', or 'bar' for the bar and its buttons only), and
+  // drops(type, id, inBar) says for each pointer event whether to ignore it. A finger is ignored until it is lifted, and
+  // so is its click. A finger that was down before goes on
+  function createGuard(o) {
+    const now = o.now || (() => Date.now());
+    const until = { all: -Infinity, bar: -Infinity };
+    const dropped = new Set();
+    return {
+      moved(where) { until[where] = now() + SETTLE_MS; },
+      drops(type, id, inBar) {
+        if (type === 'pointerdown') {
+          dropped.delete(id); // the browser may use a number again
+          if (now() < until.all || inBar && now() < until.bar) dropped.add(id);
+        }
+        return dropped.has(id);
+      },
+    };
+  }
+
+  const api = { create, createGuard, ASK_MS, HIDE_MS, STAY_MS, AGAIN_MS, BUSY_MS, SETTLE_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2AutoKbd = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -238,6 +238,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     - "Open by itself" next to it (off by default, stored per device; shown when the host can say it: Linux with IBus, not with
       `helper-trust = low`): this keyboard opens when your tap on the video puts a text field of the host in focus, and closes
       a moment after no text field has it. It waits until your fingers are off the screen, and long enough for a double tap.
+      For 0.4 seconds after it opened or closed by itself, taps do nothing: they were aimed at what was there before.
       What you opened with the button stays open; closed with the button, it stays closed until you go to another field.
       A key of a physical keyboard closes it and keeps it closed until you open it yourself. The device's own
       keyboard cannot open this way: browsers on a phone allow that only during the tap itself
@@ -333,7 +334,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
 - Your own buttons: "Buttons…" in the Settings tab puts up to eight buttons for shortcuts under the bar's buttons, one set for each
   operating system of the host, kept on this device. Start from an example (copy, close the window, lock the screen, ...) or choose the
   modifiers and a key (letters, digits, F1 to F12, the arrows, Enter and the like, or the modifiers alone), and give it a name if you
-  like. A press sends the keys to the host as the key row does, with the modifiers that are on in the key row. The page does not ask
+  like; the button then shows its keys in small letters below the name. A press sends the keys to the host as the key row does, with the modifiers that are on in the key row. The page does not ask
   before it sends a shortcut that closes or logs out something: whether the host asks is up to the host. Without any, the bar is as before
 - Gestures: "Gestures…" in the Settings tab chooses what some gestures do. What one and two fingers do (click, drag, right click,
   scroll, zoom) cannot be changed, so no choice leaves a device without a click

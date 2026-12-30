@@ -2961,13 +2961,27 @@
   const nbAutoBox = $('nb-auto');
   const NB_AUTO_KEY = 'y2-remote.notebook.auto';
   try { nbAutoBox.checked = localStorage.getItem(NB_AUTO_KEY) === '1'; } catch (_) { /* private mode */ }
+  // A tap right after the page moved by itself was aimed at what was there before (web/autokbd.js createGuard)
+  const guard = window.Y2AutoKbd.createGuard({ now: () => performance.now() });
+  for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) {
+    window.addEventListener(t, (ev) => {
+      if (ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
+      if (!guard.drops(t, ev.pointerId, hudBar.contains(ev.target))) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (selftest && t === 'pointerdown') console.log('SELFTEST tap dropped: the page has just moved');
+    }, true);
+  }
+  // The clipboard row of the bar comes and goes with what is copied on the host, and moves the buttons below it
+  new MutationObserver(() => guard.moved('bar')).observe($('clip-bar'), { attributes: true, attributeFilter: ['hidden'] });
   autoKbd = window.Y2AutoKbd.create({
     show: () => {
       if (!window.Y2Layout.splitOf(null, true, nbRatio, window.innerWidth, window.innerHeight)) return false;
       setOwnKeyboard(true, true);
+      guard.moved('all');
       return true;
     },
-    hide: () => { if (nbOn) setOwnKeyboard(false, true); },
+    hide: () => { if (nbOn) { setOwnKeyboard(false, true); guard.moved('all'); } },
     isOpen: () => !!nbActive || document.activeElement === sink,
     busy: () => ptr.b !== 0 || touchRec.count > 0 || padTouches.size > 0,
   });
@@ -4389,7 +4403,11 @@
     scBar.textContent = '';
     for (const b of mine) {
       const el = rowButton(b.name || scLabel(b));
-      el.title = scLabel(b);
+      if (b.name) { // what it sends is always there to see: a name can say anything
+        const keys = document.createElement('small');
+        keys.textContent = scLabel(b);
+        el.append(keys);
+      }
       el.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();

@@ -89,6 +89,12 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := see("the keyboard opened", opened); err != nil {
 		return err
 	}
+	if err := tap(0.8); err != nil {
+		return err
+	}
+	if err := see("a tap right after that was aimed at something else", `tap dropped`); err != nil {
+		return err
+	}
 	if v, err := evaluate(ctx, cdp, `String(localStorage.getItem('y2-remote.notebook'))`); err != nil || v == "1" {
 		return fmt.Errorf("[auto keyboard] opened by itself, it should not be kept as the choice of the person (%q, %v)", v, err)
 	}

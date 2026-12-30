@@ -146,6 +146,24 @@ test('nothing moves while a second tap can still come or a finger is down', () =
   assert.deepEqual(s.did, []);
 });
 
+test('a tap right after the page moved by itself is dropped, with its click', () => {
+  let t = 1000;
+  const g = A.createGuard({ now: () => t });
+  assert.equal(g.drops('pointerdown', 1, false), false);
+  g.moved('all');
+  assert.equal(g.drops('pointerup', 1, false), false, 'a finger that was down before goes on');
+  t += A.SETTLE_MS - 1;
+  assert.equal(g.drops('pointerdown', 2, false), true);
+  t += 1;
+  assert.equal(g.drops('pointerdown', 3, false), false, 'the next one counts');
+  for (const type of ['pointermove', 'pointerup', 'click']) assert.equal(g.drops(type, 2, false), true, type);
+  assert.equal(g.drops('pointerdown', 2, false), false, 'the number is used again');
+
+  g.moved('bar');
+  assert.equal(g.drops('pointerdown', 4, false), false, 'only the bar moved');
+  assert.equal(g.drops('pointerdown', 5, true), true);
+});
+
 test('switched off, nothing happens, and switching off leaves no timer behind', () => {
   const r = rig(false);
   r.tapField(); r.a.key(); r.a.field(false); r.wait(5000);

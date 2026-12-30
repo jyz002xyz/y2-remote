@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -141,6 +142,9 @@ func runButtons(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	if len(g.Names) != 8 || !g.Shown || !g.FormGone || g.PanelScrolls || g.BarR > g.W+1 || g.BarB > g.H+1 {
 		return fmt.Errorf("[buttons] eight buttons do not fit, or one more can be made: %+v", g)
+	}
+	if !strings.Contains(g.Names[0], "Ctrl+Alt+Del") || g.Names[1] != "Super" {
+		return fmt.Errorf("[buttons] a button with a name should show its keys, too: %q", g.Names)
 	}
 	fmt.Printf("  ✔ [buttons] eight fit (%.0fx%.0f, the bar is %.0f px higher)\n", g.W, g.H, g.HudH-before.HudH)
 	if hudShots != "" {
