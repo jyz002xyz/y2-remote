@@ -2962,11 +2962,12 @@
   const NB_AUTO_KEY = 'y2-remote.notebook.auto';
   try { nbAutoBox.checked = localStorage.getItem(NB_AUTO_KEY) === '1'; } catch (_) { /* private mode */ }
   // A tap right after the page moved by itself was aimed at what was there before (web/autokbd.js createGuard)
-  const guard = window.Y2AutoKbd.createGuard({ now: () => performance.now() });
+  const guard = window.Y2AutoKbd.createGuard({ now: () => performance.now(),
+    drawn: (fn) => requestAnimationFrame(() => requestAnimationFrame(fn)) }); // the layout is done in the first one (queueLayout)
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) {
     window.addEventListener(t, (ev) => {
       if (ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
-      if (!guard.drops(t, ev.pointerId, hudBar.contains(ev.target))) return;
+      if (!guard.drops(t, ev.pointerId, ev.timeStamp, hudBar.contains(ev.target))) return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
       if (selftest && t === 'pointerdown') console.log('SELFTEST tap dropped: the page has just moved');

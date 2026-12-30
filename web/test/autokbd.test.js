@@ -164,20 +164,31 @@ test('connected again, an old text field is forgotten', () => {
 
 test('a tap right after the page moved by itself is dropped, with its click', () => {
   let t = 1000;
-  const g = A.createGuard({ now: () => t });
-  assert.equal(g.drops('pointerdown', 1, false), false);
+  const drawn = [];
+  const g = A.createGuard({ now: () => t, drawn: (fn) => drawn.push(fn) });
+  assert.equal(g.drops('pointerdown', 1, t, false), false);
   g.moved('all');
-  assert.equal(g.drops('pointerup', 1, false), false, 'a finger that was down before goes on');
-  t += A.SETTLE_MS - 1;
-  assert.equal(g.drops('pointerdown', 2, false), true);
-  t += 1;
-  assert.equal(g.drops('pointerdown', 3, false), false, 'the next one counts');
-  for (const type of ['pointermove', 'pointerup', 'click']) assert.equal(g.drops(type, 2, false), true, type);
-  assert.equal(g.drops('pointerdown', 2, false), false, 'the number is used again');
+  assert.equal(g.drops('pointerup', 1, t, false), false, 'a finger that was down before goes on');
+  t += 5000;
+  assert.equal(g.drops('pointerdown', 2, t, false), true, 'nothing of it could be seen yet');
+  drawn.shift()();
+  assert.equal(g.drops('pointerdown', 2, t + A.SETTLE_MS - 1, false), true);
+  const early = t + 10;
+  t += A.SETTLE_MS;
+  assert.equal(g.drops('pointerdown', 3, t, false), false, 'the next one counts');
+  assert.equal(g.drops('pointerdown', 6, early, false), true, 'the page was busy and gets to it only now');
+  for (const type of ['pointermove', 'pointerup', 'click']) assert.equal(g.drops(type, 2, t, false), true, type);
+  assert.equal(g.drops('pointerdown', 2, t, false), false, 'the number is used again');
 
   g.moved('bar');
-  assert.equal(g.drops('pointerdown', 4, false), false, 'only the bar moved');
-  assert.equal(g.drops('pointerdown', 5, true), true);
+  assert.equal(g.drops('pointerdown', 4, t, false), false, 'only the bar moved');
+  assert.equal(g.drops('pointerdown', 5, t, true), true);
+  g.moved('bar'); // again before it was drawn
+  drawn.shift()();
+  t += A.SETTLE_MS;
+  assert.equal(g.drops('pointerdown', 5, t, true), true, 'the second change was not seen yet');
+  drawn.shift()();
+  assert.equal(g.drops('pointerdown', 5, t + A.SETTLE_MS, true), false);
 });
 
 test('switched off, nothing happens, and switching off leaves no timer behind', () => {

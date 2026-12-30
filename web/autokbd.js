@@ -104,20 +104,26 @@
 
   const SETTLE_MS = 400; // less than the time in which a person sees what moved and aims again
 
-  // createGuard({ now }) drops the taps that were aimed at what was there before the page moved by itself, at a time that
-  // the host can choose: moved(where) is told what moved ('all', or 'bar' for the bar and its buttons only), and
-  // drops(type, id, inBar) says for each pointer event whether to ignore it. A finger is ignored until it is lifted, and
-  // so is its click. A finger that was down before goes on
+  // createGuard({ now, drawn }) drops the taps that were aimed at what was there before the page moved by itself, at a time
+  // that the host can choose: moved(where) is told what moved ('all', or 'bar' for the bar and its buttons only), and
+  // drops(type, id, at, inBar) says for each pointer event whether to ignore it; at: when it happened (its timeStamp, on
+  // the clock of now()). The page can be busy just then (it reads the dictionary for the keyboard), so the time counts
+  // from when the change could be seen, drawn(fn), and to when the finger came down, not to when the page got to it.
+  // A finger is ignored until it is lifted, and so is its click. A finger that was down before goes on
   function createGuard(o) {
-    const now = o.now || (() => Date.now());
     const until = { all: -Infinity, bar: -Infinity };
+    const last = { all: 0, bar: 0 };
     const dropped = new Set();
     return {
-      moved(where) { until[where] = now() + SETTLE_MS; },
-      drops(type, id, inBar) {
+      moved(where) {
+        until[where] = Infinity;
+        const n = ++last[where];
+        o.drawn(() => { if (n === last[where]) until[where] = o.now() + SETTLE_MS; });
+      },
+      drops(type, id, at, inBar) {
         if (type === 'pointerdown') {
           dropped.delete(id); // the browser may use a number again
-          if (now() < until.all || inBar && now() < until.bar) dropped.add(id);
+          if (at < until.all || inBar && at < until.bar) dropped.add(id);
         }
         return dropped.has(id);
       },

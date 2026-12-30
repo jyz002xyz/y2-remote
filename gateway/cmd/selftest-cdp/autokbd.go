@@ -92,7 +92,7 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := tap(0.8); err != nil {
 		return err
 	}
-	if err := see("a tap right after that was aimed at something else", `tap dropped`); err != nil {
+	if err := see("a tap right after that was aimed at something else", `tap dropped: .*`); err != nil {
 		return err
 	}
 	if v, err := evaluate(ctx, cdp, `String(localStorage.getItem('y2-remote.notebook'))`); err != nil || v == "1" {
