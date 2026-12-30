@@ -84,6 +84,10 @@ const (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == lockWatchArg { // before the settings are read: they may be why the helper does not run
+		lockWatch(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, os.Args[2])
+		return
+	}
 	defSock, err := ipc.DefaultSocketPath()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
