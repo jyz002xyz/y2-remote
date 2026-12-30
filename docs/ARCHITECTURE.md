@@ -74,7 +74,7 @@ never recorded.
   not show what is played (RFC 6562)
 - **Input and video come first.** Sound has a queue of its own of 200 ms, which drops the oldest, and a media stream of its own, so the
   browser does not delay the video to match it. When video had to be dropped, or 10 % of the sound packets are lost twice in a row,
-  sound pauses for 10 seconds and the device says so
+  sound pauses for 10 seconds and the device says so ("Sound paused"). The host goes on recording during the pause
 - **Turning it off for good**: `sound = false` in the gateway's configuration. It is also off with `helper-trust = low`.
   `sound = false` in the helper's configuration (`helper.conf`) makes the helper refuse, whatever the gateway asks for
 - Listening does not count as activity: the idle disconnect (section 6) also ends the sound
