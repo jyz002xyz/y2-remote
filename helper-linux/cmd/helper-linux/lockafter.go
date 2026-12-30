@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/helper-linux/internal/scene"
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 // Values of -lock-after-use: whether the desktop is locked when the last device has left. Off by default.
@@ -122,9 +123,13 @@ const lockNoteSuffix = ".lock-due"
 // cannot start would lock under the first.
 func lockNote(sock string) string { return sock + lockNoteSuffix }
 
-// readNote reads what keepNote wrote. The time is now if a device was connected until the end.
+// readNote reads what keepNote wrote. The time is now if a device was connected until the end. What somebody else put
+// there, in a directory that others can write to, is no note.
 func readNote(path string) (left time.Time, ok bool) {
-	b, err := os.ReadFile(path)
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() { // opening a pipe would wait
+		return time.Time{}, false
+	}
+	b, err := safefile.ReadFile(path)
 	if err != nil {
 		return time.Time{}, false
 	}

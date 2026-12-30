@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -366,6 +367,25 @@ func TestLockAfterUseNoteTime(t *testing.T) {
 		time.Sleep(2 * lockSettle)
 		if _, ok := readNote(e.h.after.note); !ok {
 			t.Errorf("%s: the note is gone", name)
+		}
+	}
+}
+
+// Only a file that the helper itself can have written is a note
+func TestLockNoteOnlyOwnFile(t *testing.T) {
+	dir := t.TempDir()
+	real, link, pipe := filepath.Join(dir, "real"), filepath.Join(dir, "link"), filepath.Join(dir, "pipe")
+	if err := errors.Join(os.WriteFile(real, nil, 0o600), os.Symlink(real, link), syscall.Mkfifo(pipe, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{real: true, link: false, pipe: false, dir: false} {
+		if _, ok := readNote(path); ok != want {
+			t.Errorf("%s: %v", filepath.Base(path), ok)
+		}
+	}
+	if os.Getuid() != 0 { // a file of root
+		if _, ok := readNote("/etc/hostname"); ok {
+			t.Error("took a file of somebody else for a note")
 		}
 	}
 }

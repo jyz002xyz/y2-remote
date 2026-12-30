@@ -374,6 +374,27 @@ func TestTailPortForeignAddress(t *testing.T) {
 	b.wait(t, "open", "open")
 }
 
+// The other network does not get as far as the login page until the next look at the address: the first connection counts
+func TestTailPortForeignConnection(t *testing.T) {
+	b := newBothTest(t)
+	b.tail.recheck = time.Hour
+	b.ip.Store(ptr(net.ParseIP(tailTest).To4()))
+	b.start(t)
+	b.wait(t, "open", "open")
+	if x := b.get(tailTest); x != tailTest {
+		t.Fatalf("Tailscale: %q", x)
+	}
+	b.ip.Store(nil)
+	b.foreign.Store(ptr("eth0"))
+	if x := b.get(tailTest); x != "closed" {
+		t.Errorf("answered to another network: %q", x)
+	}
+	b.wait(t, "no_tailscale_address", "open")
+	if b.audited(t, "not_tailscale") != 1 {
+		t.Error("not in the audit log")
+	}
+}
+
 // Many connections over one network do not push out those of the other one
 func TestBothNetworksLimits(t *testing.T) {
 	b := newBothTest(t)

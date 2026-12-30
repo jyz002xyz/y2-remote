@@ -310,8 +310,8 @@ rp-id = rd.example.net
 allow-host = host1.rd.example.net
 ```
 
-Both use the same ports. If Tailscale stops and its address turns up in another network, the gateway notices within 10 seconds and
-closes that side; until then, the login page can be reached from there. Leave out `ice-ip`. What to think of before you allow a LAN,
+Both use the same ports. If Tailscale stops and its address turns up in another network, the gateway closes that side
+within 10 seconds, or at the first connection, which gets no answer. Leave out `ice-ip`. What to think of before you allow a LAN,
 and the firewall, are as for the LAN alone.
 
 **Keep one name.** The certificate and the passkeys then stay as they are, and bookmarks and logins are shared between home and elsewhere:

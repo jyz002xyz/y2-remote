@@ -27,7 +27,8 @@ function page({ mobile = false, refuse = false, connected = true } = {}) {
   };
   document.createElement = () => audio;
   const navigator = { audioSession: { type: 'auto' } };
-  const window = { matchMedia: () => ({ matches: mobile }) };
+  const media = Object.assign(element(), { matches: mobile });
+  const window = { matchMedia: () => media };
   vm.runInNewContext(src, { window, document, navigator, MediaStream: class {} });
   const p = { box: element(), row: element(), mark: element(), note: element(), sent: [], document, audio, navigator, window, connected };
   p.snd = window.Y2Sound.create({
@@ -36,6 +37,7 @@ function page({ mobile = false, refuse = false, connected = true } = {}) {
     send: (on) => { if (p.connected) p.sent.push(on); return p.connected; },
   });
   p.flip = (on) => { p.box.checked = on; p.box.fire('change'); };
+  p.becomes = (phone) => { media.matches = phone; media.fire('change'); };
   p.hide = (yes) => { document.visibilityState = yes ? 'hidden' : 'visible'; document.fire('visibilitychange'); };
   return p;
 }
@@ -167,6 +169,27 @@ test('a phone that is put away stops the sound; a computer does not', () => {
   d.hide(true);
   assert.deepEqual(d.sent, [true]);
   assert.equal(d.audio.paused, false);
+});
+
+test('a tablet that loses or gets its keyboard is judged by what it is now', () => {
+  const p = page();
+  p.snd.track({});
+  p.flip(true);
+  p.becomes(true);
+  assert.deepEqual(p.sent, [true], 'the page is seen');
+  p.hide(true);
+  assert.deepEqual(p.sent, [true, false]);
+  p.becomes(false);
+  assert.deepEqual(p.sent, [true, false], 'still put away');
+  p.hide(false);
+  assert.deepEqual(p.sent, [true, false, true]);
+  p.hide(true);
+  assert.deepEqual(p.sent, [true, false, true], 'with the keyboard, it goes on');
+  p.becomes(true); // taken off while the page is hidden
+  assert.deepEqual(p.sent, [true, false, true, false]);
+  assert.equal(p.audio.paused, true);
+  p.hide(false);
+  assert.deepEqual(p.sent, [true, false, true, false, true]);
 });
 
 test('switched off while the phone is put away: it does not come back', () => {

@@ -28,7 +28,8 @@
     let slow = false;    // paused: the connection is too slow
     let away = false;    // paused: the page is hidden on a phone or tablet
     // A phone or tablet that is put away stops listening. On a computer, sound goes on behind other windows
-    const mobile = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+    // (asked each time: a tablet can get a keyboard with a trackpad, and lose it again)
+    const mobile = window.matchMedia('(hover: none) and (pointer: coarse)');
 
     // On an iPhone, sound of the type "playback" is heard also with the ring switch off, and stops other apps' sound
     function session(type) {
@@ -71,13 +72,20 @@
     }
 
     o.box.addEventListener('change', () => set(o.box.checked));
-    document.addEventListener('visibilitychange', () => {
-      away = mobile && document.visibilityState === 'hidden';
-      if (!mobile || !wanted) return;
+    // putAway stops the sound when a phone or tablet is hidden, and starts it when the page is seen again. What the device
+    // is matters only for stopping: the page may be seen again with a keyboard that was attached meanwhile
+    function putAway() {
+      const now = document.visibilityState === 'hidden' && (away || mobile.matches);
+      if (now === away) return;
+      away = now;
+      if (!wanted) return;
       if (away) audio.pause();
       else play();
       o.send(!away);
-    });
+    }
+    document.addEventListener('visibilitychange', putAway);
+    // The keyboard is taken off while the page is hidden
+    if (mobile.addEventListener) mobile.addEventListener('change', putAway);
 
     return {
       // allow: what /api/session says; before the connection is made

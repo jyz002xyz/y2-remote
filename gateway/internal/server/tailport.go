@@ -150,7 +150,8 @@ func (s *Server) tailOnce(ctx context.Context, serve func(net.Listener) error) (
 	if err != nil {
 		return "cannot_listen", err
 	}
-	l = netutil.CloseWithConns(l)
+	moved := make(chan string, 1)
+	l = netutil.CloseWithConns(&ownedListener{Listener: l, moved: moved, foreign: func() string { return t.foreign(ip) }})
 	e, err := rtc.NewEngine(ip, s.cfg.ICEPort)
 	if err != nil {
 		_ = l.Close()
@@ -177,15 +178,20 @@ func (s *Server) tailOnce(ctx context.Context, serve func(net.Listener) error) (
 	go func() { served <- serve(l) }()
 	tick := time.NewTicker(t.recheck)
 	defer tick.Stop()
+	notOurs := func(in string) (string, error) {
+		return "not_tailscale", fmt.Errorf("the address %s now belongs to the network interface %s, which is not Tailscale's", ip, in)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case err := <-served:
 			return "listener_failed", err
+		case in := <-moved:
+			return notOurs(in)
 		case <-tick.C:
 			if in := t.foreign(ip); in != "" {
-				return "not_tailscale", fmt.Errorf("the address %s now belongs to the network interface %s, which is not Tailscale's", ip, in)
+				return notOurs(in)
 			}
 			// Only a new address that is certain, while the old one is gone, is a reason to listen anew
 			if !t.present(ip) {
@@ -193,6 +199,33 @@ func (s *Server) tailOnce(ctx context.Context, serve func(net.Listener) error) (
 					return "address_changed", nil
 				}
 			}
+		}
+	}
+}
+
+// ownedListener looks at the address for every connection, before anything is answered: the look every tailPortRecheck
+// alone would let the devices of another network reach the login page until then. (Binding the socket to Tailscale's
+// interface would shut out this machine itself, whose browser may use the address, too.)
+type ownedListener struct {
+	net.Listener
+	foreign func() string
+	moved   chan<- string // told once, so that the port is closed
+}
+
+func (l *ownedListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		in := l.foreign()
+		if in == "" {
+			return c, nil
+		}
+		_ = c.Close()
+		select {
+		case l.moved <- in:
+		default:
 		}
 	}
 }
