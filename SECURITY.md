@@ -39,8 +39,9 @@ Against requests arriving over the network, the security boundary is passkeys (W
 ### Risks when you use it, and what you can do
 
 What can happen in normal use. Nothing here makes it impossible: "Less likely" lists what makes it happen less often,
-"Less damage" what limits the effect once it has happened. The lines "On your own network" matter only if you have set `allow-network`;
-the gateway then listens on that VPN or LAN instead of Tailscale.
+"Less damage" what limits the effect once it has happened. The lines "On your own network" matter only if the gateway listens on
+a VPN or LAN that you allowed (`allow-network`): instead of Tailscale with `listen = network:<port>`, or in addition to it with
+`also-listen = network`. In the second case, what is said about Tailscale applies as well.
 
 1. **Your computer's name becomes public.** A certificate from Tailscale or a public certificate authority is recorded in a public log
    (Certificate Transparency). The name can tell others who you are or what the computer is for. The name alone lets nobody
@@ -81,13 +82,13 @@ the gateway then listens on that VPN or LAN instead of Tailscale.
 10. **You install a fake package**
     - Less likely: download only from this repository's Releases, and check the file with `gh attestation verify` ([Installation](README.md#installation-packages)). `SHA256SUMS` alone does not show a fake
 11. **It is used in a way it is not made for**: on the public internet, or one host shared by several people. The protections above assume neither
-12. **Whoever is connected hears the person at the host**: their calls, notification sounds and videos. Only after switching the sound on, but the host shows little of it ([ARCHITECTURE.md](docs/ARCHITECTURE.md#sound))
+12. **Whoever is connected hears what the host plays**: the calls, notification sounds and videos of the person in front of it. Only after switching the sound on, but the host shows little of it ([ARCHITECTURE.md](docs/ARCHITECTURE.md#sound))
     - Less likely: if other people use the host, turn the sound off for good with `sound = false`
     - Less damage: the microphone is never recorded, and the audit log records when a device listened
 
 The protections come in this order:
 
-1. Others cannot reach it: it listens only on loopback and the Tailscale address, or on the VPN or LAN you allowed. In a LAN this
+1. Others cannot reach it: it listens only on loopback, the Tailscale address, and the VPN or LAN you allowed. In a LAN this
    protection is weaker: it limits where it can be reached from, but not which devices there reach it. The next two then matter more
 2. Whoever reaches it cannot log in without a passkey
 3. Flaws in both are reduced by review and by updates, never to zero

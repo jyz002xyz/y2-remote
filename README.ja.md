@@ -31,6 +31,8 @@ y2-remote が提供するのは、リモートデスクトップの機能だけ�
 | ログイン画面にアクセスできるデバイス | 自分の tailnet のデバイス | **そのネットワークのすべてのデバイス** |
 | 設定方法 | このドキュメントの手順 | [自分の VPN で使う](docs/CONFIGURATION.ja.md#自分の-vpn-で使うwireguard)、[自分の LAN で使う](docs/CONFIGURATION.ja.md#自分の-lan-で使うwi-fi有線)（Linux のみ） |
 
+Linux では、両方を同時に使用することもできます（[家では LAN、外では Tailscale で使う](docs/CONFIGURATION.ja.md#家では-lan外では-tailscale-で使う)）。
+
 ## 表示言語
 
 ブラウザの画面、設定アプリ、`y2-remotectl` は、ブラウザやシステムの言語が日本語の場合は日本語で、それ以外の場合は英語で表示されます。

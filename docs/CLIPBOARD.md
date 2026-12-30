@@ -204,8 +204,8 @@ On macOS:
 
 ### Files from the client to the host
 
-- Saved in a dedicated folder readable and writable only by the user (0700): Linux `$XDG_DOWNLOAD_DIR/y2-remote`
-  (`~/Downloads/y2-remote`), macOS `~/Downloads/y2-remote`, Windows `%USERPROFILE%\Downloads\y2-remote` (DACL: the user,
+- Saved in a dedicated folder readable and writable only by the user (0700): Linux `~/Downloads/y2-remote`
+  (always this path, also if the desktop's download folder has another name), macOS `~/Downloads/y2-remote`, Windows `%USERPROFILE%\Downloads\y2-remote` (DACL: the user,
   SYSTEM, Administrators). With the helper's systemd sandbox drop-in, this folder is added to `ReadWritePaths`
 - File names: on macOS normalized to Unicode NFC (Linux and Windows keep the form they receive); path separators (`/`,
   `\`), `..`, control characters and characters invalid on the host are removed or replaced; a leading `.` becomes `_` (no hidden files); trailing dots and spaces and Windows reserved names

@@ -21,9 +21,11 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
   [PLATFORMS.md, section 3](PLATFORMS.md#3-gateway-differences-between-operating-systems)
 - With `-config <path>`, only that file is read instead of 1 and 2. `-config none` reads no configuration file (for testing)
 - The format is one `key = value` per line. Keys are the flag names (without the leading `-`). Lines starting with `#` and empty lines are ignored.
+  A `#` later in a line does not start a comment: it becomes part of the value.
   The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines; for these, a later file adds to the earlier one instead of overriding it
 - Startup is refused (exit code 2; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
-  a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself
+  a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself.
+  If the gateway cannot use a value (a `listen` address that is not allowed, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again
 - The files that were read are shown in the "configuration files" line of the startup log
 - If the directory holding a file that was read is writable by others (for example a `~/.config/y2-remote` made by hand with umask 002), startup continues but the log has a "configuration file directory is not private" warning; fix it with `chmod go-w`. When the gateway itself writes the file (the settings feature), it makes the directory 0700 (removes group and other permissions) and refuses to write through a symbolic link
 - `y2-remote-gateway check-config [flags]` reads the configuration files and flags as the gateway would and prints, as JSON, the settings that would take effect (with `tailscale` resolved, and the effective TLS files, ICE address, allowed Origins and idle timing), and what a logged-in client receives (`effective.client`: the keyboard layout and the device defaults). It also reads the TLS certificate. It does not listen or touch the running gateway; the exit code is 0 if the gateway could start with these settings
@@ -63,7 +65,7 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 
 | Key | Default | Description |
 |---|---|---|
-| `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual` |
+| `capture` | `auto` | `auto` (virtual monitor if there is no physical monitor), `monitor`, `virtual`. The user unit starts the helper with `-capture auto`, which takes precedence: to use another value, change `ExecStart` in a drop-in |
 | `virtual-size` | `1280x720` | Size of the virtual monitor, unless the device asks for its own ([The size of the screen](ARCHITECTURE.md#the-size-of-the-screen)) |
 | `monitor` | primary monitor | Connector name of the physical monitor (e.g. `eDP-1`) |
 | `fps`・`bitrate`・`max-width` | `30`・`4000`・`0` | Video fps, x264enc target bitrate (kbps), width to scale down to |
@@ -83,6 +85,8 @@ with your password. If a device comes back before that (you loaded the page agai
 
 - When the helper is stopped or restarted while a device is connected, or in that minute, it locks at once. If it ended without locking (it
   crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started
+- If you stop the sharing on the host while a device is connected (the stop button in the top bar), it locks a minute later, too
+- If a lock is due but the helper cannot start because of a wrong setting, it locks before it ends
 - **The desktop in front of the machine is never locked**: GNOME does not share that one while it is locked, so nobody could connect until
   someone had unlocked it at the machine. Lock it yourself, or let GNOME do it (Settings → Privacy & Security → Screen Lock). If the helper
   runs in that desktop, the setting does nothing, and the log says so when the gateway connects
@@ -120,6 +124,7 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   would then fail to start with status 226/NAMESPACE). Run this in the source tree, or in `/usr/share/doc/y2-remote` when installed from the package:
 
   ```sh
+  mkdir -p ~/Downloads && mkdir -p -m 0700 ~/Downloads/y2-remote   # files from devices; it must exist before the helper starts
   mkdir -p ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
   cp deploy/systemd-user/y2-remote-gateway-sandbox.conf ~/.config/systemd/user/y2-remote-gateway.service.d/sandbox.conf
   cp deploy/systemd-user/y2-remote-helper-sandbox.conf ~/.config/systemd/user/y2-remote-helper.service.d/sandbox.conf
@@ -129,7 +134,8 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   ```
 
   With them, the gateway can write only to the runtime directory, `~/.config/y2-remote` and `~/.local/state/y2-remote`;
-  the helper only to the runtime directory, `~/.local/state/y2-remote` and `~/.cache` (GStreamer and driver caches)
+  the helper only to the runtime directory, `~/.local/state/y2-remote`, `~/.cache` (GStreamer and driver caches) and
+  `~/Downloads/y2-remote` (files received from devices; if the folder did not exist when the helper started, it refuses them)
 
   When y2-remote was installed from the package, a service with this drop-in refuses to start: `config file /etc/y2-remote/… is owned by
   uid 65534`. Inside the user namespace root's files show no owner that could be checked. Let the service read only a
@@ -245,9 +251,12 @@ never enough: the network has to be recognized, and as long as it is not, the ga
 1. While connected to the network, run `y2-remote-gateway networks`. It prints a line for each network that can be allowed:
 
    ```ini
-   allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666                            # Wi-Fi
-   allow-network = 192.168.1.0/24 nm:9a7b5c3d-1111-2222-3333-444455556666 router:02:00:5e:10:00:01   # wired
-   allow-network = 192.168.1.0/24 if:enp3s0 router:02:00:5e:10:00:01                                 # wired, without NetworkManager
+   # Wi-Fi
+   allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666
+   # wired
+   allow-network = 192.168.1.0/24 nm:9a7b5c3d-1111-2222-3333-444455556666 router:02:00:5e:10:00:01
+   # wired, without NetworkManager
+   allow-network = 192.168.1.0/24 if:enp3s0 router:02:00:5e:10:00:01
    ```
 
 2. Put one of them into `gateway.conf` with `listen = network:8443`, `rp-id` and `allow-host` as for a VPN. Make the host's name point to
@@ -294,7 +303,8 @@ Tailscale is off. Add two lines to the direct TLS setup above:
 ```ini
 listen = tailscale:8443
 also-listen = network
-allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666     # a line from y2-remote-gateway networks
+# a line from y2-remote-gateway networks
+allow-network = 192.168.1.0/24 nm:3f0c1f0e-1111-2222-3333-444455556666
 rp-id = rd.example.net
 allow-host = host1.rd.example.net
 ```

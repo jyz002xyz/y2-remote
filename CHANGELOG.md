@@ -6,8 +6,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 ## 0.1.0-rc.5
 
-The fifth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and that there is a
-package for Windows. To update on Linux, install the new .deb in the same way and restart the services as your user
+The fifth trial version. The limits of 0.1.0-rc.1 still apply, except that Linux hosts do not need Tailscale and can send their sound,
+and that there is a package for Windows. To update on Linux, install the new .deb in the same way and restart the services as your user
 ([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
 
 - `also-listen = network` listens on Tailscale and on your LAN or VPN at the same time, so that a device at home connects without Tailscale
@@ -18,7 +18,7 @@ package for Windows. To update on Linux, install the new .deb in the same way an
 - **The own keyboard behaves differently.** A slide on the keys now moves the pointer, and a tap right after it clicks. The trackpad below the
   keys is a low bar, and the keys are taller ([Client](docs/SETTINGS.md#8-client)). To have it as it was, set "Slide on the keys" to "Types
   English words" and "Trackpad" to "Full height" in the Settings tab. Swipe typing now works only with that choice
-- "Fit to this device" in the Settings tab gives a host without a monitor a screen in the shape of your phone, tablet or window, with
+- "Fit to this device" in the Settings tab gives a headless session a screen in the shape of your phone, tablet or window, with
   text that can be read, also after turning the device. Off by default. Windows that had to shrink do not grow back
   ([The size of the screen](docs/ARCHITECTURE.md#the-size-of-the-screen)). Linux only
 - `lock-after-use = headless` in `helper.conf` locks a headless session a minute after the last device has left; you unlock it from a device.

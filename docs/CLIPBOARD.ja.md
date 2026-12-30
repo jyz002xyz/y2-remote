@@ -204,7 +204,7 @@ macOS では、次のように動きます。
 ### 端末からホストへ送ったファイル
 
 - **保存先**は、そのユーザーだけが読み書きできる専用のフォルダーです（0700）。ヘルパーに systemd のサンドボックスのドロップインを使うときは、このフォルダーを `ReadWritePaths` に加えます
-  - Linux：`$XDG_DOWNLOAD_DIR/y2-remote`（`~/Downloads/y2-remote`）
+  - Linux：`~/Downloads/y2-remote`（デスクトップのダウンロードフォルダーが別の名前でも、この場所です）
   - macOS：`~/Downloads/y2-remote`
   - Windows：`%USERPROFILE%\Downloads\y2-remote`（DACL で許可するのは、ユーザー、SYSTEM、Administrators）
 - **ファイル名**は、次のように直します
