@@ -245,6 +245,12 @@ func runGateway() int {
 		return nil
 	}
 
+	// Before anything that the file says is used, the place of the audit log included
+	ofService := conffile.ServiceWritten("gateway", os.Args[1:])
+	if ofService != "" && !checkConfig {
+		fmt.Fprintf(os.Stderr, "refusing to start: %s belongs to the service y2-remote-gateway; start that service, or give a file of your own with -config\n", ofService)
+		return conffile.ExitCode
+	}
 	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
 	if err != nil {
 		_ = openAudit()
@@ -274,7 +280,7 @@ func runGateway() int {
 		return conffile.ExitCode
 	}
 	if checkConfig {
-		return printConfig(confFiles, allowHosts, allowNetwork)
+		return printConfig(confFiles, allowHosts, allowNetwork, ofService != "")
 	}
 	if shellService {
 		// The gateway checks these settings, too; here they decide which Origins are accepted
@@ -417,7 +423,19 @@ func runGateway() int {
 // printConfig prints, as JSON, the settings the gateway would run with (after the configuration files and the command
 // line, with tailscale resolved and the effective TLS files, idle timing, ICE address and allowed Origins), and checks
 // them the way startup does, including reading the TLS certificate. It returns 0 if the gateway could start with them.
-func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
+// ofService: another account wrote them (conffile.ServiceWritten), so only files on this computer are opened.
+func printConfig(confFiles []string, allowHosts, allowNetwork []string, ofService bool) int {
+	mayOpen := func(paths ...string) error {
+		if !ofService {
+			return nil
+		}
+		for _, p := range paths {
+			if err := checkLocalPath(p); err != nil {
+				return fmt.Errorf("not opened, because the gateway's service account can write the settings: %w", err)
+			}
+		}
+		return nil
+	}
 	values := map[string]any{}
 	flag.VisitAll(func(f *flag.Flag) {
 		if f.Name == conffile.FlagName {
@@ -512,15 +530,20 @@ func printConfig(confFiles []string, allowHosts, allowNetwork []string) int {
 		}
 	}
 	if code == 0 && cert != "" {
-		c, err := tlscert.Load(cert, key, time.Now())
-		if err != nil {
+		if err := mayOpen(cert, key); err != nil {
+			problem(err)
+		} else if c, err := tlscert.Load(cert, key, time.Now()); err != nil {
 			problem(err)
 		} else if doc.cert = c; c.Leaf != nil {
 			eff["tls_names"] = c.Leaf.DNSNames
 			eff["tls_not_after"] = c.Leaf.NotAfter.UTC().Format(time.RFC3339)
 		}
 	}
-	if fi, err := os.Stat(get("web")); (err != nil || !fi.IsDir()) && code == 0 {
+	if err := mayOpen(get("web")); err != nil {
+		if code == 0 {
+			problem(err)
+		}
+	} else if fi, err := os.Stat(get("web")); (err != nil || !fi.IsDir()) && code == 0 {
 		problem(fmt.Errorf("web directory not found: %s", get("web")))
 	}
 	if checkDoctor {

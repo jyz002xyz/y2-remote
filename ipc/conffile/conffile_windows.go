@@ -59,6 +59,29 @@ func checkFileSecurity(f *os.File, path string, _ os.FileInfo) error {
 	return nil
 }
 
+// serviceCanWrite reports whether the gateway's service account can write the configuration file path or put another one
+// in its place, and this process is not that account (see ServiceWritten).
+func serviceCanWrite(path string) bool {
+	if _, err := os.Stat(path); err != nil {
+		return false // nothing is read from it
+	}
+	svc, err := winacl.ServiceSID(safefile.GatewayServiceName)
+	if err != nil || winacl.IsSelf(svc) {
+		return false
+	}
+	notService := func(sid *windows.SID) bool { return !sid.Equals(svc) }
+	for _, p := range []string{path, filepath.Dir(path)} {
+		sec, err := winacl.OfPath(p)
+		if err != nil {
+			continue // Load reads its security again, and refuses the file
+		}
+		if sec.Owner != nil && sec.Owner.Equals(svc) || len(sec.WritableByOthers(notService)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // dirWarnings returns the warnings for the directory dir of the loaded file path (see DirWarnings).
 func dirWarnings(dir, path string, _ os.FileInfo) []string {
 	sec, err := winacl.OfPath(dir)

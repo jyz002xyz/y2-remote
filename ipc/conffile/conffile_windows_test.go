@@ -129,8 +129,18 @@ func TestLoadServiceAccountWindows(t *testing.T) {
 			if w := DirWarnings([]string{p}); (len(w) == 0) != c.ok {
 				t.Errorf("warnings %q, want none: %v", w, c.ok)
 			}
-			setDACL(t, dir, "D:P(A;OICI;FA;;;"+me+")")
+			args := []string{"-config=" + p}
+			if got := ServiceWritten("gateway", args) != ""; got != (c.sid == gw.String()) {
+				t.Errorf("ServiceWritten: %v", got)
+			}
 			setDACL(t, p, "D:P(A;;FA;;;"+me+")")
+			if got := ServiceWritten("gateway", args) != ""; got != (c.sid == gw.String()) {
+				t.Errorf("ServiceWritten, only the directory: %v", got)
+			}
+			setDACL(t, dir, "D:P(A;OICI;FA;;;"+me+")")
+			if got := ServiceWritten("gateway", args); got != "" {
+				t.Errorf("ServiceWritten without the service: %q", got)
+			}
 		})
 	}
 }

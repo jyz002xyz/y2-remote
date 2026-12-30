@@ -5,11 +5,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 
@@ -53,6 +58,41 @@ func runAsService() (bool, int) {
 		return true, 1
 	}
 	return true, s.code
+}
+
+// checkLocalPath refuses a path that leads, or could lead, off this computer: a share, a device path, or a link or
+// junction on the way. An administrator who opened it would sign in there. For paths that the service's account chose.
+func checkLocalPath(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	vol := filepath.VolumeName(abs)
+	if len(vol) != 2 || vol[1] != ':' {
+		return fmt.Errorf("%s is not on a drive of this computer", path)
+	}
+	root, err := windows.UTF16PtrFromString(vol + `\`)
+	if err != nil {
+		return err
+	}
+	if t := windows.GetDriveType(root); t != windows.DRIVE_FIXED && t != windows.DRIVE_REMOVABLE {
+		return fmt.Errorf("%s is not on a drive of this computer", path)
+	}
+	at := vol + `\`
+	for _, part := range strings.Split(strings.TrimPrefix(abs, at), `\`) {
+		at = filepath.Join(at, part)
+		fi, err := os.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // opening it says so
+		}
+		if err != nil {
+			return err
+		}
+		if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return fmt.Errorf("%s goes through the link %s", path, at)
+		}
+	}
+	return nil
 }
 
 type gatewayService struct {

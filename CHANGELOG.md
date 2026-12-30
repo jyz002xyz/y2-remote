@@ -17,6 +17,12 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   with exit code 78 instead of 2. The change needs `systemctl --user daemon-reload` after the update, as in the instructions
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
+- A tablet whose keyboard was taken off after the page was opened now stops the sound in the background, like any other tablet
+- With `also-listen`, the gateway looks at the owner of its Tailscale address at every connection, not only every 10 seconds
+- A settings change on trial: if you write the previous settings back into the file yourself and then choose to keep the change, the status
+  now says that the file was edited. It said "reverted" while the new settings were still in use
+- Windows: `gateway.exe`, run by hand, does not start with the service's settings, and its `check-config` and `doctor` open only files on
+  this computer for them ([Configuration](docs/CONFIGURATION.md))
 
 ## 0.1.0-rc.5
 

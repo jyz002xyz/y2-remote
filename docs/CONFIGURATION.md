@@ -29,6 +29,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 - The files that were read are shown in the "configuration files" line of the startup log
 - If the directory holding a file that was read is writable by others (for example a `~/.config/y2-remote` made by hand with umask 002), startup continues but the log has a "configuration file directory is not private" warning; fix it with `chmod go-w`. When the gateway itself writes the file (the settings feature), it makes the directory 0700 (removes group and other permissions) and refuses to write through a symbolic link
 - `y2-remote-gateway check-config [flags]` reads the configuration files and flags as the gateway would and prints, as JSON, the settings that would take effect (with `tailscale` resolved, and the effective TLS files, ICE address, allowed Origins and idle timing), and what a logged-in client receives (`effective.client`: the keyboard layout and the device defaults). It also reads the TLS certificate. It does not listen or touch the running gateway; the exit code is 0 if the gateway could start with these settings
+- Windows: the service's account can write `%ProgramData%\y2-remote\gateway.conf`. When you run `gateway.exe` yourself, `check-config` and `doctor` open only files on a drive of this computer that such a file names, without following links, and the gateway does not start with it. Start the service instead, or give a file of your own with `-config`
 
 ### Gateway keys
 

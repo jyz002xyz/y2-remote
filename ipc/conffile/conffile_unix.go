@@ -25,6 +25,9 @@ func checkFileSecurity(_ *os.File, path string, st os.FileInfo) error {
 	return nil
 }
 
+// serviceCanWrite: only on Windows does the gateway have an account of its own.
+func serviceCanWrite(string) bool { return false }
+
 // dirWarnings returns the warnings for the directory dir of the loaded file path (see DirWarnings).
 func dirWarnings(dir, path string, di os.FileInfo) []string {
 	var out []string

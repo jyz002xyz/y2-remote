@@ -132,6 +132,25 @@ func Load(fset *flag.FlagSet, name string, args []string) ([]string, error) {
 	return loaded, nil
 }
 
+// ServiceWritten returns the first configuration file that Load would read and that the gateway's Windows service can
+// write, or "" if there is none or this process is that service. Another account, an administrator for example, does not
+// act on what such a file says with its own rights. Always "" on other systems.
+func ServiceWritten(name string, args []string) string {
+	paths := Paths(name)
+	if p, ok := ExplicitPath(args); ok {
+		if p == None || p == "" {
+			return ""
+		}
+		paths = []string{p}
+	}
+	for _, p := range paths {
+		if serviceCanWrite(p) {
+			return p
+		}
+	}
+	return ""
+}
+
 // checkOwner checks the file's owner and permissions.
 func checkOwner(f *os.File, path string) error {
 	st, err := f.Stat()

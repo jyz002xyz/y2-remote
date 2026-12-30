@@ -11,6 +11,9 @@ import (
 // (systemd and launchd start it as a plain process).
 func runAsService() (bool, int) { return false, 0 }
 
+// checkLocalPath matters only on Windows (see conffile.ServiceWritten).
+func checkLocalPath(string) error { return nil }
+
 // runServiceLayout exists only on Windows.
 func runServiceLayout([]string) int {
 	fmt.Fprintln(os.Stderr, "gateway service-layout is for Windows only")
