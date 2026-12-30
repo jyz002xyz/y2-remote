@@ -103,7 +103,13 @@ func relayJS(port int) string {
 	    f[5] = '%d';
 	    return add.call(this, { ...c, candidate: f.join(' ') });
 	  };
-	  Object.defineProperty(P, 'onicecandidate', { set() {}, get() { return null; } });
+	  // The answer can have the gateway's address too, if it was found by then. It also comes as a candidate of its own.
+	  // Left in, Chrome goes around the relay when that stops
+	  const remote = P.setRemoteDescription;
+	  P.setRemoteDescription = function (d) {
+	    return remote.call(this, { type: d.type, sdp: d.sdp.replace(/a=(candidate:.*|end-of-candidates)\r\n/g, '') });
+	  };
+	  Object.defineProperty(P, 'onicecandidate',{ set() {}, get() { return null; } });
 	  Object.defineProperty(P, 'onconnectionstatechange', { set(f) {
 	    this.addEventListener('connectionstatechange', (ev) => { if (!o.blind || this.connectionState !== 'disconnected') f(ev); });
 	  } });
@@ -330,7 +336,13 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := errors.Join(blind(c.blind), js(`(window.__y2Toasts.length = 0, 'ok')`)); err != nil {
 			return err
 		}
-		back, err = interrupt(true, false, nil, func() error { return js(pasteTextJS(strings.Repeat("p", c.size))) }, nil)
+		var noticed func() error
+		if !c.blind { // a paste this short is done before a page that notices late
+			noticed = func() error {
+				return soon([]check{{"the page noticed the interruption, too", regexp.MustCompile(`^SELFTEST state=disconnected$`)}})
+			}
+		}
+		back, err = interrupt(true, false, nil, func() error { return js(pasteTextJS(strings.Repeat("p", c.size))) }, noticed)
 		if err != nil {
 			return err
 		}
@@ -393,7 +405,11 @@ func runInterrupt(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// 6. That connection is one of an older page. It keeps the behaviour it had: old input arrives, nothing is held
+	// 6. That connection is one of an older page. It keeps the behaviour it had: old input arrives, nothing is held.
+	// Only the gateway notices: a page that does, sends nothing until it is connected again, and the key would be lost
+	if err := blind(true); err != nil {
+		return err
+	}
 	back, err = interrupt(true, false, nil, func() error { return press("o") }, nil)
 	if err != nil {
 		return err

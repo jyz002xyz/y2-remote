@@ -19,8 +19,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - "Fit to this device" in the Settings tab gives a host without a monitor a screen in the shape of your phone, tablet or window, with
   text that can be read, also after turning the device. Off by default. Windows that had to shrink do not grow back
   ([The size of the screen](docs/ARCHITECTURE.md#the-size-of-the-screen)). Linux only
-- `lock-after-use` in `helper.conf` locks the desktop a minute after the last device has left. It is off by default. Read
-  [Locking after use](docs/CONFIGURATION.md#locking-after-use) first: the desktop in front of the machine can then only be unlocked there. Linux only
+- `lock-after-use = headless` in `helper.conf` locks a headless session a minute after the last device has left; you unlock it from a device.
+  It is off by default, and never locks the desktop in front of the machine
+  ([Locking after use](docs/CONFIGURATION.md#locking-after-use)). Linux only
 - "Buttons…" in the Settings tab puts your own buttons for shortcuts under the bar's buttons, for each operating system of the host
   ([Client](docs/SETTINGS.md#8-client))
 - "Open by itself" in the Settings tab: the page's own keyboard opens when you tap into a text field of the host, and closes when you
@@ -36,6 +37,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   pictures or files ([Clipboard](docs/CLIPBOARD.md))
 - Headless sessions: the first tap after connecting now arrives. It was always lost before
 - A configuration file that you edited after a change of the settings is no longer overwritten when that change is undone
+- The check that a Tailscale address in `listen` belongs to Tailscale is stricter. The gateway now refuses to start with an address of the
+  virtual machines of ChromeOS (`100.115.92.0/23`), or of an interface that is not a tunnel and not named `tailscale…`
 - When undoing a change of the settings was interrupted, "Keep these settings" no longer reports success although the previous settings are in use
 - When the allowed network comes and goes all the time, the audit log no longer fills up with it
 - The settings window in Japanese no longer shows "、" and "。" in the middle of their squares on a system without a Japanese locale

@@ -107,6 +107,9 @@ func runPractice(ctx context.Context, cdp *client, lines <-chan string) error {
 		call("Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5}),
 		call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": true}),
 		func() error { return open("on a phone: connected to the computer of the page") },
+		func() error {
+			return wait("learned words cannot be forgotten here, and the button does not say so", `document.getElementById('sug-forget').disabled`)
+		},
 		func() error { return shot("click") },
 		tap(640, 390),
 		func() error { return wait("a tap", step("double")) },
@@ -119,13 +122,45 @@ func runPractice(ctx context.Context, cdp *client, lines <-chan string) error {
 		},
 		func() error { return wait("a double tap", step("right")) },
 		func() error {
+			// The page is busy from before the touch until after the lift, and handles them right after each other
 			time.Sleep(500 * time.Millisecond) // not a third tap
 			p, err := at(640, 390)
 			if err != nil {
 				return err
 			}
+			if _, err := evaluate(ctx, cdp, `(setTimeout(() => { const end = performance.now() + 1200; while (performance.now() < end); }, 0), 'ok')`); err != nil {
+				return err
+			}
+			time.Sleep(100 * time.Millisecond)
+			down, err := cdp.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": touchPoints(p)})
+			if err != nil {
+				return err
+			}
+			time.Sleep(700 * time.Millisecond)
+			if err := touchEvent(ctx, cdp, "touchEnd"); err != nil {
+				return err
+			}
+			_, err = down()
+			return err
+		},
+		func() error {
+			return wait("holding while the page is busy is a right click", `Y2Practice.world.state.menu`)
+		},
+		func() error { time.Sleep(500 * time.Millisecond); return nil },
+		tap(200, 600),
+		func() error { return wait("a tap beside the menu closes it", `!Y2Practice.world.state.menu`) },
+		func() error {
+			time.Sleep(500 * time.Millisecond) // not a third tap
+			p, err := at(640, 390)
+			if err != nil {
+				return err
+			}
+			if _, err := evaluate(ctx, cdp, `(window.__y2Down = false, addEventListener('pointerdown', () => { window.__y2Down = true; }, { capture: true, once: true }), 'ok')`); err != nil {
+				return err
+			}
 			return steps(
 				func() error { return touchEvent(ctx, cdp, "touchStart", p) },
+				func() error { return wait("the finger is down", `window.__y2Down`) }, // on a busy machine later than the call returns
 				func() error { time.Sleep(700 * time.Millisecond); return touchEvent(ctx, cdp, "touchEnd") },
 			)
 		},

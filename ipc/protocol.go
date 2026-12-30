@@ -139,10 +139,6 @@ const (
 	// CapNoPicture is declared by the gateway: it understands CONTROL no_picture. The helper sends that message only to a
 	// gateway that declares it, as an older one closes the connection on an unknown CONTROL (added 2026-12-28)
 	CapNoPicture = "no_picture"
-	// CapLocksOut means the helper locks the desktop when the last device has left, and that it cannot be unlocked from
-	// a device then (-lock-after-use any, on the desktop in front of the machine). The page warns; nothing else follows
-	// (added 2026-12-28)
-	CapLocksOut = "locks_out"
 	// CapTextField means the helper can say whether a text field of the host has the focus. It says nothing until CONTROL
 	// watch_field asks for it, and then sends text_field at every change (added 2026-12-28)
 	CapTextField = "text_field"

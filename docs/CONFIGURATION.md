@@ -73,31 +73,20 @@ For development only, the gateway also takes the flag `-dev-selftest`, which let
 | `text-method` | `auto` | How committed text is entered: `auto`, `ibus`, `clipboard` |
 | `paste-keys` | `ctrl+v` | Paste keys for the clipboard method |
 | `sound` | `true` | Whether the helper sends what the host plays when a device asks for it. `false` refuses it whatever the gateway asks for |
-| `lock-after-use` | `off` | Lock the desktop when the last device has left: `off`, `headless`, `any`. Read [Locking after use](#locking-after-use) before choosing `any` |
+| `lock-after-use` | `off` | Lock a headless session when the last device has left: `off`, `headless` ([Locking after use](#locking-after-use)) |
 | `capture-bin`・`gst` | `y2-capture` in the same directory as the helper・`gst-launch-1.0` (from `PATH`) | Executables |
 | `socket`・`debug` | | Same as the gateway |
 
 ### Locking after use
 
-With `lock-after-use`, the helper locks the GNOME desktop one minute after the last device has left, or at once when the helper
-itself ends. If the helper ended without locking (it crashed, for example), the next one does it, at the latest a minute after it started. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
+With `lock-after-use = headless`, the helper locks a headless session one minute after the last device has left. You unlock it from the device
+with your password. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
 
-| Value | Headless session | Desktop in front of the machine |
-|---|---|---|
-| `off` (default) | not locked | not locked |
-| `headless` | locked. You unlock it from the device with your password | not locked |
-| `any` | locked, as above | locked. **Nobody can connect until someone has unlocked it at the machine** |
-
-- **`any` can shut you out**: GNOME does not share the desktop in front of the machine while it is locked, so after every use you have to go
-  there once. The page says so when you connect. Do not choose it if you use that desktop while you are away
-- When systemd restarts the helper while a device is connected (`systemctl --user restart`, after an update for example), the desktop in front
-  of the machine is not locked at once: a device that connects again within a minute can go on. If the helper cannot start again (a mistake
-  in its settings, for example), it locks before it gives up. A headless session is locked at once. When the helper is stopped while a device is
-  connected, either is locked at once, even if someone is using the machine
-- `any` does not lock if someone uses the machine's own keyboard or mouse in that minute
-- After sharing was stopped on the machine (the stop button in the top bar), the desktop is locked a minute later, too: sharing also stops
-  when nobody is there, for example because a monitor went away
-- `headless` does nothing if the helper runs in the desktop in front of the machine. The log says so when the gateway connects
+- When the helper is stopped or restarted while a device is connected, or in that minute, it locks at once. If it ended without locking (it
+  crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started
+- **The desktop in front of the machine is never locked**: GNOME does not share that one while it is locked, so nobody could connect until
+  someone had unlocked it at the machine. Lock it yourself, or let GNOME do it (Settings → Privacy & Security → Screen Lock). If the helper
+  runs in that desktop, the setting does nothing, and the log says so when the gateway connects
 - If locking is switched off in GNOME, the helper tries a few times and then writes an error to its log
 
 ## 2. Running as a service (user units)
@@ -267,7 +256,8 @@ never enough: the network has to be recognized, and as long as it is not, the ga
 3. If the host has a firewall, allow TCP 8443 and TCP and UDP 8444 from the range (with ufw: `sudo ufw allow in on enp3s0 from 192.168.1.0/24 to any port 8443 proto tcp`,
    and the same for `8444` with `proto tcp` and `proto udp`)
 4. Restart the gateway. If a device cannot connect, run `y2-remote-gateway doctor` on the host: it checks the settings, the network, the ports
-   and the certificate, and says what to do
+   and the certificate, and says what to do. If the page does not open right after you changed the DNS, the device may still remember the
+   old answer: on a phone or tablet, switch airplane mode on and off once
 
 **Before you allow a LAN:**
 
@@ -402,9 +392,13 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 If a new version does not work for you, you can install the .deb of the version you used before. Download it from its
 [release](https://github.com/jyz002xyz/y2-remote/releases) and check it in the same way as before.
 
-1. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway that finds a
-   setting it does not know refuses to start, and says which one in its log
-2. Install the older package, and restart the services. Connected devices are disconnected
+1. Run `y2-remotectl status`. If a change of the settings is pending, keep it (`y2-remotectl config confirm`) or undo it
+   (`y2-remotectl config revert`) first. If the gateway is not running, run `y2-remotectl recover` instead: it undoes a pending change, and
+   does nothing if there is none. Otherwise the older gateway may put the settings of step 2 back later, and then not start
+2. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway or helper
+   that finds a setting it does not know refuses to start, and says which one in its log. If you used `lock-after-use`, lock the session
+   yourself when you have finished: 0.1.0-rc.4 and older do not do it
+3. Install the older package, and restart the services. Connected devices are disconnected
 
    ```sh
    sudo apt install --allow-downgrades ./y2-remote_<version>_amd64.deb

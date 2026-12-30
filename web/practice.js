@@ -388,6 +388,9 @@
   const { setItem, removeItem } = Storage.prototype;
   Storage.prototype.setItem = function (k, v) { if (!NOT_KEPT.includes(k)) setItem.call(this, k, v); };
   Storage.prototype.removeItem = function (k) { if (!NOT_KEPT.includes(k)) removeItem.call(this, k); };
+  // Nor are the words of the real page forgotten here: the button must not say that they were
+  const forget = document.getElementById('sug-forget');
+  if (forget) forget.disabled = true;
 
   let drawn = 0;
   (function draw(ts) {

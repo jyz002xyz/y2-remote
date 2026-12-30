@@ -606,9 +606,6 @@
         hostSecureDesktop = Array.isArray(m.capabilities) && m.capabilities.includes('secure_desktop');
         if (helperState === 'down') awaitNewPicture();
         helperState = 'up';
-        const locks = Array.isArray(m.capabilities) && m.capabilities.includes('locks_out');
-        if (locks && $('st-locks').hidden) showToast(msg('After use, the computer locks itself and can only be unlocked there'), LOCKS_NOTICE_MS, 'locks_out');
-        $('st-locks').hidden = !locks;
         updateSummary();
         const caps = m.capabilities.length ? ` (${m.capabilities.join(', ')})` : '';
         setStatus(ui.platform, m.platform + caps, 'ok');
@@ -1181,7 +1178,7 @@
     if (ev.pointerType === 'touch') {
       // Touch goes to the recognizer (turned into clicks, drags, right clicks, scrolling, zoom and so on; web/touch.js)
       attempt('setPointerCapture', () => video.setPointerCapture(ev.pointerId));
-      touchRec.down(ev.pointerId, ev.clientX, ev.clientY, ev.isPrimary);
+      touchRec.down(ev.pointerId, ev.clientX, ev.clientY, ev.isPrimary, ev.timeStamp);
       return;
     }
     if (ev.pointerType !== 'mouse') {
@@ -1214,7 +1211,7 @@
     if (selftest) console.log(`SELFTEST pointer ${ev.type} type=${ev.pointerType} id=${ev.pointerId} active=${activePointer} target=${ev.target.id || ev.target.tagName}`);
     if (ev.pointerType === 'touch') {
       if (ev.type === 'pointercancel') touchRec.cancel(ev.pointerId); // cancel coordinates are unreliable
-      else touchRec.up(ev.pointerId, ev.clientX, ev.clientY);
+      else touchRec.up(ev.pointerId, ev.clientX, ev.clientY, ev.timeStamp);
       return;
     }
     if (ev.pointerType !== 'mouse') {
@@ -2474,7 +2471,6 @@
 
   // The host's input source (IBus global engine) was changed from outside and the helper switched it back (ime_reverted).
   // Shown once per connection
-  const LOCKS_NOTICE_MS = 8000; // once for a page (onControl, helper)
   const IME_NOTICE_MS = 6000;
   function onImeReverted() {
     if (imeNoticeShown) {
@@ -2878,10 +2874,10 @@
     showModStates();
   }
 
-  // "Once" modifiers end when something outside the row (and the notebook layout's own keyboard, which shares them) is
-  // touched (a tap on the video or the trackpad is not meant to be Ctrl+tap)
+  // "Once" modifiers end when something outside the row (and the notebook layout's own keyboard and the person's own
+  // buttons, which use them) is touched (a tap on the video or the trackpad is not meant to be Ctrl+tap)
   document.addEventListener('pointerdown', (ev) => {
-    if (!softMods || keyrow.contains(ev.target) || nbEl.contains(ev.target) && ev.target.closest('#nb-kbd')) return;
+    if (!softMods || keyrow.contains(ev.target) || ev.target.closest && ev.target.closest('#nb-kbd, #sc-bar button')) return;
     if (softMods.dropOnce()) showModStates();
   }, true);
 
@@ -4976,7 +4972,7 @@
     }, 3000);
     if (!cursorMode || !cursorMode.modes.includes('embedded')) return;
     // Headless Chrome starts as a device without a mouse (touch drawing). Mouse movement switches to mouse drawing
-    await waitFor(() => cursorMode.mode === 'client' && hostCursor.desc.startsWith('overlay'), 8000);
+    await waitFor(() => cursorMode && cursorMode.mode === 'client' && hostCursor.desc.startsWith('overlay'), 8000);
     await moveUntilCss(0.3, 0.3);
     console.log('SELFTEST cursor css applied=' + cssApplied());
     // Host-side movement (every 3 seconds with the mock) draws it on top at that position

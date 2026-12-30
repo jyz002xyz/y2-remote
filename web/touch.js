@@ -166,18 +166,24 @@
       base = { cx: c.x, cy: c.y, d: spread() };
     }
 
-    function down(id, x, y, isPrimary) {
+    function longPress(choice) {
+      mode = 'long';
+      click(choice === 'middle' ? MIDDLE : RIGHT, first.x, first.y);
+    }
+
+    // at (here and in up): the time of the event itself. A busy page handles events late, and then several right after
+    // each other: a long press looked like a tap, and two slow taps like a double tap
+    function down(id, x, y, isPrimary, at = now()) {
       if (touches.size > 0 && isPrimary) resetAll('stale pointer'); // a missed finger is still tracked
       if (touches.has(id)) return;
       touches.set(id, { x, y, x0: x, y0: y });
       const n = touches.size;
       maxTouches = Math.max(maxTouches, n);
       if (n === 1) {
-        t0 = now();
+        t0 = at;
         maxTouches = 1;
         first = { id, x, y };
-        const tm = now();
-        if (lastTap && tm - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP) {
+        if (lastTap && at - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP) {
           // Second tap of a double tap: send a press at the first tap's position on touch (moving makes it a drag
           // after a double click)
           mode = 'dtap';
@@ -191,9 +197,7 @@
         if (long === 'none') return; // a long press is then the same as a short one
         longTimer = setTimer(() => {
           longTimer = null;
-          if (mode !== 'pending') return;
-          mode = 'long';
-          click(long === 'middle' ? MIDDLE : RIGHT, first.x, first.y);
+          if (mode === 'pending') longPress(long);
         }, LONG_PRESS_MS);
         return;
       }
@@ -281,13 +285,12 @@
       emit({ t: 'view', ratio, cx0: base.cx, cy0: base.cy, dx: c.x - base.cx, dy: c.y - base.cy });
     }
 
-    function up(id, x, y, cancelled) {
+    function up(id, x, y, cancelled, tm = now()) {
       const p = touches.get(id);
       if (!p) return;
       if (!cancelled) { p.x = x; p.y = y; }
       const multiC = touches.size >= 2 && base ? { x: base.cx, y: base.cy } : null;
       touches.delete(id);
-      const tm = now();
       if (cancelled) {
         // Cancelled: release the pressed button and send no click
         abandon(p.x, p.y);
@@ -295,6 +298,10 @@
         switch (mode) {
           case 'pending':
             stopLong();
+            if (tm - t0 >= LONG_PRESS_MS && pref('long_press') !== 'none') { // the timer had no chance to run
+              longPress(pref('long_press'));
+              break;
+            }
             click(LEFT, p.x0, p.y0);
             lastTap = { t: tm, x: p.x0, y: p.y0 };
             mode = 'idle';
@@ -348,7 +355,7 @@
     return {
       down,
       move,
-      up: (id, x, y) => up(id, x, y, false),
+      up: (id, x, y, at) => up(id, x, y, false, at),
       cancel: (id) => up(id, 0, 0, true),
       reset: () => resetAll(null),
       get mode() { return mode; },

@@ -60,6 +60,8 @@ func main() {
 	flag.BoolVar(&checkFit, "fit-screen", false, "also check that the host's screen gets the shape of the device (start the mock helper with -fit-screen)")
 	flag.BoolVar(&checkAutoKbd, "auto-keyboard", false, "also check the own keyboard that comes and goes by itself (start the mock helper with -text-fields)")
 	flag.BoolVar(&checkPractice, "practice", false, "also do the exercises of the practice page (scripts/selftest-interrupt.sh practice)")
+	flag.BoolVar(&checkReach, "reach", false, "also check that every control of the panel can be used on many screens (scripts/selftest-interrupt.sh reach)")
+	flag.StringVar(&reachOnly, "reach-only", "", "with -reach, only the screens whose name matches this regular expression")
 	flag.BoolVar(&checkSound, "sound", false, "also check the sound of the host (start the mock helper with -sound)")
 	flag.StringVar(&terminalAllow, "terminal", "", "with -video-only, also check the terminal: the command that allows it to the passkey (sh -c; scripts/selftest-interrupt.sh terminal)")
 	flag.StringVar(&clipServer, "clipboard-server", "", "also check a restricted server clipboard policy: the kinds the gateway allows, e.g. \"to_host=text to_client=\" (start the gateway with the matching -clipboard-to-host/-clipboard-to-client)")
@@ -584,6 +586,11 @@ func runChecks(ctx context.Context, chromePath, url, touchURL string, faults []s
 	}
 	if checkSound {
 		if err := runSound(ctx, cdp, lines); err != nil {
+			return err
+		}
+	}
+	if checkReach {
+		if err := runReach(ctx, cdp, lines); err != nil {
 			return err
 		}
 	}

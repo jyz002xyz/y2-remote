@@ -5,11 +5,10 @@
 # also runs alone, in about a minute.
 #
 # Usage: ./scripts/selftest-interrupt.sh [time limit in seconds (default 180)]
-#          [windows|low-trust|sound|autokbd|practice|terminal]
+#          [windows|low-trust|sound|autokbd|practice|terminal|reach]
 # windows: the mock helper says that it is a Windows host (ports 18503/18504 by default); checks the shortcuts of the
 # touch gestures there and what happens to text for a password field.
-# low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default), and the warning
-# about a computer that locks itself after use.
+# low-trust: no interruptions; checks a gateway with -helper-trust low (ports 18513/18514 by default).
 # sound: no interruptions; the mock helper has a tone, which the browser must hear, and a screen that takes the shape of
 # the browser's window (ports 18523/18524 by default).
 # autokbd: no interruptions; the mock helper has text fields, and the own keyboard comes and goes by itself (ports
@@ -18,8 +17,10 @@
 # (ports 18543/18544 by default).
 # terminal: no interruptions; opens a terminal in the page (ports 18533/18534 by default), with the real service, tmux
 # and /bin/sh. Its home directory is a temporary one, and scripts/lib/no-systemd stands in for systemd-run.
+# reach: no interruptions; every control of the panel must be usable on many screens and with larger text (ports
+# 18573/18574 by default). Y2_REACH_ONLY=REGEXP takes only some screens.
 # Y2_SELFTEST_BIN=DIR uses the executables there instead of building them, Y2_SELFTEST_WEB=DIR another web directory.
-# Y2_HUD_SHOTS=DIR keeps screenshots of the practice page or of the terminal.
+# Y2_HUD_SHOTS=DIR keeps screenshots of the practice page, of the terminal or of the screens of "reach".
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib/test-sandbox.sh
@@ -37,7 +38,7 @@ case ${2:-} in
     ;;
   low-trust)
     port=${Y2_SELFTEST_LOW_TRUST_PORT:-18513}
-    mock_args=(-locks-out) gw_args=(-helper-trust low) cdp_args=(-clipboard-by-tap) interrupt=0 want_timeouts=0
+    gw_args=(-helper-trust low) cdp_args=(-clipboard-by-tap) interrupt=0 want_timeouts=0
     ;;
   sound)
     port=${Y2_SELFTEST_SOUND_PORT:-18523}
@@ -58,6 +59,11 @@ case ${2:-} in
       echo "tmux not found" >&2
       exit 1
     fi
+    ;;
+  reach)
+    port=${Y2_SELFTEST_REACH_PORT:-18573}
+    mock_args=(-sound -fit-screen -text-fields)
+    cdp_args=(-reach -reach-only "${Y2_REACH_ONLY:-}" ${Y2_HUD_SHOTS:+-hud-shots "$Y2_HUD_SHOTS"}) interrupt=0 want_timeouts=0
     ;;
   *) echo "unknown variant $2" >&2; exit 2 ;;
 esac

@@ -30,7 +30,8 @@ type fakeSession struct {
 	done   chan struct{} // closed to simulate a session closed from outside
 	closed bool
 
-	doneAtClose bool // closed from outside just when it is closed here
+	doneAtClose bool          // closed from outside just when it is closed here
+	hold        chan struct{} // Close takes until this is closed (nil: no time)
 }
 
 func (f *fakeSession) Stream() backend.Stream {
@@ -55,6 +56,12 @@ func (f *fakeSession) takeKeys() []string {
 }
 func (f *fakeSession) Done() <-chan struct{} { return f.done }
 func (f *fakeSession) Close() error {
+	f.mu.Lock()
+	hold := f.hold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	f.mu.Lock()
 	if f.doneAtClose && !f.closed {
 		close(f.done)

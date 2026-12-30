@@ -40,28 +40,15 @@ func TestObjectOf(t *testing.T) {
 	}
 }
 
-func TestJobOf(t *testing.T) {
-	if p, ok := jobOf([]any{uint32(7), dbus.ObjectPath("/org/freedesktop/systemd1/job/7")}); !ok || p != "/org/freedesktop/systemd1/job/7" {
-		t.Error(p, ok)
-	}
-	for _, v := range []any{nil, []any{uint32(0), dbus.ObjectPath("/")}, []any{"7", dbus.ObjectPath("/")}, []any{uint32(7), "/"}} {
-		if p, ok := jobOf(v); ok {
-			t.Errorf("%v: %q", v, p)
-		}
-	}
-}
-
-// TestDeskReal asks the real session bus and logind (opt-in like TestDBusLockReal; it does not lock anything).
+// TestDeskReal asks the real logind (opt-in like TestDBusLockReal; it does not lock anything).
 func TestDeskReal(t *testing.T) {
 	if os.Getenv("Y2_SCENE_INTEGRATION") != "1" {
 		t.Skip("set Y2_SCENE_INTEGRATION=1 to ask a real GNOME session")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	idle, err := Desk{}.Idle(ctx)
-	t.Logf("idle=%s err=%v", idle, err)
-	seated, serr := Desk{}.Seated(ctx)
-	t.Logf("seated=%v err=%v", seated, serr)
+	seated, err := Desk{}.Seated(ctx)
+	t.Logf("seated=%v err=%v", seated, err)
 	if err != nil {
 		t.Fatal(err)
 	}
