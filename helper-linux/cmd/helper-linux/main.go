@@ -257,7 +257,7 @@ func main() {
 		}()
 	}
 	// Wait for serve's cleanup (release everything and stop the session) to finish. Stopping the encoder alone may take
-	// 5 seconds, and only after all of it is it known whether a lock is due
+	// 5 seconds. If it takes longer than this, lockAtExit locks all the same
 	for i := 0; i < 200 && busy.Load(); i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -922,9 +922,6 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 			reason := "ipc_disconnect"
 			if ctx.Err() != nil {
 				reason = "shutdown"
-				h.after.mu.Lock()
-				h.after.cut = true
-				h.after.mu.Unlock()
 			}
 			h.stopCapture(cp, endedByHelper, reason, l.keyField)
 			select {
@@ -1036,9 +1033,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 					}
 					h.sendStartFailed(ctx, c)
 				} else {
-					if h.after.on() {
-						h.keepNote(time.Time{})
-					}
+					h.deviceUses()
 					sendTextMethod(c, cp)
 					h.sendScrollPref(c)
 					sendCursorMode(c, cp)

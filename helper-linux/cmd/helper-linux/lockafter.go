@@ -43,7 +43,8 @@ type afterUse struct {
 	mu    sync.Mutex
 	timer *time.Timer // running while a lock is due
 	left  time.Time   // when the last device left
-	cut   bool        // the helper ended while a device was connected
+	inUse bool        // a device uses the desktop, or came back before the lock that was due: no timer, but not locked either
+	ended bool        // lockAtExit was called: what still comes from a cleanup that was stuck does not count any more
 	busy  sync.WaitGroup
 }
 
@@ -180,7 +181,23 @@ func (h *helper) deviceCame() (due bool) {
 	}
 	a.timer.Stop()
 	a.timer = nil
+	a.inUse = true
 	return true
+}
+
+// deviceUses is called when screen sharing has started.
+func (h *helper) deviceUses() {
+	a := &h.after
+	if !a.on() {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ended {
+		return
+	}
+	a.inUse = true
+	h.keepNote(time.Time{})
 }
 
 // deviceLeft is called when screen sharing ended: no device is left, the gateway is gone, or it was stopped on the host.
@@ -195,9 +212,13 @@ func (h *helper) leftAt(left time.Time) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.ended {
+		return
+	}
 	if a.timer != nil {
 		a.timer.Stop()
 	}
+	a.inUse = false
 	a.left = left
 	h.keepNote(left) // a helper that takes over goes on with this minute instead of starting a new one
 	a.due(h, max(0, lockDelay-time.Since(left)), 1)
@@ -232,29 +253,36 @@ func (a *afterUse) due(h *helper, d time.Duration, try int) {
 	a.timer = t
 }
 
-// lockAtExit locks at once if a lock is due. Only the desktop in front of the machine is left alone if a device was
-// connected until now and the helper is being restarted, maybe from that very device, which would be locked out: the note
-// stays, and the next helper locks unless the device comes back. Without a next helper or a note nobody would.
+// lockAtExit locks at once if a lock is due, or if a device still uses the desktop: then serve did not finish in the time
+// that main gives it. Only the desktop in front of the machine is left alone if the helper is being restarted, maybe from
+// the very device that was connected, which would be locked out: the note stays, and the next helper locks when the minute
+// is over, unless the device comes back. It does not matter whether the device seems to have left before: the gateway may
+// be restarted together with the helper, and end first. Without a next helper or a note nobody would lock.
 func (h *helper) lockAtExit() {
 	a := &h.after
 	a.mu.Lock()
-	due, left, cut := a.timer != nil, a.left, a.cut
+	due, left := a.timer != nil, a.left
 	if due {
 		a.timer.Stop()
 		a.timer = nil
 	}
+	if a.inUse {
+		due, left = true, time.Now()
+		a.inUse = false
+	}
+	a.ended = true
 	a.mu.Unlock()
 	a.busy.Wait()
 	if !due {
 		return
 	}
-	if cut && a.mode == lockAny {
+	if a.mode == lockAny {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		seated, err := a.desk.Seated(ctx)
 		restarting, rerr := a.desk.Restarting(ctx)
 		cancel()
 		if (seated || err != nil) && rerr == nil && restarting && h.keepNote(left) {
-			h.log.Info("not locking yet, as a device was connected: the helper does it when it runs again, unless a device connects")
+			h.log.Info("not locking yet, as the helper is being restarted: it does it when it runs again, unless a device connects")
 			return
 		}
 	}

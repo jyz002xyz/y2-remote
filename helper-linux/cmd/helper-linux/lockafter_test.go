@@ -287,6 +287,131 @@ func TestLockAfterUseNote(t *testing.T) {
 	}
 }
 
+// The order in which the gateway and the helper end does not matter: after "systemctl --user restart" of both, the gateway
+// may have told the helper that the last device left, or may be gone, before the helper itself is told to end
+func TestLockAfterUseGatewayEndsFirst(t *testing.T) {
+	for name, leave := range map[string]func(*serveEnv){
+		"told":    func(e *serveEnv) { e.send(ipc.CtrlCaptureStop) },
+		"cut off": func(e *serveEnv) { e.gw.Close() },
+	} {
+		for _, c := range []struct {
+			what string
+			mode string
+			desk *fakeDesk
+			wait bool // for the next helper
+		}{
+			{"in front of the machine, restarted", lockAny, &fakeDesk{seated: true, restart: true}, true},
+			{"not certain, restarted", lockAny, &fakeDesk{seatErr: errors.New("no logind"), restart: true}, true},
+			{"in front of the machine, stopped", lockAny, &fakeDesk{seated: true}, false},
+			{"in front of the machine, no systemd", lockAny, &fakeDesk{seated: true, restart: true, jobErr: errors.New("no systemd")}, false},
+			{"headless, restarted", lockAny, &fakeDesk{restart: true}, false},
+			{"headless only, restarted", lockHeadless, &fakeDesk{restart: true}, false},
+		} {
+			t.Run(name+", "+c.what, func(t *testing.T) {
+				d := c.desk
+				d.idle = time.Hour
+				e := newLockEnv(t, c.mode, d)
+				lockDelay = time.Hour
+				e.h.after.note = filepath.Join(t.TempDir(), "lock-due")
+				e.start()
+				before := time.Now()
+				leave(e)
+				e.logged("screen sharing session ended")
+				e.gw.Close()
+				<-e.done
+				e.h.lockAtExit()
+				_, left, note := readNote(e.h.after.note)
+				if (d.count() == 0) != c.wait || note != c.wait {
+					t.Fatalf("%d locks, note %v", d.count(), note)
+				}
+				if !c.wait {
+					return
+				}
+				if left.Before(before.Round(0)) || left.After(time.Now()) {
+					t.Errorf("the note says that the device left at %v, want after %v", left, before)
+				}
+				// The next helper goes on with the same minute, and locks when it is over
+				next := newLockEnv(t, c.mode, d)
+				next.h.after.note = e.h.after.note
+				next.h.lockOwed()
+				if d.count() != 0 {
+					t.Error("locked before the minute was over")
+				}
+				next.logged("locked the desktop after use")
+			})
+		}
+	}
+}
+
+// What is stuck when the helper ends does not keep the desktop open: main waits only so long, and then the desktop is
+// locked although it is not known yet that no device is left
+func TestLockAfterUseStuck(t *testing.T) {
+	const closing, opening = "closing the session", "opening one for a device that came back"
+	for _, c := range []struct {
+		what, mode string
+		desk       *fakeDesk
+		wait       bool // for the next helper
+	}{
+		{closing, lockHeadless, &fakeDesk{}, false},
+		{closing, lockHeadless, &fakeDesk{restart: true}, false},
+		{closing, lockAny, &fakeDesk{seated: true}, false},
+		{closing, lockAny, &fakeDesk{seated: true, restart: true}, true},
+		{opening, lockHeadless, &fakeDesk{}, false},
+		{opening, lockAny, &fakeDesk{seated: true}, false},
+		{opening, lockAny, &fakeDesk{seated: true, restart: true}, true},
+	} {
+		d := c.desk
+		e := newLockEnv(t, c.mode, d)
+		lockDelay = time.Hour
+		e.h.after.note = filepath.Join(t.TempDir(), "lock-due")
+		ctx, stop := context.WithCancel(context.Background())
+		e.ctx = ctx
+		e.gw.Close()
+		<-e.done
+		e.connect()
+		e.start()
+		e.waitFor(ipc.CtrlScrollPref) // sent after the start has been noted
+		hold := make(chan struct{})
+		if c.what == closing {
+			s := e.opener.last()
+			s.mu.Lock()
+			s.hold = hold
+			s.mu.Unlock()
+		} else {
+			e.send(ipc.CtrlCaptureStop)
+			e.logged("screen sharing session ended")
+			e.opener.mu.Lock()
+			e.opener.hold = hold
+			e.opener.mu.Unlock()
+			due := func() bool { e.h.after.mu.Lock(); defer e.h.after.mu.Unlock(); return e.h.after.timer != nil }
+			for !due() {
+				time.Sleep(time.Millisecond)
+			}
+			e.send(ipc.CtrlCaptureStart)
+			for due() {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		stop()
+		select {
+		case <-e.done:
+			t.Fatalf("%s: not stuck", c.what)
+		case <-time.After(20 * time.Millisecond):
+		}
+		check := func(when string) {
+			t.Helper()
+			if _, _, note := readNote(e.h.after.note); (d.count() == 0) != c.wait || note != c.wait {
+				t.Errorf("%s, %s, seated %v, restart %v, %s: %d locks, note %v", c.what, c.mode, d.seated, d.restart, when, d.count(), note)
+			}
+		}
+		e.h.lockAtExit()
+		check("at the end")
+		close(hold) // it comes loose while the helper is still ending: nothing changes any more
+		<-e.done
+		check("after it came loose")
+	}
+}
+
 // The minute goes on in the next helper, and what could not be locked is still due
 func TestLockAfterUseNoteTime(t *testing.T) {
 	d := &fakeDesk{}
