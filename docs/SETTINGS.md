@@ -161,7 +161,7 @@ systemctl --user start y2-remote-gateway.service
 | `settings_change` | `by`, `restart`, `changes` (key names with old and new values), `file` (the file written) |
 | `settings_trial` | Listening with the new settings started. `deadline`, `changes` |
 | `settings_confirm` | `by` (`y2-remotectl`, `y2-remote-settings`, `client`), `changes` |
-| `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `changes`, `error` (why it could not start) |
+| `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `changes`, `error` (why it could not start). `start_failed` is also used when the gateway crashed too many times during the trial; that line goes to the audit log in the default place, even if `audit-log` names another |
 | `settings_revert_failed` | The previous settings could not be written back (recorded once; the gateway tries again). `reason`, `error` |
 | `settings_revert_skipped` | Not reverted, because the configuration file was edited after the change. `reason` (as above, or `start`: found when starting), `by`, `changes` |
 | `prefs_changed` | The gesture settings of a passkey were saved (section 8). `credential`, `platform`, `changed` (the names of the settings that changed, not their values) |

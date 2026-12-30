@@ -412,7 +412,8 @@ This does not start a service that had stopped (after a wrong setting or too man
 
 If you copied a whole unit to `~/.config/systemd/user/`, your copy goes on being used after an update: make it again from the new one in
 `/usr/lib/systemd/user/` (drop-ins need nothing). With a unit of 0.1.0-rc.5 or older, a service is not started again after a crash,
-and says so in its log (`the user unit is from an older version`).
+and says so in its log (`the user unit is from an older version`). In a unit of your own, keep the lines `RestartPreventExitStatus=78` and
+`Environment=Y2_REMOTE_NO_RESTART_ON=78` together: with only the first, a service with a wrong setting is started again and again.
 
 ### Going back to the previous version
 

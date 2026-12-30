@@ -474,6 +474,7 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 
 ユニットファイル全体を `~/.config/systemd/user/` にコピーして使用している場合は、アップデート後もそのコピーが使用されます。`/usr/lib/systemd/user/` の新しいファイルからコピーし直してください（ドロップインの場合は不要です）。
 0.1.0-rc.5 以前のユニットでは、サービスが異常終了しても再起動されません。この場合は、ログに `the user unit is from an older version` と記録されます。
+自分で書いたユニットを使用する場合は、`RestartPreventExitStatus=78` と `Environment=Y2_REMOTE_NO_RESTART_ON=78` の両方を記述してください。前者だけの場合、設定に誤りがあると、サービスが再起動を繰り返します。
 
 ### 前のバージョンに戻す
 
