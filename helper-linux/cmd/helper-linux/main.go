@@ -84,10 +84,6 @@ const (
 )
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == lockWatchArg { // before the settings are read: they may be why the helper does not run
-		lockWatch(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, os.Args[2], scene.Ready)
-		return
-	}
 	defSock, err := ipc.DefaultSocketPath()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -116,7 +112,7 @@ func main() {
 	cursorMode := flag.String("cursor", cursorAuto, "cursor handling: auto (if y2-capture is usable, receive it as metadata and draw it on the client; otherwise draw it into the video) / embedded (draw it into the video)")
 	captureBin := flag.String("capture-bin", "", "y2-capture executable (empty means y2-capture in the same directory as helper-linux)")
 	sound := flag.Bool("sound", true, "send what this computer plays when a device asks for it; false refuses it whatever the gateway says")
-	lockAfter := flag.String("lock-after-use", lockOff, "lock the desktop a minute after the last device has left: off / headless (only a headless session, which can be unlocked from a device) / any (also the desktop in front of the machine, which then CANNOT be used from a device until someone unlocks it there)")
+	lockAfter := flag.String("lock-after-use", lockOff, "lock a headless session a minute after the last device has left: off / headless (it can be unlocked from a device; the desktop in front of the machine is never locked)")
 	debug := flag.Bool("debug", false, "write debug logs (input type and code; never the content of TEXT)")
 	flag.String(conffile.FlagName, "", "config file (if given, only that file is read; none reads no file; default "+strings.Join(conffile.Paths("helper"), " and ")+")")
 	confFiles, err := conffile.Load(flag.CommandLine, "helper", os.Args[1:])
@@ -175,9 +171,10 @@ func main() {
 	switch *lockAfter {
 	case lockOff, lockHeadless:
 	case lockAny:
-		log.Warn("the desktop will be locked after use; the one in front of the machine then has to be unlocked there before a device can use it again")
+		log.Error("-lock-after-use any is not in this version: locking the desktop in front of the machine is not reliable enough yet. Use headless (locks only a headless session) or off", "lock_after_use", *lockAfter)
+		fail(2)
 	default:
-		log.Error("-lock-after-use must be off, headless or any", "lock_after_use", *lockAfter)
+		log.Error("-lock-after-use must be off or headless", "lock_after_use", *lockAfter)
 		fail(2)
 	}
 	if _, err := exec.LookPath(*gst); err != nil {
@@ -883,9 +880,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 		caps = append(caps, ipc.CapFitScreen)
 	}
 	h.setScreen(nil, 0, 0) // every connection starts with the usual size
-	if h.locksOut(ctx) {
-		caps = append(caps, ipc.CapLocksOut)
-	}
+	h.sayNoLock(ctx)
 	if h.keeper != nil {
 		caps = append(caps, ipc.CapTextField)
 	}

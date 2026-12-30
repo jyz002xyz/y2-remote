@@ -106,7 +106,6 @@
     '{type} {code} (with the key row modifiers)': '{type} {code}（キーの列の修飾キー付き）',
     'No text input field is selected on the host, so the text could not be sent': 'ホストで文字の入力欄が選ばれていないため、文字を送れませんでした',
     'The connection was interrupted. What you typed or clicked meanwhile was not sent': '接続が途切れました。その間に入力した文字やクリックは送信されていません',
-    'After use, the computer locks itself and can only be unlocked there': '使い終わるとホストの画面がロックされ、ホストの前でしか解除できません',
     // ---- Key row (index.html, app.js, softkeys.js) ----
     'Key row': 'キーの列',
     'Also without the keyboard': 'キーボードがないときも表示',

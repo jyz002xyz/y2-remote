@@ -21,8 +21,9 @@ package for Windows. To update on Linux, install the new .deb in the same way an
 - "Fit to this device" in the Settings tab gives a host without a monitor a screen in the shape of your phone, tablet or window, with
   text that can be read, also after turning the device. Off by default. Windows that had to shrink do not grow back
   ([The size of the screen](docs/ARCHITECTURE.md#the-size-of-the-screen)). Linux only
-- `lock-after-use` in `helper.conf` locks the desktop a minute after the last device has left. It is off by default. Read
-  [Locking after use](docs/CONFIGURATION.md#locking-after-use) first: the desktop in front of the machine can then only be unlocked there. Linux only
+- `lock-after-use = headless` in `helper.conf` locks a headless session a minute after the last device has left; you unlock it from a device.
+  It is off by default, and never locks the desktop in front of the machine
+  ([Locking after use](docs/CONFIGURATION.md#locking-after-use)). Linux only
 - "Buttons…" in the Settings tab puts your own buttons for shortcuts under the bar's buttons, for each operating system of the host
   ([Client](docs/SETTINGS.md#8-client))
 - "Open by itself" in the Settings tab: the page's own keyboard opens when you tap into a text field of the host, and closes when you
