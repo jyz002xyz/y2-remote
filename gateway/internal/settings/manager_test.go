@@ -264,6 +264,16 @@ func TestValidateWithoutTailscale(t *testing.T) {
 			t.Errorf("%s: %q", c, errorText(r))
 		}
 	}
+	// The port that the gateway has itself is not one of another program, however it is written
+	e = newEnv(t, conf, func(o *Options) {
+		o.ResolveTailscale = func(v string, _ bool) (string, error) { return strings.Replace(v, "tailscale", "127.0.0.1", 1), nil }
+		o.AlsoListen, o.AllowNetwork = "network", []string{"10.8.0.0/24 if:wg0"}
+		o.Prober = fakeProber{busy: map[string]bool{"tcp 127.0.0.1:18443": true}}
+	})
+	e.m.Attach(e.applier, fakeInfo{server.Info{Listen: "tailscale:18443", ICE: "127.0.0.1:8444"}})
+	if r := e.m.Validate(ch("listen=127.0.0.1:18443")); strings.Contains(errorText(r), "in use") {
+		t.Errorf("its own port: %q", errorText(r))
+	}
 	// Without also-listen the gateway could not start
 	e = newEnv(t, conf, func(o *Options) { o.ResolveTailscale = stopped })
 	if r := e.m.Validate(ch("idle-warn=30s")); r.OK {

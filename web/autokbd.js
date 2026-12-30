@@ -78,6 +78,13 @@
           open();
         }
       },
+      // the host was asked anew (a new connection, or a new screen sharing): it says so if a field has the focus, but not
+      // that none has. What it opened closes, unless the host says so now
+      again() {
+        closed = false;
+        tapped = -Infinity;
+        this.field(false);
+      },
       // a finger on the own keyboard
       typing() { typed = now(); },
       // opened or closed by hand

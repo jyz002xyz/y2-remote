@@ -44,7 +44,7 @@
   let touchRec = null; // touch recognizer (created below; web/touch.js)
   let gestures = {};   // the gesture settings by host OS, only what differs from the defaults ("Gesture settings" below)
   let showShortcuts = () => {}; // draws the person's own buttons (set below)
-  let autoKbd = { tap() {}, key() {}, field() {}, byHand() {}, typing() {} }; // web/autokbd.js (set below)
+  let autoKbd = { tap() {}, key() {}, field() {}, byHand() {}, typing() {}, again() {} }; // web/autokbd.js (set below)
   let autoAsk = () => {};
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
@@ -2987,7 +2987,7 @@
   });
   let autoAsked = false; // the last watch_field on this connection
   autoAsk = (fresh) => { // fresh: a new connection, which was not asked yet
-    if (fresh) autoAsked = false;
+    if (fresh) { autoAsked = false; autoKbd.again(); }
     const c = ch.control;
     const want = nbAutoBox.checked && !$('nb-auto-row').hidden;
     autoKbd.enable(want);

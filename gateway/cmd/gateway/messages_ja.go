@@ -22,7 +22,7 @@ var messagesJA = lang.Pairs(
 	"The gateway would not start with these settings: %v",
 	"この設定では、ゲートウェイは起動しません: %v",
 	"The settings are accepted",
-	"設定に誤りはありません",
+	"この設定で、ゲートウェイは起動できます",
 	"The allowed network (%s) cannot be used now: %s",
 	"許可したネットワーク（%s）は、現在使えません: %s",
 	"The gateway cannot listen on Tailscale now: %v",
@@ -68,7 +68,7 @@ var messagesJA = lang.Pairs(
 	"Ports %d/tcp, %d/tcp and %d/udp must be allowed",
 	"ポート %d/tcp、%d/tcp、%d/udp を許可する必要があります",
 	"If devices cannot connect, allow the ports from this network only:",
-	"デバイスから接続できない場合は、このネットワークからの通信だけを許可してください:",
+	"デバイスから接続できない場合は、次のポートを、このネットワークからの通信に限って許可してください:",
 
 	// why a network cannot be used
 	"there is no such interface",

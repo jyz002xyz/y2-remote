@@ -3,7 +3,9 @@
 package conffile
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,7 +64,7 @@ func checkFileSecurity(f *os.File, path string, _ os.FileInfo) error {
 // serviceCanWrite reports whether the gateway's service account can write the configuration file path or put another one
 // in its place, and this process is not that account (see ServiceWritten).
 func serviceCanWrite(path string) bool {
-	if _, err := os.Stat(path); err != nil {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return false // nothing is read from it
 	}
 	svc, err := winacl.ServiceSID(safefile.GatewayServiceName)

@@ -207,6 +207,10 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
   assert.equal(a.takes(200, 100), false);
   t += T.DOUBLE_TAP_MS + 1;
   assert.equal(a.takes(100, 100), false);
+  a.lifted('click', 100, 100);
+  t += 100;
+  a.lifted('click', 110, 100);
+  assert.equal(a.takes(110, 100), false, 'no third click: that is typing');
   for (const end of [() => a.lifted('', 0, 0), () => a.end()]) {
     a.lifted('slide', 0, 0, Infinity);
     end();

@@ -522,6 +522,7 @@
       // lifted: the last finger lifted. what: 'slide' (one finger moved the pointer; far: how far it got from where it
       // touched), 'click' (at x, y) or anything else
       lifted(what, x, y, far) {
+        if (what === 'click' && at && now() <= until) what = ''; // the second of a double click: what follows is typing
         until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + AFTER_SLIDE_MS : what === 'click' ? now() + DOUBLE_TAP_MS : -Infinity;
         at = what === 'click' ? { x, y } : null;
       },

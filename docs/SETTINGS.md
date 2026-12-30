@@ -269,7 +269,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       The keys only type, and a slip does nothing, in a password field, on a lock screen, in the key-input field, and while a modifier
       (Shift, Ctrl …) is on. Use the trackpad below the keys then, for a click with Ctrl for example
     - "Types English words": swipe typing, below. While Space is held, the keys are the trackpad: the finger on Space moves the pointer,
-      and other fingers tap, slide and scroll as above. Space does not repeat then
+      and other fingers tap, slide and scroll as above, in a password field and with a modifier on, too. Space does not repeat then
   - "Trackpad" in the Settings tab says how high the trackpad under the keys is. "Low bar" leaves a bar on which a tap always clicks, and makes
     the keys taller (the default) or the video larger. "Full height" is as in older versions
   - Word suggestions: the strip between the HUD bar and the keyboard shows up to three English words for the word typed

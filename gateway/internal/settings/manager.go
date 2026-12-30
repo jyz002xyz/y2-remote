@@ -483,6 +483,10 @@ func (m *Manager) crossCheck(get func(string) string, allowHosts []string, layer
 				listen, lip, probe = v, ip, true
 			}
 		}
+		// The gateway tells what is in its settings: "tailscale" is the port it has itself
+		if v, err := resolve(cur.Listen, true); err == nil {
+			cur.Listen = v
+		}
 	}
 	iceIPUsed := iceIP
 	if iceIPUsed == "" || m.opt.AlsoListen != "" {

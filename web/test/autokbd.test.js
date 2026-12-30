@@ -146,6 +146,22 @@ test('nothing moves while a second tap can still come or a finger is down', () =
   assert.deepEqual(s.did, []);
 });
 
+test('connected again, an old text field is forgotten', () => {
+  const r = rig();
+  r.a.field(true); // lost while the connection was away
+  r.a.again();
+  r.a.tap(); r.wait(5000);
+  assert.deepEqual(r.did, []);
+
+  const open = rig(); // open for a field that the host does not name again
+  open.tapField(); open.a.again(); open.wait(5000);
+  assert.deepEqual(open.did, ['show', 'hide']);
+
+  const still = rig(); // and one that it names again
+  still.tapField(); still.a.again(); still.wait(100); still.a.field(true); still.wait(5000);
+  assert.deepEqual(still.did, ['show']);
+});
+
 test('a tap right after the page moved by itself is dropped, with its click', () => {
   let t = 1000;
   const g = A.createGuard({ now: () => t });
