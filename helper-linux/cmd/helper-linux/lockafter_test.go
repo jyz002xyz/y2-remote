@@ -390,6 +390,7 @@ func TestLockWatch(t *testing.T) {
 		note  bool
 	}{
 		{"no next helper", time.Hour, func(*helper, string) {}, 1, false},
+		{"the clock was set back", time.Hour, func(*helper, string) {}, 1, false},
 		{"someone uses the machine", 0, func(*helper, string) {}, 0, false},
 		{"the next helper did it", time.Hour, func(h *helper, _ string) { h.dropNote() }, 0, false},
 		{"a device is connected again", time.Hour, func(h *helper, _ string) { h.keepNote(time.Time{}) }, 0, true},
@@ -411,9 +412,18 @@ func TestLockWatch(t *testing.T) {
 			left = left.Add(-idleSlack - time.Second)
 			h.keepNote(left)
 		}
+		if c.what == "the clock was set back" {
+			h.keepNote(left.Add(time.Hour))
+		}
 		time.AfterFunc(lockDelay/3, func() { c.next(h, sock) })
 		done := make(chan struct{})
-		go func() { lockWatch(log, d, sock); close(done) }()
+		ready := make(chan struct{}, 1)
+		go func() { lockWatch(log, d, sock, func() error { ready <- struct{}{}; return nil }); close(done) }()
+		select {
+		case <-ready:
+		case <-done:
+			t.Errorf("%s: ended without saying that it is ready", c.what)
+		}
 		if c.idle != 0 {
 			time.Sleep(lockDelay)
 			if d.count() != 0 {
@@ -426,8 +436,9 @@ func TestLockWatch(t *testing.T) {
 		}
 	}
 	d := &fakeDesk{seated: true, idle: time.Hour, lock: &fakeLock{l: scene.Unlocked}}
-	if lockWatch(log, d, filepath.Join(t.TempDir(), "s")); d.count() != 0 {
-		t.Error("locked without a note")
+	said := false
+	if lockWatch(log, d, filepath.Join(t.TempDir(), "s"), func() error { said = true; return nil }); d.count() != 0 || said {
+		t.Error("locked, or said that it is ready, without a note")
 	}
 }
 

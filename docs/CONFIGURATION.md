@@ -407,8 +407,9 @@ If a new version does not work for you, you can install the .deb of the version 
    (`y2-remotectl config revert`) first. If the gateway is not running, run `y2-remotectl recover` instead: it undoes a pending change, and
    does nothing if there is none. Otherwise the older gateway may put the settings of step 2 back later, and then not start
 2. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway or helper
-   that finds a setting it does not know refuses to start, and says which one in its log. If you used `lock-after-use`, lock the desktop
-   yourself when you have finished: 0.1.0-rc.4 and older do not do it
+   that finds a setting it does not know refuses to start, and says which one in its log. If you used `lock-after-use`, restart the
+   helper now, before step 3 (`systemctl --user restart y2-remote-helper.service`): otherwise the restart in step 3 may lock the desktop at
+   once. Lock the desktop yourself when you have finished: 0.1.0-rc.4 and older do not do it
 3. Install the older package, and restart the services. Connected devices are disconnected
 
    ```sh

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"time"
 
@@ -106,7 +107,8 @@ func (Desk) Restarting(ctx context.Context) (bool, error) {
 }
 
 // Later starts this program again with args, as a unit of its own, so that it stays when this process and its unit end.
-// It reports an error unless the program runs.
+// It reports an error unless the program has called Ready. That it was executed is not enough: after an update the file
+// may be of another version, which does not know args and ends.
 func (Desk) Later(ctx context.Context, args ...string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -122,21 +124,22 @@ func (Desk) Later(ctx context.Context, args ...string) error {
 	if err := sd.CallWithContext(ctx, sdManager+".StartTransientUnit", dbus.FlagNoAutoStart, name, "fail", laterProps(exe, args), []transientAux{}).Err; err != nil {
 		return err
 	}
-	for { // the unit is active when the program was executed (Type=exec), and gone if that failed
+	for { // the unit is gone if the program could not be executed, or ended before Ready
 		var unit dbus.ObjectPath
 		if err := sd.CallWithContext(ctx, sdManager+".GetUnit", dbus.FlagNoAutoStart, name).Store(&unit); err != nil {
 			return err
 		}
-		var v dbus.Variant
-		if err := c.Object(sdName, unit).CallWithContext(ctx, propIface+".Get", dbus.FlagNoAutoStart, sdUnit, "ActiveState").Store(&v); err != nil {
-			return err
+		var job, state dbus.Variant // in this order: a job that is over has set the state
+		for _, p := range []struct {
+			name string
+			v    *dbus.Variant
+		}{{"Job", &job}, {"ActiveState", &state}} {
+			if err := c.Object(sdName, unit).CallWithContext(ctx, propIface+".Get", dbus.FlagNoAutoStart, sdUnit, p.name).Store(p.v); err != nil {
+				return err
+			}
 		}
-		switch s, _ := v.Value().(string); s {
-		case "active":
-			return nil
-		case "activating":
-		default:
-			return fmt.Errorf("the unit %s is %s", name, s)
+		if ready, err := started(job.Value(), state.Value()); ready || err != nil {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -144,6 +147,29 @@ func (Desk) Later(ctx context.Context, args ...string) error {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// started reads the Job property of a unit that is being started, and its ActiveState, which was read after it. The unit
+// is inactive, too, while its job waits for its turn.
+func started(job, state any) (bool, error) {
+	if state == "active" {
+		return true, nil
+	}
+	if _, waiting := jobOf(job); waiting || state == "activating" {
+		return false, nil
+	}
+	return false, fmt.Errorf("the unit did not start: it is %v", state)
+}
+
+// Ready tells systemd that this program, started by Later, does its work.
+func Ready() error {
+	c, err := net.Dial("unixgram", os.Getenv("NOTIFY_SOCKET"))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_, err = c.Write([]byte("READY=1"))
+	return err
 }
 
 // Arguments of StartTransientUnit.
@@ -166,7 +192,7 @@ type (
 func laterProps(exe string, args []string) []transientProp {
 	return []transientProp{
 		{"Description", dbus.MakeVariant("y2-remote: lock the desktop after use if the helper does not run again")},
-		{"Type", dbus.MakeVariant("exec")},
+		{"Type", dbus.MakeVariant("notify")},
 		{"ExecStart", dbus.MakeVariant([]transientExec{{exe, append([]string{exe}, args...), false}})},
 		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
 		{"NoNewPrivileges", dbus.MakeVariant(true)},
