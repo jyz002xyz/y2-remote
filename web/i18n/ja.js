@@ -44,6 +44,7 @@
     'On, larger text': 'オン（文字を大きく）',
     'On, more room': 'オン（広く）',
     'Sound on': '音を受信中',
+    'Sound paused': '音を一時停止中',
     'The sound of the computer is on. Press to stop it': 'コンピューターの音を聞いています。押すと停止します',
     'The browser did not allow the sound. Switch it on again': 'ブラウザが音の再生を許可しませんでした。もう一度オンにしてください',
     'Paused: the connection is too slow for the sound': '回線が遅いため、音を一時停止しています',
