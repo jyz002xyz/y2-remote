@@ -30,7 +30,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   the keys or something else, and it could not be zoomed out again. If the page gets zoomed all the same, "Reset page size" appears at the top.
   It opens the page again and connects again: the sound is off afterwards, and a transfer in progress stops
 - Fixed: where the panel does not fit, such as on a phone held sideways or with the keyboard open, it jumped back to its top while you were
-  scrolling in it, for example when something in the status line changed
+  scrolling in it, for example when something in the status line changed. The bar with the status and the warnings now stays in sight there
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
 - A tablet whose keyboard was taken off after the page was opened now stops the sound in the background, like any other tablet

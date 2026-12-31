@@ -1641,17 +1641,14 @@
   }
 
   // Places the HUD. That measures the panel without its limits, or takes it away for a moment, and with it goes how far it
-  // was scrolled: put back here, unless another tab is shown now, which starts at its top, or a warning or offer came up
-  // in the bar: in a low window the bar scrolls with the panel
-  let hudLaidTab = null, hudLaidNotes = []; // what was shown the last time
+  // was scrolled: put back here, unless another tab is shown now, which starts at its top
+  let hudLaidTab = null; // the tab shown the last time
   function layoutHud() {
     const tops = [hud, hudDetails].map((e) => e.scrollTop);
     placeHud();
     const tab = hudDetails.hidden ? null : hudDetails.querySelector('.tab:not([hidden])');
-    const notes = ['tm-warning', 'st-alert', 'st-blocked', 'st-scene', 'clip-bar'].filter((id) => !$(id).hidden);
-    if (tab !== hudLaidTab || notes.some((id) => !hudLaidNotes.includes(id))) tops.fill(0);
+    if (tab !== hudLaidTab) tops.fill(0);
     hudLaidTab = tab;
-    hudLaidNotes = notes;
     [hud, hudDetails].forEach((e, i) => { if (e.scrollTop !== tops[i]) e.scrollTop = tops[i]; });
   }
 
