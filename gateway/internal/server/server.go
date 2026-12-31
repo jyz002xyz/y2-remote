@@ -317,6 +317,9 @@ type Server struct {
 	// inputBlocked is the helper's last input_blocked (the host drops injected input, e.g. an elevated window is in
 	// the foreground on Windows). Reset with inputScene; replayed when the control channel opens
 	inputBlocked bool
+	// noLock is why the desktop will not be locked after use (reason of no_lock; "": not told). The helper says it once
+	// each time that capturing starts; replayed when the control channel opens
+	noLock string
 	// noPicture is why the helper has no picture (reason of no_picture; nil: not told). Until a video frame arrives or
 	// capturing is not wanted any more; also while the helper connects again, as it does after a failure. Atomic: read
 	// for every frame
@@ -604,6 +607,7 @@ func (s *Server) updateCapture() {
 	if !want {
 		s.inputScene = "" // the helper reports the scene again when capturing starts
 		s.inputBlocked = false
+		s.noLock = ""
 		s.soundOn = false
 		s.noPicture.Store(nil)
 	}
@@ -1081,6 +1085,12 @@ func (s *Server) onHelperControl(c *ipc.Control) {
 			s.logHelper(s.helperLevel, "the helper has no picture", "reason", c.Reason)
 		}
 		s.sendToClient(noPictureMsg(c.Reason))
+	case ipc.CtrlNoLock:
+		s.logHelper(slog.LevelWarn, "the helper cannot lock the desktop after use", "reason", c.Reason)
+		s.mu.Lock()
+		s.noLock = c.Reason
+		s.mu.Unlock()
+		s.sendToClient(noLockMsg(c.Reason))
 	case ipc.CtrlSoundState:
 		s.setSoundState(*c.Active)
 	case ipc.CtrlTextField:
@@ -1164,6 +1174,7 @@ func (s *Server) pushHelperStatus() {
 		s.scrollPref = nil
 		s.inputScene = ""
 		s.inputBlocked = false
+		s.noLock = ""
 		s.soundOn = false
 		s.mu.Unlock()
 		s.cursor.reset()
@@ -1773,8 +1784,11 @@ func (s *Server) startPeer(ss *session, offer string, inputHold bool) error {
 			}
 			s.mu.Lock()
 			scene := s.inputScene
-			blocked := s.inputBlocked
+			blocked, noLock := s.inputBlocked, s.noLock
 			s.mu.Unlock()
+			if noLock != "" {
+				p.SendControl(noLockMsg(noLock))
+			}
 			if scene != "" {
 				p.SendControl(inputSceneMsg(scene))
 			}

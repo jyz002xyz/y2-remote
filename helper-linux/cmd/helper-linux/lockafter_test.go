@@ -242,7 +242,7 @@ func TestLockAfterUseAtExit(t *testing.T) {
 			stop()
 			<-e.done
 			e.h.lockAtExit()
-			_, note := readNote(e.h.after.note)
+			_, _, note := readNote(e.h.after.note)
 			if want := map[bool]int{false: 1, true: 0}[seated]; d.count() != want || note {
 				t.Errorf("%s, seated %v: %d locks, note %v", name, seated, d.count(), note)
 			}
@@ -259,13 +259,13 @@ func TestLockAfterUseThenEnds(t *testing.T) {
 	e.send(ipc.CtrlCaptureStop)
 	e.logged("locked the desktop after use")
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		if _, note := readNote(e.h.after.note); !note {
+		if _, _, note := readNote(e.h.after.note); !note {
 			break
 		}
 	}
 	d.lock.set(scene.Unlocked)
 	e.h.lockAtExit()
-	if _, note := readNote(e.h.after.note); d.count() != 1 || note {
+	if _, _, note := readNote(e.h.after.note); d.count() != 1 || note {
 		t.Errorf("%d locks, note %v", d.count(), note)
 	}
 }
@@ -315,7 +315,7 @@ func TestLockAfterUseStuck(t *testing.T) {
 		}
 		check := func(when string) {
 			t.Helper()
-			if _, note := readNote(e.h.after.note); d.count() != 1 || note {
+			if _, _, note := readNote(e.h.after.note); d.count() != 1 || note {
 				t.Errorf("%s, %s: %d locks, note %v", what, when, d.count(), note)
 			}
 		}
@@ -335,7 +335,7 @@ func TestLockAfterUseNoteTime(t *testing.T) {
 	e.h.after.note = filepath.Join(t.TempDir(), "lock-due")
 	before := time.Now().Round(0)
 	e.h.deviceLeft()
-	if left, ok := readNote(e.h.after.note); !ok || left.Before(before) || left.After(time.Now()) {
+	if left, _, ok := readNote(e.h.after.note); !ok || left.Before(before) || left.After(time.Now()) {
 		t.Errorf("read back: %v %v, want from %v", left, ok, before)
 	}
 	e.h.deviceCame()
@@ -348,7 +348,7 @@ func TestLockAfterUseNoteTime(t *testing.T) {
 	e.h.lockOwed()
 	e.logged("locked the desktop after use")
 	e.h.keepNote(time.Now().Add(time.Hour)) // the clock was set back
-	if left, _ := readNote(e.h.after.note); left.After(time.Now()) {
+	if left, _, _ := readNote(e.h.after.note); left.After(time.Now()) {
 		t.Error("left in the future")
 	}
 
@@ -365,7 +365,7 @@ func TestLockAfterUseNoteTime(t *testing.T) {
 			}
 		}
 		time.Sleep(2 * lockSettle)
-		if _, ok := readNote(e.h.after.note); !ok {
+		if _, _, ok := readNote(e.h.after.note); !ok {
 			t.Errorf("%s: the note is gone", name)
 		}
 	}
@@ -379,12 +379,12 @@ func TestLockNoteOnlyOwnFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]bool{real: true, link: false, pipe: false, dir: false} {
-		if _, ok := readNote(path); ok != want {
+		if _, _, ok := readNote(path); ok != want {
 			t.Errorf("%s: %v", filepath.Base(path), ok)
 		}
 	}
 	if os.Getuid() != 0 { // a file of root
-		if _, ok := readNote("/etc/hostname"); ok {
+		if _, _, ok := readNote("/etc/hostname"); ok {
 			t.Error("took a file of somebody else for a note")
 		}
 	}
@@ -393,11 +393,12 @@ func TestLockNoteOnlyOwnFile(t *testing.T) {
 // A helper that cannot start does what the one before it left to it, unless that one is still there
 func TestLockInstead(t *testing.T) {
 	newLockEnv(t, lockOff, &fakeDesk{}) // short times
-	sock := filepath.Join(t.TempDir(), "s")
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "s")
 	log := slog.New(slog.DiscardHandler)
 	d := &fakeDesk{lock: &fakeLock{l: scene.Unlocked}}
-	h := &helper{log: log, after: afterUse{mode: lockHeadless, note: lockNote(sock)}}
-	if lockInstead(log, d, sock); d.count() != 0 {
+	h := &helper{log: log, after: afterUse{mode: lockHeadless, note: lockNote(dir, sock)}}
+	if lockInstead(log, d, dir, sock); d.count() != 0 {
 		t.Error("locked without a note")
 	}
 	h.keepNote(time.Time{})
@@ -405,38 +406,68 @@ func TestLockInstead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lockInstead(log, d, sock); d.count() != 0 {
+	if lockInstead(log, d, dir, sock); d.count() != 0 {
 		t.Error("locked under a helper that is running")
 	}
-	if lockInstead(log, d, sock+"2"); d.count() != 0 {
+	if lockInstead(log, d, dir, sock+"2"); d.count() != 0 {
 		t.Error("a helper on another socket in the same directory locked for this one")
 	}
 	l.Close()
-	if lockInstead(log, d, sock); d.count() != 1 {
+	if lockInstead(log, d, dir, sock); d.count() != 1 {
 		t.Errorf("%d locks", d.count())
 	}
-	if _, ok := readNote(lockNote(sock)); ok {
+	if _, _, ok := readNote(lockNote(dir, sock)); ok {
 		t.Error("the note is still there")
 	}
 	h.keepNote(time.Time{})
 	seated := &fakeDesk{seated: true, lock: &fakeLock{l: scene.Unlocked}}
-	if lockInstead(log, seated, sock); seated.count() != 0 {
+	if lockInstead(log, seated, dir, sock); seated.count() != 0 {
 		t.Error("locked the desktop in front of the machine")
 	}
 
-	// The socket is only known from settings that could not be read: the note is found in the directory
+	// A note of an older version is next to its socket, and does not name it
 	h.keepNote(time.Time{})
 	d.lock.set(scene.Unlocked)
-	if lockInstead(log, d, filepath.Join(t.TempDir(), "s"), sock+"-default"); d.count() != 2 {
+	if lockInstead(log, d, t.TempDir(), filepath.Join(t.TempDir(), "s"), sock+"-default"); d.count() != 2 {
 		t.Errorf("%d locks with another name for the socket", d.count())
 	}
+
+	// The socket is in another directory, and only settings that cannot be read say where: its note is with the others
+	far := filepath.Join(t.TempDir(), "s")
+	other := &helper{log: log, after: afterUse{mode: lockHeadless, sock: far, note: lockNote(dir, far)}}
+	if filepath.Dir(other.after.note) != dir || other.after.note == lockNote(dir, sock) {
+		t.Fatalf("note at %s", other.after.note)
+	}
+	other.keepNote(time.Time{})
+	d.lock.set(scene.Unlocked)
+	if l, err = ipc.Listen(far); err != nil {
+		t.Fatal(err)
+	}
+	if lockInstead(log, d, dir, sock); d.count() != 2 {
+		t.Error("locked under a helper that is running on another socket")
+	}
+	l.Close()
+	if lockInstead(log, d, dir, sock); d.count() != 3 {
+		t.Errorf("%d locks with a socket that nobody names", d.count())
+	}
+
+	// A link in the place of the note is not written through
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := errors.Join(os.WriteFile(victim, []byte("x"), 0o600), os.Symlink(victim, other.after.note)); err != nil {
+		t.Fatal(err)
+	}
+	other.keepNote(time.Now())
+	if b, _ := os.ReadFile(victim); string(b) != "x" {
+		t.Errorf("wrote through a link: %q", b)
+	}
+	os.Remove(other.after.note)
 	// systemd does not start it again: it tries more than once itself, and then leaves the note
 	h.keepNote(time.Time{})
 	bad := &fakeDesk{ignored: true, lock: &fakeLock{l: scene.Unlocked}}
-	if lockInstead(log, bad, sock); bad.count() != lockTries {
+	if lockInstead(log, bad, dir, sock); bad.count() != lockTries {
 		t.Errorf("%d tries", bad.count())
 	}
-	if _, ok := readNote(lockNote(sock)); !ok {
+	if _, _, ok := readNote(lockNote(dir, sock)); !ok {
 		t.Error("not locked, and the note is gone")
 	}
 }
@@ -456,6 +487,43 @@ func TestLockAfterUseStoppedTwice(t *testing.T) {
 		end(e)
 		e.logged("locked the desktop after use")
 	}
+}
+
+// The device is told when its user cannot count on the lock
+func TestLockAfterUseTellsDevice(t *testing.T) {
+	for name, c := range map[string]struct {
+		mode string
+		desk *fakeDesk
+		want string
+	}{
+		"a headless session":  {lockHeadless, &fakeDesk{}, ""},
+		"in front":            {lockHeadless, &fakeDesk{seated: true}, ipc.NoLockSeated},
+		"one of each":         {lockHeadless, &fakeDesk{seatErr: scene.ErrWhichDesktop}, ipc.NoLockUnclear},
+		"no answer":           {lockHeadless, &fakeDesk{seatErr: errors.New("no logind")}, ipc.NoLockUnclear},
+		"the setting is off":  {lockOff, &fakeDesk{seated: true}, ""},
+		"could not be locked": {lockHeadless, &fakeDesk{ignored: true}, ipc.NoLockFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newLockEnv(t, c.mode, c.desk)
+			e.reconnect(ipc.CapNoLock)
+			e.start()
+			if c.want == ipc.NoLockFailed { // known after the first use only
+				e.noneOf(ipc.CtrlNoLock, 50*time.Millisecond)
+				e.send(ipc.CtrlCaptureStop)
+				e.logged("GNOME did not lock")
+				e.send(ipc.CtrlCaptureStart)
+			}
+			if c.want == "" {
+				e.noneOf(ipc.CtrlNoLock, 200*time.Millisecond)
+			} else if r := e.waitFor(ipc.CtrlNoLock).Reason; r != c.want {
+				t.Errorf("told %q, want %q", r, c.want)
+			}
+		})
+	}
+	// A gateway of an older version would close the connection
+	e := newLockEnv(t, lockHeadless, &fakeDesk{seated: true})
+	e.start()
+	e.noneOf(ipc.CtrlNoLock, 200*time.Millisecond)
 }
 
 // The log says when the setting does nothing

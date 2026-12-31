@@ -97,7 +97,7 @@ JSON の payload はすべて厳格に解釈します。具体的には、UTF-8 
 | host_layout | string（省略可） | helper だけ（2026-12-19 追加）。helper が検出したホストのキー配列：`us`、`jp`、ほかの xkb の名前（`gb`、`us+dvorak` など）。不明な場合は省略します。印字可能な ASCII で 64 バイトまで。ゲートウェイは `host-layout` が設定されていない場合に使用します（docs/CONFIGURATION.ja.md） |
 | host_layout_from | string（省略可） | helper だけ。`host_layout` をどこから検出したか（ログ用。例：`mru-sources ibus:anthy -> sources xkb:jp`）。印字可能な ASCII で 200 バイトまで |
 
-既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受信した入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送信する。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）、`no_picture`（ゲートウェイが宣言する。2026-12-28 追加。9.4 節）、`sound`（2026-12-27 追加。9.5 節）、`fit_screen`（2026-12-28 追加。9.6 節）、`text_field`（2026-12-28 追加。9.7 節）。
+既知の capability：`window_capture`（ウィンドウ単位の取得。予約、未実装）、`text_input`（TEXT を注入できる）、`clipboard`（2026-12-19 追加。クリップボードの共有。9.1 節）、`clipboard_files`（2026-12-20 追加。ファイルも。9.1 節）、`input_echo`（受信した入力を CONTROL の input_echo で返す。モック用）、`capture_on_demand`（2026-12-15 追加。後述）、`text_method_select`（2026-12-15 追加。後述）、`cursor_metadata`（2026-12-15 追加。ホストのカーソルを CURSOR_SHAPE・CURSOR_STATE で送信する。4.9・4.10 節）、`secure_input`・`input_counts`（2026-12-19 追加。9.2 節）、`capture_recreate`（2026-12-19 追加。9.3 節）、`secure_desktop`（2026-12-19 追加。9.4 節）、`no_picture`（ゲートウェイが宣言する。2026-12-28 追加。9.4 節）、`no_lock`（ゲートウェイが宣言する。2026-12-31 追加。9.4 節）、`sound`（2026-12-27 追加。9.5 節）、`fit_screen`（2026-12-28 追加。9.6 節）、`text_field`（2026-12-28 追加。9.7 節）。
 
 `capture_on_demand`：ヘルパーは、接続しただけでは画面の取得と入力の注入を開始しません。CONTROL の `capture_start` を受信すると開始し、`capture_stop`（または切断）で停止します。ゲートウェイは、認証済みのクライアント（画面共有の WebSocket）が 1 つ以上になったときに `capture_start` を、0 になったときに `capture_stop` を送信します。ヘルパーが再接続したときは、クライアントがいれば `capture_start` を送信し直します。画面を取得していない間にヘルパーが受信した入力は破棄します。この capability を宣言しないヘルパー（モックなど）には送信せず、従来どおり接続中は常に映像を受信します。
 
@@ -451,6 +451,11 @@ capability `clipboard_files`（2026-12-20 追加）：ヘルパーはファイ�
   ゲートウェイにだけ送信します（古いゲートウェイは、未知の CONTROL を受信すると接続を閉じるため）。エラーの文はヘルパーのログにだけ記録します。
   ゲートウェイは、クライアントへ `{"type":"no_picture","reason":…}` を中継し、control チャネルが開いたときに再送します。
   次の映像のフレームが届くと終了します（`reason` が空になります）。失敗した後、ヘルパーは接続を閉じるため、再接続しても理由は保持します
+- CONTROL `no_lock`（helper → gateway、フィールド `reason`：必須。2026-12-31 追加）：`lock-after-use` が有効なのに、今回の使用後にデスクトップをロックしないこと、
+  または前回の使用後にロックできなかったことを表します。`seated`：ホストの物理画面のデスクトップである。`unclear`：どのデスクトップがロックされるかを判断できない。
+  `failed`：前回のロックに失敗した。共有を開始した後に、HELLO で capability `no_lock` を宣言したゲートウェイにだけ送信します。
+  ゲートウェイは、クライアントへ `{"type":"no_lock","reason":…}` を中継し、control チャネルが開いたときに再送します。画面の取得が停止するか、
+  ヘルパーが切断されると破棄します。クライアントは通知を表示します
 
 ### 9.5 ホストの音：AUDIO_FRAME（0x0D）、capability `sound`
 

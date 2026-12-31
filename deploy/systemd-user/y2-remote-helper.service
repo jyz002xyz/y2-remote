@@ -27,6 +27,9 @@ RestartSec=5
 RestartPreventExitStatus=78 3
 # tells the program so; without this line it ends with 2, for which the units of older versions do not restart it
 Environment=Y2_REMOTE_NO_RESTART_ON=78
+# When memory runs out, the kernel may end the encoder, a program of its own: the helper goes on, and starts it again
+# as long as a device is connected. (By default systemd would stop the helper, too, which is no crash, and start it without end)
+OOMPolicy=continue
 # Longer than the helper itself waits: up to 20 seconds for the cleanup, then for the lock (lock-after-use) and IBus
 TimeoutStopSec=45
 # Hardening that works in any user service manager (seccomp and no_new_privs). Kept small because the helper runs

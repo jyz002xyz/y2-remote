@@ -2,6 +2,7 @@ package scene
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -25,6 +26,29 @@ func TestSeatOf(t *testing.T) {
 		got, err := seatOf(c.v)
 		if got != c.seated || (err != nil) != c.fails {
 			t.Errorf("%v: %v %v", c.v, got, err)
+		}
+	}
+}
+
+// A desktop in front of the machine next to a headless one: it is not certain which of them GNOME would lock
+func TestSameSeat(t *testing.T) {
+	for _, c := range []struct {
+		seats  []bool
+		seated bool
+		which  bool
+		fails  bool
+	}{
+		{[]bool{false}, false, false, false},
+		{[]bool{true}, true, false, false},
+		{[]bool{false, false}, false, false, false},
+		{[]bool{true, true}, true, false, false},
+		{[]bool{false, true}, false, true, true},
+		{[]bool{true, false}, false, true, true},
+		{nil, false, false, true},
+	} {
+		got, err := sameSeat(c.seats)
+		if got != c.seated || (err != nil) != c.fails || errors.Is(err, ErrWhichDesktop) != c.which {
+			t.Errorf("%v: %v %v", c.seats, got, err)
 		}
 	}
 }

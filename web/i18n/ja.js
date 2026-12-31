@@ -106,6 +106,8 @@
     '{type} {code} (sent as a character)': '{type} {code}（文字として送信）',
     '{type} {code} (with the key row modifiers)': '{type} {code}（キーの列の修飾キー付き）',
     'No text input field is selected on the host, so the text could not be sent': 'ホストで文字の入力欄が選ばれていないため、文字を送れませんでした',
+    'The computer will not lock itself after use this time. Lock it yourself when you are done': '今回は、使い終わってもホストが自動でロックされません。終わったら、自分でロックしてください',
+    'The computer could not lock itself after the last use. Lock it yourself when you are done': '前回の使用後に、ホストを自動でロックできませんでした。終わったら、自分でロックしてください',
     'The connection was interrupted. What you typed or clicked meanwhile was not sent': '接続が途切れました。その間に入力した文字やクリックは送信されていません',
     // ---- Key row (index.html, app.js, softkeys.js) ----
     'Key row': 'キーの列',

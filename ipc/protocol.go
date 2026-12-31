@@ -139,6 +139,8 @@ const (
 	// CapNoPicture is declared by the gateway: it understands CONTROL no_picture. The helper sends that message only to a
 	// gateway that declares it, as an older one closes the connection on an unknown CONTROL (added 2026-12-28)
 	CapNoPicture = "no_picture"
+	// CapNoLock is declared by the gateway in the same way: it understands CONTROL no_lock (added 2026-12-31)
+	CapNoLock = "no_lock"
 	// CapTextField means the helper can say whether a text field of the host has the focus. It says nothing until CONTROL
 	// watch_field asks for it, and then sends text_field at every change (added 2026-12-28)
 	CapTextField = "text_field"

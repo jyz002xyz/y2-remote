@@ -370,7 +370,19 @@ func runKeyrow(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	// The notice without the keyboard: at the top of the visible area, clear of the HUD (M-11)
-	return checkToastPlace(ctx, cdp, "keyboard closed", false)
+	if err := checkToastPlace(ctx, cdp, "keyboard closed", false); err != nil {
+		return err
+	}
+	// The notice that the desktop will not be locked after use (the forwarding is tested in Go, too)
+	for _, reason := range []string{"seated", "unclear", "failed"} {
+		if _, err := evaluate(ctx, cdp, `window.__y2SelftestControl({type: 'no_lock', reason: '`+reason+`'})`); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{"[no_lock] showed the notice: " + reason, regexp.MustCompile(`^SELFTEST no_lock ` + reason + `$`)}}); err != nil {
+			return err
+		}
+	}
+	return checkToastPlace(ctx, cdp, "no lock after use", false)
 }
 
 // tapMore taps the key row's "more" button.

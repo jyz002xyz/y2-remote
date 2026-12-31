@@ -152,7 +152,7 @@ CLI と GUI が、ゲートウェイとの通信に使用する形式です。�
 - 確定待ちの間は、ほかの変更を拒否します（`code: busy`）。先に確定するか、元に戻してください
 - 確定を待つ時間は、`-settings-trial` で変更できます（既定は `2m`。3 秒〜30 分）
 - 確定待ちの状態は、`$XDG_STATE_HOME/y2-remote/settings-pending.json`（0600）に保存します。内容は、元の設定ファイルの内容、変更した項目、期限です。
-  途中でゲートウェイが異常終了しても、次に起動したときに続きから処理します。期限を過ぎている場合は、元に戻してから起動します
+  途中でゲートウェイが異常終了しても、次に起動したときに続きから処理します。期限を過ぎている場合と、10 分以内の異常終了が 5 回に達した場合は、元に戻してから起動します
 - この状態のファイルは、書き込み先の設定ファイルのパスに関連付けられています。別の設定ファイルで起動したゲートウェイ（`-config` を付けたテスト用のものなど）は、ほかのゲートウェイの確定待ちの変更には影響しません
 - ディスクの空きがないなどの理由で元の設定を書き戻せない場合、ゲートウェイは新しい設定のまま動作を続け、書き戻しを再試行します。
   その間は、ブラウザ、設定アプリ、`y2-remotectl status` にそのことが表示されます。新しい設定を残すこともできます
@@ -194,7 +194,8 @@ systemctl --user start y2-remote-gateway.service
 | `settings_change` | `by`、`restart`、`changes`（項目名と、変更前後の値）、`file`（書き込んだファイル） |
 | `settings_trial` | 新しい設定で待ち受けを開始しました。`deadline`、`changes` |
 | `settings_confirm` | `by`（`y2-remotectl`・`y2-remote-settings`・`client`）、`changes` |
-| `settings_revert` | `reason`（`request`・`timeout`・`start_failed`）、`by`、`changes`、`error`（起動できなかった理由）。変更を確定する前に、10 分以内の異常終了が 5 回に達した場合も `start_failed` です。この場合と、設定ファイルを読み取れない場合は、`audit-log` で別の場所を指定していても、`settings_…` の行は既定の場所の監査ログに記録されます |
+| `settings_revert` | `reason`（`request`・`timeout`・`start_failed`）、`by`、`changes`、`error`（起動できなかった理由）。変更を確定する前に、10 分以内の異常終了が 5 回に達した場合も `start_failed` です |
+| `crash_limit` | 異常終了を繰り返したため、ゲートウェイは起動しません。確定待ちの変更がある場合は、元に戻して起動します（続けて `settings_revert` を記録します）。`crashes`、`minutes` |
 | `settings_revert_failed` | 元の設定を書き戻せませんでした（記録は 1 回だけです。書き戻しは再試行します）。`reason`、`error` |
 | `settings_revert_skipped` | 変更の後に設定ファイルが編集されていたため、元に戻しませんでした。`reason`（上と同じ。起動時に検出した場合は `start`）、`by`、`changes` |
 | `prefs_changed` | パスキーの指の操作の設定を保存しました（8 章）。`credential`、`platform`、`changed`（変更された項目の名前だけ。値は記録しません） |

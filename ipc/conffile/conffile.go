@@ -77,7 +77,30 @@ func OldUnit() bool {
 }
 
 // OldUnitNotice is what to log then.
-const OldUnitNotice = "the user unit is from an older version, so this service is not started again after a crash; run `systemctl --user daemon-reload` and restart it, and replace the unit if you have a copy in ~/.config/systemd/user (docs/CONFIGURATION.md, Updating)"
+const OldUnitNotice = "the user unit is from an older version, or lacks the line Environment=Y2_REMOTE_NO_RESTART_ON=78, so this service is not restarted as it should be after a crash or a wrong setting; run `systemctl --user daemon-reload` and restart it, and replace the unit if you have a copy in ~/.config/systemd/user (docs/CONFIGURATION.md, Updating)"
+
+// SandboxOff reports whether the unit asks for the file system sandboxing (the optional drop-ins say so in the
+// environment) but systemd started this program without it, which it does silently where user namespaces are restricted.
+func SandboxOff() bool {
+	if os.Getenv("Y2_REMOTE_SANDBOX") != "1" {
+		return false
+	}
+	b, err := os.ReadFile("/proc/self/mountinfo")
+	return err == nil && !rootReadOnly(string(b))
+}
+
+// SandboxOffNotice is what to log then.
+const SandboxOffNotice = "the file system sandboxing of the drop-in sandbox.conf has no effect on this system: the service runs without it (docs/CONFIGURATION.md, Running as a service)"
+
+// rootReadOnly reads from the content of /proc/self/mountinfo whether / is mounted read-only (ProtectSystem=strict).
+func rootReadOnly(mountinfo string) (ro bool) {
+	for l := range strings.Lines(mountinfo) {
+		if f := strings.Fields(l); len(f) > 5 && f[4] == "/" { // the last one is on top
+			ro = f[5] == "ro" || strings.HasPrefix(f[5], "ro,")
+		}
+	}
+	return ro
+}
 
 // Peek returns the values of key in the configuration files that Load would read, whatever mistakes there are in them.
 func Peek(name string, args []string, key string) (vals []string) {

@@ -212,6 +212,11 @@ func noPictureMsg(reason string) map[string]any {
 	return map[string]any{"type": "no_picture", "reason": reason}
 }
 
+// noLockMsg is the control message for the client: why the desktop will not be locked after use.
+func noLockMsg(reason string) map[string]any {
+	return map[string]any{"type": "no_lock", "reason": reason}
+}
+
 // inputSceneMsg is the control message for the client. Scene changes are never logged.
 func inputSceneMsg(scene string) map[string]any {
 	return map[string]any{"type": "input_scene", "scene": scene}

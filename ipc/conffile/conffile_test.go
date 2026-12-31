@@ -196,6 +196,29 @@ func TestPeek(t *testing.T) {
 	}
 }
 
+// The sandboxing works if the top-most / is read-only, and nothing is said unless the drop-in asks for it
+func TestSandboxOff(t *testing.T) {
+	const rw = "29 1 259:2 / / rw,relatime shared:1 - ext4 /dev/x rw\n30 29 0:5 / /ro ro - tmpfs t ro\n"
+	for in, want := range map[string]bool{rw: false, rw + "90 29 259:2 / / ro,relatime - ext4 /dev/x rw\n": true, "": false} {
+		if got := rootReadOnly(in); got != want {
+			t.Errorf("%q: %v", in, got)
+		}
+	}
+	t.Setenv("Y2_REMOTE_SANDBOX", "")
+	if SandboxOff() {
+		t.Error("reported without the drop-in")
+	}
+	for _, u := range []string{"gateway", "helper"} {
+		b, err := os.ReadFile("../../deploy/systemd-user/y2-remote-" + u + "-sandbox.conf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "\nEnvironment=Y2_REMOTE_SANDBOX=1\n") {
+			t.Errorf("%s: the drop-in does not say what it asks for", u)
+		}
+	}
+}
+
 // A loaded file in a directory that others can write to gives a warning (the file could be replaced); a sticky
 // directory and a 0755 directory do not
 func TestDirWarnings(t *testing.T) {

@@ -189,6 +189,9 @@ func runGateway() int {
 	if conffile.OldUnit() {
 		log.Warn(conffile.OldUnitNotice)
 	}
+	if conffile.SandboxOff() {
+		log.Warn(conffile.SandboxOffNotice)
+	}
 
 	// The file settings changes are written to, and the pending-confirmation state (decided before reading the
 	// configuration files, so a pending change can be reverted even if they cannot be read)
@@ -263,19 +266,35 @@ func runGateway() int {
 		return nil
 	}
 
-	if crashed != nil { // because of a change that is pending, perhaps: then it starts again with the settings before
-		_ = openAudit()
-		return fail(conffile.ExitCode, "not starting again", crashed)
+	// openAuditEarly is for a start that ends before the settings were read, or because they cannot be: the audit log is
+	// where they say all the same, wherever in them the mistake is
+	openAuditEarly := func() {
+		v, ok := conffile.Explicit(os.Args[1:], "audit-log")
+		if vals := conffile.Peek("gateway", os.Args[1:], "audit-log"); !ok && len(vals) > 0 {
+			v = vals[len(vals)-1]
+		}
+		if *auditPath = v; openAudit() != nil {
+			*auditPath = ""
+			_ = openAudit()
+		}
 	}
+
 	// Before anything that the file says is used, the place of the audit log included
 	ofService := conffile.ServiceWritten("gateway", os.Args[1:])
 	if ofService != "" && !checkConfig {
 		fmt.Fprintf(os.Stderr, "refusing to start: %s belongs to the service y2-remote-gateway; start that service, or give a file of your own with -config\n", ofService)
 		return conffile.ExitCode
 	}
+	if crashed != nil { // because of a change that is pending, perhaps: then it starts again with the settings before
+		openAuditEarly()
+		if aud != nil {
+			aud.Write("crash_limit", map[string]any{"crashes": crashloop.Limit, "minutes": int(crashloop.Window.Minutes())})
+		}
+		return fail(conffile.ExitCode, "not starting again", crashed)
+	}
 	confFiles, err := conffile.Load(flag.CommandLine, "gateway", os.Args[1:])
 	if err != nil {
-		_ = openAudit()
+		openAuditEarly()
 		return fail(conffile.ExitCode, "refusing to start", err)
 	}
 	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
@@ -379,7 +398,17 @@ func runGateway() int {
 
 	idleT, idleW, err := server.EffectiveIdle(*idleTimeout, *idleWarn)
 	if err != nil {
-		return fail(1, "refusing to start", err)
+		return fail(conffile.ExitCode, "refusing to start", err)
+	}
+	// What is wrong with the values themselves does not get better by trying again; what is missing now (Tailscale, a
+	// network, a certificate) may come back, and ends with 1 (server.New)
+	plan, err := server.MakePlan(server.Config{Listen: *listen, ICEPort: *icePort, ICEIP: *iceIP, AllowHosts: allowHosts, RPID: *rpID,
+		TLSCert: *tlsCert, TLSKey: *tlsKey, AllowNetwork: allowNetwork, AlsoListen: *alsoListen})
+	if err == nil {
+		err = plan.CheckOS(runtime.GOOS)
+	}
+	if err != nil {
+		return fail(conffile.ExitCode, "refusing to start", err)
 	}
 	if err := server.CheckHelperTrust(*helperTrust, explicit["host-layout"]); err != nil {
 		return fail(conffile.ExitCode, "refusing to start", err)
@@ -396,7 +425,7 @@ func runGateway() int {
 	shellPath := ""
 	if *shellOn {
 		if shellPath, err = shell.SocketPath(*shellSock); err != nil {
-			return fail(2, "refusing to start", err)
+			return fail(conffile.ExitCode, "refusing to start", err)
 		}
 	} else if *shellLocked {
 		log.Warn("shell-when-locked is not used because shell is off")

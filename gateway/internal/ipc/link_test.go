@@ -115,7 +115,7 @@ func TestCaptureOnDemand(t *testing.T) {
 	}
 }
 
-// The helper sends no_picture only to a gateway that says it understands it
+// The helper sends no_picture and no_lock only to a gateway that says it understands them
 func TestDeclaresNoPicture(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "helper.sock")
 	l, err := proto.Listen(path)
@@ -134,8 +134,8 @@ func TestDeclaresNoPicture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Remote().Has(proto.CapNoPicture) {
-		t.Fatal("no_picture not declared")
+	if !c.Remote().Has(proto.CapNoPicture) || !c.Remote().Has(proto.CapNoLock) {
+		t.Fatal("no_picture or no_lock not declared")
 	}
 }
 

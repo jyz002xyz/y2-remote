@@ -121,7 +121,7 @@ Example:
 ```
 
 - The pending state is kept in `$XDG_STATE_HOME/y2-remote/settings-pending.json` (0600), together with the previous contents of the configuration file,
-  the changed keys, and the deadline. If the gateway dies midway, it resumes the state when it starts again (and reverts before starting if the deadline has passed)
+  the changed keys, and the deadline. If the gateway dies midway, it resumes the state when it starts again (and reverts before starting if the deadline has passed, or at the fifth crash within 10 minutes)
 - The state file is tied to the path of the configuration file being written. A gateway started with a different configuration file
   (for example a test instance with `-config`) never touches someone else's pending change
 - While a change is pending, other changes are refused (`code: busy`). Confirm or revert first
@@ -163,7 +163,8 @@ systemctl --user start y2-remote-gateway.service
 | `settings_change` | `by`, `restart`, `changes` (key names with old and new values), `file` (the file written) |
 | `settings_trial` | Listening with the new settings started. `deadline`, `changes` |
 | `settings_confirm` | `by` (`y2-remotectl`, `y2-remote-settings`, `client`), `changes` |
-| `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `changes`, `error` (why it could not start). `start_failed` is also used when the fifth crash within 10 minutes comes before the change is confirmed. In that case, and when the configuration file cannot be read, the `settings_…` lines go to the audit log in the default place, even if `audit-log` names another |
+| `settings_revert` | `reason` (`request`, `timeout`, `start_failed`), `by`, `changes`, `error` (why it could not start). `start_failed` is also used when the fifth crash within 10 minutes comes before the change is confirmed |
+| `crash_limit` | The gateway crashed too often and does not start again, unless a pending change is reverted (`settings_revert` then follows). `crashes`, `minutes` |
 | `settings_revert_failed` | The previous settings could not be written back (recorded once; the gateway tries again). `reason`, `error` |
 | `settings_revert_skipped` | Not reverted, because the configuration file was edited after the change. `reason` (as above, or `start`: found when starting), `by`, `changes` |
 | `prefs_changed` | The gesture settings of a passkey were saved (section 8). `credential`, `platform`, `changed` (the names of the settings that changed, not their values) |

@@ -664,6 +664,8 @@
       // second; nothing about the text)
       showToast(msg('No text input field is selected on the host, so the text could not be sent'), TOAST_MS, 'undelivered');
       if (selftest) console.log('SELFTEST text_undelivered shown');
+    } else if (m.type === 'no_lock') {
+      showNoLock(m.reason);
     } else if (m.type === 'input_hold') {
       onInputHold(m.id);
     } else if (m.type === 'input_dropped') {
@@ -2480,6 +2482,14 @@
     imeNoticeShown = true;
     showToast(msg('The host input source cannot be used. Use the IME on this device to convert and commit Japanese text'), IME_NOTICE_MS, 'ime');
     if (selftest) console.log('SELFTEST notice ime shown');
+  }
+
+  // The host is set to lock the desktop after use, and cannot (no_lock): whoever uses it has to do it
+  function showNoLock(reason) {
+    showToast(reason === 'failed'
+      ? msg('The computer could not lock itself after the last use. Lock it yourself when you are done')
+      : msg('The computer will not lock itself after use this time. Lock it yourself when you are done'), 10000, 'nolock');
+    if (selftest) console.log('SELFTEST no_lock ' + reason);
   }
 
   // ---- An old picture is not left on the screen ----

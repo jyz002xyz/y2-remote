@@ -213,7 +213,8 @@ func TestCrashedTooOften(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		write(conf, "ice-port = 1\n")
+		auditLog := filepath.Join(d, "elsewhere", "audit.log")
+		write(conf, "no-such-key-either = 1\naudit-log = "+auditLog+"\n")
 		write(starts, strings.Repeat(strconv.FormatInt(time.Now().Unix(), 10)+"\n", 5))
 		if pending {
 			b, _ := json.Marshal(map[string]any{"version": 1, "phase": "trial", "file": conf, "backup": "no-such-key = 1\n", "backup_existed": true,
@@ -235,6 +236,36 @@ func TestCrashedTooOften(t *testing.T) {
 		}
 		if _, err := os.Stat(starts); !os.IsNotExist(err) {
 			t.Errorf("pending %v: the crashes are still counted: %v", pending, err)
+		}
+		// Recorded where the settings say, although there is a mistake in them
+		b, _ := os.ReadFile(auditLog)
+		if !strings.Contains(string(b), `"crash_limit"`) || strings.Contains(string(b), `"settings_revert"`) != pending {
+			t.Errorf("pending %v: audit log: %s", pending, b)
+		}
+	}
+}
+
+// A value that cannot be right is a mistake in the configuration (78); what may come back by itself is not (1)
+func TestExitCodeOfValues(t *testing.T) {
+	for _, c := range []struct {
+		code int
+		args []string
+	}{
+		{conffile.ExitCode, []string{"-listen", "192.0.2.1:18471"}},
+		{conffile.ExitCode, []string{"-listen", "127.0.0.1:18471", "-ice-port", "18471"}},
+		{conffile.ExitCode, []string{"-listen", "127.0.0.1:18471", "-idle-timeout", "1s"}},
+		{conffile.ExitCode, []string{"-listen", "127.0.0.1:18471", "-rp-id", "not a name"}},
+		{1, []string{"-listen", "127.0.0.1:18471", "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem"}},
+	} {
+		cmd := exec.Command(os.Args[0], append([]string{"-config", "none", "-web", t.TempDir()}, c.args...)...)
+		d := t.TempDir()
+		cmd.Env = append(os.Environ(), "Y2_TEST_GATEWAY_MAIN=1", "Y2_TEST_SANDBOX=1",
+			"XDG_RUNTIME_DIR="+filepath.Join(d, "run"), "XDG_CONFIG_HOME="+filepath.Join(d, "config"), "XDG_STATE_HOME="+filepath.Join(d, "state"))
+		done := time.AfterFunc(10*time.Second, func() { _ = cmd.Process.Kill() })
+		out, _ := cmd.CombinedOutput()
+		done.Stop()
+		if got := cmd.ProcessState.ExitCode(); got != c.code {
+			t.Errorf("%v: exit %d, want %d: %s", c.args, got, c.code, out)
 		}
 	}
 }

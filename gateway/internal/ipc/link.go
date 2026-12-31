@@ -270,7 +270,7 @@ func (l *Link) Run(ctx context.Context) {
 			wait = l.failed(&r, retryDialMax, slog.LevelWarn, "the helper's endpoint is not the expected process; retrying", "socket", l.path, "err", err)
 		} else if err != nil {
 			wait = l.failed(&r, retryDialMax, slog.LevelInfo, "cannot connect to the helper; retrying", "socket", l.path, "err", err)
-		} else if c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{proto.CapNoPicture}}, 3*time.Second); err != nil {
+		} else if c, err := proto.Handshake(nc, proto.Hello{Role: proto.RoleGateway, Capabilities: []string{proto.CapNoPicture, proto.CapNoLock}}, 3*time.Second); err != nil {
 			nc.Close()
 			wait = l.failed(&r, retryMax, slog.LevelError, "handshake with the helper failed; retrying", "err", err)
 		} else {

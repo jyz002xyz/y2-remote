@@ -100,8 +100,14 @@ func main() {
 			socks = append(socks, v)
 		}
 		socks = append(socks, conffile.Peek("helper", os.Args[1:], "socket")...) // nor the configuration files read
-		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, socks...)
+		lockInstead(slog.New(slog.NewTextHandler(os.Stderr, nil)), scene.Desk{}, filepath.Dir(defSock), socks...)
 		os.Exit(code)
+	}
+	if conffile.OldUnit() { // first, so that it is there however the start ends
+		slog.New(slog.NewTextHandler(os.Stderr, nil)).Warn(conffile.OldUnitNotice)
+	}
+	if conffile.SandboxOff() {
+		slog.New(slog.NewTextHandler(os.Stderr, nil)).Warn(conffile.SandboxOffNotice)
 	}
 	capture := flag.String("capture", mutter.CaptureAuto, "screen capture method: auto (virtual monitor if there is no physical monitor, i.e. in a headless session; otherwise the physical monitor) / monitor / virtual")
 	monitor := flag.String("monitor", "", "connector name used for physical monitor capture (e.g. eDP-1, HDMI-1); empty means the primary monitor")
@@ -141,9 +147,6 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	log.Info("config files", "files", confFiles)
-	if conffile.OldUnit() {
-		log.Warn(conffile.OldUnitNotice)
-	}
 	for _, w := range conffile.DirWarnings(confFiles) {
 		log.Warn("config file directory is not private", "detail", w)
 	}
@@ -213,7 +216,7 @@ func main() {
 			VirtualWidth: vw, VirtualHeight: vh, VirtualRefresh: float64(*fps)},
 		enc: &video.Encoder{Gst: *gst, Capture: capPath, Choice: *encoder, Log: log,
 			Params: video.Params{FPS: *fps, BitrateKbps: *bitrate, MaxWidth: *maxWidth}},
-		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}, note: lockNote(*sock)},
+		after:       afterUse{mode: *lockAfter, desk: scene.Desk{}, sock: absPath(*sock), note: lockNote(filepath.Dir(defSock), *sock)},
 		canSound:    soundUsable(*sound, capPath),
 		paste:       paste,
 		textMethod:  *textMethod,
@@ -1049,6 +1052,7 @@ func (h *helper) serve(ctx context.Context, nc net.Conn) {
 					sendTextMethod(c, cp)
 					h.sendScrollPref(c)
 					sendCursorMode(c, cp)
+					go h.tellNoLock(ctx, c) // logind may take long
 				}
 			case ctl.Kind == ipc.CtrlCaptureStop && cp != nil:
 				h.log.Info("screen sharing stop requested (no client left)")

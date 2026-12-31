@@ -534,6 +534,10 @@ const (
 	// gateway with the no_picture capability; added 2026-12-28): reason. Sent only when the helper knows the reason; it
 	// holds until the next video frame. Error texts stay in the helper's log
 	CtrlNoPicture = "no_picture"
+	// CtrlNoLock tells that the desktop will not be locked after use although the host is set to do so, or that it could
+	// not be (helper -> gateway, only to a gateway with the no_lock capability; added 2026-12-31): reason. Sent once
+	// after screen sharing has started
+	CtrlNoLock = "no_lock"
 	// CtrlSetScreen asks for a size of the host's virtual monitor (gateway -> helper, fit_screen; added 2026-12-28): width
 	// and height, or neither for the usual size. It holds until the next set_screen or the end of the connection. The
 	// gateway sends it before capture_start, and again while the screen is shared when the client's size changes
@@ -572,6 +576,16 @@ const (
 func IsNoPicture(r string) bool {
 	return r == NoPicturePermission || r == NoPictureDisplayOff || r == NoPictureFailed
 }
+
+// Reasons of CONTROL no_lock
+const (
+	NoLockSeated  = "seated"  // it is the desktop in front of the machine
+	NoLockUnclear = "unclear" // it is not certain that a headless session would be locked
+	NoLockFailed  = "failed"  // it could not be locked after the last use
+)
+
+// IsNoLock reports whether r is a known reason of no_lock.
+func IsNoLock(r string) bool { return r == NoLockSeated || r == NoLockUnclear || r == NoLockFailed }
 
 // Sources of CONTROL key_source
 const (
@@ -617,7 +631,7 @@ type Control struct {
 	// Active is used only by desktop, input_blocked, elevated_front, set_sound, sound_state, watch_field and text_field
 	// (required)
 	Active *bool `json:"active,omitempty"`
-	// Reason is used only by capture_closed (required; CaptureClosed*) and no_picture (required; NoPicture*)
+	// Reason is used only by capture_closed (CaptureClosed*), no_picture (NoPicture*) and no_lock (NoLock*); required
 	Reason string `json:"reason,omitempty"`
 	// Source is used only by key_source (required; KeySource*)
 	Source string `json:"source,omitempty"`
@@ -630,13 +644,13 @@ func (c *Control) Validate() error {
 		(c.Kind == CtrlInputCounts) != (c.Counts != nil) ||
 		(c.Kind == CtrlDesktop || c.Kind == CtrlInputBlocked || c.Kind == CtrlElevatedFront || c.Kind == CtrlSetSound || c.Kind == CtrlSoundState ||
 			c.Kind == CtrlWatchField || c.Kind == CtrlTextField) != (c.Active != nil) ||
-		(c.Kind == CtrlCaptureClosed || c.Kind == CtrlNoPicture) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
+		(c.Kind == CtrlCaptureClosed || c.Kind == CtrlNoPicture || c.Kind == CtrlNoLock) != (c.Reason != "") || (c.Kind == CtrlKeySource) != (c.Source != "") {
 		return invalid("scene / layout / counts / active / reason / source are required for their kind and allowed only there (%s)", c.Kind)
 	}
 	switch c.Kind {
 	case CtrlInputScene, CtrlHostLayout, CtrlInputCounts, CtrlSecureInputRefused, CtrlInputCountsRequest, CtrlDesktop,
 		CtrlInputBlocked, CtrlElevatedFront, CtrlCaptureClosed, CtrlKeySource, CtrlTextUndelivered, CtrlSetSound, CtrlSoundState,
-		CtrlNoPicture, CtrlWatchField, CtrlTextField:
+		CtrlNoPicture, CtrlNoLock, CtrlWatchField, CtrlTextField:
 		if c.Width != 0 || c.Height != 0 || c.FPS != 0 || c.Text != "" || c.Encoder != "" || c.Natural != nil ||
 			c.Method != "" || c.Methods != nil || c.Mode != "" || c.Modes != nil {
 			return invalid("%s has extra fields", c.Kind)
@@ -652,6 +666,9 @@ func (c *Control) Validate() error {
 		}
 		if c.Kind == CtrlNoPicture && !IsNoPicture(c.Reason) {
 			return invalid("invalid no_picture reason (%q)", c.Reason)
+		}
+		if c.Kind == CtrlNoLock && !IsNoLock(c.Reason) {
+			return invalid("invalid no_lock reason (%q)", c.Reason)
 		}
 		if c.Kind == CtrlKeySource && c.Source != KeySourceDirect && c.Source != KeySourceKeyField {
 			return invalid("invalid key_source source (%q)", c.Source)

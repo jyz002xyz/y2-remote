@@ -25,14 +25,76 @@ func (Desk) Lock(ctx context.Context) error {
 	return c.Object(ssName, ssPath).CallWithContext(ctx, ssIface+".Lock", dbus.FlagNoAutoStart).Err
 }
 
+// ErrWhichDesktop is what Seated returns if this user has a desktop in front of the machine and a headless one.
+var ErrWhichDesktop = errors.New("this user has a desktop in front of the machine and a headless one, and it is not certain which of them would be locked")
+
 // Seated reports whether the desktop is the one in front of the machine (it has a seat; a headless session has none).
 // GNOME does not share that one while it is locked, so that nobody can unlock it from a device.
+//
+// Lock goes to the session bus, which all desktops of a user share, and logind does not know the session of a GNOME
+// Shell that the user's service manager started. So it is certain only if all desktops of the user are of the same kind.
 func (Desk) Seated(ctx context.Context) (bool, error) {
-	v, err := display(ctx, "Seat")
+	c, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
 		return false, err
 	}
-	return seatOf(v)
+	defer c.Close()
+	user, err := userOf(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	v, err := property(ctx, c, user, ldUser, "Sessions")
+	if err != nil {
+		return false, err
+	}
+	list, ok := v.([][]any)
+	if !ok {
+		return false, errors.New("unexpected answer from logind about the sessions")
+	}
+	var seats []bool
+	for _, s := range list {
+		p, ok := objectOf(s)
+		if !ok {
+			return false, errors.New("unexpected answer from logind about a session")
+		}
+		typ, err := property(ctx, c, p, ldSession, "Type")
+		if err != nil {
+			return false, err // it ended just now, perhaps: the caller asks again
+		}
+		if !GraphicalType(typ) {
+			continue
+		}
+		state, err := property(ctx, c, p, ldSession, "State")
+		if err != nil {
+			return false, err
+		}
+		if state == "closing" {
+			continue
+		}
+		seat, err := property(ctx, c, p, ldSession, "Seat")
+		if err != nil {
+			return false, err
+		}
+		seated, err := seatOf(seat)
+		if err != nil {
+			return false, err
+		}
+		seats = append(seats, seated)
+	}
+	return sameSeat(seats)
+}
+
+// sameSeat returns what all of seats say.
+func sameSeat(seats []bool) (bool, error) {
+	if len(seats) == 0 {
+		return false, errors.New("logind knows no desktop of this user")
+	}
+	for _, s := range seats {
+		if s != seats[0] {
+			return false, ErrWhichDesktop
+		}
+	}
+	return seats[0], nil
 }
 
 // Locked reports whether the desktop is locked, from the LockedHint that GNOME sets. The screen saver's GetActive is
@@ -50,22 +112,17 @@ func (Desk) Locked(ctx context.Context) (bool, error) {
 }
 
 // display reads a property of the logind session of this user's desktop.
-func display(ctx context.Context, property string) (any, error) {
+func display(ctx context.Context, name string) (any, error) {
 	c, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	var user dbus.ObjectPath
-	if err := c.Object(ldName, ldPath).CallWithContext(ctx, ldManager+".GetUser", 0, uint32(os.Getuid())).Store(&user); err != nil {
+	user, err := userOf(ctx, c)
+	if err != nil {
 		return nil, err
 	}
-	get := func(p dbus.ObjectPath, iface, name string) (any, error) {
-		var v dbus.Variant
-		err := c.Object(ldName, p).CallWithContext(ctx, propIface+".Get", 0, iface, name).Store(&v)
-		return v.Value(), err
-	}
-	v, err := get(user, ldUser, "Display")
+	v, err := property(ctx, c, user, ldUser, "Display")
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +133,20 @@ func display(ctx context.Context, property string) (any, error) {
 	if !graphical(ctx, c, session) {
 		return nil, errors.New("the session that logind has as the desktop is not a graphical one")
 	}
-	return get(session, ldSession, property)
+	return property(ctx, c, session, ldSession, name)
+}
+
+// userOf returns the logind object of this user.
+func userOf(ctx context.Context, c *dbus.Conn) (p dbus.ObjectPath, err error) {
+	err = c.Object(ldName, ldPath).CallWithContext(ctx, ldManager+".GetUser", 0, uint32(os.Getuid())).Store(&p)
+	return p, err
+}
+
+// property reads a property of a logind object.
+func property(ctx context.Context, c *dbus.Conn, p dbus.ObjectPath, iface, name string) (any, error) {
+	var v dbus.Variant
+	err := c.Object(ldName, p).CallWithContext(ctx, propIface+".Get", 0, iface, name).Store(&v)
+	return v.Value(), err
 }
 
 // objectOf reads a logind (name, object path) pair; false if it names nothing.

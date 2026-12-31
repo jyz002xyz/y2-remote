@@ -420,24 +420,40 @@ func TestNoPictureForwarded(t *testing.T) {
 	}
 }
 
-// A device that connects after the helper told why there is no picture hears it too
+// A device that connects after the helper told why there is no picture, or no lock after use, hears it too
 func TestNoPictureToLaterDevice(t *testing.T) {
 	r := newSoundRig(t, base())
 	r.device(t) // keeps the screen shared
 	r.onHelperControl(&ipc.Control{Kind: ipc.CtrlNoPicture, Reason: ipc.NoPictureDisplayOff})
+	r.onHelperControl(&ipc.Control{Kind: ipc.CtrlNoLock, Reason: ipc.NoLockUnclear})
 	d := r.device(t)
-	for end := time.After(5 * time.Second); ; {
+	want := map[string]string{`"no_picture"`: `"display_off"`, `"no_lock"`: `"unclear"`}
+	for end := time.After(5 * time.Second); len(want) > 0; {
 		select {
 		case m := <-d.told:
-			if strings.Contains(m, `"no_picture"`) {
-				if !strings.Contains(m, `"display_off"`) {
-					t.Fatal(m)
+			for kind, reason := range want {
+				if strings.Contains(m, kind) {
+					if !strings.Contains(m, reason) {
+						t.Fatal(m)
+					}
+					delete(want, kind)
 				}
-				return
 			}
 		case <-end:
-			t.Fatal("not told")
+			t.Fatalf("not told: %v", want)
 		}
+	}
+}
+
+// no_lock is for the devices of this use: what the helper said does not outlive the sharing
+func TestNoLockEnds(t *testing.T) {
+	s := newTestServer(t, base())
+	s.onHelperControl(&ipc.Control{Kind: ipc.CtrlNoLock, Reason: ipc.NoLockFailed})
+	if s.noLock != ipc.NoLockFailed {
+		t.Fatal("not kept")
+	}
+	if s.updateCapture(); s.noLock != "" { // no client: capturing stops
+		t.Error("kept after capturing stopped")
 	}
 }
 

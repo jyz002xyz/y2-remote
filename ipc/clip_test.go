@@ -129,6 +129,8 @@ func TestClipDirections(t *testing.T) {
 		{RoleGateway, &Control{Kind: CtrlCaptureClosed, Reason: CaptureClosedExternal}, false},
 		{RoleHelper, &Control{Kind: CtrlNoPicture, Reason: NoPictureFailed}, true},
 		{RoleGateway, &Control{Kind: CtrlNoPicture, Reason: NoPictureFailed}, false},
+		{RoleHelper, &Control{Kind: CtrlNoLock, Reason: NoLockUnclear}, true},
+		{RoleGateway, &Control{Kind: CtrlNoLock, Reason: NoLockUnclear}, false},
 		{RoleHelper, &Control{Kind: CtrlTextUndelivered}, true},
 		{RoleGateway, &Control{Kind: CtrlTextUndelivered}, false},
 		{RoleGateway, &Control{Kind: CtrlKeySource, Source: KeySourceKeyField}, true},
@@ -172,6 +174,8 @@ func TestSecureInputControls(t *testing.T) {
 		{Kind: CtrlNoPicture, Reason: CaptureClosedExternal},         // a reason of another kind
 		{Kind: CtrlCaptureClosed, Reason: NoPictureFailed},           // the same, the other way round
 		{Kind: CtrlNoPicture, Reason: NoPictureFailed, Text: "x"},    // never the error text
+		{Kind: CtrlNoLock},                                           // no reason
+		{Kind: CtrlNoLock, Reason: CaptureClosedExternal},            // a reason of another kind
 		{Kind: CtrlTextUndelivered, Text: "x"},                       // never the dropped text
 		{Kind: CtrlTextUndelivered, Active: new(true)},               // no fields
 	}

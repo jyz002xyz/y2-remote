@@ -17,6 +17,14 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   with exit code 78 instead of 2. After 5 crashes within 10 minutes they stay stopped
   ([Configuration files](docs/CONFIGURATION.md#1-configuration-files)). The change needs `systemctl --user daemon-reload` after the update, as in the instructions,
   and if you copied a whole unit to `~/.config/systemd/user/`, make your copy again ([Updating](docs/CONFIGURATION.md#updating))
+- A value in `gateway.conf` that the gateway cannot use now stops the service (exit code 78). Before, the user unit tried again and again
+- `lock-after-use`: if you are logged in at the machine and have a headless session as well, neither is locked, because it is not certain which
+  of them would be. The device now shows a notice when the session will not be locked, or could not be. The lock that is due no longer gets
+  lost if `helper.conf` puts `socket` in another directory and cannot be read ([Locking after use](docs/CONFIGURATION.md#locking-after-use))
+- The optional file system sandboxing: the log now says so when it has no effect. Copy the two drop-ins again for this
+- The helper goes on running if the system ends its encoder because memory has run out
+- The audit log says when the gateway gives up after too many crashes, and is where `audit-log` says also when the configuration file cannot
+  be used ([Audit log](docs/SETTINGS.md#5-audit-log))
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
 - A tablet whose keyboard was taken off after the page was opened now stops the sound in the background, like any other tablet

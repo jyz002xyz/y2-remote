@@ -27,6 +27,8 @@ Install `tmux` if a terminal is to go on when the device disconnects. Without it
 
 After changing `listen`, `rp-id`, `allow-host` or `tls-cert`, also restart `y2-remote-shell.service`: it reads them at its start, and refuses the passkeys of an address that it does not know.
 
+Like the gateway, `y2-remote-shell.service` is started again after a crash, but not after 5 crashes within 10 minutes. Look in its log for the cause, then start it with `systemctl --user start y2-remote-shell.service`.
+
 `y2-remotectl shell` needs the running service. After an update, a terminal that goes on in tmux keeps the older settings of y2-remote for tmux until you end it.
 
 | Command | What it does |

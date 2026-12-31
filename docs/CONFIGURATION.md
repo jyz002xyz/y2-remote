@@ -24,11 +24,13 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
   A `#` later in a line does not start a comment: it becomes part of the value.
   The whole value may be enclosed in `"…"`. Keys that can be given multiple times (`allow-host`) are repeated on separate lines; for these, a later file adds to the earlier one instead of overriding it
 - Startup is refused (exit code 78; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
-  a file writable by anyone other than its owner (fix with `chmod go-w`), or a file owned by neither root nor yourself.
-  If the gateway cannot use a value (a `listen` address that is not allowed, a mistake in `rp-id`, `allow-host` or `allow-network`, an `idle-timeout` that is too short, or a certificate that cannot be read, for example), it ends with exit code 1, and the user unit tries again and again: look for `refusing to start` in the log. `y2-remote-gateway check-config` finds such mistakes before you restart the gateway
+  a file writable by anyone other than its owner (fix with `chmod go-w`), a file owned by neither root nor yourself, or a value that the gateway
+  cannot use (a `listen` address that is not allowed, a mistake in `rp-id`, `allow-host` or `allow-network`, or an `idle-timeout` that is too short, for example).
+  If something is missing that may come back (Tailscale is not connected, or a certificate cannot be read, for example), the gateway ends with exit code 1, and the user unit tries again and again.
+  In both cases, look for `refusing to start` or `cannot start` in the log. `y2-remote-gateway check-config` finds such mistakes before you restart the gateway
 - After a crash, the user units start the gateway again within 1 to 10 seconds, and the helper after 5 seconds. One that crashes 5 times within 10 minutes is not started
   again (exit code 78; the log says so). Look in the log for the cause, then run `systemctl --user start y2-remote-gateway.service` (or `y2-remote-helper.service`).
-  A service that you stopped yourself is not started again. If a change of the settings is still waiting to be confirmed after the fifth crash, the gateway goes back to the settings before it and starts once more; it stays stopped only if it cannot go back.
+  A service that you stopped yourself is not started again. If a change of the settings is still waiting to be confirmed after the fifth crash, the gateway goes back to the settings before it and starts once more; it stays stopped if it cannot go back.
   When the gateway was started again, every device has to log in again. When only the helper was, the devices that are logged in get the screen, input and clipboard back without a new login, and the sound, too, if it was on.
   If the sharing had been stopped on the host, it stays stopped in both cases, until someone presses "Reconnect" on a device
 - The files that were read are shown in the "configuration files" line of the startup log
@@ -94,12 +96,17 @@ with your password. If a device comes back before that (you loaded the page agai
   crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started, unless a device is still connected then
 - If you stop the sharing on the host while a device is connected (the stop button in the top bar), it locks a minute later, too
 - If a lock is due but the helper does not start, because of a wrong setting or because it crashed 5 times within 10 minutes, it locks before
-  it ends. If that fails (GNOME does not answer, for example), the session stays open until you start the helper yourself.
-  It does not try to lock if `helper.conf` puts `socket` in another directory and the helper cannot read or refuses `helper.conf` (its owner or permissions): correct `helper.conf` first, then start the helper
+  it ends. If that fails (GNOME does not answer, for example), the session stays open until you start the helper yourself
 - **The desktop in front of the machine is never locked**: GNOME does not share that one while it is locked, so nobody could connect until
   someone had unlocked it at the machine. Lock it yourself, or let GNOME do it (Settings → Privacy & Security → Screen Lock). If the helper
   runs in that desktop, the setting does nothing, and the log says so when the gateway connects
+- If you are logged in at the machine and have a headless session as well, the helper cannot be certain which of the two would be locked, and
+  locks neither. It tries again a few times, in case one of them ends, and the lock stays due for the next start of the helper
 - If locking is switched off in GNOME, the helper tries a few times and then writes an error to its log
+- The device is told, too: when you connect and the session will not be locked after this use, or could not be locked after the last one, the
+  page says so for 10 seconds. Lock it yourself then when you are done
+- While the session is locked, a device that is logged in can still hear the host's sound, if you switched it on, and change the size of the
+  screen ("Fit to this device")
 
 ## 2. Running as a service (user units)
 
@@ -130,7 +137,7 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `UMask=0077`, and for the gateway also `MemoryDenyWriteExecute=`).
   File system sandboxing (`ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`) is an optional drop-in for each
   unit, because in a user unit it needs unprivileged user namespaces, which some distributions restrict.
-  **With the default settings of Ubuntu 26.04 it has no effect**: the services start without it, and nothing tells you. Elsewhere a service may fail to start with status 226/NAMESPACE.
+  **With the default settings of Ubuntu 26.04 it has no effect**: the services start without it, and only a line in their log says so (`has no effect on this system`; a drop-in copied from 0.1.0 or older does not have this line). Elsewhere a service may fail to start with status 226/NAMESPACE.
   So check the result with the last command below. Run this in the source tree, or in `/usr/share/doc/y2-remote` when installed from the package:
 
   ```sh
@@ -419,7 +426,7 @@ and says so in its log (`the user unit is from an older version`); the exit code
 
 In a unit that you wrote or changed yourself, keep the lines `RestartPreventExitStatus=78` and `Environment=Y2_REMOTE_NO_RESTART_ON=78` together, and do not
 clear `Environment=` in a drop-in. With only the first line, nothing stops the service: it is started again and again with a wrong setting, and after 5 crashes, too.
-Its log then has the same line about an older version, but `daemon-reload` does not help: add the second line.
+Its log then has the same line, which also names the missing one, and `daemon-reload` does not help: add the second line.
 
 ### Going back to the previous version
 

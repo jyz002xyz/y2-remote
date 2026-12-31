@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/ipc"
+	"github.com/jyz002xyz/y2-remote/ipc/safefile"
 )
 
 // After Limit crashes, of starts not longer than Window ago, the service is not started again (docs/CONFIGURATION.md).
@@ -49,7 +50,7 @@ func unit(cgroup, name string) string {
 
 func begin(path string, now time.Time) (end func(), err error) {
 	var crashed []string
-	b, _ := os.ReadFile(path) // no file: no crash
+	b, _ := safefile.ReadFile(path) // no file: no crash
 	for _, l := range strings.Fields(string(b)) {
 		n, err := strconv.ParseInt(l, 10, 64)
 		if age := now.Sub(time.Unix(n, 0)); err == nil && age > -Window && age < Window { // the clock may have been set back
@@ -61,7 +62,6 @@ func begin(path string, now time.Time) (end func(), err error) {
 		return func() {}, fmt.Errorf("it crashed %d times within %v. See the log for why; systemctl --user start starts it again", len(crashed), Window)
 	}
 	// If the note cannot be kept, the service runs all the same
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
 	write(path, append(crashed[:len(crashed):len(crashed)], strconv.FormatInt(now.Unix(), 10)))
 	return func() { write(path, crashed) }, nil
 }
@@ -71,5 +71,5 @@ func write(path string, starts []string) {
 		_ = os.Remove(path)
 		return
 	}
-	_ = os.WriteFile(path, []byte(strings.Join(starts, "\n")+"\n"), 0o600)
+	_ = safefile.WriteFileAtomic(path, []byte(strings.Join(starts, "\n")+"\n"))
 }

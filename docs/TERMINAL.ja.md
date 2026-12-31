@@ -27,6 +27,8 @@
 
 `listen`・`rp-id`・`allow-host`・`tls-cert` を変えたら、`y2-remote-shell.service` も再起動してください。これらは起動したときに読むので、再起動するまで、新しいアドレスのパスキーを断ります。
 
+`y2-remote-shell.service` も、ゲートウェイと同じように、異常終了すると自動で再起動します。10 分以内に 5 回異常終了すると、それ以上は再起動しません。ログで原因を確かめてから、`systemctl --user start y2-remote-shell.service` で起動してください。
+
 `y2-remotectl shell` は、サービスが動いているときに使えます。更新した後も、tmux の中で続いている端末は、終わらせるまで y2-remote の前の版の tmux の設定で動きます。
 
 | コマンド | 内容 |
