@@ -86,6 +86,19 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	time.Sleep(300 * time.Millisecond)
 
+	// The tap right after the keyboard opened comes from the page itself, as soon as the code that opened it is done. One
+	// from here can come seconds later on a busy machine, and then the page is right to take it. The taps below are real
+	if _, err := evaluate(ctx, cdp, `(() => { const log = console.log, v = document.getElementById('video');
+	  console.log = (...a) => { log(...a);
+	    if (a[0] !== 'SELFTEST notebook switch=true auto') return;
+	    console.log = log;
+	    queueMicrotask(() => { const r = v.getBoundingClientRect();
+	      for (const t of ['pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(t, { pointerType: 'touch', pointerId: 77,
+	        isPrimary: true, bubbles: true, cancelable: true, buttons: t === 'pointerdown' ? 1 : 0,
+	        clientX: r.left + r.width * 0.8, clientY: r.top + r.height * 0.5 })); }); };
+	  return 'ok'; })()`); err != nil {
+		return err
+	}
 	if err := tap(0.2); err != nil {
 		return err
 	}
@@ -93,9 +106,6 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	if err := see("the keyboard opened", opened); err != nil {
-		return err
-	}
-	if err := tap(0.8); err != nil {
 		return err
 	}
 	if err := see("a tap right after that was aimed at something else", `tap dropped: .*`); err != nil {

@@ -308,7 +308,9 @@ var checks = []check{
 	{"[cursor] received the drawing mode (cursor_mode client, switchable)", regexp.MustCompile(`^SELFTEST cursor_mode client modes=client,embedded want=client$`)},
 	{"[cursor] received the shape (24x24 arrow, hotspot 2,2) on control", regexp.MustCompile(`^SELFTEST cursor_shape id=[1-9][0-9]* size=24x24 hot=2,2 png=[1-9][0-9]*$`)},
 	{"[cursor] received the state on the cursor channel", regexp.MustCompile(`^SELFTEST cursor_state first id=[1-9][0-9]* known=(true|false)$`)},
-	{"[cursor] received a host-side movement (host) state, and its shape had arrived", regexp.MustCompile(`^SELFTEST cursor_state host id=[1-9][0-9]* known=true$`)},
+	// Only the first one is reported, and it can come before its shape: they use two channels. That the shape is there and is
+	// used for such a movement is what "drew it over the position" below checks
+	{"[cursor] received a host-side movement (host) state", regexp.MustCompile(`^SELFTEST cursor_state host id=[1-9][0-9]* known=(true|false)$`)},
 	{"[cursor] received the state of the injected position (not host)", regexp.MustCompile(`^SELFTEST cursor_state local id=[1-9][0-9]* x=0\.[0-9]{3} y=[01]\.[0-9]{3}$`)},
 	// Stage 3: the client draws (added 2026-12-15)
 	{"[cursor] drew it over the position of the host-side movement (mouse)", regexp.MustCompile(`^SELFTEST cursor render overlay kind=mouse pos=host$`)},
