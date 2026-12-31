@@ -479,8 +479,9 @@ html:lang(en) #hud .label { min-width: 5em; }
 /* HUD controls respond without waiting for double-tap detection (zoom) (clicks right after a tap on the video are
    neither delayed nor lost) */
 #hud button, #hud input, #hud label, #hud select { touch-action: manipulation; }
-/* Boxes that scroll: Safari starts again from "auto" in each of them, whatever the page says (html below), and a pinch or
-   a double tap there zoomed the whole page. They only scroll */
+/* Boxes that scroll: Safari starts again from "auto" in each of them, whatever the page says (html below), and zoomed the
+   whole page when three fingers were down with one of them there (app.js refuses the gesture, but Safari did not always
+   heed it). They only scroll */
 #hud, #hud-details { touch-action: pan-y; }
 #hud .tools, #hud .sc-bar, #hud .clip-dir { touch-action: pan-x pan-y; }
 /* Shown while the page is zoomed all the same (app.js puts it into the visible part, at its usual size) */
