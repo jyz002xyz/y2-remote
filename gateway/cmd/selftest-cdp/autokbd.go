@@ -32,6 +32,12 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 		return tapAt(ctx, cdp, px, py)
 	}
+	// settled waits until the page takes taps again after it moved by itself (createGuard in web/autokbd.js counts its
+	// SETTLE_MS from two drawn frames; on a busy machine those come late, so a fixed time from here is not enough)
+	settled := func() error {
+		_, err := evaluateAwait(ctx, cdp, `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done('ok'), window.Y2AutoKbd.SETTLE_MS + 100))))`)
+		return err
+	}
 	see := func(name, line string) error {
 		return expect(ctx, lines, []check{{"[auto keyboard] " + name, regexp.MustCompile(`^SELFTEST ` + line + `$`)}})
 	}
@@ -98,7 +104,9 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	if v, err := evaluate(ctx, cdp, `String(localStorage.getItem('y2-remote.notebook'))`); err != nil || v == "1" {
 		return fmt.Errorf("[auto keyboard] opened by itself, it should not be kept as the choice of the person (%q, %v)", v, err)
 	}
-	time.Sleep(500 * time.Millisecond) // the video is above the keyboard now
+	if err := settled(); err != nil { // the video is above the keyboard now
+		return err
+	}
 	if err := tap(0.8); err != nil {
 		return err
 	}
@@ -109,7 +117,9 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	time.Sleep(500 * time.Millisecond)
+	if err := settled(); err != nil {
+		return err
+	}
 	if err := tap(0.2); err != nil {
 		return err
 	}
@@ -124,7 +134,9 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := see("a key of a physical keyboard closed it", closed); err != nil {
 		return err
 	}
-	time.Sleep(500 * time.Millisecond)
+	if err := settled(); err != nil {
+		return err
+	}
 	for _, x := range []float64{0.8, 0.2} {
 		if err := tap(x); err != nil {
 			return err
