@@ -168,6 +168,10 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := setTextSize(ctx, cdp, s); err != nil {
 				return err
 			}
+			// The button for the terminal is hidden here (the gateway runs without -shell), but must fit in as well
+			if _, err := evaluate(ctx, cdp, `(() => { document.getElementById('term-open').hidden = false; return 'ok'; })()`); err != nil {
+				return err
+			}
 			moved, err := evaluate(ctx, cdp, steadyJS)
 			if err != nil {
 				return err

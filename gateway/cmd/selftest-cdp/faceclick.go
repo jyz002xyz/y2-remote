@@ -67,6 +67,48 @@ func faceClicks(ctx context.Context, cdp *client, lines <-chan string, set func(
 	time.Sleep(500 * time.Millisecond)
 	drainLines(ctx, lines, 100*time.Millisecond)
 
+	// A double click, and a neighbouring key right after a click, which is a key
+	if err := slide(); err != nil {
+		return err
+	}
+	for _, what := range []string{"a tap after a slide clicks", "another one at once at the same place: a double click"} {
+		if err := padTap(ctx, cdp, 1, tx, ty); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{"[face] " + what, leftEcho}, {"[face] and it is up again", freeEcho}}); err != nil {
+			return err
+		}
+	}
+	if err := typeT("after a double click"); err != nil {
+		return err
+	}
+	time.Sleep(400 * time.Millisecond)
+	if err := slide(); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 100*time.Millisecond)
+	if err := padTap(ctx, cdp, 1, tx, ty); err != nil {
+		return err
+	}
+	if err := tapPadKey(ctx, cdp, "k-KeyY"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] a click", leftEcho}, {"[face] and right after it, the key beside is a key", keyEcho("KeyY", "down", "")}}); err != nil {
+		return err
+	}
+
+	// The time runs out: it shows, and the keys type
+	if err := slide(); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] the time is up, and the keys show that they type", regexp.MustCompile(`^SELFTEST notebook keys-again`)}}); err != nil {
+		return err
+	}
+	if err := typeT("after the time is up"); err != nil {
+		return err
+	}
+	time.Sleep(400 * time.Millisecond)
+
 	// The right button below the keys
 	if err := slide(); err != nil {
 		return err

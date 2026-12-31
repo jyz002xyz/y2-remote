@@ -203,10 +203,12 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
   assert.equal(a.takes(300, 300), false);
   assert.equal(a.left(), 0);
   a.lifted('click', 100, 100);
-  assert.equal(a.takes(120, 100), true);
-  assert.equal(a.takes(200, 100), false);
-  t += T.DOUBLE_TAP_MS + 1;
+  assert.equal(a.takes(100 + T.AGAIN_PX, 100), true);
+  assert.equal(a.again(), true);
+  assert.equal(a.takes(100 + T.AGAIN_PX + 1, 100), false, 'another key right after a click is typing');
+  t += T.AGAIN_MS + 1;
   assert.equal(a.takes(100, 100), false);
+  assert.equal(a.again(), false);
   a.lifted('click', 100, 100);
   t += 100;
   a.lifted('click', 110, 100);

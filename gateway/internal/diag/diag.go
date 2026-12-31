@@ -109,7 +109,8 @@ type ConnStep struct {
 // see whether the time in which it clicks is right. Which key was touched is never said, only whether it was Backspace.
 type AfterSlide struct {
 	Ms   float64 `json:"ms"`   // since the finger that slid was lifted
-	What string  `json:"what"` // click, key, backspace, left, right (the buttons), keys (back to typing)
+	What string  `json:"what"` // click, again (the second of a double click), key, backspace, left, right (the buttons), keys (back to typing)
+	Keep float64 `json:"keep"` // the time chosen in ms, to tell a touch just before the keys typed again from one just after; 0: until the button
 }
 
 // Request is the body of POST /api/diag.
@@ -157,14 +158,14 @@ var (
 	connStates   = setOf("signaling", "signaling_open", "signaling_closed", "new", "connecting", "connected", "disconnected", "failed", "closed")
 )
 
-var afterKinds = setOf("click", "key", "backspace", "left", "right", "keys")
+var afterKinds = setOf("click", "again", "key", "backspace", "left", "right", "keys")
 
 // CleanAfterSlide keeps the last touches of a known kind, with times in steps of 50 ms (not the rhythm of typing).
 func CleanAfterSlide(as []AfterSlide) []AfterSlide {
 	var out []AfterSlide
 	for _, a := range as {
-		if afterKinds[a.What] && a.Ms >= 0 && a.Ms <= maxAfterMs {
-			out = append(out, AfterSlide{Ms: 50 * math.Floor(a.Ms/50), What: a.What})
+		if afterKinds[a.What] && a.Ms >= 0 && a.Ms <= maxAfterMs && a.Keep >= 0 && a.Keep <= maxAfterMs {
+			out = append(out, AfterSlide{Ms: 50 * math.Floor(a.Ms/50), What: a.What, Keep: 100 * math.Floor(a.Keep/100)})
 		}
 	}
 	return out[max(0, len(out)-maxAfterSlide):]

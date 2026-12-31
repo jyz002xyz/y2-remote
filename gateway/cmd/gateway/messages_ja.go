@@ -8,15 +8,15 @@ import "github.com/jyz002xyz/y2-remote/gateway/internal/lang"
 var messagesJA = lang.Pairs(
 	// the notification while a terminal is open (shell.go)
 	"A terminal is open",
-	"端末が開いています",
+	"ターミナルが開いています",
 	"%d terminals are open",
-	"端末が %d 個開いています",
+	"ターミナルが %d 個開いています",
 	"A device is using a terminal on this computer through y2-remote.",
-	"y2-remote を通して、機器がこのパソコンの端末を使っています。",
+	"y2-remote を通して、デバイスがこのコンピューターのターミナルを使用しています。",
 	"Devices are using terminals on this computer through y2-remote.",
-	"y2-remote を通して、複数の機器がこのパソコンの端末を使っています。",
+	"y2-remote を通して、複数のデバイスがこのコンピューターのターミナルを使用しています。",
 	"Disconnect",
-	"切る",
+	"切断する",
 
 	// doctor
 	"The gateway would not start with these settings: %v",

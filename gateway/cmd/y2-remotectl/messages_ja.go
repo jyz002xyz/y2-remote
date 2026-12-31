@@ -48,21 +48,21 @@ Exit codes: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to 
 	"y2-remotectl: invalid arguments: %s": "y2-remotectl: 引数が不正です: %s",
 
 	// shell
-	"All terminals are disconnected. Programs in a terminal that is kept go on (to end them: systemctl --user stop y2-remote-terminal.service).": "端末をすべて切りました。続きから戻れる端末の中のプログラムは動き続けます（終わらせるには: systemctl --user stop y2-remote-terminal.service）。",
-	"Terminals are off: the service that opens them is not running.":                                                                             "端末は使えません。端末を開くサービスが動いていません。",
+	"All terminals are disconnected. Programs in a terminal that is kept go on (to end them: systemctl --user stop y2-remote-terminal.service).": "ターミナルをすべて切断しました。tmux の中のプログラムは動作を続けます（終了するには: systemctl --user stop y2-remote-terminal.service）。",
+	"Terminals are off: the service that opens them is not running.":                                                                             "ターミナルは使用できません。ターミナルを開くサービスが動いていません。",
 	"To use them, set shell = true in gateway.conf, restart the gateway, and run: systemctl --user enable --now y2-remote-shell.service":         "使うには、gateway.conf に shell = true と書いてゲートウェイを再起動し、次を実行してください: systemctl --user enable --now y2-remote-shell.service",
-	"Terminals open now: %d":                                              "いま開いている端末: %d",
+	"Terminals open now: %d":                                              "開いているターミナル: %d",
 	"While the desktop is locked: allowed":                                "画面のロック中: 開ける",
 	"While the desktop is locked: refused":                                "画面のロック中: 開けない",
-	"tmux is not installed: a terminal ends when the device disconnects.": "tmux が入っていないため、機器との接続が切れると端末も終わります。",
+	"tmux is not installed: a terminal ends when the device disconnects.": "tmux がインストールされていないため、デバイスとの接続が切れるとターミナルも終了します。",
 	"Passkeys:":   "パスキー:",
 	"allowed":     "許可",
 	"not allowed": "不許可",
 	"No passkey is called %q (see: y2-remotectl shell status).":                                                  "%q という名前のパスキーはありません（一覧: y2-remotectl shell status）。",
 	"More than one passkey is called %q. Give the beginning of its ID instead (see: y2-remotectl shell status).": "%q という名前のパスキーが複数あります。代わりに ID の先頭を指定してください（一覧: y2-remotectl shell status）。",
 	"Passkey %.12s, enrolled on %s": "パスキー %.12s（登録: %s）",
-	"The passkey %q may now open a terminal. Whoever uses it can do on this computer everything that you can.": "パスキー %q で端末を開けるようになりました。これを使う人は、このパソコンで、あなたにできることをすべてできます。",
-	"The passkey %q may not open terminals any more. One that it has open is disconnected.":                    "パスキー %q では端末を開けなくなりました。開いている端末は切れます。",
+	"The passkey %q may now open a terminal. Whoever uses it can do on this computer everything that you can.": "パスキー %q でターミナルを開けるようになりました。このパスキーを使う人は、あなたがこのコンピューターでできることをすべて実行できます。",
+	"The passkey %q may not open terminals any more. One that it has open is disconnected.":                    "パスキー %q ではターミナルを開けなくなりました。開いているターミナルは切断されます。",
 
 	// connection
 	"You may not manage the gateway. On Windows, run this from a terminal opened as administrator.": "ゲートウェイを管理する権限がありません。Windows では、管理者として開いたターミナルから実行してください。",

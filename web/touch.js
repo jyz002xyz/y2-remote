@@ -535,7 +535,10 @@
   // a finger that slipped while typing, and the next key must not click.
   // keep() is one of AFTER_SLIDE_MS (2026-12-31: 700 ms was too short for many). With Infinity the touches go to the
   // trackpad until end(), whatever they do there.
+  // The second touch of a double click has to be within AGAIN_MS and AGAIN_PX: whoever types right after a click mostly
+  // hits another key, and that one must not click.
   const AFTER_SLIDE_MS = { short: 1200, normal: 2500, long: 5000, stay: Infinity }, SLIDE_CLICK_PX = 40;
+  const AGAIN_MS = 350, AGAIN_PX = 24;
   function createAfterSlide(opts) {
     const now = (opts && opts.now) || (() => Date.now());
     const keep = (opts && opts.keep) || (() => AFTER_SLIDE_MS.normal);
@@ -546,16 +549,17 @@
       lifted(what, x, y, far) {
         if (until === Infinity) return;
         if (what === 'click' && at && now() <= until) what = ''; // the second of a double click: what follows is typing
-        until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + keep() : what === 'click' ? now() + DOUBLE_TAP_MS : -Infinity;
+        until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + keep() : what === 'click' ? now() + AGAIN_MS : -Infinity;
         at = what === 'click' ? { x, y } : null;
       },
-      takes: (x, y) => now() <= until && (!at || Math.hypot(x - at.x, y - at.y) <= DOUBLE_TAP_SLOP * 2),
+      takes: (x, y) => now() <= until && (!at || Math.hypot(x - at.x, y - at.y) <= AGAIN_PX),
+      again: () => at !== null && now() <= until, // only the second touch of a double click is taken now
       left: () => Math.max(0, until - now()),
       end() { until = -Infinity; at = null; },
     };
   }
 
-  const api = { createRecognizer, createTrackpad, createAfterSlide, AFTER_SLIDE_MS, SLIDE_CLICK_PX, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
+  const api = { createRecognizer, createTrackpad, createAfterSlide, AFTER_SLIDE_MS, SLIDE_CLICK_PX, AGAIN_MS, AGAIN_PX, TAP_SLOP, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP, MULTI_TAP_MS,
     PINCH_RATIO, SCROLL_SLOP, SWIPE_DIST, GESTURE_CHOICES, cleanPrefs, prefValue };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Touch = api;

@@ -96,6 +96,31 @@ func (p terminalPage) pad(labels ...string) error {
 	return nil
 }
 
+// pageFit zooms the whole page and back: "Reset page size" is above the terminal and takes a tap (it is not made), and
+// its second line is there or not (note).
+func (p terminalPage) pageFit(name, note string) error {
+	zoom := func(f float64) error {
+		_, err := p.cdp.call(p.ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": f})
+		return err
+	}
+	if err := zoom(2); err != nil {
+		return err
+	}
+	err := p.wait(name, `(() => { const b = document.getElementById('page-fit'), r = b.getBoundingClientRect(), n = document.getElementById('page-fit-note');
+	  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+	  return visualViewport.scale > 1.9 && r.width > 0 && !!top && b.contains(top) && !n.hidden === `+note+` && n.scrollWidth <= b.clientWidth; })()`)
+	if err != nil {
+		return err
+	}
+	if err := p.shot("page-fit-" + note); err != nil {
+		return err
+	}
+	if err := zoom(1); err != nil {
+		return err
+	}
+	return p.wait("back at the usual size, the button is gone", `document.getElementById('page-fit').hidden`)
+}
+
 func (p terminalPage) shot(name string) error {
 	if hudShots == "" {
 		return nil
@@ -147,8 +172,12 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 			}
 			return nil
 		},
+		func() error { // the page is told once that there is no tmux
+			return js(`(() => { const parse = JSON.parse; JSON.parse = (...a) => { const m = parse(...a); if (m && m.type === 'opened') { m.keeps = false; JSON.parse = parse; } return m; }; })(), 0`)
+		},
 		func() error { return p.click(termMain) },
 		func() error { return p.wait("allowed on the computer, the passkey opens it", termOpen) },
+		func() error { return p.pageFit("without tmux, the button says that the terminal will end", "true") },
 		func() error { return p.keys("echo a$((40+2))b\r") },
 		func() error { return p.wait("typing", row(`a42b`)) },
 		// The styles of xterm.js work although the page's policy forbids style elements and attributes
@@ -189,7 +218,7 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 	if sent != "" {
 		return fmt.Errorf("[terminal] keys reached the screen of the host: %s", sent)
 	}
-	if v, err := evaluate(ctx, cdp, `String([...document.body.children].filter((e) => !/SCRIPT|LINK/.test(e.tagName) && e.id !== 'term').every((e) => e.inert))`); err != nil || v != "true" {
+	if v, err := evaluate(ctx, cdp, `String([...document.body.children].filter((e) => !/SCRIPT|LINK/.test(e.tagName) && !/^(term|page-fit)$/.test(e.id)).every((e) => e.inert))`); err != nil || v != "true" {
 		return fmt.Errorf("[terminal] the page behind it can be reached (%s, %v)", v, err)
 	}
 
@@ -218,6 +247,7 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		},
 		func() error { return p.click(termMain) },
 		func() error { return p.wait("opened again with the passkey", termOpen) },
+		func() error { return p.pageFit("with tmux, the button does not say so", "false") },
 		func() error { return p.keys("echo =$X=\r") },
 		func() error { return p.wait("it is the same terminal", row(`^=kept=`)) },
 		// A short interruption, after which the same connection goes on

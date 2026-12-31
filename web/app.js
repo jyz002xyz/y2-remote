@@ -1342,17 +1342,22 @@
   // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
   function showPageFit() {
-    const p = window.Y2Layout.pageFitPlace(window.visualViewport, pageFit.hidden);
+    const p = window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
+    $('page-fit-note').hidden = !(terminal && terminal.ends()); // (without tmux on the host)
   }
   if (window.visualViewport) {
     for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
+    for (const t of ['resize', 'pageshow']) window.addEventListener(t, showPageFit);
+    showPageFit(); // after a reload() the page is zoomed from the start
   }
   for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
   pageFit.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    window.location.replace(window.location.pathname + window.location.search);
+    const u = new URL(window.location.href);
+    u.hash = ''; // with it, the page would not be loaded
+    window.location.replace(u.href);
   });
   video.addEventListener('contextmenu', (ev) => ev.preventDefault());
   video.addEventListener('wheel', (ev) => {
@@ -3157,7 +3162,15 @@
     nbKbd.classList.toggle('as-pad', spaceHeld || points || clickHeld !== 0);
     showClickBar(points, left);
     const next = Math.min(left > 0 ? left : Infinity, clickMore > performance.now() ? clickMore - performance.now() : Infinity);
-    if (next < Infinity) paleTimer = setTimeout(showPale, next + 1);
+    if (next < Infinity) paleTimer = setTimeout(paleOver, next + 1);
+  }
+  // When the time is up, a frame around the keys lights up for a moment: from now on they type
+  function paleOver() {
+    const was = nbKbd.classList.contains('as-pad');
+    showPale();
+    if (!was || nbKbd.classList.contains('as-pad') || keysOnlyType()) return;
+    nbKbd.animate([{ boxShadow: 'inset 0 0 0 3px #9cf' }, { boxShadow: 'inset 0 0 0 3px transparent' }], { duration: 500 });
+    if (selftest) console.log('SELFTEST notebook keys-again');
   }
   // The mouse buttons on the trackpad below the keys, while a tap on the keys clicks. After a click the keys type again,
   // but the buttons stay for a while (clickMore): they are no keys, so nothing typed can hit them. Once they are gone,
@@ -3226,7 +3239,8 @@
     const ms = Math.round(performance.now() - afterFrom);
     if (ms > 10000 || keysOnlyType() || afterMore <= 0) return;
     afterMore--;
-    afterNotes.push({ ms, what });
+    // keep, the time chosen, tells a touch just before the keys typed again from one just after (0: until ⌨)
+    afterNotes.push({ ms, what, keep: nbAfter === 'stay' ? 0 : AFTER[nbAfter] });
     if (afterNotes.length > AFTER_NOTES) afterNotes = afterNotes.slice(-AFTER_NOTES);
   }
 
@@ -4654,7 +4668,7 @@
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
     const slid = onKeys && !mouse && (slidIds.size > 0 || !keysOnlyType() && (clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY)));
-    if (onKeys && slidIds.size === 0) noteAfter(slid ? 'click' : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
+    if (onKeys && slidIds.size === 0) noteAfter(slid ? (afterSlide.again() ? 'again' : 'click') : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
     if (onKeys && !slid) {
       afterSlide.end();
       clickMore = -Infinity; // typing: the mouse buttons go
@@ -5340,8 +5354,10 @@
       terminal = window.Y2Terminal.open({
         channel: terminalChannel,
         canConvert: () => termConv,
+        onState: showPageFit,
         onClose: () => {
           terminal = null;
+          showPageFit();
           if (fieldBelow !== null) { autoKbd.field(fieldBelow); fieldBelow = null; }
           termOpen.focus({ preventScroll: true });
           termOpen.blur();

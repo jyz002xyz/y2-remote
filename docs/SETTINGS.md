@@ -265,8 +265,8 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   - The keys are a trackpad, too. "Slide on the keys" in the Settings tab says what a slide there does (kept on the device):
     - "Moves the pointer" (the default): a finger that slides 16 px or more from a key moves the pointer, and the key is not sent. While you
       type it takes 28 px, so that a finger that slips is not taken for a slide. After a slide of 40 px or more the keys stay pale: a tap on
-      them then clicks, and another one at the same place makes it a double click. After the click the keys type again, so that you can click
-      into a field and type. "Then taps click for" says how long the keys wait for that tap: 1.2, 2.5 (the default) or 5 seconds, or until you
+      them then clicks, and another one at the same place within 0.35 seconds makes it a double click. After the click the keys type again, so
+      that you can click into a field and type. When the time runs out, a frame around the keys lights up for a moment. "Then taps click for" says how long the keys wait for that tap: 1.2, 2.5 (the default) or 5 seconds, or until you
       press ⌨, also after clicks. Meanwhile the trackpad below the keys shows the buttons "Left" and "Right", ⌨ (back to typing at once) and a
       line for the time left. "Left" and "Right" stay a moment longer after a click, until you type; hold "Left" and slide with another finger
       to drag. While a finger rests on the keys after its slide, a tap of another finger clicks, too. Two fingers scroll. Hold a key for half a second and then slide 28 px or more to drag. On the 12 keys a slide is a flick; hold Space there,

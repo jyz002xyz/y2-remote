@@ -50,10 +50,12 @@ func waitPageFit(ctx context.Context, cdp *client, what string, ok func(pageFitS
 
 func runPageFit(ctx context.Context, cdp *client) error {
 	// Every box that can scroll (and takes touches) says itself that it does not zoom: Safari does not ask the elements
-	// around it
-	v, err := evaluate(ctx, cdp, `(() => { const bad = [];
-	  for (const e of document.querySelectorAll('body *')) { const c = getComputedStyle(e);
-	    if (c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); }
+	// around it. The details scroll by themselves only while they float
+	v, err := evaluate(ctx, cdp, `(() => { const bad = [], hud = document.getElementById('hud'), floats = hud.classList.contains('details-float');
+	  for (const f of [false, true]) { hud.classList.toggle('details-float', f);
+	    for (const e of document.querySelectorAll('body *')) { const c = getComputedStyle(e);
+	      if (c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); } }
+	  hud.classList.toggle('details-float', floats);
 	  return bad.join(' ') || 'none'; })()`)
 	if err != nil {
 		return err
@@ -82,7 +84,7 @@ func runPageFit(ctx context.Context, cdp *client) error {
 		return err
 	}
 	// Touch events are given from the corner of the visible part, in the page's pixels (DevTools applies the zoom)
-	if _, err := evaluate(ctx, cdp, `window.__y2Tapped = 'nothing', window.addEventListener('pointerdown', (ev) => { window.__y2Tapped = (ev.target.id || ev.target.nodeName) + ' at ' + ev.clientX + ',' + ev.clientY; }, { capture: true, once: true }),
+	if _, err := evaluate(ctx, cdp, `window.__y2Tapped = 'nothing', window.addEventListener('pointerdown', (ev) => { const e = ev.target.closest('button') || ev.target; window.__y2Tapped = (e.id || e.nodeName) + ' at ' + ev.clientX + ',' + ev.clientY; }, { capture: true, once: true }),
 	  window.__y2Went = 'nowhere', navigation.addEventListener('navigate', (ev) => { window.__y2Went = ev.navigationType + ' ' + (ev.destination.url === location.href.replace(/#.*/, '') ? 'here' : ev.destination.url); ev.preventDefault(); }, { once: true }), 'ok'`); err != nil {
 		return err
 	}

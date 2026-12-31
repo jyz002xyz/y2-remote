@@ -143,8 +143,9 @@
     return b;
   }
 
-  // open draws the terminal over the page and asks for the passkey. Returns { connected(), lost(), close() }.
-  // opts: { channel() -> the RTCDataChannel (open or opening) or null, canConvert() -> bool, onClose(), log(text) }
+  // open draws the terminal over the page and asks for the passkey. Returns { connected(), lost(), close(), ends(), ... }.
+  // opts: { channel() -> the RTCDataChannel (open or opening) or null, canConvert() -> bool, onState() (ends() may be
+  // another now), onClose(), log(text) }
   function open(opts) {
     const log = opts.log || (() => {});
     const touch = navigator.maxTouchPoints > 0;
@@ -166,8 +167,9 @@
     bottom.append(strip, pad);
     root.append(top, bottom, guide, sheetEl, toastEl);
 
-    // The rest of the page cannot be reached meanwhile: neither by touch nor by keys (those would go to the host)
-    const others = [...document.body.children].filter((e) => !e.inert && !/^(SCRIPT|LINK|STYLE)$/.test(e.tagName));
+    // The rest of the page cannot be reached meanwhile: neither by touch nor by keys (those would go to the host).
+    // Except the way back from a zoom of the whole page (app.js, showPageFit), which sends nothing to the host
+    const others = [...document.body.children].filter((e) => !e.inert && e.id !== 'page-fit' && !/^(SCRIPT|LINK|STYLE)$/.test(e.tagName));
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     for (const e of others) e.inert = true;
     document.body.appendChild(root);
@@ -281,6 +283,7 @@
           if (state !== 'starting') return;
           state = 'open';
           keeps = m.keeps === true;
+          opts.onState();
           closeSheet();
           term.reset();
           tell({ type: 'resize', cols: term.cols, rows: term.rows }); // it may have changed while the passkey was asked for
@@ -323,6 +326,7 @@
     function end(why) {
       if (state === 'ended') return;
       state = 'ended';
+      opts.onState();
       challenge = null;
       atOnce = false;
       if (prompting) { prompting.abort(); prompting = null; }
@@ -817,7 +821,8 @@
     look();
     fit();
     begin();
-    return { connected, interrupted, dropped, lost, close };
+    // ends: whether what runs in it ends when the page goes away
+    return { connected, interrupted, dropped, lost, close, ends: () => state === 'open' && !keeps };
   }
 
   const api = { open, reason, cleanPaste, turns, chunks, kindOf, wheel };

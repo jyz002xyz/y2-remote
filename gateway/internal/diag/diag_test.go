@@ -149,9 +149,9 @@ func TestCleanConnection(t *testing.T) {
 
 // What came after a slide keeps only known kinds and coarse times, the last ones.
 func TestCleanAfterSlide(t *testing.T) {
-	in := []AfterSlide{{Ms: 640, What: "click"}, {Ms: 10, What: "zq7key"}, {Ms: -1, What: "key"}, {Ms: 10001, What: "key"}, {Ms: 1249, What: "backspace"}}
+	in := []AfterSlide{{Ms: 640, What: "click"}, {Ms: 10, What: "zq7key"}, {Ms: -1, What: "key"}, {Ms: 10001, What: "key"}, {Ms: 5, What: "key", Keep: -1}, {Ms: 1249, What: "backspace", Keep: 1200}}
 	got := CleanAfterSlide(in)
-	if len(got) != 2 || got[0] != (AfterSlide{Ms: 600, What: "click"}) || got[1] != (AfterSlide{Ms: 1200, What: "backspace"}) {
+	if len(got) != 2 || got[0] != (AfterSlide{Ms: 600, What: "click"}) || got[1] != (AfterSlide{Ms: 1200, What: "backspace", Keep: 1200}) {
 		t.Fatalf("kept: %+v", got)
 	}
 	in = nil
