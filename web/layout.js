@@ -21,6 +21,16 @@
     return innerHeight - vv.height * scale >= KEYBOARD_MIN_PX;
   }
 
+  // pageFitPlace places the button that undoes a zoom of the whole page: at the top of the visible area vv, in the
+  // middle, at the size it has without a zoom. null: the page is not zoomed. hidden is whether the button is hidden
+  // now; it is shown from PAGE_ZOOMED on and stays until the page is back, so that it does not flicker in between
+  const PAGE_ZOOMED = 1.05, PAGE_BACK = 1.01, PAGE_FIT_W = 220, PAGE_FIT_TOP = 60;
+  function pageFitPlace(vv, hidden) {
+    if (!vv || !(vv.scale >= (hidden ? PAGE_ZOOMED : PAGE_BACK)) || !(vv.width > 0)) return null;
+    const scale = 1 / vv.scale;
+    return { left: vv.offsetLeft + (vv.width - PAGE_FIT_W * scale) / 2, top: vv.offsetTop + PAGE_FIT_TOP * scale, scale };
+  }
+
   // keyboardLayout places the parts in the visible area vv ({ offsetLeft, offsetTop, width, height }; the page's
   // fixed elements are positioned against the layout viewport, so the offsets are added). rowH is the key row's height
   // (0 when hidden), barH the HUD bar's height. Returns rectangles { left, top, width, height } in CSS pixels
@@ -122,7 +132,7 @@
     };
   }
 
-  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, NOTEBOOK_MIN_BOTTOM, splitOf, fitStage, STAGE_MIN, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, BIG_ROW_MAX,
+  const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, pageFitPlace, PAGE_FIT_W, NOTEBOOK_MIN_BOTTOM, splitOf, fitStage, STAGE_MIN, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, BIG_ROW_MAX,
     PAD_MIN, PAD_SLIM, KEY_ROW_TALL, BIG_ROW_TALL, STRIP_H, WIDE_MIN, widthClass };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Layout = api;

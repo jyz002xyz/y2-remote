@@ -480,6 +480,17 @@ html:lang(en) #hud .label { min-width: 5em; }
 /* HUD controls respond without waiting for double-tap detection (zoom) (clicks right after a tap on the video are
    neither delayed nor lost) */
 #hud button, #hud input, #hud label, #hud select { touch-action: manipulation; }
+/* Boxes that scroll: Safari starts again from "auto" in each of them, whatever the page says (html below), and a pinch or
+   a double tap there zoomed the whole page. They only scroll */
+#hud, #hud-details { touch-action: pan-y; }
+#hud .tools, #hud .sc-bar, #hud .clip-dir { touch-action: pan-x pan-y; }
+/* Shown while the page is zoomed all the same (app.js puts it into the visible part, at its usual size) */
+#page-fit {
+  position: fixed; left: 0; top: 0; z-index: 9; transform-origin: 0 0; width: 220px; height: 48px; margin: 0; padding: 0 12px; box-sizing: border-box;
+  border: 2px solid #fff; border-radius: 24px; background: rgba(20, 80, 160, 0.97); color: #fff; font: 600 16px/1.2 system-ui, sans-serif;
+  touch-action: none; -webkit-user-select: none; user-select: none;
+}
+#page-fit[hidden] { display: none; }
 
 /* Field sent as keystrokes (for passwords) */
 #hud .kf { margin-top: 4px; }

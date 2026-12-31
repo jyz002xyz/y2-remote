@@ -93,7 +93,7 @@
 #term .card .body .wide { display: block; width: 100%; min-height: 44px; margin: 6px 0; text-align: left; background: var(--key); }
 #term .card .body .wide[aria-pressed=true] { background: var(--on); }
 #term .card textarea { width: 100%; height: 150px; font: 16px/1.4 Menlo, ui-monospace, monospace; color: inherit; background: #12171c; border: 1px solid var(--line);
-  border-radius: 8px; padding: 8px; -webkit-user-select: text; user-select: text; touch-action: auto; }
+  border-radius: 8px; padding: 8px; -webkit-user-select: text; user-select: text; touch-action: pan-x pan-y; }
 #term .card .foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px 14px; }
 #term .card .foot button { min-height: 44px; flex: 1 1 auto; background: var(--key); }
 #term .card .foot .main { background: var(--on); color: #fff; font-weight: 600; flex-basis: 60%; }

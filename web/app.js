@@ -1336,6 +1336,27 @@
   for (const t of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(t, (ev) => ev.preventDefault(), { passive: false });
   }
+  // If the page is zoomed all the same, nobody could undo it, because the page takes the pinch too. So a button is shown
+  // in the visible part. Limiting the scale for a moment makes the browser go back to 1
+  const pageFit = $('page-fit');
+  const pageMeta = document.querySelector('meta[name=viewport]');
+  function showPageFit() {
+    const p = window.Y2Layout.pageFitPlace(window.visualViewport, pageFit.hidden);
+    pageFit.hidden = !p;
+    if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
+  }
+  if (window.visualViewport) {
+    for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
+  }
+  for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
+  const pageContent = pageMeta.content;
+  let pageFitTimer = null;
+  pageFit.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    clearTimeout(pageFitTimer);
+    pageMeta.content = pageContent + ', minimum-scale=1, maximum-scale=1';
+    pageFitTimer = setTimeout(() => { pageMeta.content = pageContent; showPageFit(); }, 500);
+  });
   video.addEventListener('contextmenu', (ev) => ev.preventDefault());
   video.addEventListener('wheel', (ev) => {
     ev.preventDefault();
