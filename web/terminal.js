@@ -288,7 +288,7 @@
           term.reset();
           tell({ type: 'resize', cols: term.cols, rows: term.rows }); // it may have changed while the passkey was asked for
           redraw();
-          if (!keeps) toast(t('Without tmux on the computer, the terminal ends when you leave it.'), 5000);
+          if (!keeps) toast(t('Without tmux on the computer, the terminal ends when you leave it or the connection is lost.'), 5000);
           break;
         case 'error': end(reason(m.code)); break;
         case 'ended': if (state === 'open') end(reason(m.code)); break;
@@ -778,7 +778,7 @@
         if (low) row(t('Keyboard at the side'), side, () => { side = !side; store.set('side', side ? '1' : '0'); fit(); });
         else row(t('Keyboard in the lower half'), half, () => { half = !half; hideKbd = false; kbd.refresh(); fit(); });
         b.append(el('p', 'weak', keeps ? t('“Screen” leaves the terminal running. It is there again the next time.')
-          : t('Without tmux on the computer, the terminal ends when you leave it.')));
+          : t('Without tmux on the computer, the terminal ends when you leave it or the connection is lost.')));
       }, [[t('Close'), closeSheet, '']]);
     }
 

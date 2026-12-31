@@ -1351,11 +1351,12 @@
     $('page-fit-note').hidden = !ends || !!fitAsked;
     $('page-fit-sure').hidden = !fitAsked;
   }
-  // The button comes up by itself, maybe under a finger that types: it takes a second press, for a while, to end a terminal
+  // The button comes up by itself, maybe under a finger that types: it takes a second press, for a while, to end a
+  // terminal. That is at least a second later: whoever goes on typing there has to read it first
   function fitSure() {
     if (!(terminal && terminal.ends())) return true;
     const now = performance.now();
-    if (fitAsked) return now - fitAsked >= window.Y2AutoKbd.SETTLE_MS;
+    if (fitAsked) return now - fitAsked >= 1000;
     fitAsked = now;
     clearTimeout(fitTimer);
     fitTimer = setTimeout(() => { fitAsked = 0; showPageFit(); }, 5000);

@@ -54,7 +54,7 @@ func checkNoZoomBoxes(ctx context.Context, cdp *client, where string) error {
 	v, err := evaluate(ctx, cdp, `(() => { const bad = [], hud = document.getElementById('hud'), floats = hud.classList.contains('details-float');
 	  for (const f of [false, true]) { hud.classList.toggle('details-float', f);
 	    for (const e of document.querySelectorAll('body *')) { const c = getComputedStyle(e);
-	      if (c.display !== 'none' && c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); } }
+	      if (!e.classList.contains('xterm-viewport') /* never shown (web/terminal.css) */ && c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); } }
 	  hud.classList.toggle('details-float', floats);
 	  return bad.join(' ') || 'none'; })()`)
 	if err != nil {

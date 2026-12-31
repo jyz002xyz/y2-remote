@@ -314,7 +314,7 @@
     // ---- terminal.js / termkeys.js (the terminal) ----
     'Terminal': 'ターミナル',
     'The open terminal will end': '開いているターミナルは終了します',
-    'Press again to end the terminal': 'もう一度押すと終了します',
+    'Press again to end the terminal': 'もう一度押すとターミナル終了',
     'The terminal could not be loaded. Reload the page and try again.': 'ターミナルを読み込めませんでした。ページを再読み込みして、もう一度開いてください。',
     'This passkey may not open terminals. Allow it on the computer: y2-remotectl shell allow': 'このパスキーには、ターミナルを開く許可がありません。ホストで許可してください：y2-remotectl shell allow',
     'The computer is locked, or nobody is logged in to it. Unlock it first.': 'ホストがロックされているか、だれもログインしていません。先に解除してください。',
@@ -332,7 +332,7 @@
     'Newest': '最新',
     'There is no connection to the computer. It is tried again by itself.': 'ホストに接続していません。自動で再接続しています。',
     'Go back to the screen and press "Reconnect" there. Then open the terminal again.': '画面に戻って「再接続」を押してから、ターミナルをもう一度開いてください。',
-    'Without tmux on the computer, the terminal ends when you leave it.': 'ホストに tmux がないため、画面に戻ったり接続が切れたりすると、ターミナルは終了します。',
+    'Without tmux on the computer, the terminal ends when you leave it or the connection is lost.': 'ホストに tmux がないため、画面に戻ったり接続が切れたりすると、ターミナルは終了します。',
     'Open a terminal': 'ターミナルを開く',
     'In a terminal, everything can be done that you can do on the computer. That is why it asks for your passkey every time.': 'ターミナルからは、あなたがホストでできることをすべて実行できます。そのため、開くたびにパスキーで確認します。',
     'One moment…': '少しお待ちください…',

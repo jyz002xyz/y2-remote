@@ -111,10 +111,12 @@ func (p terminalPage) pageFit(name, note string) error {
 	if err := p.shot("page-fit-" + note); err != nil {
 		return err
 	}
+	press := p.pressOnce
 	if note == "true" {
-		if err := p.pressTwice(); err != nil {
-			return err
-		}
+		press = p.pressTwice
+	}
+	if err := press(); err != nil {
+		return err
 	}
 	if err := p.zoom(1); err != nil {
 		return err
@@ -125,6 +127,17 @@ func (p terminalPage) pageFit(name, note string) error {
 // zoom zooms the whole page.
 func (p terminalPage) zoom(f float64) error {
 	_, err := p.cdp.call(p.ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": f})
+	return err
+}
+
+// pressOnce presses "Reset page size" while nothing would end with the page: it opens anew at once (stopped here).
+func (p terminalPage) pressOnce() error {
+	v, err := evaluate(p.ctx, p.cdp, `(() => { let went = 0; const stay = (ev) => { went++; ev.preventDefault(); };
+	  navigation.addEventListener('navigate', stay); document.getElementById('page-fit').click(); navigation.removeEventListener('navigate', stay);
+	  return went + ' ' + document.getElementById('page-fit-sure').hidden; })()`)
+	if err == nil && v != "1 true" {
+		err = fmt.Errorf("[terminal] one press should open the page anew without asking: %s", v)
+	}
 	return err
 }
 
@@ -151,7 +164,7 @@ func (p terminalPage) pressTwice() error {
 	if err := p.wait("it asks again", asks); err != nil {
 		return err
 	}
-	time.Sleep(500 * time.Millisecond) // longer than SETTLE_MS (web/autokbd.js)
+	time.Sleep(1200 * time.Millisecond) // it counts from a second after the first press (web/app.js fitSure)
 	if _, err := evaluate(p.ctx, p.cdp, press+`'ok'`); err != nil {
 		return err
 	}
@@ -285,13 +298,15 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error {
 			return p.wait("zoomed again, the button says that it will end", `!document.getElementById('page-fit-note').hidden`)
 		},
+		func() error { return p.click(`document.getElementById('page-fit')`) }, // (it only asks)
 		func() error { return p.click(`document.getElementById('reconnect')`) },
 		func() error {
 			return p.wait("an interruption is told", termCard+` && /interrupted/.test(`+termCard+`.innerText)`)
 		},
 		func() error {
-			return p.wait("after it ended, the button does not say so any more", `!document.getElementById('page-fit').hidden && document.getElementById('page-fit-note').hidden`)
+			return p.wait("after it ended, the button neither says so nor asks any more", `!document.getElementById('page-fit').hidden && document.getElementById('page-fit-note').hidden && document.getElementById('page-fit-sure').hidden`)
 		},
+		p.pressOnce,
 		func() error { return p.zoom(1) },
 		func() error { return p.wait("nothing that was printed stays in the page", `!`+row(`\S`)) },
 		func() error { // files dropped on it go nowhere (and not to the clipboard of the screen's host)
