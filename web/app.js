@@ -1348,8 +1348,15 @@
     $('page-fit-note').hidden = !(terminal && terminal.ends()); // (without tmux on the host)
   }
   if (window.visualViewport) {
-    for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
-    for (const t of ['resize', 'pageshow']) window.addEventListener(t, showPageFit);
+    // In the next frame: while the device is turned, the two widths may change one after the other
+    let queued = false;
+    const later = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; showPageFit(); });
+    };
+    for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, later);
+    for (const t of ['resize', 'pageshow']) window.addEventListener(t, later);
     showPageFit(); // after a reload() the page is zoomed from the start
   }
   for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
@@ -1633,6 +1640,7 @@
     hudDetails.style.maxHeight = '';
   }
 
+  let hudLaidTab = null; // the tab shown at the last measuring below
   function layoutHud() {
     const kb = keyboardOpen();
     // The notebook layout (split screen) unless the iOS keyboard is open (it is switched to from the own keyboard;
@@ -1674,7 +1682,11 @@
     }
     hud.style.left = '';
     hud.style.top = '';
-    // Measure the HUD for each placement (with Details, and the bar only)
+    // Measure the HUD for each placement (with Details, and the bar only). That takes the panel away for a moment, and
+    // with it how far it was scrolled: put back below, unless another tab is shown now, which starts at its top
+    const tab = open ? hudDetails.querySelector('.tab:not([hidden])') : null;
+    const tops = [hud, hudDetails].map((e) => (tab === hudLaidTab ? e.scrollTop : 0));
+    hudLaidTab = tab;
     hud.classList.remove('details-float');
     hud.dataset.layout = 'below';
     const fullH = hud.offsetHeight;
@@ -1696,6 +1708,7 @@
     hud.classList.toggle('details-float', float);
     stage.style.bottom = bottom ? bottom + 'px' : '';
     stage.style.right = right ? right + 'px' : '';
+    [hud, hudDetails].forEach((e, i) => { if (e.scrollTop !== tops[i]) e.scrollTop = tops[i]; });
     const state = `layout=${mode} details=${open ? 'open' : 'closed'}${float ? ' float' : ''} stage=${W - right}x${H - bottom}`;
     if (state !== hudState) {
       hudState = state;
