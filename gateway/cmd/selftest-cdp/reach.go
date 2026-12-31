@@ -46,7 +46,7 @@ var reachScreens = []reachScreen{
 	{"iphone-landscape-home-screen", 852, 393, 0, 59, 21, 59, 0},
 	{"iphone-small-portrait", 375, 553, 0, 0, 0, 0, 0},
 	{"iphone-small-landscape", 667, 325, 0, 0, 0, 0, 0},
-	{"iphone-small-landscape-low", 520, 230, 0, 0, 0, 0, 0},
+	{"iphone-small-landscape-low", 400, 200, 0, 0, 0, 0, 0},
 	{"folding-open", 816, 902, 0, 0, 0, 0, 0},
 	{"folding-low", 951, 368, 0, 0, 0, 0, 0},
 	{"folding-closed", 382, 830, 0, 0, 0, 0, 0},
@@ -142,8 +142,10 @@ const scrollKeptJS = `(async () => { const e = document.getElementById(%q); e.sc
     const b = c.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
     if (!hit || !(c === hit || c.contains(hit) || hit.contains(c) && hit.tagName === 'LABEL')) bad.push((c.id || c.textContent) + ' at ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' under ' + (hit && (hit.id || hit.className || hit.tagName)) + ', scrolled ' + Math.round(e.scrollTop) + ' of ' + (e.scrollHeight - e.clientHeight));
     const n = w.getBoundingClientRect();
-    if (from && document.elementFromPoint(n.left + n.width / 2, n.top + n.height / 2) !== w) bad.push('the warning at ' + Math.round(n.top) + '-' + Math.round(n.bottom));
+    if (from && [n.top + 4, n.bottom - 4].some((y) => document.elementFromPoint(n.left + n.width / 2, y) !== w)) bad.push('the warning at ' + Math.round(n.top) + '-' + Math.round(n.bottom));
   }
+  const low = document.getElementById('hud-bar').getBoundingClientRect().bottom, all = e.getBoundingClientRect();
+  if (all.bottom - low < 100) bad.push('only ' + Math.round(all.bottom - low) + ' px are left for the panel');
   mine.remove();
   w.hidden = clip.hidden = sc.hidden = true;
   await again();
@@ -170,7 +172,7 @@ const scrollOthersJS = `(async () => { const e = document.getElementById('hud-de
   // With the panel closed and everything in the bar, the bar scrolls by itself: the warnings must stay in sight, and the
   // last button must be reachable
   const hud = document.getElementById('hud'), more = document.getElementById('hud-more'), sc = document.getElementById('sc-bar'), clip = document.getElementById('clip-bar');
-  const notes = async (what, layout) => {
+  const notes = async (what, layout, ids = ['tm-warning', 'st-scene']) => {
     const mine = [...Array(8)].map((_, i) => { const b = document.createElement('button'); b.textContent = 'Button ' + i; return b; });
     more.click();
     sc.append(...mine);
@@ -178,14 +180,14 @@ const scrollOthersJS = `(async () => { const e = document.getElementById('hud-de
     await again();
     hud.scrollTop = 1e6;
     if (hud.dataset.layout !== layout || hud.scrollTop < 10) bad.push(what + ': the bar scrolls ' + hud.scrollTop + ' px in the layout ' + hud.dataset.layout);
-    for (const id of ['tm-warning', 'st-scene']) {
+    for (const id of ids) {
       const w = document.getElementById(id), text = w.textContent;
       w.textContent = text || 'Locked';
       w.hidden = false;
       await ` + framesJS + `;
-      const b = w.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-      if (b.height === 0 || hit !== w) bad.push(what + ': ' + id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom));
       hud.scrollTop = 1e6;
+      const b = w.getBoundingClientRect();
+      if (b.height === 0 || [b.top + 4, b.bottom - 4].some((y) => document.elementFromPoint(b.left + b.width / 2, y) !== w)) bad.push(what + ': ' + id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' in ' + hud.clientHeight + ' px');
       const last = layout === 'side' ? mine[7] : mine[0], l = last.getBoundingClientRect();
       if (document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2) !== last) bad.push(what + ': with ' + id + ' the last button is out of reach at ' + Math.round(l.top) + '-' + Math.round(l.bottom));
       w.hidden = true;
@@ -200,7 +202,12 @@ const scrollOthersJS = `(async () => { const e = document.getElementById('hud-de
   sink.focus();
   window.__y2SelftestKeyboard(Math.round(innerHeight * 0.45));
   await look('keyboard', 'kbd');
-  if (innerWidth > innerHeight) await notes('keyboard', 'kbd');
+  if (innerWidth > innerHeight) {
+    await notes('keyboard', 'kbd');
+    window.__y2SelftestKeyboard(Math.round(innerHeight * 0.55)); // the status line gives way to the warning
+    await again();
+    await notes('high keyboard', 'kbd', ['tm-warning']);
+  }
   window.__y2SelftestKeyboard(0);
   sink.blur();
   await again();

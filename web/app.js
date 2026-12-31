@@ -1639,16 +1639,18 @@
 
   // The bar and, in it, the warnings with the status line stay at the top of the HUD while it scrolls (style.css). Where
   // the bar would leave less than a few rows of the panel, or the warnings less than one row of buttons, they go up as
-  // far as needed
+  // far as needed, but the bar not so far that it takes the warnings with it
   function holdBar() {
-    const hold = (e, room) => {
-      const top = Math.min(-6, hud.clientHeight - room - e.offsetHeight) + 'px';
+    // covers: how much of the HUD e may cover. top counts from inside the HUD's padding
+    const hold = (e, covers) => {
+      covers = Math.min(e.offsetHeight, covers);
+      const top = covers - e.offsetHeight - 6 + 'px';
       if (e.style.top !== top) e.style.top = top;
-      return e.offsetHeight + parseFloat(top) + 6; // how much of the HUD it covers (top counts from inside its padding)
+      return covers;
     };
-    const bar = hold(hudBar, 130), notes = hold(hudNotes, 40);
+    const notes = hold(hudNotes, hud.clientHeight - 34), bar = hold(hudBar, Math.max(notes, hud.clientHeight - 124));
     // What gets the focus must not come to lie under them
-    const pad = Math.max(0, /^(free|overlay)$/.test(hud.dataset.layout) ? Math.max(bar, notes) : notes) + 'px';
+    const pad = Math.max(0, /^(free|overlay)$/.test(hud.dataset.layout) ? bar : notes) + 'px';
     if (hud.style.scrollPaddingTop !== pad) hud.style.scrollPaddingTop = pad;
   }
 
