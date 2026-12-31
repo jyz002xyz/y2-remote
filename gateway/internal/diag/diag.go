@@ -105,12 +105,20 @@ type ConnStep struct {
 	State string  `json:"state"` // signaling, signaling_open, signaling_closed, or RTCPeerConnection.connectionState
 }
 
+// AfterSlide is what the next touch on the page's own keyboard was after a slide that moved the pointer (2026-12-31), to
+// see whether the time in which it clicks is right. Which key was touched is never said, only whether it was Backspace.
+type AfterSlide struct {
+	Ms   float64 `json:"ms"`   // since the finger that slid was lifted
+	What string  `json:"what"` // click, key, backspace, left, right (the buttons), keys (back to typing)
+}
+
 // Request is the body of POST /api/diag.
 type Request struct {
-	Page       Page       `json:"page"`
-	Events     []Event    `json:"events"`
-	Views      []View     `json:"views,omitempty"`
-	Connection []ConnStep `json:"connection,omitempty"`
+	Page       Page         `json:"page"`
+	Events     []Event      `json:"events"`
+	Views      []View       `json:"views,omitempty"`
+	Connection []ConnStep   `json:"connection,omitempty"`
+	AfterSlide []AfterSlide `json:"after_slide,omitempty"`
 }
 
 // Batch is one line of the file.
@@ -124,10 +132,14 @@ type Batch struct {
 	Dropped   int     `json:"dropped,omitempty"` // events over MaxEvents
 
 	Connection []ConnStep `json:"connection,omitempty"`
+
+	AfterSlide []AfterSlide `json:"after_slide,omitempty"`
 }
 
 const (
-	maxConnSteps = 20
+	maxConnSteps  = 20
+	maxAfterSlide = 30
+	maxAfterMs    = 10000
 
 	maxViews    = 4
 	maxSegments = 4
@@ -144,6 +156,19 @@ var (
 	reLayoutName = regexp.MustCompile(`^[a-z-]{0,16}$`)
 	connStates   = setOf("signaling", "signaling_open", "signaling_closed", "new", "connecting", "connected", "disconnected", "failed", "closed")
 )
+
+var afterKinds = setOf("click", "key", "backspace", "left", "right", "keys")
+
+// CleanAfterSlide keeps the last touches of a known kind, with times in steps of 50 ms (not the rhythm of typing).
+func CleanAfterSlide(as []AfterSlide) []AfterSlide {
+	var out []AfterSlide
+	for _, a := range as {
+		if afterKinds[a.What] && a.Ms >= 0 && a.Ms <= maxAfterMs {
+			out = append(out, AfterSlide{Ms: 50 * math.Floor(a.Ms/50), What: a.What})
+		}
+	}
+	return out[max(0, len(out)-maxAfterSlide):]
+}
 
 // CleanConnection keeps the last steps with known states.
 func CleanConnection(steps []ConnStep) []ConnStep {
@@ -360,7 +385,8 @@ func (s *Store) Path() string { return filepath.Join(s.dir, FileName) }
 func (s *Store) Save(req Request, session, serverWeb string) (int, error) {
 	page, evs, dropped := Clean(req)
 	line, err := json.Marshal(Batch{Time: s.now().UTC().Format(time.RFC3339Nano), Session: session, ServerWeb: serverWeb,
-		Page: page, Events: evs, Views: CleanViews(req.Views), Dropped: dropped, Connection: CleanConnection(req.Connection)})
+		Page: page, Events: evs, Views: CleanViews(req.Views), Dropped: dropped, Connection: CleanConnection(req.Connection),
+		AfterSlide: CleanAfterSlide(req.AfterSlide)})
 	if err != nil {
 		return 0, err
 	}

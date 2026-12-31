@@ -297,6 +297,17 @@ body.input-active #video {
 /* A touch on the keys goes to the trackpad now: Space is held, or a finger slides or slid just now (app.js showPale) */
 #nb-kbd.as-pad { background: #1d1d1d; }
 #nb-kbd.as-pad .nb-row button { opacity: 0.25; }
+/* Meanwhile, on the trackpad below: the mouse buttons, the way back to typing, and a line that shrinks with the time left */
+#nb-pad { position: relative; }
+#nb-click { position: absolute; left: 0; right: 0; top: 0; height: 100%; max-height: 72px; display: flex; gap: 6px; padding: 0 4px; box-sizing: border-box; }
+#nb-click[hidden] { display: none; }
+#nb-click button {
+  flex: 3 1 0; min-width: 0; margin: 0; padding: 0; border: 1px solid #6af; border-radius: 8px; background: #234a70; color: #fff;
+  font: 600 16px/1 system-ui, sans-serif; touch-action: none;
+}
+#nb-click button[data-b="0"] { flex: 1 1 0; border-color: #666; background: #333; }
+#nb-click button.down { background: #6af; color: #012; }
+#nb-left { position: absolute; left: 6px; right: 6px; top: 0; height: 3px; border-radius: 2px; background: #9cf; transform-origin: 0 0; pointer-events: none; }
 /* Sliding from this key drags (it was held) */
 .nb-row button.held { box-shadow: inset 0 0 0 2px #fc6; }
 
@@ -412,6 +423,7 @@ body.input-active #video {
 /* ... but this one has two choices, which are below each other on a phone */
 #hud .tab > div.nbface:not(.links):not(.clip) { white-space: normal; }
 #hud .nbface label { display: inline-block; white-space: nowrap; }
+#hud .nbface #nb-after-row { white-space: normal; }
 #hud .nbface select { margin-bottom: 3px; }
 /* ... and in these the control at the end does not leave the row (the panel beside the bar of a phone held sideways, larger
    text): a list gets narrower, a button goes below, so that it always says what it does */

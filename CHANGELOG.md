@@ -6,6 +6,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 ## Unreleased
 
+- The big keyboard: after a slide on the keys there is more time for the tap that clicks (2.5 seconds instead of 0.7; you choose it in the
+  Settings tab), and the trackpad below shows large buttons for a left and a right click, one to go back to typing at once, and the time
+  left. After a click the keys type at once ([The big keyboard and its trackpad](docs/SETTINGS.md))
 - An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
   time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only.
   The new settings in `gateway.conf` are `shell`, `shell-when-locked` and `shell-socket`; remove them before you go back to an older version

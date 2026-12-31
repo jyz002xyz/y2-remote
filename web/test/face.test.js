@@ -197,7 +197,7 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
   a.lifted('slide', 0, 0, T.SLIDE_CLICK_PX - 1); // a finger that slipped while typing
   assert.equal(a.takes(0, 0), false);
   a.lifted('slide', 0, 0, T.SLIDE_CLICK_PX);
-  t = T.AFTER_SLIDE_MS;
+  t = T.AFTER_SLIDE_MS.normal;
   assert.equal(a.takes(300, 300), true);
   t++;
   assert.equal(a.takes(300, 300), false);
@@ -216,6 +216,57 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
     end();
     assert.equal(a.takes(0, 0), false);
   }
+});
+
+test('the time after a slide is what was chosen, and "stay" lasts until it is ended', () => {
+  let t = 0, keep = T.AFTER_SLIDE_MS.short;
+  const a = T.createAfterSlide({ now: () => t, keep: () => keep });
+  a.lifted('slide', 0, 0, 100);
+  assert.equal(a.left(), 1200);
+  t = 1201;
+  assert.equal(a.takes(0, 0), false);
+  keep = T.AFTER_SLIDE_MS.stay;
+  a.lifted('slide', 0, 0, T.SLIDE_CLICK_PX - 1); // not for a slip
+  assert.equal(a.takes(0, 0), false);
+  a.lifted('slide', 0, 0, 100);
+  for (const what of ['click', 'click', '', 'slide']) {
+    a.lifted(what, 5, 5, 1);
+    t += 1e6;
+    assert.equal(a.takes(900, 900), true, what);
+  }
+  a.end();
+  assert.equal(a.takes(0, 0), false);
+});
+
+test('beside a finger that moves the pointer, another one that taps clicks', () => {
+  let t = 0;
+  const out = [];
+  const tp = T.createTrackpad({ now: () => t, emit: (a) => out.push(a.t === 'move' ? `move ${a.dx},${a.dy}` : a.t === 'button' ? `b${a.b}` : a.t) });
+  const tap = (ms, dx) => { tp.down(2, 200, 0); tp.move(1, 21, 0); t += ms; if (dx) tp.move(2, 200 + dx, 0); tp.up(2); };
+  tp.down(1, 0, 0, 'slid'); tp.move(1, 20, 0);
+  out.length = 0;
+  tap(100);
+  assert.deepEqual(out, ['b1', 'b0']); // and the trembling of the first finger did not move the pointer before
+  out.length = 0;
+  tp.move(1, 25, 0); // it goes on, without a jump
+  assert.deepEqual(out, ['move 4,0']);
+  tp.move(1, 21, 0);
+  out.length = 0;
+  tap(T.MULTI_TAP_MS + 1); // rested, not tapped
+  tap(100, T.TAP_SLOP + 1); // it moved
+  assert.deepEqual(out, []);
+  tp.down(2, 200, 0); tp.cancel(2); // taken away by the system
+  tp.move(1, 60, 0); tp.up(1);
+  assert.deepEqual(out, []);
+  // the first finger goes before the second: nothing, and no click at the end
+  tp.down(1, 0, 0, 'slid'); tp.down(2, 200, 0); tp.up(1); tp.up(2);
+  assert.deepEqual(out, []);
+  // a third finger: none of this
+  tp.down(1, 0, 0, 'slid'); tp.down(2, 200, 0); tp.down(3, 300, 0); tp.up(3); tp.up(2); tp.up(1);
+  assert.deepEqual(out, []);
+  // two fingers that touch together are a right click as before
+  tp.down(1, 0, 0); tp.down(2, 50, 0); tp.up(1); tp.up(2);
+  assert.deepEqual(out, ['b2', 'b0']);
 });
 
 test('sliding: flicks and the page keys keep their slides', () => {

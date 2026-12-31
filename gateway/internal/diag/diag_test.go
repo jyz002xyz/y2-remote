@@ -147,6 +147,25 @@ func TestCleanConnection(t *testing.T) {
 	}
 }
 
+// What came after a slide keeps only known kinds and coarse times, the last ones.
+func TestCleanAfterSlide(t *testing.T) {
+	in := []AfterSlide{{Ms: 640, What: "click"}, {Ms: 10, What: "zq7key"}, {Ms: -1, What: "key"}, {Ms: 10001, What: "key"}, {Ms: 1249, What: "backspace"}}
+	got := CleanAfterSlide(in)
+	if len(got) != 2 || got[0] != (AfterSlide{Ms: 600, What: "click"}) || got[1] != (AfterSlide{Ms: 1200, What: "backspace"}) {
+		t.Fatalf("kept: %+v", got)
+	}
+	in = nil
+	for i := range maxAfterSlide + 5 {
+		in = append(in, AfterSlide{Ms: float64(50 * i), What: "key"})
+	}
+	if got = CleanAfterSlide(in); len(got) != maxAfterSlide || got[0].Ms != 250 {
+		t.Fatalf("%d kept, the first at %v", len(got), got[0].Ms)
+	}
+	if CleanAfterSlide(nil) != nil {
+		t.Fatal("something out of nothing")
+	}
+}
+
 func TestCleanLimitsAndBadPage(t *testing.T) {
 	var evs []Event
 	for i := 0; i < MaxEvents+5; i++ {

@@ -371,6 +371,8 @@
   // |---------|--------------------------------------|----------------------------------------------------------|
   // | 1       | Tap / slide                          | Left click / move the pointer                            |
   // | 1       | Tap, then touch again and slide      | Move with the left button held (released on the lift)    |
+  // | 1 + 1   | While one moves the pointer, another | Left click; the first one goes on moving                 |
+  // |         | one taps                             |                                                          |
   // | 2       | Tap / slide                          | Right click / scroll                                     |
   // | 3       | Slide / tap                          | Move with the left button held / middle click            |
   // | 4       | Swipe left, right or up              | The OS's shortcut (the caller sends it)                  |
@@ -386,12 +388,13 @@
     const pref = opts.pref || ((k) => GESTURE_CHOICES[k][0]);
     const now = opts.now || (() => Date.now());
     const touches = new Map(); // id -> { x, y }
-    let mode = 'idle'; // idle | one | tapdrag | multi | scroll | drag3 | swipe | done
+    let mode = 'idle'; // idle | one | aside | tapdrag | multi | scroll | drag3 | swipe | done
     let held = 0;
     let t0 = 0, maxTouches = 0, moved = false;
     let lastTap = null; // { t, x, y }
     let last = null; // the previous centre
     let start = null; // the centre when the finger count was set
+    let aside = null; // mode 'aside': the finger that came beside one that moves the pointer, { id, t, x, y, far }
 
     function centre() {
       let x = 0, y = 0;
@@ -421,6 +424,9 @@
         touches.set(id, { x, y });
         giveUp();
         return;
+      } else if (mode === 'one' && moved) {
+        mode = 'aside';
+        aside = { id, t: now(), x, y, far: 0 };
       } else if (mode !== 'done') {
         mode = 'multi';
       }
@@ -445,6 +451,12 @@
         last = c;
         emit({ t: 'move', dx, dy });
         return;
+      }
+      // The pointer stays where it is until it is clear what the second finger does, so that a click goes where it was
+      if (mode === 'aside') {
+        if (id === aside.id) aside.far = Math.max(aside.far, Math.hypot(x - aside.x, y - aside.y));
+        if (aside.far <= TAP_SLOP || far <= SCROLL_SLOP) return;
+        mode = 'scroll';
       }
       if (mode === 'multi') {
         if (far <= SCROLL_SLOP) return;
@@ -471,6 +483,13 @@
       touches.delete(id);
       if (cancelled) { giveUp(); }
       if (touches.size > 0) {
+        if (mode === 'aside') {
+          if (id !== aside.id) { giveUp(); return; } // the finger that moved the pointer went first
+          if (aside.far <= TAP_SLOP && now() - aside.t <= MULTI_TAP_MS) click(LEFT);
+          mode = 'one';
+          last = start = centre();
+          return;
+        }
         if (mode === 'drag3' || mode === 'scroll' || mode === 'swipe') giveUp();
         return;
       }
@@ -510,20 +529,24 @@
   }
 
   // createAfterSlide says whether a touch on a key of the own keyboard is meant for the trackpad (2026-12-28). A finger
-  // that slid on the keys moved the pointer, and what often follows is a click: for AFTER_SLIDE_MS a touch goes to the
+  // that slid on the keys moved the pointer, and what often follows is a click: for opts.keep() ms a touch goes to the
   // trackpad. After a click only a touch at the same place does, for a double click. After anything else (scrolling,
   // dragging) the keys are keys again at once, and so they are after a way shorter than SLIDE_CLICK_PX: that may have been
   // a finger that slipped while typing, and the next key must not click.
-  const AFTER_SLIDE_MS = 700, SLIDE_CLICK_PX = 40;
+  // keep() is one of AFTER_SLIDE_MS (2026-12-31: 700 ms was too short for many). With Infinity the touches go to the
+  // trackpad until end(), whatever they do there.
+  const AFTER_SLIDE_MS = { short: 1200, normal: 2500, long: 5000, stay: Infinity }, SLIDE_CLICK_PX = 40;
   function createAfterSlide(opts) {
     const now = (opts && opts.now) || (() => Date.now());
+    const keep = (opts && opts.keep) || (() => AFTER_SLIDE_MS.normal);
     let until = -Infinity, at = null;
     return {
       // lifted: the last finger lifted. what: 'slide' (one finger moved the pointer; far: how far it got from where it
       // touched), 'click' (at x, y) or anything else
       lifted(what, x, y, far) {
+        if (until === Infinity) return;
         if (what === 'click' && at && now() <= until) what = ''; // the second of a double click: what follows is typing
-        until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + AFTER_SLIDE_MS : what === 'click' ? now() + DOUBLE_TAP_MS : -Infinity;
+        until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + keep() : what === 'click' ? now() + DOUBLE_TAP_MS : -Infinity;
         at = what === 'click' ? { x, y } : null;
       },
       takes: (x, y) => now() <= until && (!at || Math.hypot(x - at.x, y - at.y) <= DOUBLE_TAP_SLOP * 2),

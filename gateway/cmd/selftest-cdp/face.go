@@ -55,6 +55,9 @@ func notebookFace(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := faceSlide(ctx, cdp, lines); err != nil {
 		return err
 	}
+	if err := faceClicks(ctx, cdp, lines, set); err != nil {
+		return err
+	}
 	if err := set("nb-gain", "pad"); err != nil {
 		return err
 	}
@@ -179,8 +182,8 @@ func notebookFace(ctx context.Context, cdp *client, lines <-chan string) error {
 
 // faceSlide checks sliding on the keys: the pointer moves, a tap shortly after it clicks, and later it is a key.
 func faceSlide(ctx context.Context, cdp *client, lines <-chan string) error {
-	// longer than AFTER_SLIDE_MS (web/touch.js)
-	const later = 900 * time.Millisecond
+	// longer than AFTER_SLIDE_MS.normal (web/touch.js)
+	const later = 2700 * time.Millisecond
 	drainLines(ctx, lines, 200*time.Millisecond)
 	tx, ty, err := padKeyPoint(ctx, cdp, "k-KeyT")
 	if err != nil {

@@ -53,7 +53,15 @@
     <button id="nb-size" class="tool" type="button" tabindex="-1"></button>
   </div>
   <div id="nb-kbd" role="group" aria-label="Keyboard" data-i18n-attr="aria-label"></div>
-  <div id="nb-pad" role="group" aria-label="Trackpad" data-i18n-attr="aria-label"></div>
+  <div id="nb-pad" role="group" aria-label="Trackpad" data-i18n-attr="aria-label">
+    <!-- While a tap on the keys clicks (after a slide on them): the two mouse buttons, and back to typing -->
+    <div id="nb-click" hidden>
+      <span id="nb-left" aria-hidden="true"></span>
+      <button type="button" tabindex="-1" data-b="1" data-i18n>Left</button>
+      <button type="button" tabindex="-1" data-b="2" data-i18n>Right</button>
+      <button type="button" tabindex="-1" data-b="0" aria-label="Back to typing" data-i18n-attr="aria-label">⌨</button>
+    </div>
+  </div>
 </div>
 <div id="idle-warn" role="alert" hidden></div>
 <!-- Shown while the helper reports that the host drops its input (input_blocked; Windows: a window running as
@@ -229,6 +237,9 @@
         <select id="nb-face" aria-label="Slide on the keys" data-i18n-attr="aria-label">
           <option value="pointer" data-i18n>Moves the pointer</option><option value="words" data-i18n>Types English words</option>
         </select>
+        <label id="nb-after-row"><span data-i18n>Then taps click for</span> <select id="nb-after">
+          <option value="short" data-i18n>1.2 seconds</option><option value="normal" data-i18n>2.5 seconds</option><option value="long" data-i18n>5 seconds</option><option value="stay" data-i18n>Until I press ⌨</option>
+        </select></label>
         <label><span data-i18n>Trackpad</span> <select id="nb-gain">
           <option value="keys" data-i18n>Low bar, taller keys</option><option value="video" data-i18n>Low bar, larger video</option><option value="pad" data-i18n>Full height</option>
         </select></label></div>

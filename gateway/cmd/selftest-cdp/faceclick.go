@@ -1,0 +1,239 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+)
+
+var (
+	rightEcho = regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[right\]`)
+	freeEcho  = regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[\]`)
+)
+
+// clickBar returns the middle of a button on the trackpad under the keys (1 left, 2 right, 0 back to typing), and
+// whether the buttons are shown.
+func clickBar(ctx context.Context, cdp *client, b int) (at [2]float64, shown bool, err error) {
+	v, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const e = document.querySelector('#nb-click button[data-b="%d"]'), r = e.getBoundingClientRect(), p = document.getElementById('nb-pad').getBoundingClientRect();
+	  return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height, shown: !document.getElementById('nb-click').hidden, inside: r.bottom <= p.bottom + 1 && r.right <= p.right + 1 }); })()`, b))
+	if err != nil {
+		return at, false, err
+	}
+	var p struct {
+		X, Y, H       float64
+		Shown, Inside bool
+	}
+	if err := json.Unmarshal([]byte(v), &p); err != nil {
+		return at, false, err
+	}
+	if p.Shown && (!p.Inside || p.H < 40) {
+		return at, true, fmt.Errorf("[face] the button %d is %.0f px high, inside the trackpad: %v", b, p.H, p.Inside)
+	}
+	return [2]float64{p.X, p.Y}, p.Shown, nil
+}
+
+func wantClickBar(ctx context.Context, cdp *client, b int, what string, want bool) ([2]float64, error) {
+	at, shown, err := clickBar(ctx, cdp, b)
+	if err == nil && shown != want {
+		err = fmt.Errorf("[face] %s: the mouse buttons are shown: %v", what, shown)
+	}
+	return at, err
+}
+
+// faceClicks checks every kind of click after a slide on the keys, with the trackpad below them as low as it is by
+// default, and that typing goes on after each.
+func faceClicks(ctx context.Context, cdp *client, lines <-chan string, set func(id, v string) error) error {
+	tx, ty, err := padKeyPoint(ctx, cdp, "k-KeyT")
+	if err != nil {
+		return err
+	}
+	slide := func() error { return padSlide(ctx, cdp, 1, tx, ty, 60, 20) }
+	typeT := func(what string) error {
+		if err := tapPadKey(ctx, cdp, "k-KeyT"); err != nil {
+			return err
+		}
+		return expect(ctx, lines, []check{{"[face] " + what + ": T is a key", keyEcho("KeyT", "down", "")}})
+	}
+	bar := func(b int, what string) error {
+		at, err := wantClickBar(ctx, cdp, b, what, true)
+		if err != nil {
+			return err
+		}
+		return tapAt(ctx, cdp, at[0], at[1])
+	}
+	time.Sleep(500 * time.Millisecond)
+	drainLines(ctx, lines, 100*time.Millisecond)
+
+	// The right button below the keys
+	if err := slide(); err != nil {
+		return err
+	}
+	if err := bar(2, "after a slide"); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] the right button under the keys", rightEcho}, {"[face] and it is up again", freeEcho}}); err != nil {
+		return err
+	}
+	if _, err := wantClickBar(ctx, cdp, 1, "after a right click", true); err != nil {
+		return err
+	}
+	if err := typeT("after a right click"); err != nil {
+		return err
+	}
+	if _, err := wantClickBar(ctx, cdp, 1, "after typing", false); err != nil {
+		return err
+	}
+
+	// Back to typing at once
+	if err := slide(); err != nil {
+		return err
+	}
+	at, err := wantClickBar(ctx, cdp, 0, "after a slide", true)
+	if err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 100*time.Millisecond)
+	if err := tapAt(ctx, cdp, at[0], at[1]); err != nil {
+		return err
+	}
+	// a second tap there, where the trackpad is now: for a moment it does nothing
+	if err := tapAt(ctx, cdp, at[0], at[1]); err != nil {
+		return err
+	}
+	if err := expectNone(ctx, lines, "[face] ⌨ sends nothing, and a tap right after it on the trackpad neither", regexp.MustCompile(`^SELFTEST echo (BUTTON|KEY) `), 200*time.Millisecond); err != nil {
+		return err
+	}
+	if err := typeT("after ⌨"); err != nil {
+		return err
+	}
+
+	// The left button held, and another finger that slides on the keys: a drag
+	if err := slide(); err != nil {
+		return err
+	}
+	if at, err = wantClickBar(ctx, cdp, 1, "after a slide", true); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 100*time.Millisecond)
+	if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: at}); err != nil {
+		return err
+	}
+	for i := 0; i <= 6; i++ {
+		typ := "touchMove"
+		if i == 0 {
+			typ = "touchStart"
+		}
+		if err := touches(ctx, cdp, typ, map[int][2]float64{1: at, 2: {tx + 12*float64(i), ty}}); err != nil {
+			return err
+		}
+		time.Sleep(16 * time.Millisecond)
+	}
+	if err := expect(ctx, lines, []check{{"[face] the left button under the keys is held", leftEcho}, {"[face] a slide on the keys moves the pointer with it", motionEcho}}); err != nil {
+		return err
+	}
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{2: {tx + 72, ty}}); err != nil { // the one that lifts
+		return err
+	}
+	if err := expectNone(ctx, lines, "[face] the sliding finger lifts: the button stays down", freeEcho, 200*time.Millisecond); err != nil {
+		return err
+	}
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] the button is let go", freeEcho}}); err != nil {
+		return err
+	}
+	if err := typeT("after a drag with the button"); err != nil {
+		return err
+	}
+
+	// While one finger rests after its slide, another one taps
+	time.Sleep(400 * time.Millisecond)
+	if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {tx, ty}}); err != nil {
+		return err
+	}
+	for i := 1; i <= 8; i++ {
+		if err := touches(ctx, cdp, "touchMove", map[int][2]float64{1: {tx + 8*float64(i), ty}}); err != nil {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	drainLines(ctx, lines, 100*time.Millisecond)
+	second := [2]float64{tx - 80, ty + 20}
+	if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {tx + 64, ty}, 2: second}); err != nil {
+		return err
+	}
+	time.Sleep(60 * time.Millisecond)
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{2: second}); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[face] a tap beside the finger that slid: left button", leftEcho}, {"[face] and it is up again", freeEcho}}); err != nil {
+		return err
+	}
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	if err := typeT("after a tap beside the finger"); err != nil {
+		return err
+	}
+
+	// Until ⌨ is pressed
+	if err := set("nb-after", "stay"); err != nil {
+		return err
+	}
+	if err := slide(); err != nil {
+		return err
+	}
+	time.Sleep(3 * time.Second)
+	drainLines(ctx, lines, 100*time.Millisecond)
+	for _, dx := range []float64{0, -90} {
+		if err := padTap(ctx, cdp, 1, tx+dx, ty); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{fmt.Sprintf("[face] kept on: a tap at %+.0f px clicks", dx), leftEcho}, {"[face] and it is up again", freeEcho}}); err != nil {
+			return err
+		}
+	}
+	if err := bar(0, "kept on"); err != nil {
+		return err
+	}
+	if err := typeT("kept on, after ⌨"); err != nil {
+		return err
+	}
+	if err := set("nb-after", "normal"); err != nil {
+		return err
+	}
+
+	// A password field in the middle of it: the keys type, and the buttons go
+	if err := slide(); err != nil {
+		return err
+	}
+	scene := func(s string) error {
+		_, err := evaluate(ctx, cdp, fmt.Sprintf(`window.__y2SelftestControl({type: 'input_scene', scene: %q}), 'ok'`, s))
+		return err
+	}
+	if err := scene("password"); err != nil {
+		return err
+	}
+	if _, err := wantClickBar(ctx, cdp, 1, "in a password field", false); err != nil {
+		return err
+	}
+	if err := typeT("in a password field right after a slide"); err != nil {
+		return err
+	}
+	if err := scene("normal"); err != nil {
+		return err
+	}
+	v, err := evaluate(ctx, cdp, `localStorage.removeItem('y2-remote.notebook.after'), document.getElementById('nb-after').value`)
+	if err != nil {
+		return err
+	}
+	if v != "normal" {
+		return errors.New("[face] the time after a slide is " + v)
+	}
+	time.Sleep(500 * time.Millisecond)
+	return nil
+}
