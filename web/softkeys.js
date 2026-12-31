@@ -236,16 +236,30 @@
       const tail = o && o.right ? '-r' : o && o.home ? '-a' : '';
       return { id: 'm-' + id + tail, mod: id, code: m[1], label: m[2], w: (o && o.w) || 1.3, kind: 'mod' };
     };
-    return { os, jp, table, labels, k, letters, digits, enter, mod };
+    // ch, a symbol, as its key on the host's layout, with Shift when it needs it
+    const sym = (ch, w) => {
+      // The backslash of a Mac's JIS keyboard is Option and the Yen key (as in keyinput.js charToKey)
+      if (ch === '\\' && jp && os === 'macos') return { id: 's-backslash', combo: ['AltLeft', 'IntlYen'], label: ch, w: w || 1, kind: 'key', repeat: false };
+      const [code, shift] = table[ch];
+      const id = 's-' + code + (shift ? '-s' : '');
+      // (with Shift on, a key without it types its other character; one with it stays the same)
+      return { id, code, label: ch, shiftLabel: shift ? ch : (labels[code][1] || ch), shift, w: w || 1, kind: 'key', repeat: false };
+    };
+    const syms = (s) => [...s].map((ch) => sym(ch));
+    const to = (p, label, w) => ({ id: 'p-' + p, page: p, label, w, kind: 'page' });
+    const gap = (near) => ({ id: 'g-' + near, near, w: 0.5, kind: 'gap' });
+    const sound = () => [k('AudioVolumeMute', 1, { label: '\u{1F507}' }), k('AudioVolumeDown', 1, { label: '\u{1F509}' }),
+      k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
+    const fkeys = () => Array.from({ length: 12 }, (_, i) => k('F' + (i + 1), 1, { label: 'F' + (i + 1) }));
+    const arrow = (dir, w) => k('Arrow' + dir, w, { label: { Left: '\u2190', Down: '\u2193', Up: '\u2191', Right: '\u2192' }[dir] });
+    const back = (w) => k('Backspace', w, { label: os === 'macos' ? '\u232B' : 'BS' });
+    const del = (w) => k('Delete', w, { label: os === 'macos' ? '\u2326' : 'Del' });
+    return { os, jp, table, labels, k, letters, digits, enter, mod, sym, syms, to, gap, sound, fkeys, arrow, back, del };
   }
 
   function padKeys(platform, layout, symbols) {
-    const { os, jp, k, letters, digits, enter, mod } = keyMaker(platform, layout, symbols);
-    const fn = [];
-    for (let i = 1; i <= 12; i++) fn.push(k('F' + i, 1, { label: 'F' + i }));
-    const row0 = [k('Escape', 1.2, { label: 'Esc' }), ...fn,
-      k('AudioVolumeMute', 1, { label: '\u{1F507}' }), k('AudioVolumeDown', 1, { label: '\u{1F509}' }),
-      k('AudioVolumeUp', 1, { label: '\u{1F50A}' }), k('MediaPlayPause', 1, { label: '\u23EF' })];
+    const { os, jp, k, letters, digits, enter, mod, sound, fkeys } = keyMaker(platform, layout, symbols);
+    const row0 = [k('Escape', 1.2, { label: 'Esc' }), ...fkeys(), ...sound()];
     const bs = k('Backspace', jp ? 1 : 2, { label: os === 'macos' ? '\u232B' : 'BS' });
     const tab = k('Tab', 1.5, { label: 'Tab' });
     const ctrl = mod('ctrl', { w: 1.75, home: true });
@@ -297,18 +311,7 @@
   const BIG_NUM = ['-/:;()[]@$', '\'"?!_|'];
   const BIG_SYM = ['#%&*+=^~`\\', '{}<>'];
   function bigKeys(platform, layout, symbols, page) {
-    const { os, jp, table, labels, k, letters, digits, enter, mod } = keyMaker(platform, layout, symbols);
-    const sym = (ch, w) => {
-      // The backslash of a Mac's JIS keyboard is Option and the Yen key (as in keyinput.js charToKey)
-      if (ch === '\\' && jp && os === 'macos') return { id: 's-backslash', combo: ['AltLeft', 'IntlYen'], label: ch, w: w || 1, kind: 'key', repeat: false };
-      const [code, shift] = table[ch];
-      const id = 's-' + code + (shift ? '-s' : '');
-      // (with Shift on, a key without it types its other character; one with it stays the same)
-      return { id, code, label: ch, shiftLabel: shift ? ch : (labels[code][1] || ch), shift, w: w || 1, kind: 'key', repeat: false };
-    };
-    const syms = (s) => [...s].map((ch) => sym(ch));
-    const to = (p, label, w) => ({ id: 'p-' + p, page: p, label, w, kind: 'page' });
-    const gap = (near) => ({ id: 'g-' + near, near, w: 0.5, kind: 'gap' });
+    const { os, jp, k, letters, digits, enter, mod, sym, syms, to, gap } = keyMaker(platform, layout, symbols);
     const nav = () => [k('Home', 1, { label: 'Home' }), k('End', 1, { label: 'End' }), k('PageUp', 1, { label: 'PgUp' }),
       k('PageDown', 1, { label: 'PgDn' }), k('Insert', 1, { label: 'Ins' }), k('Delete', 1, { label: os === 'macos' ? '\u2326' : 'Del' })];
     const shift = mod('shift', { w: 1.5 });
@@ -346,6 +349,140 @@
       page === 'fn' ? to('abc', 'ABC', 1) : to('fn', 'Fn', 1), { id: 'ja', label: '\u3042', w: 1, kind: 'ja' },
       k('Comma'), k('Space', 2.5, { label: '' }), k('Period'), { ...sym('-'), id: 'long' }];
     return [top, ...rows, bottom];
+  }
+
+  // macKeys returns the rows with the special keys where a Mac's keyboard has them (2027-01-01): Tab left of Q, Control or
+  // Caps Lock left of A, Shift left of Z, and at the bottom Fn, the other one of the two, Option, Command and Space. o:
+  //   shape   'jp' | 'us': the keyboard drawn (without it, as the host's layout). Only the places of the keys differ: the
+  //           labels are always those of the host's layout, and every character the host can type is there
+  //   narrow  for a phone held upright: MAC_NARROW_UNITS keys a row, so that the letters stay big. The digits are always
+  //           there; the other symbols are on a page
+  //   page    'abc' | 'fn' (Fn: as on a Mac the arrows are Home, End, PgUp and PgDn then, and Backspace is Delete) and,
+  //           if narrow, 'sym'. The letters and the modifiers never change their place
+  //   flat    the four arrows of the wide one beside each other at full height, for low rows. Without it, up and down
+  //           are one above the other (part: 'top' and 'bottom'), each half as high
+  // Kind 'ja' with want: the Japanese input on (true) or off (false) instead of switched.
+  const MAC_NARROW_UNITS = 11;
+  const MAC_SYM = ['!@#$%^&*()', '`~=+[]{}\\', '|:;\'"/?', '<>_'];
+  function macKeys(platform, layout, symbols, o) {
+    const m = keyMaker(platform, layout, symbols);
+    const { os, jp, k, letters, digits, enter, mod, syms, to, gap, sound, fkeys, arrow, back, del } = m;
+    const jis = (o.shape || (jp ? 'jp' : 'us')) === 'jp';
+    const fn = o.page === 'fn';
+    const caps = (w) => k('CapsLock', w, { label: os === 'macos' ? '\u21EA' : 'Caps' });
+    const ctrl = (w) => mod('ctrl', { w });
+    const beside = jis ? ctrl : caps, below = jis ? caps : ctrl; // left of A; in the bottom row
+    const ins = (key) => (fn && key.code === 'KeyI' ? k('Insert', key.w, { label: 'Ins' }) : key);
+    const nav = (dir, w) => {
+      if (!fn) return arrow(dir, w);
+      const [code, label] = { Left: ['Home', 'Home'], Right: ['End', 'End'], Up: ['PageUp', 'PgUp'], Down: ['PageDown', 'PgDn'] }[dir];
+      return k(code, w, { label });
+    };
+    const erase = (w) => (fn ? del(w) : back(w));
+    // The keys that switch the host's input source, on the Fn page
+    const ime = (w) => (os === 'macos' ? [k('Lang2', w, { label: msg('Eisu') }), k('Lang1', w, { label: msg('Kana') })]
+      : jp ? [k('NonConvert', w, { label: msg('Muhenkan') }), k('Convert', w, { label: msg('Henkan') })]
+        : [{ id: 'k-ime', combo: os === 'windows' ? ['AltLeft', 'Backquote'] : ['MetaLeft', 'Space'],
+          label: os === 'windows' ? 'Alt+`' : msg('Input source'), w: 2 * w, kind: 'key' }]);
+    if (o.narrow) {
+      const sym = o.page === 'sym';
+      const s = MAC_SYM.map(syms);
+      const top = [k('Escape', 1.5, { label: 'Esc' }), sym ? to('abc', 'ABC', 2) : to('sym', '#+=', 2),
+        ...['Left', 'Down', 'Up', 'Right'].map((d) => nav(d, 1.5)), fn ? k('Insert', 1.5, { label: 'Ins' }) : del(1.5)];
+      const f = fkeys();
+      const [mute, down, up, play] = sound();
+      return [top,
+        [...(fn ? f.slice(0, 10) : digits()), back(1)],
+        [k('Tab', 1, { label: 'Tab' }), ...(sym ? s[0] : fn ? [...f.slice(10), mute, down, up, play, ...ime(2)] : letters('QWERTYUIOP'))],
+        [beside(1.5), ...(sym ? s[1] : letters('ASDFGHJKL')), gap(sym ? s[1][8].id : 'k-KeyL')],
+        [mod('shift', { w: 2 }), ...(sym ? s[2] : letters('ZXCVBNM')), enter(2)],
+        [fn ? to('abc', 'ABC', 1) : to('fn', 'Fn', 1), below(1), mod('alt', { w: 1 }), mod('meta', { w: 1 }), { id: 'ja', label: '\u3042', w: 1, kind: 'ja' },
+          k('Space', 3, { label: '' }), ...(sym ? s[3] : [k('Comma'), k('Period'), { ...m.sym('-'), id: 'long' }])]];
+    }
+    const mac = os === 'macos';
+    const yen = jp ? [k('IntlYen')] : [], ro = jp ? [k('IntlRo')] : [];
+    // Left of 1: what the host has there. A Mac's JIS keyboard has nothing: the 1 is wider, or the Yen key is there
+    const none = jp && mac;
+    const nums = digits();
+    if (none && jis) nums[0].w = 2;
+    const lead = !none ? [k('Backquote', 1, jp ? { label: msg('Han/Zen') } : {})] : jis ? [] : yen;
+    const tail = none && !jis ? [] : yen;
+    const row1 = [...lead, ...nums, k('Minus'), k('Equal'), ...tail, erase(2 - tail.length)];
+    const q = [k('Tab', 1.5, { label: 'Tab' }), ...letters('QWERTYUIOP').map(ins), k('BracketLeft'), k('BracketRight')];
+    const a = [beside(1.75), ...letters('ASDFGHJKL'), k('Semicolon'), k('Quote')];
+    const row2 = jis ? [...q, enter(1.5, { tall: 1.25 })] : [...q, k('Backslash', 1.5)];
+    const row3 = jis ? [...a, k('Backslash')] : [...a, enter(2.25)];
+    const row4 = [mod('shift', { w: 2.25 }), ...letters('ZXCVBNM'), k('Comma'), k('Period'), k('Slash'), ...ro, mod('shift', { w: 2.75 - ro.length, right: true })];
+    const arrows = o.flat ? ['Left', 'Down', 'Up', 'Right'].map((d) => nav(d, 1))
+      : [nav('Left', 1), { ...nav('Up', 1), part: 'top' }, { ...nav('Down', 1), part: 'bottom' }, nav('Right', 1)];
+    const left = [fn ? to('abc', 'ABC', 1.25) : to('fn', 'Fn', 1.25), below(1.25), mod('alt', { w: 1.25 }), mod('meta', { w: 1.25 })];
+    // Beside Space, the keys of a JIS keyboard for the Japanese input; Eisu and Kana of the host itself, if it is a Mac
+    let near = [];
+    if (fn) near = ime(1.25);
+    else if (jis && !mac) near = [{ id: 'eisu', label: msg('Eisu'), w: 1.25, kind: 'ja', want: false }, { id: 'ja', label: msg('Kana'), w: 1.25, kind: 'ja', want: true }];
+    else if (jis) near = ime(1.25);
+    const ja = jis && !mac && !fn ? [] : [{ id: 'ja', label: '\u3042', w: 1.25, kind: 'ja' }];
+    // (the Fn page of a host without the two keys has one key as wide as both)
+    const width = (ks) => ks.reduce((t, x) => t + x.w, 0);
+    const space = k('Space', PAD_UNITS - width(left) - width(near) - width(ja) - (o.flat ? 4 : 3), { label: '' });
+    const row5 = [...left, ...near.slice(0, 1), space, ...near.slice(1), ...ja, ...arrows];
+    return [[k('Escape', 1.2, { label: 'Esc' }), ...fkeys(), ...sound()], row1, row2, row3, row4, row5];
+  }
+
+  // ---- What the special keys do (2027-01-01) ----
+  // A key map says for each of the places KEY_PLACES what the key there does, one of KEY_ACTS; it is kept for each OS of
+  // a host. Labels follow it. The keys of NEEDED cannot get lost: cleanKeyMap gives the plain map for one that has lost
+  // some (or that is broken), and setKeyPlace moves them.
+  const KEY_PLACES = ['caps', 'ctrl', 'alt', 'meta', 'esc', 'tab'];
+  const KEY_ACTS = [...KEY_PLACES, 'none'];
+  const NEEDED = ['ctrl', 'alt', 'meta', 'esc', 'tab'];
+  const plainKeyMap = () => Object.fromEntries(KEY_PLACES.map((p) => [p, p]));
+  function cleanKeyMap(v) {
+    const plain = plainKeyMap();
+    if (!v || typeof v !== 'object') return plain;
+    const out = {};
+    for (const p of KEY_PLACES) {
+      if (!Object.hasOwn(v, p) || !KEY_ACTS.includes(v[p])) return plain;
+      out[p] = v[p];
+    }
+    const has = Object.values(out);
+    return NEEDED.every((n) => has.includes(n)) ? out : plain;
+  }
+  // setKeyPlace: the key at place does act now. If what it did before is needed and nowhere else, another key that did
+  // act does that instead (the two are swapped); if there is none, a key that is not needed takes it, Caps Lock's first.
+  // Returns the new map; null: no such place or act
+  function setKeyPlace(map, place, act) {
+    const out = { ...cleanKeyMap(map) };
+    if (!KEY_PLACES.includes(place) || !KEY_ACTS.includes(act)) return null;
+    const was = out[place];
+    if (was === act) return out;
+    const twin = KEY_PLACES.find((p) => p !== place && out[p] === act);
+    out[place] = act;
+    if (NEEDED.includes(was) && !Object.values(out).includes(was)) {
+      // (there are more places than needed keys: one is always free, or does what another one does too)
+      const spare = (p) => p !== place && (!NEEDED.includes(out[p]) || KEY_PLACES.some((q) => q !== p && out[q] === out[p]));
+      out[twin || KEY_PLACES.find(spare)] = was;
+    }
+    return out;
+  }
+  const placeOf = (k) => (k.kind === 'mod' ? (k.mod === 'shift' ? null : k.mod) : { CapsLock: 'caps', Escape: 'esc', Tab: 'tab' }[k.code] || null);
+  // mapKeys changes the keys of rows as the map says. Rows without a Caps Lock key (padKeys, bigKeys) may miss a needed
+  // key then: they stay as they are
+  function mapKeys(rows, map, platform) {
+    const m = cleanKeyMap(map);
+    if (KEY_PLACES.every((p) => m[p] === p)) return rows;
+    const os = osOf(platform);
+    const make = (act, k) => {
+      const base = { w: k.w, place: placeOf(k), id: `${k.id}@${act}` }; // two keys may do the same
+      const md = MODS[os].find((x) => x[0] === act);
+      if (md) return { ...base, mod: act, code: md[1], label: md[2], kind: 'mod' };
+      if (act === 'none') return { ...base, label: '', kind: 'none' };
+      const [code, label] = { caps: ['CapsLock', os === 'macos' ? '\u21EA' : 'Caps'], esc: ['Escape', 'Esc'], tab: ['Tab', 'Tab'] }[act];
+      return { ...base, code, label, shiftLabel: undefined, kind: 'key', repeat: REPEAT_CODES.has(code) };
+    };
+    const out = rows.map((row) => row.map((k) => { const p = placeOf(k); return p && m[p] !== p ? make(m[p], k) : k; }));
+    const does = new Set(out.flat().map(placeOf));
+    return NEEDED.every((n) => does.has(n)) ? out : rows;
   }
 
   // tallKeyPath is the outline (an SVG path) of a key over two rows, a box of w x h px whose bottom left is cut out: the
@@ -554,7 +691,7 @@
 
   const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
     SWIPE_START, SWIPE_MIN_PX, SWIPE_MIN_MS, osOf, keySet, createMods, charKey,
-    PAD_UNITS, padKeys, BIG_UNITS, bigKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
+    PAD_UNITS, padKeys, BIG_UNITS, bigKeys, MAC_NARROW_UNITS, macKeys, KEY_PLACES, KEY_ACTS, plainKeyMap, cleanKeyMap, setKeyPlace, mapKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2SoftKeys = api;
 })(typeof window !== 'undefined' ? window : this);

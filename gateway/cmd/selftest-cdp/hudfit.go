@@ -126,6 +126,9 @@ type hudFit struct {
 	Panel        []float64 `json:"panel"`
 }
 
+// inSettingsTab: the panels that a button of the Settings tab opens in its place, and the button.
+var inSettingsTab = map[string]string{"gestures": "gest-open", "buttons": "sc-open", "keymap": "map-open"}
+
 // openHudTab opens the HUD panel (if closed) and shows tab t, with taps like a finger.
 func openHudTab(ctx context.Context, cdp *client, t string) error {
 	closed, err := evaluate(ctx, cdp, `String(document.getElementById('hud-details').hidden)`)
@@ -138,7 +141,7 @@ func openHudTab(ctx context.Context, cdp *client, t string) error {
 		}
 	}
 	btn := "tab-btn-" + t
-	if inSettings := map[string]string{"gestures": "gest-open", "buttons": "sc-open"}[t]; inSettings != "" {
+	if inSettings := inSettingsTab[t]; inSettings != "" {
 		if err := tapElement(ctx, cdp, "tab-btn-settings"); err != nil {
 			return err
 		}
@@ -289,7 +292,7 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 				return fmt.Errorf("cannot measure the HUD: %s", v)
 			}
 			if i == 0 {
-				tabs = append(f.Tabs, "gestures", "buttons") // opened from the Settings tab, the last one
+				tabs = append(f.Tabs, "gestures", "buttons", "keymap") // opened from the Settings tab, the last one
 			}
 			fmt.Printf("  %s %dx%d keyboard %d, tab %s: placement %s (floating %v), HUD %v, panel %v, %d controls\n",
 				s.name, s.w, s.h, s.kbH, f.Tab, f.Layout, f.Float, f.Hud, f.Panel, f.Controls)

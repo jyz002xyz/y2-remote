@@ -1425,6 +1425,7 @@
   function showTab(t, save) {
     $('tab-gestures').hidden = true; // it stands in for the Settings tab ("Gesture settings" below)
     $('tab-buttons').hidden = true; // so does this one ("Shortcut buttons" below)
+    $('tab-keymap').hidden = true;  // and this one ("Special keys" below)
     if (save) wantTab = t;
     if (!tabUsable(t)) t = 'status';
     hudTab = t;
@@ -3057,25 +3058,37 @@
     queueLayout();
   });
 
-  // The keys: 'full' (the full keyboard, the default) or 'big' (the letters, the digits and symbols, and the function
-  // keys on pages; softkeys.js bigKeys), chosen in the settings or with the A+ / A− key of the strip and kept on the
-  // device for narrow and for wide windows (Y2Layout.widthClass). Not chosen yet for one of them (null): as in the other
+  // The keys, chosen in the settings and kept on the device for narrow and for wide windows (Y2Layout.widthClass). Not
+  // chosen yet for one of them (null): as in the other. With the A+ / A− key of the strip: 'big', and back.
+  //   'auto' (the default), 'mac-jp', 'mac-us'  the special keys where a Mac has them (softkeys.js macKeys): as the
+  //          host's layout, or always the Japanese or the English one; in a narrow window with big letters
+  //   'big'  the letters, the digits and symbols, and the function keys on pages (softkeys.js bigKeys)
+  //   'full' the full keyboard (softkeys.js padKeys), the default until 0.2.0-rc.1
   const nbKeysSel = $('nb-keys');
   const nbKeysStatus = $('st-nbkeys');
   const nbSize = $('nb-size');
   const NB_KEYS_KEY = 'y2-remote.notebook.keys.'; // + narrow | wide
   const nbKeys = { narrow: null, wide: null };
-  let bigPage = 'abc';   // the page of the big keys: 'abc' | 'num' | 'sym' | 'fn'
+  const NB_KEYS = ['auto', 'mac-jp', 'mac-us', 'big', 'full'];
+  let keysDefault = 'auto'; // (the self-test has another one)
+  const beforeBig = { narrow: null, wide: null }; // what A− goes back to
+  let bigPage = 'abc';   // the page of the big and the Mac's keys: 'abc' | 'num' | 'sym' | 'fn'
   let bigFrom = null;    // a finger is on a page key: the page shown before it
+  let bigUsed = false;   // ... and another one has typed since
   let padBig = false;    // the big keys are drawn
+  let padMac = '';       // the Mac's keys are drawn: 'wide' or 'narrow'
+  let padFlat = false;   // the rows are too low for arrows half as high
+  let padUp = null;      // the up arrow above the down arrow
   try {
     for (const c of Object.keys(nbKeys)) {
       const v = localStorage.getItem(NB_KEYS_KEY + c);
-      if (v === 'big' || v === 'full') nbKeys[c] = v;
+      if (NB_KEYS.includes(v)) nbKeys[c] = v;
     }
   } catch (_) { /* private mode */ }
   const nbWidth = () => window.Y2Layout.widthClass(window.innerWidth);
-  const keysAreBig = () => (nbKeys[nbWidth()] || nbKeys[nbWidth() === 'wide' ? 'narrow' : 'wide']) === 'big';
+  const keysKind = () => nbKeys[nbWidth()] || nbKeys[nbWidth() === 'wide' ? 'narrow' : 'wide'] || keysDefault;
+  const keysAreBig = () => keysKind() === 'big';
+  const keysAreMac = () => !['big', 'full'].includes(keysKind());
   const nbTwelve = $('nb-12');
   const nbIos = $('nb-ios');
   for (const b of [nbTwelve, nbIos]) b.addEventListener('pointerdown', (ev) => ev.preventDefault());
@@ -3083,12 +3096,14 @@
   nbIos.addEventListener('click', () => attempt('notebook', switchToIosKeyboard));
   function showKeysChoice() {
     const big = keysAreBig();
-    nbKeysSel.value = big ? 'big' : 'full';
+    nbKeysSel.value = keysKind();
     I.setText(nbKeysStatus, nbWidth() === 'wide' ? msg('(wide window)') : msg('(narrow window)'));
     nbSize.textContent = big ? 'A\u2212' : 'A+';
-    nbSize.setAttribute('aria-label', big ? I.t('Full keyboard') : I.t('Big keys'));
+    nbSize.setAttribute('aria-label', big ? I.t('Smaller keys') : I.t('Big keys'));
   }
   function chooseKeys(v) {
+    if (!NB_KEYS.includes(v)) return;
+    if (v === 'big' && !keysAreBig()) beforeBig[nbWidth()] = keysKind();
     nbKeys[nbWidth()] = v;
     try { localStorage.setItem(NB_KEYS_KEY + nbWidth(), v); } catch (_) { /* private mode */ }
     bigPage = 'abc';
@@ -3096,10 +3111,21 @@
     queueLayout();
     if (selftest) console.log(`SELFTEST notebook keys=${v} width=${nbWidth()}`);
   }
-  nbKeysSel.addEventListener('change', () => chooseKeys(nbKeysSel.value === 'big' ? 'big' : 'full'));
+  nbKeysSel.addEventListener('change', () => chooseKeys(nbKeysSel.value));
   nbSize.addEventListener('pointerdown', (ev) => ev.preventDefault());
-  nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(keysAreBig() ? 'full' : 'big')));
+  nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(keysAreBig() ? beforeBig[nbWidth()] || keysDefault : 'big')));
   showKeysChoice();
+
+  // What the special keys do ("Special keys…" in the Settings tab; softkeys.js mapKeys), kept on the device for each OS
+  // of a host. It changes only which keys this keyboard sends, not those of the key row or of a real keyboard
+  const NB_MAP_KEY = 'y2-remote.notebook.map.'; // + windows | linux | macos
+  const keyMaps = {};
+  for (const os of ['windows', 'linux', 'macos']) {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(NB_MAP_KEY + os) || 'null'); } catch (_) { /* none, or broken */ }
+    keyMaps[os] = window.Y2SoftKeys.cleanKeyMap(v);
+  }
+  const keyMap = () => keyMaps[window.Y2SoftKeys.osOf(hostPlatform)];
 
   // What a slide on the keys does (2026-12-28), kept on the device: it moves the pointer ('pointer', the default), or
   // types a word ('words', swipe typing; the keys are the trackpad while Space is held then). nbGain: under the keys a
@@ -3274,6 +3300,7 @@
     }
   }
 
+  const FLAT_ROW = 44; // CSS px: in lower rows, up and down are beside each other instead of half as high
   function layoutNotebook(split) {
     showKeysChoice();
     if (padSig !== padWant()) renderPadKeys();
@@ -3309,6 +3336,7 @@
     sugEl.style.height = p.strip.height + 'px';
     nbKbd.style.height = p.keyboard.height + 'px';
     nbKbd.style.setProperty('--row-h', p.keyboard.rowH + 'px');
+    if (padFlat !== p.keyboard.rowH < FLAT_ROW) { padFlat = !padFlat; if (padMac === 'wide') renderPadKeys(); }
     fitPadLabels();
     const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} strip=${p.strip.height} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
     if (state !== hudState) {
@@ -3324,7 +3352,7 @@
   function padLabel(k) {
     const shifted = softMods && softMods.state('shift') !== 'off' && k.shiftLabel;
     const l = shifted ? k.shiftLabel : k.label;
-    if (padBig && k.kind === 'key' && JA_PUNCT[l] && jaHook && jaHook.active()) return JA_PUNCT[l];
+    if ((padBig || padMac === 'narrow') && k.kind === 'key' && JA_PUNCT[l] && jaHook && jaHook.active()) return JA_PUNCT[l];
     return I.text(l);
   }
 
@@ -3332,7 +3360,7 @@
   // full keyboard (the 12-key switch shown only while the Japanese input is on)
   function padWant() {
     const mode = jaHook ? jaHook.padMode() : 'qwerty';
-    return keyrowSig + '|' + mode + (mode !== 'flick' && keysAreBig() ? '|big ' + bigPage : '');
+    return keyrowSig + '|' + mode + (mode === 'flick' ? '' : `|${keysKind()} ${nbWidth()} ${bigPage} ${JSON.stringify(keyMap())}`);
   }
 
   function renderPadKeys() {
@@ -3341,20 +3369,27 @@
     const flick = mode === 'flick';
     const big = !flick && keysAreBig();
     if (big !== padBig) { padBig = big; queueLayout(); } // the rows have another height
-    // The big keys leave the switches to the 12 keys and to the device's keyboard to the strip (Space stays wide)
-    nbTwelve.hidden = !(big && mode === 'qwerty-ja');
-    nbIos.hidden = !big;
+    padMac = !flick && keysAreMac() ? nbWidth() : '';
+    const wide = big || padMac === 'narrow'; // few keys a row, with big labels
+    // These leave the switches to the 12 keys and to the device's keyboard to the strip (Space stays wide)
+    nbTwelve.hidden = !((big || padMac) && mode === 'qwerty-ja');
+    nbIos.hidden = !(big || padMac);
     const symbols = window.Y2KeyChars && window.Y2KeyChars.SYMBOLS;
+    const SK = window.Y2SoftKeys, layout = window.Y2KeyInput.hostLayout();
     padRows = flick ? window.Y2Flick.rows()
-      : big ? window.Y2SoftKeys.bigKeys(hostPlatform, window.Y2KeyInput.hostLayout(), symbols, bigPage)
-        : window.Y2SoftKeys.padKeys(hostPlatform, window.Y2KeyInput.hostLayout(), symbols);
+      : SK.mapKeys(big ? SK.bigKeys(hostPlatform, layout, symbols, bigPage)
+        : padMac ? SK.macKeys(hostPlatform, layout, symbols, { shape: { 'mac-jp': 'jp', 'mac-us': 'us' }[keysKind()], narrow: padMac === 'narrow', page: bigPage, flat: padFlat })
+          : SK.padKeys(hostPlatform, layout, symbols), keyMap(), hostPlatform);
     nbKbd.textContent = '';
     nbKbd.classList.toggle('flick', flick);
-    nbKbd.classList.toggle('big', big);
+    nbKbd.classList.toggle('big', wide);
+    nbKbd.style.setProperty('--units', String(big ? SK.BIG_UNITS : padMac === 'narrow' ? SK.MAC_NARROW_UNITS : SK.PAD_UNITS));
     padButtons.clear();
+    padUp = null;
     padRows.forEach((row, i) => {
       const r = document.createElement('div');
-      const units = big || (!flick && i >= 1 && i <= 4); // the digits to Z, on one scale (padKeys); all of the big keys
+      let halves = null; // the up and the down arrow, one above the other
+      const units = wide || (!flick && i >= 1 && (i <= 4 || padMac !== '')); // on one scale: the digits to Z (padKeys), or all
       r.className = 'nb-row' + (flick ? ' flick' : units ? ' units' : i === 0 ? ' fn' : '');
       for (const k of row) {
         if (k.kind === 'layout' && !flick && mode !== 'qwerty-ja') continue; // the 12-key switch: Japanese only
@@ -3370,7 +3405,7 @@
         b.type = 'button';
         b.tabIndex = -1; // keys are pressed with fingers; the focus stays where it is
         b.dataset.id = k.id;
-        b.className = k.kind + (k.tall ? ' tall' : '') + (big && k.kind === 'key' && (i === 0 || [...I.text(k.label)].length > 1) ? ' small' : '');
+        b.className = k.kind + (k.tall ? ' tall' : '') + (wide && k.kind === 'key' && (i === 0 || [...I.text(k.label)].length > 1) ? ' small' : '');
         if (units) b.style.setProperty('--u', String(k.w));
         else b.style.flexGrow = String(k.w);
         b.textContent = padLabel(k);
@@ -3379,9 +3414,18 @@
         if (flick && k.code === 'Space') b.textContent = I.t('Space');
         if (k.kind === 'layout') b.setAttribute('aria-label', flick ? I.t('QWERTY keys') : I.t('12-key layout'));
         if (k.kind === 'kmod') b.setAttribute('aria-label', I.t('Voiced or small kana'));
+        if (k.kind === 'none') b.setAttribute('aria-hidden', 'true');
+        if (k.code === 'CapsLock') b.setAttribute('aria-label', 'Caps Lock');
         b._key = k;
         padButtons.set(k.id, b);
-        r.appendChild(b);
+        if (k.part === 'top') {
+          halves = document.createElement('span');
+          halves.className = 'halves';
+          halves.style.setProperty('--u', String(k.w));
+          r.appendChild(halves);
+          padUp = b;
+        }
+        (k.part ? halves : r).appendChild(b);
       }
       nbKbd.appendChild(r);
     });
@@ -3466,7 +3510,8 @@
 
   // The pages of the big keys. A page key shows its page as soon as it is touched. Lifted there, the page stays;
   // lifted after sliding to a key, that key is typed and the page before it comes back (one digit or symbol without a
-  // second tap). Swipe typing starts on letters only, so the two do not meet. The modifiers stay as they are.
+  // second tap). Held while another finger types, the page before it comes back, too. Swipe typing starts on letters
+  // only, so the two do not meet. The modifiers stay as they are.
   const PAGE_SLIDE_PX = 24;
   let bigTouch = null; // where the finger touched the page key
   function showBigPage(p) {
@@ -3477,6 +3522,7 @@
   function pageKeyUp(a) {
     const from = bigFrom;
     bigFrom = null;
+    if (bigUsed && from) { showBigPage(from); return; } // it was held for the keys of another finger
     if (a.x === undefined || !bigTouch || Math.hypot(a.x - bigTouch.x, a.y - bigTouch.y) < PAGE_SLIDE_PX) return;
     const b = (document.elementFromPoint(a.x, a.y) || nbEl).closest('#nb-kbd button');
     if (!b || b._key.kind !== 'key') return;
@@ -3534,6 +3580,7 @@
         if (b) { b.classList.toggle('down', a.on); b.classList.remove('held'); }
         if (a.key.kind === 'page' && a.on) {
           bigFrom = bigPage;
+          bigUsed = false;
           bigTouch = { x: a.x, y: a.y };
           showBigPage(a.key.page);
         }
@@ -3549,6 +3596,8 @@
         break;
       case 'key':
         if (a.key.kind === 'page') { pageKeyUp(a); break; }
+        if (a.key.kind === 'none') break; // switched off ("Special keys")
+        bigUsed = true;
         if (jaHook && jaHook.key(a.key, a.dir)) break; // the Japanese input took it (J1, J2)
         if (a.key.kind === 'mod') {
           sendSoft(softMods.tap(a.key.mod), 'notebook');
@@ -3565,6 +3614,7 @@
         }
         break;
       case 'repeat':
+        bigUsed = true;
         if (jaHook && jaHook.key(a.key)) break;
         sugBeforeKey(a.key);
         sendPadKey(a.key, 'notebook');
@@ -4133,7 +4183,7 @@
 
   // A key of the own keyboard: true when the Japanese input took it (it is not sent)
   function jaKey(k, dir) {
-    if (k.kind === 'ja') { jaToggle(); return true; }
+    if (k.kind === 'ja') { if (k.want === undefined || k.want !== jaOn) jaToggle(); return true; }
     if (k.kind === 'layout') { jaSetFlick(!jaFlick); return true; }
     const twelve = k.kind === 'kana' || k.kind === 'kmod'; // keys of the 12-key layout that send nothing themselves
     if (jaStopReason() !== '') {
@@ -4211,6 +4261,14 @@
   function jaShowKey() {
     const b = padButtons.get('ja');
     if (!b) return;
+    if (b._key.want !== undefined) { // one key for on, one for off
+      for (const x of [b, padButtons.get('eisu')]) {
+        x.classList.toggle('on', x._key.want === jaOn);
+        x.setAttribute('aria-pressed', String(x._key.want === jaOn));
+        x.setAttribute('aria-label', x === b ? I.t('Japanese input') : I.t('Letters as they are'));
+      }
+      return;
+    }
     b.textContent = jaOn ? '\u3042' : 'EN';
     b.classList.toggle('on', jaOn);
     b.setAttribute('aria-pressed', String(jaOn));
@@ -4221,7 +4279,7 @@
   function jaShow() {
     const why = jaStopReason();
     jaSyncPad();
-    if (padBig && jaLabels !== (why === '')) showPadMods(); // the punctuation keys' labels (padLabel)
+    if ((padBig || padMac === 'narrow') && jaLabels !== (why === '')) showPadMods(); // the punctuation keys' labels (padLabel)
     jaLabels = why === '';
     if (why !== '') {
       if (jaComposing()) jaDrop();
@@ -4524,6 +4582,64 @@
   $('gest-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
   showGestures();
 
+  // ---------------- Special keys ("Special keys…" in the Settings tab, 2027-01-01; softkeys.js mapKeys) ----------------
+  const mapBox = $('map-keys');
+  const mapSwaps = [[$('map-swap-caps'), 'caps', 'ctrl'], [$('map-swap-alt'), 'alt', 'meta']];
+  const mapName = (act) => {
+    const os = window.Y2SoftKeys.osOf(hostPlatform);
+    return act === 'none' ? I.t('Nothing') : { caps: 'Caps Lock', ctrl: 'Control', esc: 'Esc', tab: 'Tab',
+      alt: os === 'macos' ? 'Option' : 'Alt', meta: { macos: 'Command', windows: 'Windows', linux: 'Super' }[os] }[act];
+  };
+  function showKeyMap() {
+    const SK = window.Y2SoftKeys, os = SK.osOf(hostPlatform), map = keyMap();
+    mapBox.replaceChildren(...SK.KEY_PLACES.map((place) => {
+      const l = document.createElement('label'), s = document.createElement('span'), sel = document.createElement('select');
+      s.textContent = mapName(place);
+      sel.dataset.place = place;
+      sel.append(...SK.KEY_ACTS.map((act) => { const o = document.createElement('option'); o.value = act; o.textContent = mapName(act); return o; }));
+      sel.value = map[place];
+      sel.addEventListener('change', () => setKeyMap(SK.setKeyPlace(keyMap(), place, sel.value)));
+      l.append(s, sel);
+      return l;
+    }));
+    for (const [b, x, y] of mapSwaps) {
+      b.textContent = I.t('Swap {a} and {b}', { a: mapName(x), b: mapName(y) });
+      b.setAttribute('aria-pressed', String(map[x] === y && map[y] === x));
+    }
+    I.setText($('map-state'), !hostPlatform ? msg('Available once the host is connected')
+      : keysAreMac() ? msg('For {os} hosts', { os: OS_NAMES[os] }) : msg('For {os} hosts. These keys have no Caps Lock', { os: OS_NAMES[os] }));
+    $('map-form').hidden = !hostPlatform;
+  }
+  function setKeyMap(map) {
+    if (!hostPlatform || !map) return;
+    const os = window.Y2SoftKeys.osOf(hostPlatform);
+    keyMaps[os] = map;
+    try { localStorage.setItem(NB_MAP_KEY + os, JSON.stringify(map)); } catch (_) { /* private mode: until the page is closed */ }
+    if (softMods && softMods.heldBits()) releaseAll('special keys changed');
+    showKeyMap();
+    queueLayout();
+    if (selftest) console.log(`SELFTEST notebook map ${os} ${JSON.stringify(map)}`);
+  }
+  for (const [b, x, y] of mapSwaps) b.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const map = keyMap(), plain = window.Y2SoftKeys.plainKeyMap(), on = map[x] === y && map[y] === x;
+    // (the other places stay; if one of the two keys has another use now, it comes back)
+    setKeyMap(window.Y2SoftKeys.setKeyPlace(window.Y2SoftKeys.setKeyPlace(map, x, on ? plain[x] : y), y, on ? plain[y] : x));
+  });
+  $('map-reset').addEventListener('click', (ev) => { ev.stopPropagation(); setKeyMap(window.Y2SoftKeys.plainKeyMap()); });
+  for (const id of ['map-open', 'map-back', 'map-reset', 'map-swap-caps', 'map-swap-alt']) {
+    for (const t of ['pointerdown', 'mousedown']) $(id).addEventListener(t, (ev) => ev.preventDefault());
+  }
+  $('map-open').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    showKeyMap();
+    tabPanels.settings.hidden = true;
+    $('tab-keymap').hidden = false;
+    queueLayout();
+  });
+  $('map-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
+  I.onChange(() => showKeyMap());
+
   // ---------------- Shortcut buttons ("Buttons…" in the Settings tab, 2026-12-28; web/shortcuts.js) ----------------
   // Made by the person, for the OS of the host, and kept on this device. A button of the bar sends its keys as the key
   // row sends a combination; modifiers that are on apply to it too. Without any, the bar is as before
@@ -4645,6 +4761,10 @@
   const padPoints = new Map();
   function padKeyAt(ev) {
     const t = ev.target && ev.target.closest ? ev.target : null;
+    if (padUp) { // half as high as the others: it also has the lower end of the key above it
+      const r = padUp.getBoundingClientRect();
+      if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY < r.top && r.top - ev.clientY <= 0.4 * r.height) return padUp._key;
+    }
     const gap = t && t.closest('#nb-kbd .gap'); // beside A and L of the big keys: theirs
     const b = gap ? padButtons.get(gap.dataset.near) : t && t.closest('#nb-kbd button');
     return b ? b._key : null;
@@ -5000,7 +5120,9 @@
     // Draws the big keys (a page, for a platform and a layout; null: the host's own again) at the size of the window now
     // and tells what is wrong with them, the keys and what they type, and the widths of the letters and of all keys.
     let bigWas = null;
-    window.__y2SelftestBig = (platform, layout, page, ja) => {
+    // kind: the keys to draw, 'big' or one of the Mac's
+    window.__y2SelftestKeysDefault = (v) => { keysDefault = v; queueLayout(); return 'ok'; };
+    window.__y2SelftestBig = (platform, layout, page, ja, kind = 'big') => {
       const c = nbWidth();
       if (!bigWas) bigWas = [hostPlatform, window.Y2KeyInput.hostLayout(), I.lang(), nbKeys[c], c, jaOn];
       if (platform === null) {
@@ -5017,7 +5139,7 @@
       }
       hostPlatform = platform;
       window.Y2KeyInput.setHostLayout(layout);
-      nbKeys[c] = 'big';
+      nbKeys[c] = kind;
       bigPage = page;
       jaOn = ja;
       const wrong = [];
@@ -5035,11 +5157,14 @@
           const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           if (!hit || hit.closest('#nb-kbd button') !== b) wrong.push(`${l} ${b.dataset.id}: covered`);
         }
-        // (Enter also fills the end of the last row)
-        const end = padButtons.get('k-Enter').getBoundingClientRect();
-        const rows = [...nbKbd.children].map((r) => (r === nbKbd.lastChild ? end : r.lastChild.getBoundingClientRect()).right - r.firstChild.getBoundingClientRect().left);
-        const beside = padButtons.get('long').getBoundingClientRect();
-        if (Math.abs(end.bottom - beside.bottom) > 1 || end.left < beside.right || end.left - beside.right > 4) wrong.push(l + ' Enter does not end the last row');
+        // (Enter over two rows also fills the end of the lower one)
+        const ent = padButtons.get('k-Enter'), end = ent.getBoundingClientRect();
+        const under = ent._key.tall ? ent.parentNode.nextSibling : null;
+        const rows = [...nbKbd.children].map((r) => (r === under ? end : r.lastChild.getBoundingClientRect()).right - r.firstChild.getBoundingClientRect().left);
+        if (kind === 'big') {
+          const beside = padButtons.get('long').getBoundingClientRect();
+          if (Math.abs(end.bottom - beside.bottom) > 1 || end.left < beside.right || end.left - beside.right > 4) wrong.push(l + ' Enter does not end the last row');
+        }
         for (const b of [nbIos, nbSize, ...(ja ? [nbTwelve] : [])]) {
           const r = b.getBoundingClientRect();
           if (r.width < 30 || r.right > window.innerWidth) wrong.push(`${l} ${b.id}: not on the strip`);

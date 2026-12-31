@@ -199,7 +199,7 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 					return fmt.Errorf("[reach] %s: the page is %dx%d, want %dx%d", s.name, f.Width, f.Height, s.w, s.h)
 				}
 				if i == 0 {
-					tabs = append(f.Tabs, "gestures", "buttons")
+					tabs = append(f.Tabs, "gestures", "buttons", "keymap")
 				}
 				if f.Swipe != nil {
 					// It must also scroll under a finger, not only from the script
@@ -270,7 +270,7 @@ func openReachTab(ctx context.Context, cdp *client, t string) error {
 		}
 	}
 	btn := "tab-btn-" + t
-	if inSettings := map[string]string{"gestures": "gest-open", "buttons": "sc-open"}[t]; inSettings != "" {
+	if inSettings := inSettingsTab[t]; inSettings != "" {
 		if err := tap("tab-btn-settings"); err != nil {
 			return err
 		}

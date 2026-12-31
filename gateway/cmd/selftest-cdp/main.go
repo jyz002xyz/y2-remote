@@ -858,6 +858,10 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 	if err := runKeyField(ctx, cdp, lines); err != nil {
 		return err
 	}
+	// The checks from here on are for the full keyboard; runMacKeys goes back to the default
+	if _, err := evaluate(ctx, cdp, `window.__y2SelftestKeysDefault('full')`); err != nil {
+		return err
+	}
 	if bigKeysOnly {
 		return runBigKeys(ctx, cdp, lines)
 	}

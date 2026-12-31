@@ -134,7 +134,10 @@ body.input-active #video {
 /* Gestures: two columns, each list under its name, so that all of them fit on a phone held either way */
 #hud .gest-head { margin-bottom: 4px; }
 #hud .gest-head button, #hud .gest-reset button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
-#hud .tab > .gest:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+#hud .tab > #map-form { white-space: normal; }
+#hud .map-swaps button { min-height: 30px; padding: 4px 10px; font-size: 13px; margin: 0 4px 4px 0; }
+#hud .map-swaps button[aria-pressed=true] { background: #2f5f8f; border-color: #6af; }
+#hud .tab > .gest:not([hidden]), #hud #map-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
 #hud .gest label { display: block; min-width: 0; }
 #hud .gest label span { display: block; font-size: 11px; color: #9ab; overflow: hidden; text-overflow: ellipsis; }
 #hud .gest select { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
@@ -253,8 +256,8 @@ body.input-active #video {
    keys' margin), so that the letters stand against each other as on a real keyboard */
 .nb-row.units { gap: 0; padding: 1.5px; }
 .nb-row.units button { flex: 0 1 calc(var(--u) * 100% / var(--units, 15) - 3px); margin: 0 1.5px; }
-/* The big-key layout (softkeys.js bigKeys): every row is on a scale of 10. A gap takes the finger for the key beside it */
-#nb-kbd.big { --units: 10; }
+/* Few keys a row, with big labels (softkeys.js bigKeys, and macKeys in a narrow window); app.js sets --units. A gap takes
+   the finger for the key beside it */
 .nb-row.units .gap { flex: 0 1 calc(var(--u) * 100% / var(--units, 15)); }
 #nb-kbd.big .nb-row button.key { font-size: 21px; }
 #nb-kbd.big .nb-row button.small { font-size: 13px; background: #222; }
@@ -262,6 +265,11 @@ body.input-active #video {
 #nb-kbd.big .nb-row button.mod[data-state=once] { background: #2f5f8f; }
 #nb-kbd.big .nb-row button.mod[data-state=locked] { background: #3a8; }
 #nb-kbd.big .nb-row button.down { background: #4a6fa5; }
+/* The Mac's arrows: up above down, each half as high */
+.nb-row.units .halves { flex: 0 1 calc(var(--u) * 100% / var(--units, 15)); min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nb-row.units .halves button { flex: 1 1 0; min-height: 0; font-size: 11px; }
+.nb-row button.page { font-size: 12px; background: #333; }
+.nb-row button.none { background: transparent; border-style: dashed; border-color: #444; }
 /* The marks of the home position */
 .nb-row button[data-id=k-KeyF], .nb-row button[data-id=k-KeyJ] { position: relative; }
 .nb-row button[data-id=k-KeyF]::after, .nb-row button[data-id=k-KeyJ]::after {

@@ -247,9 +247,23 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     - The rows from the digits to Z are staggered as on a real keyboard (each 15 keys wide; A a quarter of a key right of Q,
       Z half a key right of A), and F and J carry a mark, so that the fingers find the home position. The key left of A is a
       second Ctrl: the same modifier as the one at the bottom left. On jp, Enter is one key over two rows
-    - Big keys: "Keys" in the Settings tab, or A+ / A− at the right of the suggestion strip, switches between the full
-      keyboard (the default) and big keys: ten to a row, in five rows, on four pages (letters; 123: digits and symbols; #+=:
-      the other symbols and Home, End and the like; Fn: F1 to F12, the input source and the volume). Esc, Tab, the modifiers,
+    - "Keys" in the Settings tab chooses the keys. By default the special keys are where a Mac has them: Tab left of Q, Shift left of
+      Z, and Fn, Control or Caps Lock, Option (Alt) and Command (Windows, Super) left of Space. "Mac, as the host's layout" has Control
+      left of A with the Japanese layout (jp) and Caps Lock with the English one (us); "Mac (Japanese)" and "Mac (English)" always have
+      the one or the other. What the letter and symbol keys type and say is always as the host's layout. In a wide window all keys are
+      there. In a narrow one the letters are big: the digits stay, Esc and the arrows are in the top row, and the other symbols are
+      behind #+=. Fn shows F1 to F12 (in a narrow window), Home, End, Page Up and Page Down on the arrows, Delete on Backspace, Insert,
+      and the keys for the input source. A tap on Fn or #+= keeps its page until the next tap; held while another finger types, or slid
+      to a key, the page goes back. "Full keyboard" is the keyboard of earlier versions
+    - "Special keys…" in the Settings tab changes what the special keys of this keyboard do: one press swaps Control and Caps Lock, or
+      Option (Alt) and Command (Windows, Super), and each of Caps Lock, Control, Option, Command, Esc and Tab can be any of the others or
+      nothing. The keys then say what they do. A key that you would lose this way (all but Caps Lock) moves to the place that is free, so
+      that every one of them stays on the keyboard. The choice is kept on the device, one for each operating system of the host, and
+      "Back to the defaults" undoes it. It does not change the key row, a physical keyboard or anything on the host. The page cannot
+      know whether Caps Lock is on at the host, and so does not show it
+    - Big keys: "Big keys" there, or A+ / A− at the right of the suggestion strip (A− goes back to the
+      keys before): ten to a row, in five rows, on four pages (letters; 123: digits and symbols; #+=: the other symbols
+      and Home, End and the like; Fn: F1 to F12, the input source and the volume). Esc, Tab, the modifiers,
       the arrows and Backspace stay in the top row of every page, and Shift, the page keys, Space, the punctuation and Enter
       (one key over the last two rows) in their places; a modifier
       stays on when the page changes (Ctrl, 123, 1 is Ctrl+1). A page stays until another is chosen; a finger that slides
