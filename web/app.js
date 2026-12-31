@@ -1389,7 +1389,7 @@
   const stage = $('stage');
   const hud = $('hud');
   const hudBar = $('hud-bar');
-  const hudNotes = $('hud-notes');
+  const hudWarn = $('hud-warn'), hudStatus = $('hud-status');
   const hudDetails = $('hud-details');
   const moreBtn = $('hud-more');
   const HUD_KEY = 'y2-remote.hud.details';
@@ -1654,18 +1654,21 @@
     [hud, hudDetails].forEach((e, i) => { if (e.scrollTop !== tops[i]) e.scrollTop = tops[i]; });
   }
 
-  // The bar and, in it, the warnings with the status line stay at the top of the HUD while it scrolls (style.css). Where
-  // the bar would leave less than a few rows of the panel, or the warnings less than one row of buttons, they go up as
-  // far as needed, but the bar not so far that it takes the warnings with it
+  // The bar and, in it, the warning and the status line below it stay at the top of the HUD while it scrolls (style.css).
+  // Where these two would leave less than one row of buttons, the status line goes up behind the warning, and the warning
+  // only where less than 24 px would be left (a button can still be pressed there). Where the bar
+  // would leave less than a few rows of the panel, it goes up as far as needed, but does not take these two with it
   function holdBar() {
-    // covers: how much of the HUD e may cover. top counts from inside the HUD's padding
-    const hold = (e, covers) => {
-      covers = Math.min(e.offsetHeight, covers);
-      const top = covers - e.offsetHeight - 6 + 'px';
+    // Lets the end of e come to lie at most at this height of the HUD. top counts from inside the HUD's padding
+    const hold = (e, end) => {
+      const top = end - e.offsetHeight - 6 + 'px';
       if (e.style.top !== top) e.style.top = top;
-      return covers;
+      return end;
     };
-    const notes = hold(hudNotes, hud.clientHeight - 34), bar = hold(hudBar, Math.max(notes, hud.clientHeight - 124));
+    const h = hud.clientHeight, warnH = hudWarn.offsetHeight;
+    hold(hudWarn, Math.min(warnH, h - 24));
+    const notes = hold(hudStatus, Math.min(warnH + hudStatus.offsetHeight, Math.max(warnH, h - 34), h - 24));
+    const bar = hold(hudBar, Math.min(hudBar.offsetHeight, Math.max(notes, h - 124)));
     // What gets the focus must not come to lie under them
     const pad = Math.max(0, /^(free|overlay)$/.test(hud.dataset.layout) ? bar : notes) + 'px';
     if (hud.style.scrollPaddingTop !== pad) hud.style.scrollPaddingTop = pad;

@@ -185,9 +185,11 @@ const scrollOthersJS = `(async () => { const e = document.getElementById('hud-de
       w.textContent = text || 'Locked';
       w.hidden = false;
       await ` + framesJS + `;
-      hud.scrollTop = 1e6;
-      const b = w.getBoundingClientRect();
-      if (b.height === 0 || [b.top + 4, b.bottom - 4].some((y) => document.elementFromPoint(b.left + b.width / 2, y) !== w)) bad.push(what + ': ' + id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' in ' + hud.clientHeight + ' px');
+      for (const top of [0, 1e6]) {
+        hud.scrollTop = top;
+        const b = w.getBoundingClientRect();
+        if (b.height === 0 || [b.top + 4, b.bottom - 4].some((y) => document.elementFromPoint(b.left + b.width / 2, y) !== w)) bad.push(what + ': ' + id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' in ' + hud.clientHeight + ' px, scrolled ' + Math.round(hud.scrollTop));
+      }
       const last = layout === 'side' ? mine[7] : mine[0], l = last.getBoundingClientRect();
       if (document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2) !== last) bad.push(what + ': with ' + id + ' the last button is out of reach at ' + Math.round(l.top) + '-' + Math.round(l.bottom));
       w.hidden = true;
@@ -204,9 +206,11 @@ const scrollOthersJS = `(async () => { const e = document.getElementById('hud-de
   await look('keyboard', 'kbd');
   if (innerWidth > innerHeight) {
     await notes('keyboard', 'kbd');
-    window.__y2SelftestKeyboard(Math.round(innerHeight * 0.55)); // the status line gives way to the warning
-    await again();
-    await notes('high keyboard', 'kbd', ['tm-warning']);
+    for (const part of [0.55, 0.6]) { // the status line gives way to the warning
+      window.__y2SelftestKeyboard(Math.round(innerHeight * part));
+      await again();
+      await notes('keyboard of ' + part, 'kbd', ['tm-warning']);
+    }
   }
   window.__y2SelftestKeyboard(0);
   sink.blur();
