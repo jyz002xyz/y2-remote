@@ -245,15 +245,6 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error {
 			return p.wait("it says that something was not sent", `/meanwhile was not sent/.test(document.querySelector('#term .toast:not([hidden])').textContent)`)
 		},
-		// Only the terminal's channel is closed: the page needs a new connection for another one
-		func() error { return js(`__ch.terminal.close(), 0`) },
-		func() error {
-			return p.wait("its channel is closed", termCard+` && /interrupted/.test(`+termCard+`.innerText)`)
-		},
-		func() error { return p.click(termMain) },
-		func() error { return p.wait("one press opens it again, with a new connection", termOpen) },
-		func() error { return p.keys("echo +$X+\r") },
-		func() error { return p.wait("it is the same terminal again", row(`^\+kept\+`)) },
 		func() error {
 			return js(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'x \u05d0 1 > 2 \u05d1\u200b\n' + 'l\n'.repeat(1200) + 'last');
 			  document.querySelector('#term textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })(), 0`)
@@ -264,7 +255,20 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 			  return n.data === 'x \u05d0 1 > 2 \u05d1' && x.every((a, i) => !i || a > x[i - 1]) && /last$/.test(v.textContent) && /^1 invisible/.test(document.querySelector('#term .card .warn').textContent); })()`)
 		},
 		func() error { return p.click(`document.querySelector('#term .card .foot button:last-child')`) },
-		func() error { return p.click(`document.querySelector('#term .bar button')`) },
+		// Only the terminal's channel is closed: it takes a new connection for another one
+		func() error { return js(`__ch.terminal.close(), 0`) },
+		func() error {
+			return p.wait("its channel is closed", termCard+` && /interrupted/.test(`+termCard+`.innerText)`)
+		},
+		func() error { return p.click(termMain) },
+		func() error {
+			return p.wait("it says how to open it again", termCard+` && /press "Reconnect"/.test(`+termCard+`.innerText)`)
+		},
+		func() error { return p.click(`document.querySelector('#term .card .foot button:last-child')`) },
+		func() error { return p.click(`document.getElementById('reconnect')`) },
+		func() error {
+			return expect(ctx, lines, []check{{"[terminal] connected once more", regexp.MustCompile(`^SELFTEST channel open control$`)}})
+		},
 		func() error {
 			return p.wait("back to the screen, nothing is left of it", `!document.getElementById('term') && ![...document.body.children].some((e) => e.inert) && document.adoptedStyleSheets.length === 0`)
 		},

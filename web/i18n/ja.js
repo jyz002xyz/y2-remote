@@ -328,6 +328,7 @@
     'Hide this bar': 'この帯を隠して、行を増やす',
     'Newest': '最新',
     'There is no connection to the computer. It is tried again by itself.': 'ホストにつながっていません。自動でつなぎ直しています。',
+    'Go back to the screen and press "Reconnect" there. Then open the terminal again.': '画面に戻って「再接続」を押してから、端末をもう一度開いてください。',
     'Without tmux on the computer, the terminal ends when you leave it.': 'ホストに tmux がないため、離れると端末は終わります。',
     'Open a terminal': '端末を開く',
     'In a terminal, everything can be done that you can do on the computer. That is why it asks for your passkey every time.': '端末からは、ホストであなたができることが何でもできます。そのため、開くたびにパスキーで確かめます。',

@@ -78,13 +78,7 @@ func (h *helper) lockOwed() {
 			continue
 		}
 		at, sock, is := readNote(n)
-		if !is {
-			continue
-		}
-		if !sameSocket(sock, a.sock) {
-			if a.on() { // that helper may be about to start: it gets the time to
-				time.AfterFunc(lockDelay, func() { h.takeOver(n) })
-			}
+		if !is || !sameSocket(sock, a.sock) { // that of another socket is left to the helper there, which may be about to start
 			continue
 		}
 		if !ok || at.After(left) {
@@ -111,27 +105,6 @@ func (h *helper) lockOwed() {
 	}
 	h.log.Info("the desktop was not locked after the last use; it will be, unless a device connects")
 	h.leftAt(left)
-}
-
-// takeOver does the lock that a helper with another socket left to the next one (the setting was changed, perhaps), unless
-// that one runs. It becomes the lock of this helper, which does not lock while a device uses the desktop.
-func (h *helper) takeOver(note string) {
-	left, sock, ok := readNote(note)
-	if !ok || answers(sock) {
-		return
-	}
-	a := &h.after
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.timer == nil && !a.inUse && !a.ended {
-		h.log.Info("a helper with another socket did not lock the desktop after the last use; locking it")
-		h.leftAtLocked(left)
-	}
-	if _, _, ok := readNote(h.after.note); ok { // this one's own is there: nothing gets lost
-		if err := os.Remove(note); err != nil {
-			h.log.Warn("cannot remove the note that the desktop has to be locked", "err", err)
-		}
-	}
 }
 
 // lockInstead is for a helper that cannot start: no device will come back, so a lock that is due is not put off. It is
@@ -315,12 +288,6 @@ func (h *helper) leftAt(left time.Time) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	h.leftAtLocked(left)
-}
-
-// leftAtLocked is leftAt with a.mu held.
-func (h *helper) leftAtLocked(left time.Time) {
-	a := &h.after
 	if a.ended {
 		return
 	}

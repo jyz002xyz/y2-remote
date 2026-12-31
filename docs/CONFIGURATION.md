@@ -93,7 +93,8 @@ With `lock-after-use = headless`, the helper locks a headless session one minute
 with your password. If a device comes back before that (you loaded the page again, or the phone changed networks), nothing is locked.
 
 - When the helper is stopped or restarted while a device is connected, or in that minute, it locks at once. If it ended without locking (it
-  crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started, unless a device is still connected then
+  crashed, for example), the session stays open until the helper runs again: that one locks it, at the latest a minute after it started, unless a device is still connected then.
+  If you change `socket` while the session is still open in that way, lock it yourself: the helper does not look at what was left for another socket
 - If you stop the sharing on the host while a device is connected (the stop button in the top bar), it locks a minute later, too
 - If a lock is due but the helper does not start, because of a wrong setting or because it crashed 5 times within 10 minutes, it locks before
   it ends. If that fails (GNOME does not answer, for example), the session stays open until you start the helper yourself

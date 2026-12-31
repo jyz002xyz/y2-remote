@@ -223,7 +223,6 @@
     // ---- The channel ----
     // state: 'ask' (the passkey is asked for), 'starting', 'open', 'ended'
     let state = 'ask', ch = null, closed = false, keeps = true;
-    let waiting = false; // 'ask', but there is no connection: connected() goes on
     let challenge = null, until = 0, atOnce = false, prompting = null;
     const enc = new TextEncoder();
     function tell(m) { if (ch && ch.readyState === 'open') ch.send(JSON.stringify(m)); }
@@ -254,7 +253,7 @@
       challenge = null;
       state = 'ask';
       const c = opts.channel();
-      waiting = !c;
+      if (c === false) { ask(t('Go back to the screen and press "Reconnect" there. Then open the terminal again.')); return; }
       if (!c) { ask(t('There is no connection to the computer. It is tried again by itself.')); return; }
       if (c !== ch) {
         ch = c;
@@ -341,7 +340,7 @@
       if (closed) return;
       interrupted(false); // the next connection starts anew
       ch = null;
-      if (state === 'ended' || (state === 'ask' && waiting)) return;
+      if (state === 'ended') return;
       const was = state === 'open';
       end(was && keeps ? t('The connection was interrupted. What runs in the terminal goes on.') : t('The connection was interrupted.'));
     }

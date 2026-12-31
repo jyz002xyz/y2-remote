@@ -390,46 +390,19 @@ func TestLockNoteOnlyOwnFile(t *testing.T) {
 	}
 }
 
-// A helper that cannot start does what the one before it left to it, unless that one is still there
-// While a device uses the desktop through this helper, the lock that another one left waits for the end of that
-func TestTakeOverInUse(t *testing.T) {
-	d := &fakeDesk{}
-	e := newLockEnv(t, lockHeadless, d)
-	dir, other := t.TempDir(), filepath.Join(t.TempDir(), "s")
-	e.h.after.note, e.h.after.sock = lockNote(dir, "own"), "own"
-	note := lockNote(dir, other)
-	(&helper{log: e.h.log, after: afterUse{mode: lockHeadless, sock: other, note: note}}).keepNote(time.Now().Add(-time.Hour))
-	e.h.deviceUses()
-	e.h.takeOver(note)
-	time.Sleep(2 * lockDelay)
-	if _, _, ok := readNote(note); ok || d.count() != 0 {
-		t.Fatalf("note there %v, %d locks", ok, d.count())
-	}
-	e.h.deviceLeft()
-	e.logged("locked the desktop after use")
-}
-
-// A helper takes over the note of an older version, which is next to its socket, and after some time that of a helper
-// that had another socket, but not that of one that is running (again)
+// A helper takes over the note of an older version, which is next to its socket, and one that names its socket in another
+// way, but not that of a helper with another socket
 func TestLockOwedTakesOver(t *testing.T) {
 	for _, mode := range []string{lockHeadless, lockOff} {
 		newLockEnv(t, mode, &fakeDesk{}) // short times
 		dir, sock := t.TempDir(), filepath.Join(t.TempDir(), "s")
-		old, moved, running := sock+lockNoteSuffix, filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+		old, other := sock+lockNoteSuffix, filepath.Join(t.TempDir(), "a")
 		left := time.Now().Add(-time.Second)
 		if err := os.WriteFile(old, []byte(left.Add(-time.Hour).Format(time.RFC3339Nano)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		l, err := ipc.Listen(running)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer l.Close()
 		log := slog.New(slog.DiscardHandler)
-		back := filepath.Join(t.TempDir(), "c") // starts again soon
-		for _, s := range []string{moved, running, back} {
-			(&helper{log: log, after: afterUse{mode: lockHeadless, sock: s, note: lockNote(dir, s)}}).keepNote(left)
-		}
+		(&helper{log: log, after: afterUse{mode: lockHeadless, sock: other, note: lockNote(dir, other)}}).keepNote(left)
 		d := &fakeDesk{lock: &fakeLock{l: scene.Unlocked}}
 		h := &helper{log: log, after: afterUse{mode: mode, desk: d, sock: sock, note: lockNote(dir, sock)}}
 		// The same socket under another name, on which this helper listens already
@@ -444,29 +417,13 @@ func TestLockOwedTakesOver(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer own.Close()
-		lockDelay = time.Second
 		h.lockOwed()
 		there := func(s string) bool { _, _, ok := readNote(lockNote(dir, s)); return ok }
 		if _, err := os.Lstat(old); !os.IsNotExist(err) || there(linked) {
 			t.Errorf("%s: a note for its own socket is still there", mode)
 		}
-		if !there(moved) || !there(back) {
-			t.Errorf("%s: took the note of a helper that may be about to start", mode)
-		}
-		b, err := ipc.Listen(back)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer b.Close()
-		// Without the lock, the notes of others are left alone
-		for end := time.Now().Add(5 * time.Second); mode == lockHeadless && there(moved) && time.Now().Before(end); {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if mode == lockOff {
-			time.Sleep(lockDelay + 200*time.Millisecond)
-		}
-		if there(moved) != (mode == lockOff) || !there(running) || !there(back) {
-			t.Errorf("%s: notes: moved %v, running %v, back %v", mode, there(moved), there(running), there(back))
+		if !there(other) {
+			t.Errorf("%s: took the note of a helper with another socket", mode)
 		}
 		want := 0
 		if mode == lockHeadless {
@@ -484,6 +441,7 @@ func TestLockOwedTakesOver(t *testing.T) {
 	}
 }
 
+// A helper that cannot start does what the one before it left to it, unless that one is still there
 func TestLockInstead(t *testing.T) {
 	newLockEnv(t, lockOff, &fakeDesk{}) // short times
 	dir := t.TempDir()

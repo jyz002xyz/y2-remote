@@ -5198,14 +5198,12 @@
     termFiles.catch(() => { termFiles = null; });
     return termFiles;
   }
+  // Returns null while the page connects by itself, and false if it takes the user to connect again: the gateway takes one
+  // such channel for each connection, and it was closed; or the page does not connect by itself
   function terminalChannel() {
-    if (!pc || !ch.control || ch.control.readyState !== 'open') return null;
+    if (!pc || !ch.control || ch.control.readyState !== 'open') return captureClosed || replaced || idleClosed ? false : null;
     if (!ch.terminal) ch.terminal = pc.createDataChannel('terminal', { ordered: true });
-    if (/^(connecting|open)$/.test(ch.terminal.readyState)) return ch.terminal;
-    // The gateway takes one such channel for each connection, and that one was closed: connect again. Not when that would
-    // start the sharing that was stopped on the host
-    if (!captureClosed) setTimeout(() => { if (terminal) reconnectBtn.click(); }, 0);
-    return null;
+    return /^(connecting|open)$/.test(ch.terminal.readyState) ? ch.terminal : false;
   }
   termOpen.addEventListener('click', async (ev) => {
     ev.stopPropagation();
