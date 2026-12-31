@@ -106,10 +106,26 @@ const reachJS = `((sa) => {
 // framesJS waits until the page has placed its parts (queueLayout of web/app.js does it in the next frame).
 const framesJS = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r('ok'))))`
 
-// scrollKeptJS scrolls a box to its end and lets the page place its parts again. The box must stay there.
+// scrollKeptJS scrolls a box to its end and lets the page place its parts again. The box must stay there. Then a warning
+// comes up in the bar, which must be seen.
 const scrollKeptJS = `(async () => { const e = document.getElementById(%q); e.scrollTop = 1e6; const was = e.scrollTop;
-  window.dispatchEvent(new Event('resize')); await ` + framesJS + `;
-  return Math.abs(e.scrollTop - was) <= 1 ? 'kept' : was + ' px, then ' + e.scrollTop; })()`
+  const again = () => { window.dispatchEvent(new Event('resize')); return ` + framesJS + `; };
+  await again();
+  if (Math.abs(e.scrollTop - was) > 1) return was + ' px, then ' + e.scrollTop;
+  for (const id of ['tm-warning', 'st-scene']) {
+    const w = document.getElementById(id), text = w.textContent;
+    if (!w.hidden) return id + ' is there already';
+    e.scrollTop = 1e6;
+    w.textContent = text || 'Locked';
+    w.hidden = false;
+    await again();
+    const b = w.getBoundingClientRect(), q = document.getElementById('hud').getBoundingClientRect();
+    w.hidden = true;
+    w.textContent = text;
+    await again();
+    if (!(b.height > 0 && b.top >= q.top - 1 && b.bottom <= q.bottom + 1)) return id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom);
+  }
+  return 'kept'; })()`
 
 type reached struct {
 	Tab      string   `json:"tab"`
@@ -224,7 +240,7 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 						return err
 					}
 					if kept != "kept" {
-						f.Bad = append(f.Bad, fmt.Sprintf("#%s does not stay where it was scrolled to when the page places its parts: %s", f.Swipe.ID, kept))
+						f.Bad = append(f.Bad, fmt.Sprintf("#%s scrolled, then the page placed its parts: %s", f.Swipe.ID, kept))
 					}
 				}
 				if hudShots != "" {
