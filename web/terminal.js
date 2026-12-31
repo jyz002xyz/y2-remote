@@ -40,14 +40,25 @@
 
   // cleanPaste takes out what could act as a key (control characters) and tells how many there were
   // Characters that change how the text around them looks (another direction, no width) are taken out, too: what is shown
-  // before it is pasted has to be what the shell gets. The joiner within an emoji stays
+  // before it is pasted has to be what the shell gets. What belongs to an emoji stays. What looks like a space, but is none
+  // to a shell, becomes one and counts as well (not the wide space of Japanese, which is seen)
   function cleanPaste(raw) {
     const all = [...String(raw).replace(/\r\n?/g, '\n')];
-    const joins = (i) => all[i] === '\u200d' && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f]/u.test(all[i - 1] || '') && /\p{Extended_Pictographic}/u.test(all[i + 1] || '');
-    const kept = all.filter((c, i) => c === '\n' || c === '\t' || !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(c) || joins(i));
+    const pic = (i) => /\p{Extended_Pictographic}/u.test(all[i] || '');
+    const emoji = (i) => (all[i] === '\ufe0f' && (pic(i - 1) || (/[0-9#*]/.test(all[i - 1] || '') && all[i + 1] === '\u20e3')))
+      || (all[i] === '\u200d' && pic(i + 1) && (pic(i - 1) || /\p{Emoji_Modifier}/u.test(all[i - 1] || '') || (all[i - 1] === '\ufe0f' && pic(i - 2))));
+    let removed = 0;
+    const kept = all.map((c, i) => {
+      if (c === '\n' || c === '\t' || c === ' ' || c === '\u3000' || emoji(i)) return c;
+      if (/[\p{Zs}\u2800]/u.test(c)) { removed++; return ' '; }
+      if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(c)) { removed++; return ''; }
+      return c;
+    });
     const text = kept.join('').replace(/\n+$/, '');
-    return { text, lines: text.split('\n'), removed: all.length - kept.length };
+    return { text, lines: text.split('\n'), removed };
   }
+  // Text with letters that are written from right to left: a page shows what is between them in another order
+  const turns = (s) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u.test(s);
 
   // chunks splits bytes into messages
   function chunks(bytes) {
@@ -212,6 +223,7 @@
     // ---- The channel ----
     // state: 'ask' (the passkey is asked for), 'starting', 'open', 'ended'
     let state = 'ask', ch = null, closed = false, keeps = true;
+    let waiting = false; // 'ask', but there is no connection: connected() goes on
     let challenge = null, until = 0, atOnce = false, prompting = null;
     const enc = new TextEncoder();
     function tell(m) { if (ch && ch.readyState === 'open') ch.send(JSON.stringify(m)); }
@@ -242,6 +254,7 @@
       challenge = null;
       state = 'ask';
       const c = opts.channel();
+      waiting = !c;
       if (!c) { ask(t('There is no connection to the computer. It is tried again by itself.')); return; }
       if (c !== ch) {
         ch = c;
@@ -328,7 +341,7 @@
       if (closed) return;
       interrupted(false); // the next connection starts anew
       ch = null;
-      if (state === 'ended') return;
+      if (state === 'ended' || (state === 'ask' && waiting)) return;
       const was = state === 'open';
       end(was && keeps ? t('The connection was interrupted. What runs in the terminal goes on.') : t('The connection was interrupted.'));
     }
@@ -719,12 +732,12 @@
       if (!p.text || state !== 'open') return;
       if (p.text.length > PASTE_MAX) { toast(t('This is too much text to paste at once.')); return; }
       const put = (s) => { closeSheet(); dropSelection(); toBottom(false); term.paste(s); focus(); };
-      if (p.lines.length < 2 && !p.removed) { put(p.text); return; }
+      if (p.lines.length < 2 && !p.removed && !turns(p.text)) { put(p.text); return; }
       sheet(t('Paste {n} lines?', { n: p.lines.length }), (b) => {
-        if (p.removed) b.append(el('p', 'warn', t('{n} invisible characters were taken out.', { n: p.removed })));
+        if (p.removed) b.append(el('p', 'warn', t('{n} invisible characters were taken out or became spaces.', { n: p.removed })));
         const pre = el('div', 'preview');
-        p.lines.slice(0, 200).forEach((l, i) => { const d = el('div'); d.append(el('i', '', String(i + 1)), document.createTextNode(l || ' ')); pre.append(d); });
-        if (p.lines.length > 200) pre.append(el('div', '', '…'));
+        p.lines.slice(0, 1000).forEach((l, i) => { const d = el('div'); d.append(el('i', '', String(i + 1)), document.createTextNode(l || ' ')); pre.append(d); });
+        if (p.lines.length > 1000) pre.append(el('div', '', p.lines.slice(1000).join('\n'))); // all of it can be read; without numbers, it is drawn faster
         b.append(pre, el('p', 'weak', t('A shell waits for Enter before it runs them. Some other programs take each line at once.')));
       }, [[t('Paste'), () => put(p.text), 'main'], [t('Paste as one line'), () => put(p.lines.join(' ')), ''], [t('Cancel'), closeSheet, '']]);
     }
@@ -808,7 +821,7 @@
     return { connected, interrupted, dropped, lost, close };
   }
 
-  const api = { open, reason, cleanPaste, chunks, kindOf, wheel };
+  const api = { open, reason, cleanPaste, turns, chunks, kindOf, wheel };
   if (node) module.exports = api;
   else root.Y2Terminal = api;
 })(typeof window !== 'undefined' ? window : this);

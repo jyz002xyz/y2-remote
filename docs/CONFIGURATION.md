@@ -474,7 +474,7 @@ loginctl disable-linger            # if nothing else of yours needs it
 sudo apt purge y2-remote
 # 4. Remove your data. This deletes the registered passkeys and the audit log for good
 rm -r ~/.config/y2-remote ~/.local/state/y2-remote
-rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
+rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d ~/.config/systemd/user/y2-remote-shell.service.d
 # 5. Remove the certificate directory and its group, which the package created and purge keeps (also if you placed no certificate)
 sudo rm -r /etc/y2-remote && sudo groupdel y2-remote-tls
 ```

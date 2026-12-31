@@ -180,6 +180,14 @@ test('pasted text loses what hides how it reads', () => {
   const family = '\u{1f468}\u{1f3fd}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f\u200d\u{1f525}';
   assert.deepEqual(T.cleanPaste(family), { text: family, lines: [family], removed: 0 });
   assert.equal(T.cleanPaste('l\u200ds \u{1f468}\u200d').text, 'ls \u{1f468}');
+  assert.equal(T.cleanPaste('1\ufe0f\u20e3 \u2764\ufe0f').removed, 0);
+  // Characters of other categories that are not seen either, and spaces that are none to a shell
+  for (const c of ['\u3164', '\ufe00', '\u2065', '\u{e0080}', '\u{e0100}', '\u034f', '\uffa0', '\ufe0f', '\ufe0f\u200d']) {
+    assert.equal(T.cleanPaste(`a${c}b`).text, 'ab', c.codePointAt(0).toString(16));
+    assert.ok(T.cleanPaste(`a${c}b`).removed > 0);
+  }
+  assert.deepEqual(T.cleanPaste('ls\u00a0-l\u2800x\u3000y'), { text: 'ls -l x\u3000y', lines: ['ls -l x\u3000y'], removed: 2 });
+  assert.ok(T.turns('x \u05d0 1 > 2 \u05d1') && T.turns('\u0627') && !T.turns('echo \u65e5\u672c \u00e9 \u{1f600}'));
 });
 
 test('messages are within what the gateway takes, and together are everything', () => {

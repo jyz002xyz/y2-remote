@@ -5200,8 +5200,12 @@
   }
   function terminalChannel() {
     if (!pc || !ch.control || ch.control.readyState !== 'open') return null;
-    if (!ch.terminal || !/^(connecting|open)$/.test(ch.terminal.readyState)) ch.terminal = pc.createDataChannel('terminal', { ordered: true });
-    return ch.terminal;
+    if (!ch.terminal) ch.terminal = pc.createDataChannel('terminal', { ordered: true });
+    if (/^(connecting|open)$/.test(ch.terminal.readyState)) return ch.terminal;
+    // The gateway takes one such channel for each connection, and that one was closed: connect again. Not when that would
+    // start the sharing that was stopped on the host
+    if (!captureClosed) setTimeout(() => { if (terminal) reconnectBtn.click(); }, 0);
+    return null;
   }
   termOpen.addEventListener('click', async (ev) => {
     ev.stopPropagation();

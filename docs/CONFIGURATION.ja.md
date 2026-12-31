@@ -535,7 +535,7 @@ loginctl disable-linger            # ほかの用途で使用していない場�
 sudo apt purge y2-remote
 # 4. 自分のデータを削除する。登録したパスキーと監査ログは、元に戻せない
 rm -r ~/.config/y2-remote ~/.local/state/y2-remote
-rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d
+rm -rf ~/.config/systemd/user/y2-remote-gateway.service.d ~/.config/systemd/user/y2-remote-helper.service.d ~/.config/systemd/user/y2-remote-shell.service.d
 # 5. 証明書用のディレクトリとグループを削除する。パッケージが作成したもので、purge では削除されない（証明書を置いていない場合も実行する）
 sudo rm -r /etc/y2-remote && sudo groupdel y2-remote-tls
 ```

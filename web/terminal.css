@@ -99,6 +99,7 @@
 #term .card .foot .main { background: var(--on); color: #fff; font-weight: 600; flex-basis: 60%; }
 #term .preview { margin: 8px 0; padding: 8px 10px; background: #12171c; border-radius: 8px; font: 13px/1.5 Menlo, ui-monospace, "Hiragino Sans", monospace;
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; touch-action: pan-y; -webkit-user-select: text; user-select: text; }
+#term .preview div { direction: ltr; unicode-bidi: bidi-override; } /* in the order in which the shell gets it */
 #term .preview i { display: inline-block; min-width: 2em; color: var(--weak); font-style: normal; }
 #term .toast { position: absolute; z-index: 50; left: 50%; top: 32%; transform: translateX(-50%); padding: 9px 16px; border-radius: 9px; background: #000d; color: #fff;
   font-size: 14px; width: max-content; max-width: 92vw; pointer-events: none; }

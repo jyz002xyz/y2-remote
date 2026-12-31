@@ -65,7 +65,7 @@ const lockTries = 5
 func (a *afterUse) on() bool { return a.mode == lockHeadless }
 
 // lockOwed is called when the helper starts: one before it may have ended without the lock that was due. That one may have
-// been an older version, or have had another socket: it left its note under another name, and this helper takes it over.
+// been an older version, or have had another name for the socket: then it left its note under another name.
 func (h *helper) lockOwed() {
 	a := &h.after
 	if a.note == "" {
@@ -78,7 +78,13 @@ func (h *helper) lockOwed() {
 			continue
 		}
 		at, sock, is := readNote(n)
-		if !is || sock != a.sock && answers(sock) {
+		if !is {
+			continue
+		}
+		if !sameSocket(sock, a.sock) {
+			if a.on() { // that helper may be about to start: it gets the time to
+				time.AfterFunc(lockDelay, func() { h.takeOver(n) })
+			}
 			continue
 		}
 		if !ok || at.After(left) {
@@ -90,14 +96,14 @@ func (h *helper) lockOwed() {
 	if !ok {
 		return
 	}
-	if a.on() {
-		h.keepNote(left) // before the others are gone
-	} else {
+	if !a.on() {
 		h.dropNote()
 	}
-	for _, n := range others {
-		if err := os.Remove(n); err != nil {
-			h.log.Warn("cannot remove the note that the desktop has to be locked", "err", err)
+	if !a.on() || h.keepNote(left) { // the others go only when this one is there
+		for _, n := range others {
+			if err := os.Remove(n); err != nil {
+				h.log.Warn("cannot remove the note that the desktop has to be locked", "err", err)
+			}
 		}
 	}
 	if !a.on() {
@@ -105,6 +111,27 @@ func (h *helper) lockOwed() {
 	}
 	h.log.Info("the desktop was not locked after the last use; it will be, unless a device connects")
 	h.leftAt(left)
+}
+
+// takeOver does the lock that a helper with another socket left to the next one (the setting was changed, perhaps), unless
+// that one runs. It becomes the lock of this helper, which does not lock while a device uses the desktop.
+func (h *helper) takeOver(note string) {
+	left, sock, ok := readNote(note)
+	if !ok || answers(sock) {
+		return
+	}
+	a := &h.after
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.timer == nil && !a.inUse && !a.ended {
+		h.log.Info("a helper with another socket did not lock the desktop after the last use; locking it")
+		h.leftAtLocked(left)
+	}
+	if _, _, ok := readNote(h.after.note); ok { // this one's own is there: nothing gets lost
+		if err := os.Remove(note); err != nil {
+			h.log.Warn("cannot remove the note that the desktop has to be locked", "err", err)
+		}
+	}
 }
 
 // lockInstead is for a helper that cannot start: no device will come back, so a lock that is due is not put off. It is
@@ -136,6 +163,16 @@ func noteFiles(dir string, socks ...string) (notes []string) {
 		}
 	}
 	return notes
+}
+
+// sameSocket reports whether a and b are one socket, also through a link (/var/run is one to /run).
+func sameSocket(a, b string) bool {
+	if a == b {
+		return true
+	}
+	fa, erra := os.Stat(a)
+	fb, errb := os.Stat(b)
+	return erra == nil && errb == nil && os.SameFile(fa, fb)
 }
 
 // answers reports whether a helper is running on sock.
@@ -209,11 +246,11 @@ func readNote(path string) (left time.Time, sock string, ok bool) {
 	return left, sock, true
 }
 
-// keepNote writes the note: when the last device left (zero: one is connected).
-func (h *helper) keepNote(left time.Time) {
+// keepNote writes the note: when the last device left (zero: one is connected). It reports whether the note is there.
+func (h *helper) keepNote(left time.Time) bool {
 	a := &h.after
 	if a.note == "" {
-		return
+		return false
 	}
 	s := ""
 	if !left.IsZero() {
@@ -224,7 +261,9 @@ func (h *helper) keepNote(left time.Time) {
 	}
 	if err := safefile.WriteFileAtomic(a.note, []byte(s)); err != nil {
 		h.log.Warn("cannot keep the note that the desktop has to be locked", "err", err)
+		return false
 	}
+	return true
 }
 
 func (h *helper) dropNote() {
@@ -276,6 +315,12 @@ func (h *helper) leftAt(left time.Time) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	h.leftAtLocked(left)
+}
+
+// leftAtLocked is leftAt with a.mu held.
+func (h *helper) leftAtLocked(left time.Time) {
+	a := &h.after
 	if a.ended {
 		return
 	}

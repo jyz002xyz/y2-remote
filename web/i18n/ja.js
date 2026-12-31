@@ -355,7 +355,7 @@
     'Go on': '続ける',
     'This is too much text to paste at once.': '一度に貼り付けるには長すぎます。',
     'Paste {n} lines?': '{n} 行を貼り付けますか',
-    '{n} invisible characters were taken out.': '目に見えない文字を {n} 個取り除きました。',
+    '{n} invisible characters were taken out or became spaces.': '目に見えない文字を {n} 個、取り除くか空白に変えました。',
     'A shell waits for Enter before it runs them. Some other programs take each line at once.': 'シェルでは、Enter を押すまで実行しません。ほかのプログラムには、1 行ずつすぐに受け取るものがあります。',
     'Paste as one line': '1 行につなげて貼る',
     'Light background': '明るい背景',
