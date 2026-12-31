@@ -22,12 +22,13 @@ test('a pinch zoom of the page is not taken for a keyboard', () => {
 });
 
 test('the button that undoes a zoom of the page is in the visible part, at its usual size', () => {
-  assert.equal(L.pageFitPlace(null, true), null);
-  assert.equal(L.pageFitPlace(vv(844, { scale: 1 }), true), null);
-  assert.equal(L.pageFitPlace(vv(840, { scale: 1.03 }), true), null); // not for a hair
-  assert.notEqual(L.pageFitPlace(vv(840, { scale: 1.03 }), false), null); // but it stays until the page is back
-  assert.equal(L.pageFitPlace(vv(844, { scale: 1 }), false), null);
-  const p = L.pageFitPlace({ offsetLeft: 100, offsetTop: 200, width: 195, height: 422, scale: 2 }, true);
+  assert.equal(L.pageFitPlace(null, 390, true), null);
+  assert.equal(L.pageFitPlace(vv(844), 390, true), null);
+  assert.equal(L.pageFitPlace(vv(844), 400, true), null); // not for a hair
+  assert.notEqual(L.pageFitPlace(vv(844), 400, false), null); // but it stays until the page is back
+  assert.equal(L.pageFitPlace(vv(844), 390, false), null);
+  assert.equal(L.pageFitPlace(vv(844, { scale: 1.5 }), 390, true), null); // a text size chosen in the browser: all of the page is visible
+  const p = L.pageFitPlace({ offsetLeft: 100, offsetTop: 200, width: 195, height: 422 }, 390, true);
   assert.equal(p.scale, 0.5);
   assert.equal(p.left, 100 + (195 - L.PAGE_FIT_W / 2) / 2);
   assert.ok(p.top > 200 && p.top < 260);

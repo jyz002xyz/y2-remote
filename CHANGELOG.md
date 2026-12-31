@@ -11,8 +11,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   with exit code 78 instead of 2. After 5 crashes within 10 minutes they stay stopped
   ([Configuration files](docs/CONFIGURATION.md#1-configuration-files)). The change needs `systemctl --user daemon-reload` after the update, as in the instructions,
   and if you copied a whole unit to `~/.config/systemd/user/`, make your copy again ([Updating](docs/CONFIGURATION.md#updating))
-- iPhone and iPad: the whole page could get zoomed when one finger was in the panel (for example in the Status tab) and others touched the keys,
-  and it could not be zoomed out again. This no longer happens. If Safari zooms the page all the same, "Reset page size" appears at the top
+- Fixed: on iPhone and iPad, the whole page could get zoomed when one finger was in the panel (for example in the Status tab) and others touched
+  the keys or something else, and it could not be zoomed out again. If the page gets zoomed all the same, "Reset page size" appears at the top.
+  It opens the page again and connects again: the sound is off afterwards, and a transfer in progress stops
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
 - Corrected in the documents: the optional file system sandboxing has no effect with the default settings of Ubuntu 26.04, and nothing says
