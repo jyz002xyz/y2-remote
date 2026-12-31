@@ -89,7 +89,7 @@ sudo apt install ./y2-remote_<version>_amd64.deb
 新しいバージョンにアップデートする場合も、同じ手順で .deb パッケージをインストールします。その後、y2-remote を使用しているユーザーでサービスを再起動します。接続中のデバイスは切断されます。
 
 ```sh
-systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service
 ```
 
 ファイルの場所とアンインストールの手順は、[docs/CONFIGURATION.ja.md の 7 章](docs/CONFIGURATION.ja.md#7-ファイルの場所アップデートアンインストール)に記載しています。

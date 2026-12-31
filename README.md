@@ -85,7 +85,7 @@ What gets installed:
 To update, install the .deb of the new version the same way, then restart the services as your own user (connected devices are disconnected):
 
 ```sh
-systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service
 ```
 
 What y2-remote keeps where, and how to remove it: [docs/CONFIGURATION.md, section 7](docs/CONFIGURATION.md#7-files-updating-and-removing).

@@ -26,7 +26,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
 - Startup is refused (exit code 78; the user unit does not restart) in these cases: an unknown key, an invalid value, a line not in `key = value` form,
   a file writable by anyone other than its owner (fix with `chmod go-w`), a file owned by neither root nor yourself, or a value that the gateway
   cannot use (a `listen` address that is not allowed, a mistake in `rp-id`, `allow-host` or `allow-network`, or an `idle-timeout` that is too short, for example).
-  If something is missing that may come back (Tailscale is not connected, or a certificate cannot be read, for example), the gateway ends with exit code 1, and the user unit tries again and again.
+  If something is missing that may come back (Tailscale is not connected, a certificate cannot be read, or the place in `audit-log`, `cred-dir` or `web` cannot be used, for example), the gateway ends with exit code 1, and the user unit tries again and again.
   In both cases, look for `refusing to start` or `cannot start` in the log. `y2-remote-gateway check-config` finds such mistakes before you restart the gateway
 - After a crash, the user units start the gateway again within 1 to 10 seconds, and the helper after 5 seconds. One that crashes 5 times within 10 minutes is not started
   again (exit code 78; the log says so). Look in the log for the cause, then run `systemctl --user start y2-remote-gateway.service` (or `y2-remote-helper.service`).
@@ -35,7 +35,7 @@ The gateway (`gateway`) and the helper (`helper`) each read their configuration 
   If the sharing had been stopped on the host, it stays stopped in both cases, until someone presses "Reconnect" on a device
 - The files that were read are shown in the "configuration files" line of the startup log
 - If the directory holding a file that was read is writable by others (for example a `~/.config/y2-remote` made by hand with umask 002), startup continues but the log has a "configuration file directory is not private" warning; fix it with `chmod go-w`. When the gateway itself writes the file (the settings feature), it makes the directory 0700 (removes group and other permissions) and refuses to write through a symbolic link
-- `y2-remote-gateway check-config [flags]` reads the configuration files and flags as the gateway would and prints, as JSON, the settings that would take effect (with `tailscale` resolved, and the effective TLS files, ICE address, allowed Origins and idle timing), and what a logged-in client receives (`effective.client`: the keyboard layout and the device defaults). It also reads the TLS certificate. It does not listen or touch the running gateway; the exit code is 0 if the gateway could start with these settings
+- `y2-remote-gateway check-config [flags]` reads the configuration files and flags as the gateway would and prints, as JSON, the settings that would take effect (with `tailscale` resolved, and the effective TLS files, ICE address, allowed Origins and idle timing), and what a logged-in client receives (`effective.client`: the keyboard layout and the device defaults). It also reads the TLS certificate. It does not listen or touch the running gateway; the exit code is 0 if the gateway could start with these settings. It does not try whether it can write to `audit-log` and `cred-dir`
 - Windows: the service's account can write `%ProgramData%\y2-remote\gateway.conf`. When you run `gateway.exe` yourself, `check-config` and `doctor` open only files on a drive of this computer that such a file names, without following links, and the gateway does not start with it. Start the service instead, or give a file of your own with `-config`
 
 ### Gateway keys
@@ -138,6 +138,7 @@ systemctl --user enable y2-remote-helper.service   # starts together with the gr
   File system sandboxing (`ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`) is an optional drop-in for each
   unit, because in a user unit it needs unprivileged user namespaces, which some distributions restrict.
   **With the default settings of Ubuntu 26.04 it has no effect**: the services start without it, and only a line in their log says so (`has no effect on this system`; a drop-in copied from 0.1.0 or older does not have this line). Elsewhere a service may fail to start with status 226/NAMESPACE.
+  On a system whose `/` is read-only anyway, that line does not appear and the command below prints `ro` in any case.
   So check the result with the last command below. Run this in the source tree, or in `/usr/share/doc/y2-remote` when installed from the package:
 
   ```sh
@@ -415,8 +416,10 @@ Install the .deb of the new version. The running gateway and helper are not rest
 (connected devices are disconnected). Until then the old gateway goes on running with the new web page, and the page may show a notice instead of the screen:
 
 ```sh
-systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service
 ```
+
+`y2-remote-shell.service` opens [terminals](TERMINAL.md); nothing happens to it if you do not use them. What runs in a terminal with tmux goes on.
 
 This does not start a service that had stopped (after a wrong setting or too many crashes): start it with `systemctl --user start`.
 
@@ -438,7 +441,9 @@ If a new version does not work for you, you can install the .deb of the version 
    does nothing if there is none. Otherwise the older gateway may put the settings of step 2 back later, and then not start
 2. Remove the settings that only the new version knows from `gateway.conf` and `helper.conf` (the changelog names them). A gateway or helper
    that finds a setting it does not know refuses to start, and says which one in its log. If you used `lock-after-use`, lock the session
-   yourself when you have finished: 0.1.0-rc.4 and older do not do it
+   yourself when you have finished: 0.1.0-rc.4 and older do not do it. If you used [terminals](TERMINAL.md), which 0.1.0 and older do not have,
+   end them with `systemctl --user disable --now y2-remote-shell.service` and `systemctl --user stop y2-remote-terminal.service`:
+   the second one ends what runs in them
 3. Install the older package, and restart the services. Connected devices are disconnected
 
    ```sh
@@ -456,7 +461,8 @@ the fixes of the newer one, so update again when the problem is solved.
 
 ```sh
 # 1. As your own user: stop the services
-systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service
+systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service
+systemctl --user stop y2-remote-terminal.service   # only if you used terminals: this ends what runs in them
 # 2. Undo what you set up outside the package (only what you used; before removing the package, which contains the scripts)
 sudo tailscale serve --https=443 off
 sudo bash /usr/share/y2-remote/contrib/system/teardown-headless-session.sh "$USER"

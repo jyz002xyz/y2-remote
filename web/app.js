@@ -671,6 +671,8 @@
     } else if (m.type === 'input_dropped') {
       showToast(msg('The connection was interrupted. What you typed or clicked meanwhile was not sent'), TOAST_MS, 'dropped');
       if (selftest) console.log('SELFTEST input_dropped shown');
+    } else if (m.type === 'terminal_dropped') {
+      if (terminal) terminal.dropped();
     } else if (m.type === 'input_blocked') {
       showInputBlocked(m.active === true);
     } else if (m.type === 'no_picture') {
@@ -893,6 +895,10 @@
     clip.interrupted(interrupted);
     inputDirty = true;
     releaseAll('input held');
+    // The terminal's channel has an order of its own
+    const tc = ch.terminal, resume = () => tc.send(JSON.stringify({ type: 'resume', id }));
+    if (tc && tc.readyState === 'open') resume();
+    else if (tc && tc.readyState === 'connecting') tc.addEventListener('open', resume, { once: true });
     const c = ch.input;
     if (!c || c.readyState !== 'open') return; // the gateway closes the connection when no answer comes
     c.send(JSON.stringify({ t: 'resume', id, seq: ++inSeq }));

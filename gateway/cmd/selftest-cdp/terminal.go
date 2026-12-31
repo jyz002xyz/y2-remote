@@ -198,7 +198,10 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error { return p.wait("a key brings the focus back, the ones after it are typed", row(`^focus`)) },
 		func() error { return p.keys("X=kept\r") },
 		func() error {
-			return js(`(() => { const R = window.RTCPeerConnection; window.RTCPeerConnection = function (...a) { return window.__pc = new R(...a); }; })(), 0`)
+			return js(`(() => { const R = window.RTCPeerConnection; window.RTCPeerConnection = function (...a) {
+			  const pc = window.__pc = new R(...a), make = pc.createDataChannel; window.__ch = {};
+			  pc.createDataChannel = function (label, o) { return __ch[label] = make.call(this, label, o); };
+			  return pc; }; })(), 0`)
 		},
 		func() error { return p.click(`document.getElementById('reconnect')`) },
 		func() error {
@@ -229,6 +232,18 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error { return p.keys("echo ba''ck\r") },
 		func() error {
 			return p.wait("what was typed meanwhile does not arrive later", row(`^back`)+` && !`+row(`lost|lo''st`)+` && document.querySelector('#term .toast').hidden`)
+		},
+		// What the gateway does when it noticed an interruption (rtc/hold.go)
+		func() error {
+			return p.wait("the page marks in the terminal's channel, too, where the old input ends", `(() => { const c = __ch.terminal, sent = []; c.send = (m) => { sent.push(m); };
+			  __ch.control.dispatchEvent(new MessageEvent('message', { data: '{"type":"input_hold","id":7}' })); delete c.send;
+			  return sent.filter((m) => m === '{"type":"resume","id":7}').length === 1; })()`)
+		},
+		func() error {
+			return js(`__ch.control.dispatchEvent(new MessageEvent('message', { data: '{"type":"terminal_dropped"}' })), 0`)
+		},
+		func() error {
+			return p.wait("it says that something was not sent", `/meanwhile was not sent/.test(document.querySelector('#term .toast:not([hidden])').textContent)`)
 		},
 		func() error { return p.click(`document.querySelector('#term .bar button')`) },
 		func() error {

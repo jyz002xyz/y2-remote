@@ -28,6 +28,19 @@ type shellConfig struct {
 	server         server.Config // what the allowed Origins follow from
 }
 
+// checkShellService warns if the service, which reads the settings when it starts, goes by another shell-when-locked. That
+// it does not run (yet) is not looked at.
+func checkShellService(sock string, whenLocked bool, log *slog.Logger) {
+	c, err := shell.Dial(sock)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	if r, err := c.Ask(shell.Request{Cmd: "status"}); err == nil && r.WhenLocked != whenLocked {
+		log.Warn("y2-remote-shell.service still uses another value of shell-when-locked; restart it", "configured", whenLocked, "in_use", r.WhenLocked)
+	}
+}
+
 func runShellService(c shellConfig, log *slog.Logger) int {
 	if !c.on {
 		log.Error("refusing to start: terminals are off (set shell = true in gateway.conf)")
@@ -39,9 +52,9 @@ func runShellService(c shellConfig, log *slog.Logger) int {
 		return conffile.ExitCode
 	}
 	plan, err := server.MakePlan(c.server)
-	if err != nil {
+	if err != nil { // the values themselves, as in the gateway
 		log.Error("refusing to start", "err", err)
-		return 1
+		return conffile.ExitCode
 	}
 	if c.credDir == "" {
 		if c.credDir, err = auth.DefaultCredentialDir(); err != nil {

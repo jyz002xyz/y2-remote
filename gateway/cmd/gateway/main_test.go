@@ -256,8 +256,15 @@ func TestExitCodeOfValues(t *testing.T) {
 		{conffile.ExitCode, []string{"-listen", "127.0.0.1:18471", "-idle-timeout", "1s"}},
 		{conffile.ExitCode, []string{"-listen", "127.0.0.1:18471", "-rp-id", "not a name"}},
 		{1, []string{"-listen", "127.0.0.1:18471", "-tls-cert", "/nonexistent/c.pem", "-tls-key", "/nonexistent/k.pem"}},
+		{1, []string{"-listen", "127.0.0.1:18471", "-audit-log", "/dev/null/audit.log"}},
+		{1, []string{"-listen", "127.0.0.1:18471", "-web", "/nonexistent"}},
+		{conffile.ExitCode, []string{"shell-service", "-shell", "-listen", "192.0.2.1:18471"}},
 	} {
-		cmd := exec.Command(os.Args[0], append([]string{"-config", "none", "-web", t.TempDir()}, c.args...)...)
+		var args []string
+		if c.args[0] == "shell-service" {
+			args, c.args = c.args[:1], c.args[1:]
+		}
+		cmd := exec.Command(os.Args[0], slices.Concat(args, []string{"-config", "none", "-web", t.TempDir()}, c.args)...)
 		d := t.TempDir()
 		cmd.Env = append(os.Environ(), "Y2_TEST_GATEWAY_MAIN=1", "Y2_TEST_SANDBOX=1",
 			"XDG_RUNTIME_DIR="+filepath.Join(d, "run"), "XDG_CONFIG_HOME="+filepath.Join(d, "config"), "XDG_STATE_HOME="+filepath.Join(d, "state"))

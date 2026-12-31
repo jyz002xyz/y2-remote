@@ -339,8 +339,7 @@ func runGateway() int {
 				AllowNetwork: allowNetwork, AlsoListen: *alsoListen}}, log.With("component", "shell"))
 	}
 	if err := openAudit(); err != nil {
-		fmt.Fprintln(os.Stderr, "refusing to start (audit log):", err)
-		return 1
+		return fail(1, "refusing to start (audit log)", err)
 	}
 	// Held until this process ends or restarts itself, so that y2-remotectl recover does not change the settings file
 	// under a running gateway. Not being able to hold it is no reason not to run
@@ -418,8 +417,7 @@ func runGateway() int {
 	}
 	log.Info("idle disconnect", "setting", server.DescribeIdle(idleT, idleW))
 	if fi, err := os.Stat(*web); err != nil || !fi.IsDir() {
-		log.Error("web directory not found (set it with -web)", "path", *web)
-		return 1
+		return fail(1, "refusing to start", fmt.Errorf("web directory not found (set it with -web): %s", *web))
 	}
 
 	shellPath := ""
@@ -427,6 +425,7 @@ func runGateway() int {
 		if shellPath, err = shell.SocketPath(*shellSock); err != nil {
 			return fail(conffile.ExitCode, "refusing to start", err)
 		}
+		go checkShellService(shellPath, *shellLocked, log)
 	} else if *shellLocked {
 		log.Warn("shell-when-locked is not used because shell is off")
 	}

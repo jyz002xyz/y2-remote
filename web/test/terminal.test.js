@@ -172,6 +172,16 @@ test('pasted text loses its control characters', () => {
   assert.equal(p.removed, 4);
 });
 
+test('pasted text loses what hides how it reads', () => {
+  const p = T.cleanPaste('ec\u200bho \u202eabc\u2066 \ufeffx\u00ad\u2028y');
+  assert.equal(p.text, 'echo abc xy');
+  assert.equal(p.removed, 6);
+  // the joiner of an emoji is seen; anywhere else it is not
+  const family = '\u{1f468}\u{1f3fd}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f\u200d\u{1f525}';
+  assert.deepEqual(T.cleanPaste(family), { text: family, lines: [family], removed: 0 });
+  assert.equal(T.cleanPaste('l\u200ds \u{1f468}\u200d').text, 'ls \u{1f468}');
+});
+
 test('messages are within what the gateway takes, and together are everything', () => {
   const b = new Uint8Array(40000).map((_, i) => i);
   const c = T.chunks(b);

@@ -26,12 +26,17 @@ type inputHold struct {
 	asked     bool   // question id is waiting for its answer
 	id        uint64 // the last question
 	dropped   bool   // input was discarded since it is held. Not how much: that could tell the length of a password
+
+	// The terminal has a channel of its own, on which the page answers the same question too: the order of the messages
+	// of two channels is not known
+	termHeld, termAsked, termDropped bool
 }
 
-// lost notes an interruption. A question that was open is void: input may have piled up again.
-func (h *inputHold) lost() {
+// lost notes an interruption. A question that was open is void: input may have piled up again. terminal: there is one.
+func (h *inputHold) lost(terminal bool) {
 	if h.supported {
 		h.held, h.asked = true, false
+		h.termHeld, h.termAsked = terminal, false
 	}
 }
 
@@ -40,7 +45,7 @@ func (h *inputHold) back() (id uint64, ask bool) {
 	if !h.held || h.asked {
 		return 0, false
 	}
-	h.asked = true
+	h.asked, h.termAsked = true, h.termHeld
 	h.id++
 	return h.id, true
 }
@@ -58,6 +63,21 @@ func (h *inputHold) answer(id uint64) (resumed, dropped bool) {
 // waiting reports whether question id is still without an answer.
 func (h *inputHold) waiting(id uint64) bool { return h.held && h.asked && h.id == id }
 
+// answerTerm notes the page's answer on the terminal's channel, as answer does.
+func (h *inputHold) answerTerm(id uint64) (resumed, dropped bool) {
+	if !h.waitingTerm(id) {
+		return false, false
+	}
+	dropped = h.termDropped
+	h.noTerm()
+	return true, dropped
+}
+
+func (h *inputHold) waitingTerm(id uint64) bool { return h.termHeld && h.termAsked && h.id == id }
+
+// noTerm: nothing old can come through the terminal's channel (any more).
+func (h *inputHold) noTerm() { h.termHeld, h.termAsked, h.termDropped = false, false, false }
+
 // AllowInputHold tells that the page answers input_hold. Call it before HandleOffer.
 func (p *Peer) AllowInputHold() {
 	p.mu.Lock()
@@ -72,7 +92,7 @@ func (p *Peer) followState(s webrtc.PeerConnectionState, now func() webrtc.PeerC
 	if s == webrtc.PeerConnectionStateDisconnected {
 		p.mu.Lock()
 		if p.channels[LabelInput] != nil { // without the channel, nothing can have piled up in it
-			p.hold.lost()
+			p.hold.lost(p.term != nil && !p.term.ended())
 		}
 		p.mu.Unlock()
 	}
@@ -92,7 +112,7 @@ func (p *Peer) followState(s webrtc.PeerConnectionState, now func() webrtc.PeerC
 
 func (p *Peer) resumeExpired(id uint64) {
 	p.mu.Lock()
-	expired := !p.halted && p.hold.waiting(id)
+	expired := !p.halted && (p.hold.waiting(id) || p.hold.waitingTerm(id) && !p.term.ended())
 	p.mu.Unlock()
 	if !expired {
 		return

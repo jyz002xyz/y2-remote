@@ -7,7 +7,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 ## Unreleased
 
 - An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
-  time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only
+  time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only.
+  The new settings in `gateway.conf` are `shell`, `shell-when-locked` and `shell-socket`; remove them before you go back to an older version
 - "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
   missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs
   them ([Installation](README.md#installation-packages))

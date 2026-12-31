@@ -64,18 +64,43 @@ const lockTries = 5
 
 func (a *afterUse) on() bool { return a.mode == lockHeadless }
 
-// lockOwed is called when the helper starts: one before it may have ended without the lock that was due.
+// lockOwed is called when the helper starts: one before it may have ended without the lock that was due. That one may have
+// been an older version, or have had another socket: it left its note under another name, and this helper takes it over.
 func (h *helper) lockOwed() {
 	a := &h.after
 	if a.note == "" {
 		return
 	}
 	left, _, ok := readNote(a.note)
+	var others []string
+	for _, n := range noteFiles(filepath.Dir(a.note), a.sock) {
+		if n == a.note {
+			continue
+		}
+		at, sock, is := readNote(n)
+		if !is || sock != a.sock && answers(sock) {
+			continue
+		}
+		if !ok || at.After(left) {
+			left = at
+		}
+		ok = true
+		others = append(others, n)
+	}
 	if !ok {
 		return
 	}
-	if !a.on() {
+	if a.on() {
+		h.keepNote(left) // before the others are gone
+	} else {
 		h.dropNote()
+	}
+	for _, n := range others {
+		if err := os.Remove(n); err != nil {
+			h.log.Warn("cannot remove the note that the desktop has to be locked", "err", err)
+		}
+	}
+	if !a.on() {
 		return
 	}
 	h.log.Info("the desktop was not locked after the last use; it will be, unless a device connects")
@@ -86,8 +111,19 @@ func (h *helper) lockOwed() {
 // not certain which socket this helper was to have, as the configuration may be what is wrong: every note in dir, where
 // they all are, counts whose helper is not running. Older versions had them next to the socket: socks are those it may be.
 func lockInstead(log *slog.Logger, d desk, dir string, socks ...string) {
+	for _, n := range noteFiles(dir, socks...) {
+		lockFor(log, d, n)
+	}
+}
+
+// noteFiles returns what may be notes: those in dir, and those next to socks.
+func noteFiles(dir string, socks ...string) (notes []string) {
+	dirs := []string{dir}
+	for _, s := range socks {
+		dirs = append(dirs, filepath.Dir(s))
+	}
 	seen := map[string]bool{}
-	for _, dir := range append([]string{dir}, dirsOf(socks)...) {
+	for _, dir := range dirs {
 		if seen[dir] {
 			continue
 		}
@@ -95,28 +131,27 @@ func lockInstead(log *slog.Logger, d desk, dir string, socks ...string) {
 		files, _ := os.ReadDir(dir) // no directory: no note
 		for _, f := range files {
 			if strings.HasSuffix(f.Name(), lockNoteSuffix) {
-				lockFor(log, d, filepath.Join(dir, f.Name()))
+				notes = append(notes, filepath.Join(dir, f.Name()))
 			}
 		}
 	}
+	return notes
 }
 
-func dirsOf(paths []string) (dirs []string) {
-	for _, p := range paths {
-		dirs = append(dirs, filepath.Dir(p))
+// answers reports whether a helper is running on sock.
+func answers(sock string) bool {
+	c, err := net.DialTimeout("unix", sock, 500*time.Millisecond)
+	if err == nil {
+		c.Close()
 	}
-	return dirs
+	return err == nil
 }
 
 // lockFor does the lock that a helper left to the next one with note, unless that one is running.
 func lockFor(log *slog.Logger, d desk, note string) {
 	for try := 1; ; try++ {
 		_, sock, ok := readNote(note)
-		if !ok {
-			return
-		}
-		if c, err := net.DialTimeout("unix", sock, 500*time.Millisecond); err == nil {
-			c.Close()
+		if !ok || answers(sock) {
 			return
 		}
 		h := &helper{log: log, after: afterUse{mode: lockHeadless, desk: d, sock: sock, note: note}}

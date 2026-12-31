@@ -1,6 +1,7 @@
 package rtc
 
 import (
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -64,6 +65,15 @@ func wake(c chan struct{}) {
 }
 
 func (t *TermChannel) end() { t.once.Do(func() { close(t.done) }) }
+
+func (t *TermChannel) ended() bool {
+	select {
+	case <-t.done:
+		return true
+	default:
+		return false
+	}
+}
 
 // Close closes the channel.
 func (t *TermChannel) Close() {
@@ -159,6 +169,7 @@ func (p *Peer) openTerminal(dc *webrtc.DataChannel) {
 	p.mu.Lock()
 	halted := p.halted
 	p.term = t
+	p.hold.noTerm() // the channel is new
 	p.mu.Unlock()
 	if halted {
 		t.end()
@@ -168,8 +179,26 @@ func (p *Peer) openTerminal(dc *webrtc.DataChannel) {
 }
 
 func (p *Peer) handleTerminal(msg webrtc.DataChannelMessage) error {
+	var answer struct {
+		Type string `json:"type"`
+		ID   uint64 `json:"id"`
+	}
+	resume := msg.IsString && len(msg.Data) <= 100 && json.Unmarshal(msg.Data, &answer) == nil && answer.Type == "resume"
 	p.mu.Lock()
 	t := p.term
+	if resume { // nothing after it is from before the interruption (hold.go)
+		resumed, dropped := p.hold.answerTerm(answer.ID)
+		p.mu.Unlock()
+		if resumed && dropped {
+			p.SendControl(map[string]any{"type": "terminal_dropped"})
+		}
+		return nil
+	}
+	if !msg.IsString && p.hold.termHeld {
+		p.hold.termDropped = true
+		p.mu.Unlock()
+		return nil
+	}
 	p.mu.Unlock()
 	if !msg.IsString { // typing in the terminal is activity
 		now := time.Now()

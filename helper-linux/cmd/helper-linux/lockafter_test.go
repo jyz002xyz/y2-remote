@@ -391,6 +391,53 @@ func TestLockNoteOnlyOwnFile(t *testing.T) {
 }
 
 // A helper that cannot start does what the one before it left to it, unless that one is still there
+// A helper takes over the note of an older version, which is next to its socket, and that of a helper that had another
+// socket, but not that of one that is running
+func TestLockOwedTakesOver(t *testing.T) {
+	for _, mode := range []string{lockHeadless, lockOff} {
+		newLockEnv(t, mode, &fakeDesk{}) // short times
+		dir, sock := t.TempDir(), filepath.Join(t.TempDir(), "s")
+		old, moved, running := sock+lockNoteSuffix, filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+		left := time.Now().Add(-time.Second)
+		if err := os.WriteFile(old, []byte(left.Add(-time.Hour).Format(time.RFC3339Nano)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l, err := ipc.Listen(running)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		log := slog.New(slog.DiscardHandler)
+		for _, s := range []string{moved, running} {
+			(&helper{log: log, after: afterUse{mode: lockHeadless, sock: s, note: lockNote(dir, s)}}).keepNote(left)
+		}
+		d := &fakeDesk{lock: &fakeLock{l: scene.Unlocked}}
+		h := &helper{log: log, after: afterUse{mode: mode, desk: d, sock: sock, note: lockNote(dir, sock)}}
+		h.lockOwed()
+		for _, n := range []string{old, lockNote(dir, moved)} {
+			if _, err := os.Lstat(n); !os.IsNotExist(err) {
+				t.Errorf("%s: %s is still there (%v)", mode, n, err)
+			}
+		}
+		if _, _, ok := readNote(lockNote(dir, running)); !ok {
+			t.Errorf("%s: took the note of a helper that is running", mode)
+		}
+		want := 0
+		if mode == lockHeadless {
+			want = 1
+		}
+		for end := time.Now().Add(5 * time.Second); d.count() < want && time.Now().Before(end); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if h.lockAtExit(); d.count() != want {
+			t.Errorf("%s: %d locks, want %d", mode, d.count(), want)
+		}
+		if _, _, ok := readNote(h.after.note); ok {
+			t.Errorf("%s: a note is left", mode)
+		}
+	}
+}
+
 func TestLockInstead(t *testing.T) {
 	newLockEnv(t, lockOff, &fakeDesk{}) // short times
 	dir := t.TempDir()

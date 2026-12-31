@@ -93,6 +93,75 @@ func TestInputHold(t *testing.T) {
 	})
 }
 
+// The terminal's channel is held like the input channel, with an answer of its own: what is typed before it is discarded,
+// and messages about the terminal pass
+func TestTerminalHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := holdPeer(t, &recSink{}, true)
+		var ended atomic.Int32
+		p.hooks.OnResumeTimeout = func() { ended.Add(1) }
+		p.term = newTermChannel(nil)
+		put := func(text bool, data string) {
+			t.Helper()
+			if err := p.handle(LabelTerminal, webrtc.DataChannelMessage{IsString: text, Data: []byte(data)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := func(want ...string) {
+			t.Helper()
+			var got []string
+			for _, m := range p.term.queue {
+				got = append(got, string(m.Data))
+			}
+			if p.term.queue = nil; !slices.Equal(got, want) {
+				t.Fatalf("%q, want %q", got, want)
+			}
+		}
+		resume := func(id int) string { return fmt.Sprintf(`{"type":"resume","id":%d}`, id) }
+		put(false, "a")
+		put(true, resume(0)) // nobody asked
+		p.followState(stDisconnected, is(stDisconnected))
+		put(false, "old")
+		p.followState(stConnected, is(stConnected))
+		put(false, "old")
+		put(true, `{"type":"resize"}`)
+		if err := send(t, p, LabelInput, resumeMsg(1, 1)); err != nil { // says nothing about the other channel
+			t.Fatal(err)
+		}
+		put(false, "old")
+		put(true, resume(7))
+		put(false, "old")
+		put(true, resume(1))
+		put(false, "b")
+		want("a", `{"type":"resize"}`, "b")
+
+		// Without its answer the connection ends, although the input channel has one
+		p.followState(stDisconnected, is(stDisconnected))
+		p.followState(stConnected, is(stConnected))
+		if err := send(t, p, LabelInput, resumeMsg(2, 2)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(resumeTimeout + time.Second)
+		synctest.Wait()
+		if n := ended.Load(); n != 1 {
+			t.Fatalf("ended %d times", n)
+		}
+
+		// But not for a terminal that was closed meanwhile
+		p.followState(stDisconnected, is(stDisconnected))
+		p.followState(stConnected, is(stConnected))
+		if err := send(t, p, LabelInput, resumeMsg(3, 3)); err != nil {
+			t.Fatal(err)
+		}
+		p.closeTerminal()
+		time.Sleep(resumeTimeout + time.Second)
+		synctest.Wait()
+		if n := ended.Load(); n != 1 {
+			t.Fatalf("ended %d times", n)
+		}
+	})
+}
+
 // An answer whose sequence number does not follow is not used: something before it is missing
 func TestInputHoldAnswerOutOfOrder(t *testing.T) {
 	rec := &recSink{}

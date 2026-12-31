@@ -40,7 +40,7 @@
 - 設定ファイルの所有者が、root でも自分でもない
 - ゲートウェイが使用できない値がある（許可されていない `listen` のアドレス、`rp-id`・`allow-host`・`allow-network` の書き間違い、短すぎる `idle-timeout` など）
 
-Tailscale に接続していない、証明書を読み取れないなど、後で解消する可能性がある場合は、終了コード 1 で終了し、ユーザーユニットが再起動を繰り返します。
+Tailscale に接続していない、証明書を読み取れない、`audit-log`・`cred-dir`・`web` の場所を使用できないなど、後で解消する可能性がある場合は、終了コード 1 で終了し、ユーザーユニットが再起動を繰り返します。
 
 どちらの場合も、ログの `refusing to start` または `cannot start` の行で原因を確認してください。`y2-remote-gateway check-config` を使用すると、ゲートウェイを再起動する前に間違いを見つけられます。
 
@@ -68,7 +68,7 @@ umask 002 の環境で `~/.config/y2-remote` を手動で作成した場合な�
   また、ゲートウェイはこのファイルを使用して起動しません。サービスを開始するか、`-config` で自分のファイルを指定してください
 - `effective.client` は、ログインしたデバイスに渡される値です（キーボードレイアウトと、デバイスの設定の既定値）
 - TLS 証明書も読み込んで確認します
-- 待ち受けは開始せず、動作中のゲートウェイにも影響しません。終了コードが 0 の場合は、その設定で起動できます
+- 待ち受けは開始せず、動作中のゲートウェイにも影響しません。終了コードが 0 の場合は、その設定で起動できます。ただし、`audit-log` と `cred-dir` の場所に書き込めるかどうかは確認しません
 
 ### ゲートウェイのキー
 
@@ -176,6 +176,7 @@ systemctl --user daemon-reload && systemctl --user restart y2-remote-helper.serv
 
 **Ubuntu 26.04 の標準の設定では、この制限は効きません。** サービスは制限のない状態で起動し、ログに 1 行（`has no effect on this system`）が記録されるだけです（0.1.0 以前のドロップインをコピーして使用している場合は、この行も記録されません）。ほかの環境では、サービスがステータス 226/NAMESPACE で起動に失敗することがあります。
 追加した後は、次の最後のコマンドで、制限が効いていることを必ず確認してください。
+`/` がもともと読み取り専用のシステムでは、制限が効いていなくても、この行は記録されず、コマンドの結果も `ro` になります。
 
 次のコマンドは、ソースコードのディレクトリで実行します。パッケージをインストールした場合は、`/usr/share/doc/y2-remote` で実行します。
 
@@ -473,8 +474,10 @@ contrib/system のスクリプトは、これ以外の場所も変更します�
 新しいバージョンの .deb パッケージをインストールしてから、サービスを再起動します。接続中のデバイスは切断されます。
 
 ```sh
-systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service
+systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service
 ```
+
+`y2-remote-shell.service` は、[ターミナル](TERMINAL.ja.md)を開くサービスです。使用していない場合は、何も起こりません。tmux を使用したターミナルの中で動作しているものは、再起動後も続きます。
 
 ゲートウェイとヘルパーは自分のユーザーセッションで動作しているため、パッケージをインストールしても、自動では再起動されません。
 再起動するまでは、古いゲートウェイが新しい Web ページを配信するため、ホストの画面の代わりに通知が表示されることがあります。
@@ -497,7 +500,9 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
    確認待ちのまま進めると、2 で削除した設定を前のバージョンのゲートウェイが後から書き戻し、起動できなくなることがあります
 2. 新しいバージョンにしかない設定を、`gateway.conf` と `helper.conf` から削除します（追加された設定は、変更履歴に記載しています）。
    ゲートウェイとヘルパーは、対応していない設定が残っていると起動しません。その設定の名前は、ログに記録されます。
-   `lock-after-use` を使用していた場合は、作業が終わったら自分でセッションをロックしてください。0.1.0-rc.4 以前のバージョンは、自動ではロックしません
+   `lock-after-use` を使用していた場合は、作業が終わったら自分でセッションをロックしてください。0.1.0-rc.4 以前のバージョンは、自動ではロックしません。
+   [ターミナル](TERMINAL.ja.md)を使用していた場合は、`systemctl --user disable --now y2-remote-shell.service` と `systemctl --user stop y2-remote-terminal.service` で終了します（0.1.0 以前のバージョンには、この機能がありません）。
+   2 つ目のコマンドを実行すると、ターミナルの中で動作しているものも終了します
 3. 前のバージョンのパッケージをインストールし、サービスを再起動します。接続中のデバイスは切断されます
 
    ```sh
@@ -517,7 +522,8 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 
 ```sh
 # 1. y2-remote を使用しているユーザーで、サービスを停止する
-systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service
+systemctl --user disable --now y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service
+systemctl --user stop y2-remote-terminal.service   # ターミナルを使用していた場合だけ。中で動作しているものも終了する
 # 2. パッケージのインストール以外に行った設定を元に戻す（使用したものだけ）
 sudo tailscale serve --https=443 off
 sudo bash /usr/share/y2-remote/contrib/system/teardown-headless-session.sh "$USER"

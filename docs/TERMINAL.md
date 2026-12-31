@@ -25,7 +25,7 @@ A terminal is more powerful than the screen. Whoever opens one can do **everythi
 
 Install `tmux` if a terminal is to go on when the device disconnects. Without it, a terminal ends with the connection.
 
-After changing `listen`, `rp-id`, `allow-host` or `tls-cert`, also restart `y2-remote-shell.service`: it reads them at its start, and refuses the passkeys of an address that it does not know.
+After changing `shell-when-locked`, `cred-dir`, `shell-socket`, `listen`, `rp-id`, `allow-host` or `tls-cert`, also restart `y2-remote-shell.service`: `systemctl --user restart y2-remote-shell.service`. It reads them at its start. Until then it goes on with the old `shell-when-locked`, also when you have removed it, and refuses the passkeys of an address that it does not know. `y2-remotectl shell status` shows whether terminals can be opened while the desktop is locked.
 
 Like the gateway, `y2-remote-shell.service` is started again after a crash, but not after 5 crashes within 10 minutes. Look in its log for the cause, then start it with `systemctl --user start y2-remote-shell.service`.
 
@@ -56,7 +56,7 @@ Press "Terminal" in the bar over the picture, then "Use the passkey". The termin
 
 With a mouse and a keyboard, the terminal works like others: drag to select, Ctrl+Shift+C copies, Ctrl+Shift+V pastes. While the terminal is open, no key goes to the screen of the host, and files dropped on it go nowhere. When it ends, what was printed is removed from the page.
 
-Text of several lines, and text with invisible control characters, is shown before it is pasted; the control characters are taken out.
+Text of several lines, and text with invisible characters, is shown before it is pasted. The invisible characters are taken out: control characters, and those that change the direction of the text or have no width.
 
 ## How it works
 
@@ -74,7 +74,7 @@ Text of several lines, and text with invisible control characters, is shown befo
 
 - The keyboard of the phone itself (and its dictation and other languages) cannot be used in the terminal; it has a keyboard of its own.
 - With tmux, only what is in view can be selected at once.
-- What you type while the connection is interrupted is not sent. The terminal says so.
+- What you type while the connection is interrupted is not sent. The terminal says so. An interruption is noticed after about 5 seconds; what you type in a shorter one arrives late.
 - GNOME also counts as locked while its screen is blank. Typing in the terminal is not activity for the desktop, so a terminal on a computer with a desktop closes when the screen goes blank. What runs in tmux goes on.
 - On a computer without a desktop, an X server that you started yourself (`Xvfb`, VNC) looks like a desktop that does not tell whether it is locked. While it runs, terminals are refused, unless you set `shell-when-locked = true`.
 - If the process of the gateway itself were taken over, it could show you a login and use your answer to open a terminal, or join one that is open. It runs as your user, so it could also do most of what you can without a terminal.

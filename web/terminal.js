@@ -39,9 +39,12 @@
   }
 
   // cleanPaste takes out what could act as a key (control characters) and tells how many there were
+  // Characters that change how the text around them looks (another direction, no width) are taken out, too: what is shown
+  // before it is pasted has to be what the shell gets. The joiner within an emoji stays
   function cleanPaste(raw) {
     const all = [...String(raw).replace(/\r\n?/g, '\n')];
-    const kept = all.filter((c) => { const n = c.codePointAt(0); return c === '\n' || c === '\t' || (n >= 32 && n !== 127 && !(n >= 128 && n < 160)); });
+    const joins = (i) => all[i] === '\u200d' && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f]/u.test(all[i - 1] || '') && /\p{Extended_Pictographic}/u.test(all[i + 1] || '');
+    const kept = all.filter((c, i) => c === '\n' || c === '\t' || !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(c) || joins(i));
     const text = kept.join('').replace(/\n+$/, '');
     return { text, lines: text.split('\n'), removed: all.length - kept.length };
   }
@@ -219,6 +222,10 @@
       away = on;
       if (on && state === 'open') toast(t('No connection. What you type now is not sent.'), 60000);
       else toastEl.hidden = true;
+    }
+    // The gateway dropped what was typed just before the page noticed the interruption
+    function dropped() {
+      if (state === 'open') toast(t('The connection was interrupted. What you typed meanwhile was not sent.'), 5000);
     }
     function send(data) {
       if (closed || state !== 'open' || !ch || ch.readyState !== 'open') return;
@@ -706,7 +713,7 @@
       }, [[t('Go on'), () => { const v = area.value; closeSheet(); askPaste(v); }, 'main'], [t('Cancel'), closeSheet, '']]);
       area.focus();
     }
-    // Several lines, and text that had control characters, are shown before they go
+    // Several lines, and text that had invisible characters, are shown before they go
     function askPaste(raw) {
       const p = cleanPaste(raw);
       if (!p.text || state !== 'open') return;
@@ -714,7 +721,7 @@
       const put = (s) => { closeSheet(); dropSelection(); toBottom(false); term.paste(s); focus(); };
       if (p.lines.length < 2 && !p.removed) { put(p.text); return; }
       sheet(t('Paste {n} lines?', { n: p.lines.length }), (b) => {
-        if (p.removed) b.append(el('p', 'warn', t('{n} invisible control characters were taken out.', { n: p.removed })));
+        if (p.removed) b.append(el('p', 'warn', t('{n} invisible characters were taken out.', { n: p.removed })));
         const pre = el('div', 'preview');
         p.lines.slice(0, 200).forEach((l, i) => { const d = el('div'); d.append(el('i', '', String(i + 1)), document.createTextNode(l || ' ')); pre.append(d); });
         if (p.lines.length > 200) pre.append(el('div', '', '…'));
@@ -798,7 +805,7 @@
     look();
     fit();
     begin();
-    return { connected, interrupted, lost, close };
+    return { connected, interrupted, dropped, lost, close };
   }
 
   const api = { open, reason, cleanPaste, chunks, kindOf, wheel };
