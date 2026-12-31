@@ -74,8 +74,9 @@ const reachJS = `((sa) => {
   const bad = [];
   for (const e of all) {
     for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
-      const b = r(e), q = r(p);
-      if (scrolls(p, 'Y')) p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < q.top ? b.top - q.top - 4 : 0;
+      const b = r(e), q = r(p), bar = document.getElementById('hud-bar');
+      const top = p === hud && !bar.contains(e) ? r(bar).bottom : q.top; // the bar stays at the top
+      if (scrolls(p, 'Y')) p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < top ? b.top - top - 4 : 0;
       if (scrolls(p, 'X')) p.scrollLeft += b.right > q.right ? b.right - q.right + 4 : b.left < q.left ? b.left - q.left - 4 : 0;
     }
     const b = r(e), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
@@ -118,12 +119,12 @@ const scrollKeptJS = `(async () => { const e = document.getElementById(%q); e.sc
     e.scrollTop = 1e6;
     w.textContent = text || 'Locked';
     w.hidden = false;
-    await again();
-    const b = w.getBoundingClientRect(), q = document.getElementById('hud').getBoundingClientRect();
+    await ` + framesJS + `; // (the page need not place its parts for it: the bar may stay as high as it was)
+    const b = w.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
     w.hidden = true;
     w.textContent = text;
     await again();
-    if (!(b.height > 0 && b.top >= q.top - 1 && b.bottom <= q.bottom + 1)) return id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom);
+    if (b.height === 0 || hit !== w) return id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom);
   }
   return 'kept'; })()`
 
@@ -327,8 +328,9 @@ func openReachTab(ctx context.Context, cdp *client, t string) error {
 		if _, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const e = document.getElementById(%q);
 		  for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
 		    if (!/^(auto|scroll)$/.test(getComputedStyle(p).overflowY)) continue;
-		    const b = e.getBoundingClientRect(), q = p.getBoundingClientRect();
-		    p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < q.top ? b.top - q.top - 4 : 0;
+		    const b = e.getBoundingClientRect(), q = p.getBoundingClientRect(), bar = document.getElementById('hud-bar');
+		    const top = p.id === 'hud' && !bar.contains(e) ? bar.getBoundingClientRect().bottom : q.top; // the bar stays at the top
+		    p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < top ? b.top - top - 4 : 0;
 		  } return 'ok'; })()`, id)); err != nil {
 			return err
 		}

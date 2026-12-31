@@ -107,8 +107,9 @@ body.input-active #video {
   max-height: calc(var(--y2-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   border-radius: 6px;
 }
-/* Keep the bar with the grip visible when Details are open and the HUD scrolls */
-#hud[data-layout=free] #hud-bar { position: sticky; top: -6px; background: rgba(0, 0, 0, 0.9); }
+/* Keep the bar with the grip and the warnings visible when Details are open and the HUD scrolls (in the other placements
+   Details scroll by themselves) */
+#hud:is([data-layout=free], [data-layout=overlay]) #hud-bar { position: sticky; top: -6px; z-index: 1; margin: 0 -10px; padding: 0 10px; background: #111; }
 
 /* The grip (drag to move the HUD). No default touch actions (scrolling, zoom) */
 #hud-grip {
