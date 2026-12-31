@@ -1345,6 +1345,7 @@
     const p = window.Y2Layout.pageFitPlace(window.visualViewport, pageFit.hidden);
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
+    $('page-fit-note').hidden = !(terminal && terminal.ends()); // (without tmux on the host)
   }
   if (window.visualViewport) {
     for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
@@ -5233,8 +5234,10 @@
       terminal = window.Y2Terminal.open({
         channel: terminalChannel,
         canConvert: () => termConv,
+        onState: showPageFit,
         onClose: () => {
           terminal = null;
+          showPageFit();
           if (fieldBelow !== null) { autoKbd.field(fieldBelow); fieldBelow = null; }
           termOpen.focus({ preventScroll: true });
           termOpen.blur();

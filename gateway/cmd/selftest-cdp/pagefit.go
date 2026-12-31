@@ -82,7 +82,7 @@ func runPageFit(ctx context.Context, cdp *client) error {
 		return err
 	}
 	// Touch events are given from the corner of the visible part, in the page's pixels (DevTools applies the zoom)
-	if _, err := evaluate(ctx, cdp, `window.__y2Tapped = 'nothing', window.addEventListener('pointerdown', (ev) => { window.__y2Tapped = (ev.target.id || ev.target.nodeName) + ' at ' + ev.clientX + ',' + ev.clientY; }, { capture: true, once: true }),
+	if _, err := evaluate(ctx, cdp, `window.__y2Tapped = 'nothing', window.addEventListener('pointerdown', (ev) => { const e = ev.target.closest('button') || ev.target; window.__y2Tapped = (e.id || e.nodeName) + ' at ' + ev.clientX + ',' + ev.clientY; }, { capture: true, once: true }),
 	  window.__y2Went = 'nowhere', navigation.addEventListener('navigate', (ev) => { window.__y2Went = ev.navigationType + ' ' + (ev.destination.url === location.href.replace(/#.*/, '') ? 'here' : ev.destination.url); ev.preventDefault(); }, { once: true }), 'ok'`); err != nil {
 		return err
 	}

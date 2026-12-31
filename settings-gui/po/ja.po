@@ -53,13 +53,13 @@ msgid "Set Up y2-remote"
 msgstr "y2-remote を使い始める"
 
 msgid "OK"
-msgstr "よい"
+msgstr "OK"
 
 msgid "Please note"
 msgstr "注意"
 
 msgid "To do"
-msgstr "することがあります"
+msgstr "対応が必要"
 
 msgid "Back"
 msgstr "戻る"
@@ -68,151 +68,151 @@ msgid "Next"
 msgstr "次へ"
 
 msgid "Copy"
-msgstr "写す"
+msgstr "コピー"
 
 msgid "Copied"
-msgstr "写しました"
+msgstr "コピーしました"
 
 msgid "Try Again"
-msgstr "もう一度"
+msgstr "再試行"
 
 msgid "Finish"
-msgstr "終わる"
+msgstr "完了"
 
 msgid "This did not work"
-msgstr "うまくいきませんでした"
+msgstr "問題が発生しました"
 
 msgid "Use this computer from your phone or another computer"
-msgstr "このパソコンを、電話や別のパソコンから使えるようにします"
+msgstr "このコンピューターを、スマートフォンや別のコンピューターから使えるようにします"
 
 msgid "Answer a few questions and the settings are made for you. It takes about ten minutes."
-msgstr "選んでいくと、必要な設定を作ります。10 分ほどかかります。"
+msgstr "いくつかの項目を選択すると、必要な設定を作成します。10 分ほどかかります。"
 
 msgid "Nothing changes until you press \"Write and Start\"."
-msgstr "「書いて、始める」を押すまで、何も変わりません。"
+msgstr "「書き込んで開始」を押すまで、何も変更しません。"
 
 msgid "What this guide does"
-msgstr "この案内がすること"
+msgstr "この案内で行うこと"
 
 msgid "It writes your own settings files and starts your own services. You see everything before it is written."
-msgstr "自分の設定ファイルを書き、自分のサービスを始めます。書く前に、中身をすべて見せます。"
+msgstr "あなたのユーザーの設定ファイルを作成し、サービスを起動します。書き込む前に、内容をすべて表示します。"
 
 msgid "What it does not do"
-msgstr "しないこと"
+msgstr "行わないこと"
 
 msgid "It never uses administrator rights. Where they are needed it shows you the command, for you to check and run yourself."
-msgstr "管理者の権限は使いません。要るときはコマンドを見せるので、確かめて自分で実行してください。"
+msgstr "管理者権限は使用しません。必要な場合はコマンドを表示するので、内容を確認して、自分で実行してください。"
 
 msgid "Looking at this computer…"
-msgstr "このパソコンの様子を見ています…"
+msgstr "このコンピューターの状態を確認しています…"
 
 msgid "y2-remote is already running"
-msgstr "y2-remote は、もう動いています"
+msgstr "y2-remote は、すでに動作しています"
 
 msgid "Its settings are not changed here, so that devices that are connected stay connected. You can add a device, or change the settings in the settings window."
-msgstr "つながっている端末が切れないように、ここでは設定を変えません。端末を足すことはできます。設定は、設定の画面で変えてください。"
+msgstr "接続中のデバイスが切断されないように、ここでは設定を変更しません。デバイスの追加はできます。設定は、設定アプリで変更してください。"
 
 msgid "Add a Device"
-msgstr "端末を足す"
+msgstr "デバイスを追加"
 
 msgid "Open Settings"
 msgstr "設定を開く"
 
 msgid "How should your devices connect?"
-msgstr "どうやってつなぎますか"
+msgstr "どの方法で接続しますか"
 
 msgid "Tailscale (recommended)"
-msgstr "Tailscale（おすすめ）"
+msgstr "Tailscale（推奨）"
 
 msgid "Works away from home too. Only devices in your own Tailscale network can connect; they need Tailscale as well."
-msgstr "家の外からも使えます。使えるのは、自分の Tailscale に入っている端末だけです。端末の側にも Tailscale が要ります。"
+msgstr "外出先からも使えます。接続できるのは、自分の Tailscale ネットワークのデバイスだけです。デバイスにも Tailscale が必要です。"
 
 msgid "Only on this Wi-Fi"
 msgstr "この Wi-Fi の中だけ"
 
 msgid "Only on this wired network"
-msgstr "この有線のネットワークの中だけ"
+msgstr "この有線 LAN の中だけ"
 
 msgid "Your own VPN"
 msgstr "自分の VPN"
 
 msgid "Needs a certificate for a domain of your own."
-msgstr "自分のドメインの証明書が要ります。"
+msgstr "自分のドメインの証明書が必要です。"
 
 msgid "Not possible now: {reason}"
-msgstr "いまは使えません：{reason}"
+msgstr "現在使用できません：{reason}"
 
 msgid "None of these can be used now. Install Tailscale or connect to a network, then go back and try again."
-msgstr "いま使えるものがありません。Tailscale を入れるか、ネットワークにつないでから、戻ってやり直してください。"
+msgstr "現在使用できる方法がありません。Tailscale をインストールするか、ネットワークに接続してから、戻ってやり直してください。"
 
 msgid "The name of this computer becomes public"
-msgstr "このパソコンの名前が公開されます"
+msgstr "このコンピューターの名前が公開されます"
 
 msgid "For the HTTPS certificate, the name that Tailscale gives this computer is put in a public log, and cannot be removed from it. If it says something that others should not read, rename the computer in Tailscale first."
-msgstr "HTTPS の証明書を作ると、Tailscale でのこのパソコンの名前が公開の記録に残り、消せません。人に見られて困る名前なら、先に Tailscale で名前を変えてください。"
+msgstr "HTTPS の証明書を取得すると、Tailscale でのこのコンピューターの名前が公開ログに記録され、削除できません。公開したくない情報が名前に含まれている場合は、先に Tailscale で名前を変更してください。"
 
 msgid "Every device on this network can reach the login page"
-msgstr "このネットワークのすべての機器が、ログインの画面まで届きます"
+msgstr "このネットワークのすべての機器が、ログイン画面にアクセスできます"
 
 msgid "Only devices with a registered passkey get in. Still, do not use a network that guests or people you do not trust also use."
-msgstr "入れるのは、パスキーを登録した端末だけです。それでも、来客や、信頼できない人も使うネットワークでは使わないでください。"
+msgstr "ログインできるのは、パスキーを登録したデバイスだけです。それでも、来客や、信頼できない人も使うネットワークでは使用しないでください。"
 
 msgid "Name of this computer in your domain (such as host1.example.net)"
-msgstr "自分のドメインでの、このパソコンの名前（例：host1.example.net）"
+msgstr "自分のドメインでの、このコンピューターの名前（例：host1.example.net）"
 
 msgid "The name must lead to this computer, and the certificate must be in /etc/y2-remote/tls/."
-msgstr "DNS で、この名前がこのパソコンのアドレスになるようにしてください。証明書は /etc/y2-remote/tls/ に置きます。"
+msgstr "DNS で、この名前をこのコンピューターのアドレスに向けてください。証明書は /etc/y2-remote/tls/ に置いてください。"
 
 msgid "How to Get a Certificate"
-msgstr "証明書の用意のしかた"
+msgstr "証明書の取得方法"
 
 msgid "I have read this and want to go on"
-msgstr "読みました。これで進めます"
+msgstr "内容を確認しました。続けます"
 
 msgid "Which screen do you want to use?"
-msgstr "どの画面を使いますか"
+msgstr "どの画面を使用しますか"
 
 msgid "Your usual desktop"
-msgstr "いつもの画面"
+msgstr "普段使用しているデスクトップ"
 
 msgid "What you see on this computer now. Others in front of it see what you do. It stops working while the screen is locked, and GNOME locks it after a few minutes without activity."
-msgstr "いま見ている画面を、そのまま使います。操作の様子は、このパソコンの前にいる人にも見えます。画面がロックされている間は使えません。GNOME は、何もしないと数分でロックします。"
+msgstr "現在表示している画面を、そのまま使用します。操作の様子は、このコンピューターの前にいる人にも見えます。画面がロックされている間は使用できません。GNOME は、操作がないと数分で画面をロックします。"
 
 msgid "A separate session"
-msgstr "遠隔専用の画面"
+msgstr "リモート専用の画面（ヘッドレスセッション）"
 
 msgid "Not visible on the screen of this computer, and it can be unlocked from the device. An administrator has to set it up once."
-msgstr "このパソコンの画面には出ません。ロックは端末から外せます。はじめに 1 回、管理者の作業が要ります。"
+msgstr "このコンピューターの画面には表示されません。ロックはデバイスから解除できます。最初に 1 回、管理者による設定が必要です。"
 
 msgid "Will you also use this computer when you are not in front of it?"
-msgstr "このパソコンの前にいないときにも使いますか"
+msgstr "このコンピューターの前にいないときにも使用しますか"
 
 msgid "Yes, from other places too"
-msgstr "はい。離れた所からも使う"
+msgstr "はい。離れた場所からも使用する"
 
 msgid "Also when nobody has unlocked its screen, or when it has just been started."
-msgstr "だれも画面のロックを外していないときや、起動した直後にも使えます。"
+msgstr "画面のロックが解除されていないときや、起動した直後にも使用できます。"
 
 msgid "No, only while I am near it"
-msgstr "いいえ。近くにいるときだけ"
+msgstr "いいえ。近くにいるときだけ使用する"
 
 msgid "For example from the sofa, with its screen unlocked."
-msgstr "画面のロックを外したまま、ソファから使うときなど。"
+msgstr "画面のロックを解除したまま、ソファから使うときなど。"
 
 msgid "The screen that your devices show"
-msgstr "端末に出す画面"
+msgstr "デバイスに表示する画面"
 
 msgid "{choice} (recommended)"
-msgstr "{choice}（おすすめ）"
+msgstr "{choice}（推奨）"
 
 msgid "Step {n} of {all}: {name}"
-msgstr "{all} 段の {n}：{name}"
+msgstr "手順 {n}/{all}：{name}"
 
 msgid "About this guide"
 msgstr "この案内について"
 
 msgid "Network"
-msgstr "つなぎ方"
+msgstr "接続方法"
 
 msgid "Screen"
 msgstr "画面"
@@ -221,82 +221,82 @@ msgid "Preparation"
 msgstr "準備"
 
 msgid "Settings files"
-msgstr "設定のファイル"
+msgstr "設定ファイル"
 
 msgid "Device"
-msgstr "端末"
+msgstr "デバイス"
 
 msgid "Go On"
-msgstr "続きから"
+msgstr "続ける"
 
 msgid "Go on where you stopped"
-msgstr "前の続きから始められます"
+msgstr "前回の続きから再開できます"
 
 msgid "Your answers from last time are kept on this computer. This computer is looked at again."
-msgstr "前に選んだ答えは、このパソコンに残っています。パソコンの状態は、もう一度調べます。"
+msgstr "前回選択した内容は、このコンピューターに保存されています。コンピューターの状態は、もう一度確認します。"
 
 msgid "Start Over"
-msgstr "はじめからやり直す"
+msgstr "最初からやり直す"
 
 msgid "You can close the window and go on later."
 msgstr "ウィンドウを閉じて、後で続けることもできます。"
 
 msgid "What it changes: {text}"
-msgstr "変わること：{text}"
+msgstr "変更される内容：{text}"
 
 msgid "To undo it: {how}"
 msgstr "元に戻すには：{how}"
 
 msgid "Connects this computer to your Tailscale network."
-msgstr "このパソコンを、自分の Tailscale のネットワークにつなぎます。"
+msgstr "このコンピューターを、自分の Tailscale ネットワークに接続します。"
 
 msgid "Tailscale answers on port 443, for your own devices only, and passes them on to the gateway."
-msgstr "Tailscale が 443 番のポートで自分の端末からの接続だけを受け、ゲートウェイに渡します。"
+msgstr "Tailscale が、ポート 443 で自分のデバイスからの接続だけを受け付け、ゲートウェイに転送します。"
 
 msgid "What Tailscale publishes on this port is no longer reachable, neither from the internet nor from your own network."
-msgstr "Tailscale がこのポートで公開しているものに、インターネットからも自分のネットワークからもつながらなくなります。"
+msgstr "Tailscale がこのポートで公開しているものに、インターネットからも自分のネットワークからも接続できなくなります。"
 
 msgid "If it runs in a terminal, stop it there with Ctrl+C."
-msgstr "端末で動かしている場合は、その端末で Ctrl+C を押して止めてください。"
+msgstr "ターミナルで実行している場合は、そのターミナルで Ctrl+C を押して停止してください。"
 
 msgid "Tailscale makes the gateway public on the internet (Funnel). Turn that off first."
-msgstr "Tailscale がゲートウェイをインターネットに公開しています（Funnel）。先に止めてください。"
+msgstr "Tailscale がゲートウェイをインターネットに公開しています（Funnel）。先に停止してください。"
 
 msgid "Tailscale publishes something else on the internet (Funnel)"
 msgstr "Tailscale が、ほかのものをインターネットに公開しています（Funnel）"
 
 msgid "It does not lead to y2-remote."
-msgstr "y2-remote にはつながっていません。"
+msgstr "y2-remote には接続されません。"
 
 msgid "A change made in the settings window or with y2-remotectl was not confirmed"
-msgstr "設定の画面か y2-remotectl で行った変更が、確かめ待ちのまま残っています"
+msgstr "設定アプリか y2-remotectl で行った変更が、確定待ちのまま残っています"
 
 msgid "The gateway would take it back when it starts, and with it what this guide writes. This command takes it back now."
-msgstr "このままでは、ゲートウェイが始まるときにその変更を取り消し、この案内が書いた設定も元に戻します。次のコマンドで、先に取り消してください。"
+msgstr "このままでは、ゲートウェイの起動時にその変更が取り消され、この案内で書き込む設定も元に戻ります。次のコマンドで、先に取り消してください。"
 
 msgid "{path} contains characters that cannot be shown. Remove them in an editor first."
-msgstr "{path} に、表示できない文字が入っています。先にエディターで取り除いてください。"
+msgstr "{path} に、表示できない文字が含まれています。先にエディターで取り除いてください。"
 
 msgid "Tailscale has changed since the last check: {text}"
-msgstr "調べた後に、Tailscale の状態が変わりました：{text}"
+msgstr "確認した後に、Tailscale の状態が変わりました：{text}"
 
 msgid "The gateway started with other settings than the ones shown, so it was stopped again. What differs: {keys}"
-msgstr "ゲートウェイが、お見せしたものと違う設定で始まったので、止めました。違う項目：{keys}"
+msgstr "ゲートウェイが、表示した内容と異なる設定で起動したため、停止しました。異なる項目：{keys}"
 
 msgid "This code is too old. Press \"New Code\"."
-msgstr "この符号は期限が切れました。「新しい符号」を押してください。"
+msgstr "このコードは有効期限が切れました。「新しいコード」を押してください。"
 
 msgid "publish it again the way you did before"
-msgstr "前と同じ方法で、もう一度公開します"
+msgstr "以前と同じ方法で、もう一度公開します"
 
 msgid "The firewall lets this one network reach this port."
-msgstr "ファイアウォールが、このネットワークからこのポートへの接続だけを通します。"
+msgstr "ファイアウォールで、このネットワークからこのポートへの接続だけを許可します。"
 
 msgid "From now on, a session for you without a screen starts with this computer, and again after you log out at its screen."
-msgstr "これからは、モニターを使わない自分用のセッションが、パソコンの起動のときと、パソコンの前でログアウトした後に始まります。"
+msgstr "以後、モニターを使わない自分用のセッションが、コンピューターの起動時と、コンピューターの前でログアウトした後に開始されます。"
 
 msgid "Your services start with this computer, not only when you log in."
-msgstr "ログインしたときだけでなく、パソコンの起動のときにもサービスが始まります。"
+msgstr "ログインしたときだけでなく、コンピューターの起動時にもサービスが起動します。"
 
 msgid "Look for the Cause"
 msgstr "原因を調べる"
@@ -305,116 +305,116 @@ msgid "What the gateway finds"
 msgstr "ゲートウェイが調べた結果"
 
 msgid "You can also run this in a terminal at any time:"
-msgstr "同じことは、いつでもターミナルで調べられます："
+msgstr "同じ確認は、いつでもターミナルで実行できます："
 
 msgid "If it stops working"
-msgstr "うまく動かなくなったら"
+msgstr "接続できなくなった場合"
 
 msgid "The gateway can look for the cause and say what to do. It only looks and changes nothing."
-msgstr "ゲートウェイが原因を調べて、することを示します。調べるだけで、何も変えません。"
+msgstr "ゲートウェイが原因を調べて、対処方法を表示します。調べるだけで、何も変更しません。"
 
 msgid "Checking…"
-msgstr "調べています…"
+msgstr "確認しています…"
 
 msgid "{n} thing left to prepare"
 msgid_plural "{n} things left to prepare"
-msgstr[0] "あと {n} つ、準備が要ります"
+msgstr[0] "あと {n} 件の準備が必要です"
 
 msgid "Everything is ready"
 msgstr "準備ができています"
 
 msgid "Check Again"
-msgstr "もう一度調べる"
+msgstr "もう一度確認"
 
 msgid "Open the Website"
-msgstr "ページを開く"
+msgstr "Web サイトを開く"
 
 msgid "Ready to start with this"
-msgstr "この内容で始めます"
+msgstr "この内容で開始します"
 
 msgid "Write and Start"
-msgstr "書いて、始める"
+msgstr "書き込んで開始"
 
 msgid "To stop here, go back or close the window."
-msgstr "やめるときは、戻るか、ウィンドウを閉じてください。"
+msgstr "中止する場合は、戻るか、ウィンドウを閉じてください。"
 
 msgid "Some passkeys will not work any more"
-msgstr "使えなくなるパスキーがあります"
+msgstr "使用できなくなるパスキーがあります"
 
 msgid "There are passkeys for {name}. They work only with that name, so register your devices again."
-msgstr "{name} で登録したパスキーがあります。その名前でしか使えないので、端末をもう一度登録してください。"
+msgstr "{name} で登録したパスキーがあります。その名前でしか使用できないため、デバイスをもう一度登録してください。"
 
 msgid "This file is removed. A copy is kept next to it."
-msgstr "このファイルは消します。写しを同じ場所に残します。"
+msgstr "このファイルは削除します。コピーを同じ場所に残します。"
 
 msgid "This is the whole new file. The present one is kept next to it, with the date in its name."
-msgstr "新しいファイルの全体です。いまのファイルは、日時を付けて同じ場所に残します。"
+msgstr "新しいファイルの全体です。現在のファイルは、名前に日時を付けて同じ場所に残します。"
 
 msgid "The settings files are already as they should be."
-msgstr "設定ファイルは、もうこのとおりになっています。"
+msgstr "設定ファイルは、すでにこの内容になっています。"
 
 msgid "Services that start"
-msgstr "始めるサービス"
+msgstr "起動するサービス"
 
 msgid "They also start each time you log in. To keep them running while you are logged out, run this command:"
-msgstr "次にログインしたときも、自動で始まります。ログアウトしている間も動かすには、次のコマンドを実行してください。"
+msgstr "次にログインしたときも、自動的に起動します。ログアウトしている間も動作させるには、次のコマンドを実行してください。"
 
 msgid "Starting…"
-msgstr "始めています…"
+msgstr "起動しています…"
 
 msgid "Making a registration code…"
-msgstr "登録の符号を作っています…"
+msgstr "登録用のコードを作成しています…"
 
 msgid "Scan this with your device"
-msgstr "使う端末で読み取ってください"
+msgstr "使用するデバイスで読み取ってください"
 
 msgid "Use the camera of the device that you want to connect from. It must be in the same network as you chose (for Tailscale: Tailscale is on). It then asks you to make a passkey."
-msgstr "つなぐ端末のカメラで読み取ります。端末は、選んだネットワークにつないでおいてください（Tailscale なら、オンにしておきます）。そのあと、端末でパスキーを作ります。"
+msgstr "接続に使うデバイスのカメラで読み取ります。デバイスは、選択したネットワークに接続しておいてください（Tailscale の場合は、オンにしておきます）。その後、デバイスでパスキーを作成します。"
 
 msgid "New Code"
-msgstr "新しい符号"
+msgstr "新しいコード"
 
 msgid "Waiting for the device"
-msgstr "端末を待っています"
+msgstr "デバイスを待っています"
 
 msgid "It works once, for ten minutes. Whoever scans it can register, so do not show it to anyone else."
-msgstr "使えるのは 1 回だけ、10 分までです。読み取った人が登録できてしまうので、ほかの人に見せないでください。"
+msgstr "使用できるのは 1 回だけで、有効期限は 10 分です。読み取った人が登録できるため、ほかの人に見せないでください。"
 
 msgid "If it does not scan or open"
-msgstr "読み取れない・開けないとき"
+msgstr "読み取れない場合・開けない場合"
 
 msgid "The first time, the page may take a minute to open."
-msgstr "はじめの 1 回は、開くまで 1 分ほどかかることがあります。"
+msgstr "初回は、開くまで 1 分ほどかかることがあります。"
 
 msgid "You can also copy the address to the device. It is as secret as the code."
-msgstr "アドレスを端末に写して開くこともできます。アドレスも、ほかの人に見せないでください。"
+msgstr "アドレスをデバイスにコピーして開くこともできます。アドレスも、ほかの人に見せないでください。"
 
 msgid "Copy the Address"
-msgstr "アドレスを写す"
+msgstr "アドレスをコピー"
 
 msgid "The passkey is registered. Now log in on the device."
-msgstr "パスキーを登録しました。端末でログインしてください。"
+msgstr "パスキーを登録しました。デバイスでログインしてください。"
 
 msgid "Connected"
-msgstr "つながりました"
+msgstr "接続しました"
 
 msgid "The device receives the screen. From now on, just open this address:"
-msgstr "端末が画面を受け取っています。次からは、このアドレスを開くだけです。"
+msgstr "デバイスに画面が表示されています。次回からは、このアドレスを開くだけです。"
 
 msgid "Adding and removing devices"
-msgstr "端末を足す・外す"
+msgstr "デバイスの追加と削除"
 
 msgid "To add another device, open this guide again. To remove one, open the address above with \"admin\" at its end, on the first device. If you lose a device, do that at once."
-msgstr "足すときは、この案内をもう一度開いてください。外すときは、はじめに登録した端末で、上のアドレスの最後に admin を付けて開きます。端末をなくしたら、すぐに外してください。"
+msgstr "追加するときは、この案内をもう一度開いてください。削除するときは、最初に登録したデバイスで、上のアドレスの末尾に admin を付けて開きます。デバイスを紛失した場合は、すぐに削除してください。"
 
 msgid "QR code for registration"
 msgstr "登録用の QR コード"
 
 msgid "{path} is not a regular file; the guide does not change it"
-msgstr "{path} は普通のファイルではないので、案内では変えません"
+msgstr "{path} は通常のファイルではないため、この案内では変更しません"
 
 msgid "Cannot read {path}: {error}"
-msgstr "{path} を読めません：{error}"
+msgstr "{path} を読み取れません：{error}"
 
 msgid "{command} did not answer"
 msgstr "{command} が応答しません"
@@ -423,64 +423,64 @@ msgid "Tailscale does not answer: {error}"
 msgstr "Tailscale が応答しません：{error}"
 
 msgid "Tailscale is not on this computer"
-msgstr "このパソコンに Tailscale が入っていません"
+msgstr "このコンピューターに Tailscale がインストールされていません"
 
 msgid "Install it as its website describes, and log in."
-msgstr "公式のページの手順で入れて、ログインしてください。"
+msgstr "公式サイトの手順でインストールして、ログインしてください。"
 
 msgid "Tailscale is not connected"
-msgstr "Tailscale につながっていません"
+msgstr "Tailscale に接続していません"
 
 msgid "Log in, or switch it on."
 msgstr "ログインするか、オンにしてください。"
 
 msgid "Tailscale is connected"
-msgstr "Tailscale につながっています"
+msgstr "Tailscale に接続しています"
 
 msgid "MagicDNS is off in Tailscale"
-msgstr "Tailscale の MagicDNS が切れています"
+msgstr "Tailscale の MagicDNS がオフになっています"
 
 msgid "Turn it on in the admin console of Tailscale."
 msgstr "Tailscale の管理画面でオンにしてください。"
 
 msgid "HTTPS certificates are off in Tailscale"
-msgstr "Tailscale の HTTPS 証明書が切れています"
+msgstr "Tailscale の HTTPS 証明書がオフになっています"
 
 msgid "Turn them on in the admin console of Tailscale."
 msgstr "Tailscale の管理画面で、HTTPS 証明書をオンにしてください。"
 
 msgid "Tailscale can provide a certificate for {name}"
-msgstr "Tailscale で {name} の証明書を作れます"
+msgstr "Tailscale で {name} の証明書を取得できます"
 
 msgid "Tailscale does not tell what it serves"
-msgstr "Tailscale の公開の設定を読めません"
+msgstr "Tailscale の公開の設定を取得できません"
 
 msgid "Tailscale makes this computer's page public on the internet (Funnel)"
-msgstr "Tailscale の Funnel で、このパソコンのページがインターネットに公開されています"
+msgstr "Tailscale の Funnel で、このコンピューターのページがインターネットに公開されています"
 
 msgid "Turn Funnel off first: y2-remote is not meant to be reachable from the internet."
-msgstr "先に Funnel を切ってください。y2-remote は、インターネットから届く所には置きません。"
+msgstr "先に Funnel をオフにしてください。y2-remote は、インターネットに公開して使うものではありません。"
 
 msgid "Tailscale provides HTTPS for the gateway"
-msgstr "Tailscale が HTTPS を受け持っています"
+msgstr "Tailscale がゲートウェイの HTTPS を提供しています"
 
 msgid "Tailscale already uses port 443 for something else"
-msgstr "Tailscale の 443 番を、ほかのものが使っています"
+msgstr "Tailscale のポート 443 は、ほかの用途で使用されています"
 
 msgid "The guide cannot set this up next to it. See what it is, and choose another network or remove it."
-msgstr "案内では、並べて設定できません。何が使っているかを次のコマンドで確かめて、別のつなぎ方を選ぶか、それを外してください。"
+msgstr "この案内では、同時に使う設定はできません。何が使用しているかを次のコマンドで確認して、別の接続方法を選ぶか、その設定を削除してください。"
 
 msgid "Tailscale does not provide HTTPS for the gateway yet"
-msgstr "Tailscale で HTTPS を受け持つ設定が、まだありません"
+msgstr "Tailscale でゲートウェイの HTTPS を提供する設定が、まだありません"
 
 msgid "This command makes the page available inside your own Tailscale network, not on the internet."
-msgstr "次のコマンドで、自分の Tailscale の中にだけ公開します。インターネットには公開しません。"
+msgstr "次のコマンドで、自分の Tailscale ネットワークの中にだけ公開します。インターネットには公開しません。"
 
 msgid "The gateway does not accept these settings"
-msgstr "この設定では、ゲートウェイが動きません"
+msgstr "この設定では、ゲートウェイは起動しません"
 
 msgid "Another program uses the port. Stop it, or set up y2-remote by hand with other ports."
-msgstr "ほかのプログラムがこのポートを使っています。それを止めるか、別のポートを使う設定を手で書いてください。"
+msgstr "ほかのプログラムがこのポートを使用しています。そのプログラムを停止するか、別のポートを使う設定を手動で書いてください。"
 
 msgid "This is a GNOME desktop that can be shared"
 msgstr "GNOME の画面を共有できます"
@@ -489,37 +489,37 @@ msgid "This desktop cannot be shared"
 msgstr "この画面は共有できません"
 
 msgid "Log in to GNOME (Wayland) on this computer, and open the guide there."
-msgstr "このパソコンで GNOME（Wayland）にログインし、そこで案内を開いてください。"
+msgstr "このコンピューターで GNOME（Wayland）にログインし、そこで案内を開いてください。"
 
 msgid "The separate session is set up"
-msgstr "遠隔専用の画面の準備ができています"
+msgstr "リモート専用の画面の準備ができています"
 
 msgid "The separate session is not set up"
-msgstr "遠隔専用の画面の準備ができていません"
+msgstr "リモート専用の画面の準備ができていません"
 
 msgid "This changes system settings. Read first what changes: {path}"
-msgstr "パソコン全体の設定を変えます。先に、何が変わるかを読んでください：{path}"
+msgstr "システム全体の設定を変更します。先に、変更される内容をお読みください：{path}"
 
 msgid "The name of this computer is not valid"
-msgstr "このパソコンの名前が正しくありません"
+msgstr "このコンピューターの名前が正しくありません"
 
 msgid "The gateway is running now. Change its settings in the settings window."
-msgstr "ゲートウェイがもう動いています。設定は、設定の画面で変えてください。"
+msgstr "ゲートウェイはすでに動作しています。設定は、設定アプリで変更してください。"
 
 msgid "{path} was changed meanwhile. Go back and look at it again."
-msgstr "見ている間に {path} が変わりました。戻って、もう一度中身を確かめてください。"
+msgstr "表示している間に {path} が変更されました。戻って、内容をもう一度確認してください。"
 
 msgid "Cannot write the settings: {error}"
-msgstr "設定を書けません：{error}"
+msgstr "設定を書き込めません：{error}"
 
 msgid "The services could not be started: {error}"
-msgstr "サービスを始められません：{error}"
+msgstr "サービスを起動できません：{error}"
 
 msgid "The gateway does not answer. Its messages: {command}"
-msgstr "ゲートウェイが応答しません。ゲートウェイのログは、次のコマンドで見られます：{command}"
+msgstr "ゲートウェイが応答しません。ゲートウェイのログは、次のコマンドで確認できます：{command}"
 
 msgid "No registration code: {error}"
-msgstr "登録の符号を作れません：{error}"
+msgstr "登録用のコードを作成できません：{error}"
 
 # ---- Window ----
 
