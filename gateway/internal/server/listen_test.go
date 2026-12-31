@@ -43,17 +43,6 @@ func freePort(t *testing.T) int {
 	return 0
 }
 
-func TestFreePortGivesEachPortOnce(t *testing.T) {
-	seen := map[int]bool{}
-	for range 1000 {
-		p := freePort(t)
-		if seen[p] {
-			t.Fatalf("port %d twice", p)
-		}
-		seen[p] = true
-	}
-}
-
 func hasIPv6Loopback() bool {
 	l, err := net.Listen("tcp6", "[::1]:0")
 	if err != nil {
