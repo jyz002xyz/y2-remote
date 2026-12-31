@@ -853,6 +853,9 @@ func runTouch(ctx context.Context, cdp *client, lines <-chan string, url, fault 
 		return runBigKeys(ctx, cdp, lines)
 	}
 	if fault == "" {
+		if err := runPageFit(ctx, cdp); err != nil {
+			return err
+		}
 		if err := runKeyrow(ctx, cdp, lines); err != nil {
 			return err
 		}
