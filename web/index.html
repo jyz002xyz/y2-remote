@@ -26,7 +26,7 @@
      before disconnecting for inactivity -->
 <div id="toast" role="status" hidden></div>
 <!-- While the browser has zoomed the whole page (it should not; app.js, showPageFit): the way back -->
-<button id="page-fit" type="button" tabindex="-1" hidden><span data-i18n>Reset page size</span><small id="page-fit-note" hidden data-i18n>The open terminal will end</small></button>
+<button id="page-fit" type="button" tabindex="-1" hidden><span data-i18n>Reset page size</span><small id="page-fit-note" hidden data-i18n>The open terminal will end</small><small id="page-fit-sure" hidden data-i18n>Press again to end the terminal</small></button>
 <!-- While the browser asks whether the page may read the clipboard: what to press; and "Try again" when the clipboard
      could not be read (web/clipboard.js createAsk; placeAsk in app.js keeps it away from the browser's bubble) -->
 <div id="clip-hint" role="status" hidden></div>
@@ -89,9 +89,12 @@
      they appear at the top edge of the visible area (#toast) and go away by themselves -->
 <aside id="hud" data-layout="overlay" aria-live="polite">
   <div id="hud-bar" class="bar">
+    <!-- These two must be seen however far the HUD is scrolled (.keep in style.css). Where there is no room for both, the
+         status line goes behind the warning (holdBar in app.js) -->
     <!-- Warning shown all the time while the clipboard method is in use (it is in the bar, so it is visible even with
          the panel closed) -->
-    <div id="tm-warning" role="alert" hidden data-i18n>This overwrites the clipboard. Do not type passwords</div>
+    <div id="hud-warn" class="keep"><div id="tm-warning" role="alert" hidden data-i18n>This overwrites the clipboard. Do not type passwords</div></div>
+    <div id="hud-status" class="keep">
     <!-- Grip: dragging here moves the whole HUD (the finger movement is not sent to the host).
          The status line: connection, frame rate and host OS in one short line; pressing it opens the Status tab -->
     <div class="status"><span id="hud-grip" role="button" aria-label="Move the HUD (drag)" title="Drag to move the HUD" data-i18n-attr="aria-label,title">⠿</span><button
@@ -103,6 +106,7 @@
       <span id="st-scene" class="scene" hidden></span>
       <!-- While the computer's sound arrives (web/sound.js); a tap stops it -->
       <button id="st-sound" type="button" hidden title="The sound of the computer is on. Press to stop it" data-i18n data-i18n-attr="title">Sound on</button></div>
+    </div>
     <!-- What the host clipboard has, when it needs a tap: "Copy to this device" (browsers that cannot copy
          automatically, e.g. Safari) or "Download" (files; never automatic). web/clipboard.js -->
     <div id="clip-bar" class="clip-bar" hidden><span id="clip-avail"></span>

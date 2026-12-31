@@ -39,6 +39,20 @@ func runSound(ctx context.Context, cdp *client, lines <-chan string) error {
 			return ctx.Err()
 		}
 	}
+	// until waits for what good asks for, for up to 10 seconds: on a slow machine the sound starts late
+	until := func(good func(soundStats) bool) (s soundStats, ok bool, err error) {
+		for end := time.Now().Add(10 * time.Second); ; {
+			if s, err = stats(); err != nil || good(s) {
+				return s, err == nil, err
+			}
+			if time.Now().After(end) {
+				return s, false, nil
+			}
+			if err = wait(200 * time.Millisecond); err != nil {
+				return s, false, err
+			}
+		}
+	}
 	click := func(id string) error { // as a person does: without a gesture the browser refuses to play
 		_, err := cdp.call(ctx, "Runtime.evaluate", map[string]any{"expression": `document.getElementById('` + id + `').click()`, "userGesture": true})
 		return err
@@ -64,14 +78,13 @@ func runSound(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := state("true"); err != nil {
 		return err
 	}
-	if err := wait(3 * time.Second); err != nil {
-		return err
-	}
-	a, err := stats()
+	a, ok, err := until(func(a soundStats) bool {
+		return a.Packets >= 100 && a.Energy > 0 && a.Mark && a.Playing && math.Abs(a.Hz-440) <= 30 && a.Frames > s.Frames+30
+	})
 	if err != nil {
 		return err
 	}
-	if a.Packets < 100 || a.Energy <= 0 || !a.Mark || !a.Playing || math.Abs(a.Hz-440) > 30 || a.Frames <= s.Frames+30 {
+	if !ok {
 		return fmt.Errorf("[sound] the tone should be heard, with its mark and a moving picture: %+v (before: %+v)", a, s)
 	}
 	fmt.Printf("  ✔ [sound] a tone of %.0f Hz (%.0f packets, %.0f lost), and the picture goes on\n", a.Hz, a.Packets, a.Lost)
@@ -114,13 +127,10 @@ func runSound(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := state("true"); err != nil {
 		return err
 	}
-	if err := wait(2 * time.Second); err != nil {
+	if s, ok, err = until(func(s soundStats) bool { return s.Packets >= 50 && s.Mark && s.Playing }); err != nil {
 		return err
 	}
-	if s, err = stats(); err != nil {
-		return err
-	}
-	if s.Packets < 50 || !s.Mark || !s.Playing {
+	if !ok {
 		return fmt.Errorf("[sound] it should go on after connecting again: %+v", s)
 	}
 	fmt.Println("  ✔ [sound] it goes on after connecting again")

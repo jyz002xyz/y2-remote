@@ -1341,20 +1341,44 @@
   // connection starts again. Nothing gentler helped in Safari: not limits in the viewport meta element, not the focus in a
   // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
+  let fitAsked = 0, fitTimer = 0; // when it was pressed once although a terminal would end with the page
   function showPageFit() {
     const p = window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
+    const ends = !!(terminal && terminal.ends()); // (without tmux on the host)
+    if (!p || !ends) fitAsked = 0;
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
-    $('page-fit-note').hidden = !(terminal && terminal.ends()); // (without tmux on the host)
+    $('page-fit-note').hidden = !ends || !!fitAsked;
+    $('page-fit-sure').hidden = !fitAsked;
+  }
+  // The button comes up by itself, maybe under a finger that types: it takes a second press, for a while, to end a
+  // terminal. That is at least a second later: whoever goes on typing there has to read it first
+  function fitSure() {
+    if (!(terminal && terminal.ends())) return true;
+    const now = performance.now();
+    if (fitAsked) return now - fitAsked >= 1000;
+    fitAsked = now;
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(() => { fitAsked = 0; showPageFit(); }, 5000);
+    showPageFit();
+    return false;
   }
   if (window.visualViewport) {
-    for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
-    for (const t of ['resize', 'pageshow']) window.addEventListener(t, showPageFit);
+    // In the next frame: while the device is turned, the two widths may change one after the other
+    let queued = false;
+    const later = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; showPageFit(); });
+    };
+    for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, later);
+    for (const t of ['resize', 'pageshow']) window.addEventListener(t, later);
     showPageFit(); // after a reload() the page is zoomed from the start
   }
   for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
   pageFit.addEventListener('click', (ev) => {
     ev.stopPropagation();
+    if (!fitSure()) return;
     const u = new URL(window.location.href);
     u.hash = ''; // with it, the page would not be loaded
     window.location.replace(u.href);
@@ -1382,6 +1406,7 @@
   const stage = $('stage');
   const hud = $('hud');
   const hudBar = $('hud-bar');
+  const hudWarn = $('hud-warn'), hudStatus = $('hud-status');
   const hudDetails = $('hud-details');
   const moreBtn = $('hud-more');
   const HUD_KEY = 'y2-remote.hud.details';
@@ -1633,7 +1658,40 @@
     hudDetails.style.maxHeight = '';
   }
 
+  // Places the HUD. That measures the panel without its limits, or takes it away for a moment, and with it goes how far it
+  // was scrolled: put back here, unless another tab is shown now, which starts at its top
+  let hudLaidTab = null; // the tab shown the last time
   function layoutHud() {
+    const tops = [hud, hudDetails].map((e) => e.scrollTop);
+    placeHud();
+    const tab = hudDetails.hidden ? null : hudDetails.querySelector('.tab:not([hidden])');
+    if (tab !== hudLaidTab) tops.fill(0);
+    hudLaidTab = tab;
+    holdBar();
+    [hud, hudDetails].forEach((e, i) => { if (e.scrollTop !== tops[i]) e.scrollTop = tops[i]; });
+  }
+
+  // The bar and, in it, the warning and the status line below it stay at the top of the HUD while it scrolls (style.css).
+  // Where these two would leave less than one row of buttons, the status line goes up behind the warning, and the warning
+  // only where less than 24 px would be left (a button can still be pressed there). Where the bar
+  // would leave less than a few rows of the panel, it goes up as far as needed, but does not take these two with it
+  function holdBar() {
+    // Lets the end of e come to lie at most at this height of the HUD. top counts from inside the HUD's padding
+    const hold = (e, end) => {
+      const top = end - e.offsetHeight - 6 + 'px';
+      if (e.style.top !== top) e.style.top = top;
+      return end;
+    };
+    const h = hud.clientHeight, warnH = hudWarn.offsetHeight;
+    hold(hudWarn, Math.min(warnH, h - 24));
+    const notes = hold(hudStatus, Math.min(warnH + hudStatus.offsetHeight, Math.max(warnH, h - 34), h - 24));
+    const bar = hold(hudBar, Math.min(hudBar.offsetHeight, Math.max(notes, h - 124)));
+    // What gets the focus must not come to lie under them
+    const pad = Math.max(0, /^(free|overlay)$/.test(hud.dataset.layout) ? bar : notes) + 'px';
+    if (hud.style.scrollPaddingTop !== pad) hud.style.scrollPaddingTop = pad;
+  }
+
+  function placeHud() {
     const kb = keyboardOpen();
     // The notebook layout (split screen) unless the iOS keyboard is open (it is switched to from the own keyboard;
     // then F1 applies until it closes)
