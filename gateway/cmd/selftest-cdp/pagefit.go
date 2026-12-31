@@ -83,7 +83,7 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	}
 	// Touch events are given from the corner of the visible part, in the page's pixels (DevTools applies the zoom)
 	if _, err := evaluate(ctx, cdp, `window.__y2Tapped = 'nothing', window.addEventListener('pointerdown', (ev) => { window.__y2Tapped = (ev.target.id || ev.target.nodeName) + ' at ' + ev.clientX + ',' + ev.clientY; }, { capture: true, once: true }),
-	  window.__y2Limits = [], new MutationObserver(() => { window.__y2Limits.push(document.querySelector('meta[name=viewport]').content); }).observe(document.querySelector('meta[name=viewport]'), { attributes: true }), 'ok'`); err != nil {
+	  window.__y2Went = 'nowhere', navigation.addEventListener('navigate', (ev) => { window.__y2Went = ev.navigationType + ' ' + (ev.destination.url === location.href.replace(/#.*/, '') ? 'here' : ev.destination.url); ev.preventDefault(); }, { once: true }), 'ok'`); err != nil {
 		return err
 	}
 	v, err = evaluate(ctx, cdp, `JSON.stringify([visualViewport.offsetLeft, visualViewport.offsetTop])`)
@@ -102,23 +102,20 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	} else if !strings.HasPrefix(v, "page-fit ") {
 		return fmt.Errorf("[page zoom] the tap was on %s, not on the button at %.1f,%.1f", v, s.X, s.Y)
 	}
-	// Chrome here does not go back when the page limits its scale (Safari on the iPhone has to, which only a check there
-	// can tell), so this looks at the limit itself: it is set by the tap, and lifted again
-	const usual = "width=device-width, initial-scale=1, viewport-fit=cover"
-	const want = usual + ", minimum-scale=1, maximum-scale=1 | " + usual
+	// The page would open itself anew. That is stopped here, as the next checks go on with this one
 	for range 40 {
-		if v, err = evaluate(ctx, cdp, `window.__y2Limits.join(' | ')`); err != nil {
+		if v, err = evaluate(ctx, cdp, `window.__y2Went`); err != nil {
 			return err
 		}
-		if v == want {
+		if v != "nowhere" {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if v != want {
-		return fmt.Errorf("[page zoom] after a tap on the button the page's limits on its scale were: %s", v)
+	if v != "replace here" {
+		return fmt.Errorf("[page zoom] after a tap on the button the page went: %s", v)
 	}
-	fmt.Println("  ✔ [page zoom] a tap on it limits the scale for a moment")
+	fmt.Println("  ✔ [page zoom] a tap on it opens the page anew")
 	if _, err := cdp.call(ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": 1}); err != nil {
 		return err
 	}

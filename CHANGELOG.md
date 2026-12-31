@@ -26,8 +26,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - The helper goes on running if the system ends its encoder because memory has run out
 - The audit log says when the gateway gives up after too many crashes, and is where `audit-log` says also when the configuration file cannot
   be used ([Audit log](docs/SETTINGS.md#5-audit-log))
-- iPhone and iPad: a pinch or a double tap in the panel (for example in the Status tab) no longer zooms the whole page. If Safari has zoomed it
-  all the same, "Reset page size" appears at the top. Before, the page could not be zoomed out again
+- iPhone and iPad: the whole page could get zoomed when one finger was in the panel (for example in the Status tab) and others touched the keys,
+  and it could not be zoomed out again. This no longer happens. If Safari zooms the page all the same, "Reset page size" appears at the top
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
 - A tablet whose keyboard was taken off after the page was opened now stops the sound in the background, like any other tablet
