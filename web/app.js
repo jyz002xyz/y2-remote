@@ -1341,11 +1341,26 @@
   // connection starts again. Nothing gentler helped in Safari: not limits in the viewport meta element, not the focus in a
   // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
+  let fitAsked = 0, fitTimer = 0; // when it was pressed once although a terminal would end with the page
   function showPageFit() {
     const p = window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
+    const ends = !!(terminal && terminal.ends()); // (without tmux on the host)
+    if (!p || !ends) fitAsked = 0;
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
-    $('page-fit-note').hidden = !(terminal && terminal.ends()); // (without tmux on the host)
+    $('page-fit-note').hidden = !ends || !!fitAsked;
+    $('page-fit-sure').hidden = !fitAsked;
+  }
+  // The button comes up by itself, maybe under a finger that types: it takes a second press, for a while, to end a terminal
+  function fitSure() {
+    if (!(terminal && terminal.ends())) return true;
+    const now = performance.now();
+    if (fitAsked) return now - fitAsked >= window.Y2AutoKbd.SETTLE_MS;
+    fitAsked = now;
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(() => { fitAsked = 0; showPageFit(); }, 5000);
+    showPageFit();
+    return false;
   }
   if (window.visualViewport) {
     // In the next frame: while the device is turned, the two widths may change one after the other
@@ -1362,6 +1377,7 @@
   for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
   pageFit.addEventListener('click', (ev) => {
     ev.stopPropagation();
+    if (!fitSure()) return;
     const u = new URL(window.location.href);
     u.hash = ''; // with it, the page would not be loaded
     window.location.replace(u.href);

@@ -99,11 +99,7 @@ func (p terminalPage) pad(labels ...string) error {
 // pageFit zooms the whole page and back: "Reset page size" is above the terminal and takes a tap (it is not made), and
 // its second line is there or not (note).
 func (p terminalPage) pageFit(name, note string) error {
-	zoom := func(f float64) error {
-		_, err := p.cdp.call(p.ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": f})
-		return err
-	}
-	if err := zoom(2); err != nil {
+	if err := p.zoom(2); err != nil {
 		return err
 	}
 	err := p.wait(name, `(() => { const b = document.getElementById('page-fit'), r = b.getBoundingClientRect(), n = document.getElementById('page-fit-note');
@@ -115,10 +111,55 @@ func (p terminalPage) pageFit(name, note string) error {
 	if err := p.shot("page-fit-" + note); err != nil {
 		return err
 	}
-	if err := zoom(1); err != nil {
+	if note == "true" {
+		if err := p.pressTwice(); err != nil {
+			return err
+		}
+	}
+	if err := p.zoom(1); err != nil {
 		return err
 	}
 	return p.wait("back at the usual size, the button is gone", `document.getElementById('page-fit').hidden`)
+}
+
+// zoom zooms the whole page.
+func (p terminalPage) zoom(f float64) error {
+	_, err := p.cdp.call(p.ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": f})
+	return err
+}
+
+// pressTwice presses "Reset page size" while a terminal would end with the page: the first press only asks, one right
+// after it does nothing, and a later one opens the page anew (which is stopped here).
+func (p terminalPage) pressTwice() error {
+	press := `document.getElementById('page-fit').click(), `
+	asks := `document.getElementById('page-fit-note').hidden && !document.getElementById('page-fit-sure').hidden && document.getElementById('page-fit-sure').scrollWidth <= document.getElementById('page-fit').clientWidth`
+	if _, err := evaluate(p.ctx, p.cdp, `window.__went = 0, window.__stay = (ev) => { __went++; ev.preventDefault(); }, navigation.addEventListener('navigate', __stay), `+press+press+`'ok'`); err != nil {
+		return err
+	}
+	if err := p.wait("pressed twice at once, it only asks", asks+` && __went === 0`); err != nil {
+		return err
+	}
+	if err := p.shot("page-fit-sure"); err != nil {
+		return err
+	}
+	if err := p.wait("not pressed again, it stops asking", `!document.getElementById('page-fit-note').hidden && document.getElementById('page-fit-sure').hidden`); err != nil {
+		return err
+	}
+	if _, err := evaluate(p.ctx, p.cdp, press+`'ok'`); err != nil {
+		return err
+	}
+	if err := p.wait("it asks again", asks); err != nil {
+		return err
+	}
+	time.Sleep(500 * time.Millisecond) // longer than SETTLE_MS (web/autokbd.js)
+	if _, err := evaluate(p.ctx, p.cdp, press+`'ok'`); err != nil {
+		return err
+	}
+	if err := p.wait("pressed again, the page opens anew", `__went === 1`); err != nil {
+		return err
+	}
+	_, err := evaluate(p.ctx, p.cdp, `navigation.removeEventListener('navigate', __stay), 'ok'`)
+	return err
 }
 
 func (p terminalPage) shot(name string) error {
@@ -175,8 +216,16 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 		func() error { // the page is told once that there is no tmux
 			return js(`(() => { const parse = JSON.parse; JSON.parse = (...a) => { const m = parse(...a); if (m && m.type === 'opened') { m.keeps = false; JSON.parse = parse; } return m; }; })(), 0`)
 		},
+		func() error { return p.zoom(2) },
+		func() error {
+			return p.wait("zoomed before it is open, the button does not say that it will end", `!document.getElementById('page-fit').hidden && document.getElementById('page-fit-note').hidden`)
+		},
 		func() error { return p.click(termMain) },
 		func() error { return p.wait("allowed on the computer, the passkey opens it", termOpen) },
+		func() error {
+			return p.wait("once it is open, the button says so", `!document.getElementById('page-fit-note').hidden`)
+		},
+		func() error { return p.zoom(1) },
 		func() error { return p.pageFit("without tmux, the button says that the terminal will end", "true") },
 		func() error { return p.keys("echo a$((40+2))b\r") },
 		func() error { return p.wait("typing", row(`a42b`)) },
@@ -232,10 +281,18 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 			  pc.createDataChannel = function (label, o) { return __ch[label] = make.call(this, label, o); };
 			  return pc; }; })(), 0`)
 		},
+		func() error { return p.zoom(2) },
+		func() error {
+			return p.wait("zoomed again, the button says that it will end", `!document.getElementById('page-fit-note').hidden`)
+		},
 		func() error { return p.click(`document.getElementById('reconnect')`) },
 		func() error {
 			return p.wait("an interruption is told", termCard+` && /interrupted/.test(`+termCard+`.innerText)`)
 		},
+		func() error {
+			return p.wait("after it ended, the button does not say so any more", `!document.getElementById('page-fit').hidden && document.getElementById('page-fit-note').hidden`)
+		},
+		func() error { return p.zoom(1) },
 		func() error { return p.wait("nothing that was printed stays in the page", `!`+row(`\S`)) },
 		func() error { // files dropped on it go nowhere (and not to the clipboard of the screen's host)
 			return p.wait("files dropped on the terminal are not taken", `(() => { let seen = 0; const see = () => { seen++; };
@@ -284,6 +341,7 @@ func runTerminal(ctx context.Context, cdp *client, lines <-chan string) error {
 			  const x = [...n.data].map((_, i) => { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; });
 			  return n.data === 'x \u05d0 1 > 2 \u05d1' && x.every((a, i) => !i || a > x[i - 1]) && /last$/.test(v.textContent) && /^1 invisible/.test(document.querySelector('#term .card .warn').textContent); })()`)
 		},
+		func() error { return checkNoZoomBoxes(ctx, cdp, "the terminal with text to be pasted") },
 		func() error { return p.click(`document.querySelector('#term .card .foot button:last-child')`) },
 		// Only the terminal's channel is closed: it takes a new connection for another one
 		func() error { return js(`__ch.terminal.close(), 0`) },
@@ -356,6 +414,7 @@ func runTerminalTouch(p terminalPage, steps func(...func() error) error) error {
 		func() error {
 			return p.wait("on a phone: opened, with a keyboard of its own", termOpen+` && document.querySelectorAll('#term .kbd .row').length === 5`)
 		},
+		func() error { return checkNoZoomBoxes(p.ctx, p.cdp, "the terminal on a phone") },
 		func() error {
 			return p.pad("x", "Ctrl", "c", "e", "c", "h", "o", "Space", "x", "Backspace", "o", "k", "Enter")
 		},
