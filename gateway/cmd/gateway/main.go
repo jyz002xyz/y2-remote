@@ -48,6 +48,7 @@ import (
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
 	"github.com/jyz002xyz/y2-remote/ipc"
 	"github.com/jyz002xyz/y2-remote/ipc/conffile"
+	"github.com/jyz002xyz/y2-remote/ipc/crashloop"
 )
 
 // defaultWebDir is the default location of the static client. Packages override it with
@@ -87,13 +88,25 @@ func main() {
 			newReport(os.Stdout).private() // first, so that it is there however the command ends
 		}
 		os.Args = append(os.Args[:1:1], rest...)
+		os.Exit(runGateway())
 	}
+	service := "gateway"
 	if len(os.Args) > 1 && os.Args[1] == "shell-service" { // the rest as above
-		shellService = true
+		shellService, service = true, "shell"
 		os.Args = append(os.Args[:1:1], os.Args[2:]...)
 	}
-	os.Exit(runGateway())
+	end, err := crashloop.Begin(service)
+	endRun, crashed = end, err
+	code := runGateway()
+	endRun()
+	os.Exit(code)
 }
+
+// endRun notes that this process does not end in a crash (crashloop).
+var endRun = func() {}
+
+// crashed is set if the gateway crashed too often to start again (crashloop).
+var crashed error
 
 // checkConfig is set by "gateway check-config [flags]": read the configuration files and flags as the gateway would,
 // print the settings that would take effect (JSON) and exit, without listening, opening the admin socket or the audit
@@ -173,6 +186,9 @@ func runGateway() int {
 	// earlier errors can be logged too)
 	var level slog.LevelVar
 	log := slog.New(slog.NewTextHandler(logOutput, &slog.HandlerOptions{Level: &level}))
+	if conffile.OldUnit() {
+		log.Warn(conffile.OldUnitNotice)
+	}
 
 	// The file settings changes are written to, and the pending-confirmation state (decided before reading the
 	// configuration files, so a pending change can be reverted even if they cannot be read)
@@ -218,7 +234,9 @@ func runGateway() int {
 		}
 		if mgr == nil {
 			mgr = settings.New(mopt)
-			mgr.Begin()
+			if mgr.Begin() == settings.StartRestart {
+				return reexec(log)
+			}
 		}
 		if mgr.StartFailed(fmt.Errorf("%s: %w", msg, err)) {
 			return reexec(log)
@@ -245,6 +263,10 @@ func runGateway() int {
 		return nil
 	}
 
+	if crashed != nil { // because of a change that is pending, perhaps: then it starts again with the settings before
+		_ = openAudit()
+		return fail(conffile.ExitCode, "not starting again", crashed)
+	}
 	// Before anything that the file says is used, the place of the audit log included
 	ofService := conffile.ServiceWritten("gateway", os.Args[1:])
 	if ofService != "" && !checkConfig {
@@ -667,6 +689,7 @@ func reexec(log *slog.Logger) int {
 	exe, err := os.Executable()
 	if err == nil {
 		log.Info("restarting the gateway")
+		endRun()
 		err = syscall.Exec(exe, os.Args, os.Environ())
 	}
 	log.Error("cannot restart the gateway; exiting so the user unit restarts it", "err", err, "exit", ExitRestartFailed)

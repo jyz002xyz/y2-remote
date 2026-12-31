@@ -129,17 +129,17 @@ done
 for u in gateway helper shell; do
   f=$work/x/usr/lib/systemd/user/y2-remote-$u.service
   grep -v '^#' "$f" | grep -q '@' && ng "y2-remote-$u.service has an unsubstituted @...@" || ok "every @...@ in y2-remote-$u.service is substituted"
-  grep -qE '^RestartPreventExitStatus=78( 3)?$' "$f" && ok "y2-remote-$u.service: no restart on a configuration error (78), but after a crash (2)" || ng "y2-remote-$u.service: RestartPreventExitStatus"
+  grep -qE '^RestartPreventExitStatus=78( 3)?$' "$f" && grep -qx 'Environment=Y2_REMOTE_NO_RESTART_ON=78' "$f" && ok "y2-remote-$u.service: no restart on a configuration error (78), but after a crash (2)" || ng "y2-remote-$u.service: RestartPreventExitStatus"
 done
 grep -qx 'ExecStart=/usr/bin/y2-remote-gateway' "$work/x/usr/lib/systemd/user/y2-remote-gateway.service" && ok "the gateway's ExecStart" || ng "the gateway's ExecStart"
 grep -qx 'ExecCondition=/usr/libexec/y2-remote/is-headless-session' "$work/x/usr/lib/systemd/user/y2-remote-helper.service" && ok "the helper's ExecCondition" || ng "the helper's ExecCondition"
 grep -qx 'ExecStart=/usr/bin/y2-remote-gateway shell-service' "$work/x/usr/lib/systemd/user/y2-remote-shell.service" && ok "the ExecStart of the terminals" || ng "the ExecStart of the terminals"
-# Terminals are off: the service refuses to run without shell = true (exit code 2, which systemd does not retry)
+# Terminals are off: the service refuses to run without shell = true (exit code 78, which systemd does not retry)
 set +e
 out=$(env "${envs[@]}" "$work/x/usr/bin/y2-remote-gateway" shell-service -config "$work/x/etc/y2-remote/gateway.conf" 2>&1)
 c=$?
 set -e
-[[ $c == 2 && $out == *"terminals are off"* ]] && ok "terminals are off with the installed settings" || ng "shell-service with the installed settings: $c $out"
+[[ $c == 78 && $out == *"terminals are off"* ]] && ok "terminals are off with the installed settings" || ng "shell-service with the installed settings: $c $out"
 # The gateway's default web directory
 "$work/x/usr/bin/y2-remote-gateway" -h 2>&1 | grep -q '(default "/usr/share/y2-remote/web")' && ok "the gateway's default web directory is /usr/share/y2-remote/web" || ng "the gateway's default web directory"
 # Dependencies

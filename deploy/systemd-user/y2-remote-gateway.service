@@ -27,6 +27,8 @@ RestartMaxDelaySec=10
 # do not retry on a configuration error (an error in the settings file or a value; exit code 78). Not 2: a crash of a Go
 # program ends with that
 RestartPreventExitStatus=78
+# tells the program so; without this line it ends with 2, for which the units of older versions do not restart it
+Environment=Y2_REMOTE_NO_RESTART_ON=78
 # wait for the shutdown work (release_all, recording the end of sessions)
 TimeoutStopSec=15
 # Hardening that works in any user service manager (seccomp and no_new_privs; no namespaces needed). Sockets: UNIX

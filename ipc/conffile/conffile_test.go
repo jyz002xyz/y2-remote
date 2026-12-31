@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,46 @@ func TestLoadErrors(t *testing.T) {
 	fs, _, _, _, _ = newSet()
 	if _, err := Load(fs, "gateway", []string{"-config", dir}); err == nil {
 		t.Error("no error for a directory")
+	}
+}
+
+// Under a unit of an older version, which restarts after every exit code but 2, a mistake ends with 2 as before
+func TestExitCodeOfUnit(t *testing.T) {
+	pid := strconv.Itoa(os.Getpid())
+	for _, c := range []struct {
+		pid, env string
+		want     int
+	}{{"", "", 78}, {"1", "", 78}, {pid, "", 2}, {pid, "78", 78}, {pid, "2", 2}, {"1", "78", 78}} {
+		t.Setenv("SYSTEMD_EXEC_PID", c.pid)
+		t.Setenv("Y2_REMOTE_NO_RESTART_ON", c.env)
+		if got := exitCode(); got != c.want {
+			t.Errorf("SYSTEMD_EXEC_PID=%q, Y2_REMOTE_NO_RESTART_ON=%q: %d, want %d", c.pid, c.env, got, c.want)
+		}
+	}
+}
+
+// The helper looks for the socket in a configuration that it cannot use
+func TestPeek(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "helper.conf")
+	if err := os.WriteFile(p, []byte("no-such-key = 1\n???\nsocket = /run/x/helper.sock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Peek("helper", []string{"-config", p}, "socket"); len(got) != 1 || got[0] != "/run/x/helper.sock" {
+		t.Errorf("%q", got)
+	}
+	if got := Peek("helper", []string{"-config", "none"}, "socket"); got != nil {
+		t.Errorf("none: %q", got)
+	}
+	if got := Peek("helper", []string{"-config", p + "x"}, "socket"); got != nil {
+		t.Errorf("missing: %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(p, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		if got := Peek("helper", []string{"-config", p}, "socket"); got != nil {
+			t.Errorf("a file that others can write: %q", got)
+		}
 	}
 }
 

@@ -22,9 +22,11 @@ ExecCondition=@IS_HEADLESS@
 ExecStart=@HELPER@ -capture auto
 Restart=on-failure
 RestartSec=5
-# 78: configuration error. 3: the screen-sharing session was stopped from outside (the user's intent). Neither restarts.
+# 78: configuration error. 3: an early helper ended with it when the sharing was stopped on the host; now it keeps running.
 # Not 2: a crash of a Go program ends with that, and the next helper does the lock that is due (lock-after-use)
 RestartPreventExitStatus=78 3
+# tells the program so; without this line it ends with 2, for which the units of older versions do not restart it
+Environment=Y2_REMOTE_NO_RESTART_ON=78
 # Longer than the helper itself waits: up to 20 seconds for the cleanup, then for the lock (lock-after-use) and IBus
 TimeoutStopSec=45
 # Hardening that works in any user service manager (seccomp and no_new_privs). Kept small because the helper runs

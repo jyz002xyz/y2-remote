@@ -14,7 +14,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - The settings window in Japanese no longer shows "、" and "。" in the middle of their squares on a system without a Japanese locale
 - The gateway and the helper are started again after a crash. The user units took a crash for a mistake in the configuration, after which
   they do not restart: the computer could then not be reached until someone restarted the service. A mistake in the configuration now ends
-  with exit code 78 instead of 2. The change needs `systemctl --user daemon-reload` after the update, as in the instructions
+  with exit code 78 instead of 2. After 5 crashes within 10 minutes they stay stopped
+  ([Configuration files](docs/CONFIGURATION.md#1-configuration-files)). The change needs `systemctl --user daemon-reload` after the update, as in the instructions,
+  and if you copied a whole unit to `~/.config/systemd/user/`, make your copy again ([Updating](docs/CONFIGURATION.md#updating))
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
 - A tablet whose keyboard was taken off after the page was opened now stops the sound in the background, like any other tablet
@@ -26,6 +28,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   nothing for 0.4 seconds: it was aimed at what was there before
 - Windows: `gateway.exe`, run by hand, does not start with the service's settings, and its `check-config` and `doctor` open only files on
   this computer for them ([Configuration](docs/CONFIGURATION.md))
+- Corrected in the documents: the optional file system sandboxing has no effect with the default settings of Ubuntu 26.04, and nothing says
+  so. If you use it, check it with the new command in [Configuration and usage](docs/CONFIGURATION.md)
 
 ## 0.1.0-rc.5
 

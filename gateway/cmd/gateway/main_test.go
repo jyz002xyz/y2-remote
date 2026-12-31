@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/server"
 	"github.com/jyz002xyz/y2-remote/gateway/internal/tlscert"
@@ -21,6 +22,9 @@ import (
 // TestMain lets the tests run the gateway's main() in a child process (Y2_TEST_GATEWAY_MAIN=1).
 func TestMain(m *testing.M) {
 	if os.Getenv("Y2_TEST_GATEWAY_MAIN") == "1" {
+		if os.Getenv("Y2_TEST_SERVICE") == "1" { // as systemd does
+			os.Setenv("SYSTEMD_EXEC_PID", strconv.Itoa(os.Getpid()))
+		}
 		main()
 		return
 	}
@@ -176,6 +180,61 @@ func TestConfigurationErrorExitCode(t *testing.T) {
 		}
 		if !slices.Contains(prevent, strconv.Itoa(conffile.ExitCode)) || slices.Contains(prevent, "2") {
 			t.Errorf("%s: RestartPreventExitStatus=%v", u, prevent)
+		}
+		if !strings.Contains(string(b), "\nEnvironment=Y2_REMOTE_NO_RESTART_ON="+strconv.Itoa(conffile.ExitCode)+"\n") {
+			t.Errorf("%s: does not tell the program what it knows (conffile.OldUnit)", u)
+		}
+	}
+}
+
+// After too many crashes the gateway ends for good, unless a change of the settings is pending: that may be the cause, so
+// it is reverted, and the gateway starts again. Here the settings before are a mistake, which ends the second start
+func TestCrashedTooOften(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd")
+	}
+	unit := "gateway"
+	if b, _ := os.ReadFile("/proc/self/cgroup"); len(b) > 0 {
+		if u, ok := strings.CutSuffix(filepath.Base(strings.TrimSpace(string(b))), ".service"); ok {
+			unit = u
+		}
+	}
+	for _, pending := range []bool{false, true} {
+		d := t.TempDir()
+		conf := filepath.Join(d, "config", "y2-remote", "gateway.conf")
+		state := filepath.Join(d, "state", "y2-remote", "settings-pending.json")
+		starts := filepath.Join(d, "run", "y2-remote", unit+".starts")
+		write := func(path, content string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(conf, "ice-port = 1\n")
+		write(starts, strings.Repeat(strconv.FormatInt(time.Now().Unix(), 10)+"\n", 5))
+		if pending {
+			b, _ := json.Marshal(map[string]any{"version": 1, "phase": "trial", "file": conf, "backup": "no-such-key = 1\n", "backup_existed": true,
+				"trial_seconds": 120, "deadline": time.Now().Add(time.Minute), "changes": []any{}, "created": time.Now()})
+			write(state, string(b))
+		}
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "Y2_TEST_GATEWAY_MAIN=1", "Y2_TEST_SANDBOX=1", "Y2_TEST_SERVICE=1", "Y2_REMOTE_NO_RESTART_ON=78",
+			"XDG_RUNTIME_DIR="+filepath.Join(d, "run"), "XDG_CONFIG_HOME="+filepath.Join(d, "config"), "XDG_STATE_HOME="+filepath.Join(d, "state"))
+		out, _ := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != 78 || !strings.Contains(string(out), "crashed 5 times") {
+			t.Errorf("pending %v: exit %d: %s", pending, code, out)
+		}
+		if got := strings.Contains(string(out), "no-such-key"); got != pending {
+			t.Errorf("pending %v: started again: %v: %s", pending, got, out)
+		}
+		if _, err := os.Stat(state); !os.IsNotExist(err) {
+			t.Errorf("pending %v: the change is still pending: %v", pending, err)
+		}
+		if _, err := os.Stat(starts); !os.IsNotExist(err) {
+			t.Errorf("pending %v: the crashes are still counted: %v", pending, err)
 		}
 	}
 }
