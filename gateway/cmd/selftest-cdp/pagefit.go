@@ -79,6 +79,14 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	if err != nil {
 		return err
 	}
+	for _, t := range []string{"resize", "pageshow"} {
+		if _, err := evaluate(ctx, cdp, fmt.Sprintf(`document.getElementById('page-fit').hidden = true, window.dispatchEvent(new Event(%q)), 'ok'`, t)); err != nil {
+			return err
+		}
+		if _, err := waitPageFit(ctx, cdp, "the window's "+t+" shows it, too", func(s pageFitState) bool { return s.Shown }); err != nil {
+			return err
+		}
+	}
 	focus, err := activeID(ctx, cdp)
 	if err != nil {
 		return err

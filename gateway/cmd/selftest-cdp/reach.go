@@ -103,6 +103,14 @@ const reachJS = `((sa) => {
     tabs: [...document.querySelectorAll('#hud-tabs [role=tab]')].filter((b) => !b.hidden).map((b) => b.dataset.tab)});
 })(%s)`
 
+// framesJS waits until the page has placed its parts (queueLayout of web/app.js does it in the next frame).
+const framesJS = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r('ok'))))`
+
+// scrollKeptJS scrolls a box to its end and lets the page place its parts again. The box must stay there.
+const scrollKeptJS = `(async () => { const e = document.getElementById(%q); e.scrollTop = 1e6; const was = e.scrollTop;
+  window.dispatchEvent(new Event('resize')); await ` + framesJS + `;
+  return Math.abs(e.scrollTop - was) <= 1 ? 'kept' : was + ' px, then ' + e.scrollTop; })()`
+
 type reached struct {
 	Tab      string   `json:"tab"`
 	Tabs     []string `json:"tabs"`
@@ -211,6 +219,13 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 					if top != "true" {
 						f.Bad = append(f.Bad, fmt.Sprintf("#%s has %.0f px more below but does not scroll under a finger", f.Swipe.ID, f.Swipe.More))
 					}
+					kept, err := evaluateAwait(ctx, cdp, fmt.Sprintf(scrollKeptJS, f.Swipe.ID))
+					if err != nil {
+						return err
+					}
+					if kept != "kept" {
+						f.Bad = append(f.Bad, fmt.Sprintf("#%s does not stay where it was scrolled to when the page places its parts: %s", f.Swipe.ID, kept))
+					}
 				}
 				if hudShots != "" {
 					if err := saveShot(ctx, cdp, filepath.Join(hudShots, fmt.Sprintf("reach-%s-%s-%s.png", s.name, lang, tabs[i]))); err != nil {
@@ -244,6 +259,10 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 // openReachTab opens the panel and shows tab t by tapping, after scrolling to what it taps where a finger can scroll.
 func openReachTab(ctx context.Context, cdp *client, t string) error {
 	tap := func(id string) error {
+		// On a busy machine a tab just opened may not have its place yet, and would move under the finger
+		if _, err := evaluateAwait(ctx, cdp, framesJS); err != nil {
+			return err
+		}
 		if _, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const e = document.getElementById(%q);
 		  for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
 		    if (!/^(auto|scroll)$/.test(getComputedStyle(p).overflowY)) continue;
