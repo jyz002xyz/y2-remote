@@ -50,10 +50,12 @@ func waitPageFit(ctx context.Context, cdp *client, what string, ok func(pageFitS
 
 func runPageFit(ctx context.Context, cdp *client) error {
 	// Every box that can scroll (and takes touches) says itself that it does not zoom: Safari does not ask the elements
-	// around it
-	v, err := evaluate(ctx, cdp, `(() => { const bad = [];
-	  for (const e of document.querySelectorAll('body *')) { const c = getComputedStyle(e);
-	    if (c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); }
+	// around it. The details scroll by themselves only while they float
+	v, err := evaluate(ctx, cdp, `(() => { const bad = [], hud = document.getElementById('hud'), floats = hud.classList.contains('details-float');
+	  for (const f of [false, true]) { hud.classList.toggle('details-float', f);
+	    for (const e of document.querySelectorAll('body *')) { const c = getComputedStyle(e);
+	      if (c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); } }
+	  hud.classList.toggle('details-float', floats);
 	  return bad.join(' ') || 'none'; })()`)
 	if err != nil {
 		return err

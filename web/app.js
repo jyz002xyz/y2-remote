@@ -1342,18 +1342,22 @@
   // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
   function showPageFit() {
-    const p = window.Y2Layout.pageFitPlace(window.visualViewport, pageFit.hidden);
+    const p = window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
     $('page-fit-note').hidden = !(terminal && terminal.ends()); // (without tmux on the host)
   }
   if (window.visualViewport) {
     for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
+    for (const t of ['resize', 'pageshow']) window.addEventListener(t, showPageFit);
+    showPageFit(); // after a reload() the page is zoomed from the start
   }
   for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
   pageFit.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    window.location.replace(window.location.pathname + window.location.search);
+    const u = new URL(window.location.href);
+    u.hash = ''; // with it, the page would not be loaded
+    window.location.replace(u.href);
   });
   video.addEventListener('contextmenu', (ev) => ev.preventDefault());
   video.addEventListener('wheel', (ev) => {

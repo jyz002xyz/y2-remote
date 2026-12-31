@@ -22,12 +22,14 @@
   }
 
   // pageFitPlace places the button that undoes a zoom of the whole page: at the top of the visible area vv, in the
-  // middle, at the size it has without a zoom. null: the page is not zoomed. hidden is whether the button is hidden
-  // now; it is shown from PAGE_ZOOMED on and stays until the page is back, so that it does not flicker in between
+  // middle, at the size it has without a zoom. null: the page is not zoomed. pageWidth is the width of the page; how much
+  // of it is visible tells the zoom. vv.scale does not: it may contain the text size that somebody chose in the browser,
+  // which this button could not undo. hidden is whether the button is hidden now; it is shown from PAGE_ZOOMED on and
+  // stays until the page is back, so that it does not flicker in between
   const PAGE_ZOOMED = 1.05, PAGE_BACK = 1.01, PAGE_FIT_W = 220, PAGE_FIT_TOP = 60;
-  function pageFitPlace(vv, hidden) {
-    if (!vv || !(vv.scale >= (hidden ? PAGE_ZOOMED : PAGE_BACK)) || !(vv.width > 0)) return null;
-    const scale = 1 / vv.scale;
+  function pageFitPlace(vv, pageWidth, hidden) {
+    if (!vv || !(vv.width > 0) || !(pageWidth / vv.width >= (hidden ? PAGE_ZOOMED : PAGE_BACK))) return null;
+    const scale = vv.width / pageWidth;
     return { left: vv.offsetLeft + (vv.width - PAGE_FIT_W * scale) / 2, top: vv.offsetTop + PAGE_FIT_TOP * scale, scale };
   }
 
