@@ -111,8 +111,9 @@ body.input-active #video {
    themselves). There, the bar scrolls when it is higher than its place: the warnings and the status line stay in sight.
    holdBar in app.js sets a smaller top where they would leave too little room for the rest */
 #hud:is([data-layout=free], [data-layout=overlay]) #hud-bar { position: sticky; top: -6px; z-index: 1; margin: 0 -10px; padding: 0 10px; background: #111; }
-#hud-notes { position: sticky; top: -6px; z-index: 1; margin: 0 -10px; padding: 0 10px; background: #000; }
-#hud:is([data-layout=free], [data-layout=overlay]) #hud-notes { background: #111; }
+#hud .keep { display: flow-root; position: sticky; top: -6px; z-index: 1; margin: 0 -10px; padding: 0 10px; background: #000; }
+#hud #hud-warn { z-index: 2; }
+#hud:is([data-layout=free], [data-layout=overlay]) .keep { background: #111; }
 
 /* The grip (drag to move the HUD). No default touch actions (scrolling, zoom) */
 #hud-grip {
