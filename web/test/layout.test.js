@@ -21,6 +21,18 @@ test('a pinch zoom of the page is not taken for a keyboard', () => {
   assert.equal(L.keyboardOpen(true, 844, vv(500 / 2, { scale: 2 })), true); // zoomed and a keyboard
 });
 
+test('the button that undoes a zoom of the page is in the visible part, at its usual size', () => {
+  assert.equal(L.pageFitPlace(null, true), null);
+  assert.equal(L.pageFitPlace(vv(844, { scale: 1 }), true), null);
+  assert.equal(L.pageFitPlace(vv(840, { scale: 1.03 }), true), null); // not for a hair
+  assert.notEqual(L.pageFitPlace(vv(840, { scale: 1.03 }), false), null); // but it stays until the page is back
+  assert.equal(L.pageFitPlace(vv(844, { scale: 1 }), false), null);
+  const p = L.pageFitPlace({ offsetLeft: 100, offsetTop: 200, width: 195, height: 422, scale: 2 }, true);
+  assert.equal(p.scale, 0.5);
+  assert.equal(p.left, 100 + (195 - L.PAGE_FIT_W / 2) / 2);
+  assert.ok(p.top > 200 && p.top < 260);
+});
+
 test('iPhone portrait: row above the keyboard, bar above the row, video in the rest', () => {
   const r = L.keyboardLayout(vv(480), 44, 40);
   assert.deepEqual(r.row, { left: 0, top: 436, width: 390, height: 44 });

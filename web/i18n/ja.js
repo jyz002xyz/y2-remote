@@ -15,6 +15,7 @@
     'Drag to move the HUD': 'ドラッグで HUD を動かす',
     'Reconnect': '再接続',
     'Reset zoom': '全体表示に戻す',
+    'Reset page size': '元の大きさに戻す',
     'Details': '詳細',
     'Status details': '状態の詳細',
     'Input blocked': '入力が届きません',
