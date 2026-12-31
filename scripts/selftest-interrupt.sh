@@ -106,10 +106,10 @@ fi
 
 if ((terminal)); then
   # No bus of the user, no service manager, and no settings of a shell: whether the desktop of whoever runs this is
-  # locked does not matter, and nothing is shown there
+  # locked does not matter, and nothing is shown there. No COLORTERM: a service does not have it either
   mkdir -m 700 "$tmp/home"
   : >"$tmp/home/.zshrc"
-  env "${envs[@]}" HOME="$tmp/home" SHELL=/bin/sh ENV= PS1='$ ' PATH="$PWD/scripts/lib/no-systemd:$PATH" \
+  env -u COLORTERM "${envs[@]}" HOME="$tmp/home" SHELL=/bin/sh ENV= PS1='$ ' PATH="$PWD/scripts/lib/no-systemd:$PATH" \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent \
     "$bin"/gateway shell-service -config none -shell -shell-when-locked -listen "127.0.0.1:$port" >"$tmp/shell.log" 2>&1 &
   pids+=($!)

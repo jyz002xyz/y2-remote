@@ -95,7 +95,8 @@ func TestFile(t *testing.T) {
 	if err := os.Symlink(Path(dir, "example.net"), Path(dir, "example.org")); err != nil {
 		t.Skip(err)
 	}
-	if _, err := Load(dir, "example.org"); err == nil || !strings.Contains(err.Error(), "regular") {
+	// Linux says that it is not a regular file, Windows that it is a symbolic link
+	if _, err := Load(dir, "example.org"); err == nil || !strings.Contains(err.Error(), "regular") && !strings.Contains(err.Error(), "symbolic link") {
 		t.Errorf("a link was followed: %v", err)
 	}
 }
