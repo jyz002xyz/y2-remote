@@ -1336,10 +1336,11 @@
   for (const t of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(t, (ev) => ev.preventDefault(), { passive: false });
   }
-  // If the page is zoomed all the same, nobody could undo it, because the page takes the pinch too. So a button is shown
-  // in the visible part. Limiting the scale for a moment makes the browser go back to 1
+  // If the page is zoomed all the same (Safari did it for three fingers with one of them in the panel), nobody could undo
+  // it, because the page takes the pinch too. So a button is shown in the visible part. It opens the page anew, and the
+  // connection starts again. Nothing gentler helped in Safari: not limits in the viewport meta element, not the focus in a
+  // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
-  const pageMeta = document.querySelector('meta[name=viewport]');
   function showPageFit() {
     const p = window.Y2Layout.pageFitPlace(window.visualViewport, pageFit.hidden);
     pageFit.hidden = !p;
@@ -1349,13 +1350,9 @@
     for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
   }
   for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
-  const pageContent = pageMeta.content;
-  let pageFitTimer = null;
   pageFit.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    clearTimeout(pageFitTimer);
-    pageMeta.content = pageContent + ', minimum-scale=1, maximum-scale=1';
-    pageFitTimer = setTimeout(() => { pageMeta.content = pageContent; showPageFit(); }, 500);
+    window.location.replace(window.location.pathname + window.location.search);
   });
   video.addEventListener('contextmenu', (ev) => ev.preventDefault());
   video.addEventListener('wheel', (ev) => {

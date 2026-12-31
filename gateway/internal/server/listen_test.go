@@ -7,22 +7,31 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jyz002xyz/y2-remote/gateway/internal/netutil"
 )
 
-// freePort returns a TCP port that is free on 127.0.0.1 (and, if available, on ::1) at the time of the call.
+// givenPorts are the ports that freePort has returned
+var givenPorts sync.Map
+
+// freePort returns a TCP port that is free on 127.0.0.1 (and, if available, on ::1) at the time of the call. It never
+// returns a port twice: the system may, and then a gateway got the same port for its page and for ICE, or two tests that
+// run at the same time got one.
 func freePort(t *testing.T) int {
 	t.Helper()
-	for range 20 {
+	for range 100 {
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		p := l.Addr().(*net.TCPAddr).Port
 		l.Close()
+		if _, given := givenPorts.LoadOrStore(p, true); given {
+			continue
+		}
 		if l6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(p))); err == nil {
 			l6.Close()
 			return p
