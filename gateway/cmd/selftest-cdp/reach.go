@@ -127,6 +127,38 @@ const scrollKeptJS = `(async () => { const e = document.getElementById(%q); e.sc
   }
   return 'kept'; })()`
 
+// scrollOthersJS does the like with the Settings tab, open already, while the device's keyboard is open and, on a screen
+// held upright, with the own keyboard below. Another tab must then start at its top.
+const scrollOthersJS = `(async () => { const e = document.getElementById('hud-details'), sink = document.getElementById('sink'), bad = [];
+  const again = () => { window.dispatchEvent(new Event('resize')); return ` + framesJS + `; };
+  const look = async (what, layout) => {
+    await again();
+    if (document.getElementById('hud').dataset.layout !== layout) { bad.push(what + ': the layout is ' + document.getElementById('hud').dataset.layout); return; }
+    e.scrollTop = 1e6;
+    const was = e.scrollTop;
+    if (was < 10) { bad.push(what + ': nothing to scroll'); return; }
+    await again();
+    if (Math.abs(e.scrollTop - was) > 1) bad.push(what + ': ' + was + ' px, then ' + e.scrollTop);
+    document.getElementById('gest-open').click();
+    await again();
+    if (e.scrollTop !== 0) bad.push(what + ': another tab starts at ' + e.scrollTop);
+    document.getElementById('gest-back').click();
+    await again();
+  };
+  sink.focus();
+  window.__y2SelftestKeyboard(Math.round(innerHeight * 0.45));
+  await look('keyboard', 'kbd');
+  window.__y2SelftestKeyboard(0);
+  sink.blur();
+  await again();
+  if (innerHeight > innerWidth) {
+    document.getElementById('nb-on').click();
+    await look('own keyboard', 'notebook');
+    document.getElementById('nb-on').click();
+    await again();
+  }
+  return bad.join('; '); })()`
+
 type reached struct {
 	Tab      string   `json:"tab"`
 	Tabs     []string `json:"tabs"`
@@ -253,6 +285,19 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 				}
 				for _, b := range f.Bad {
 					failed = append(failed, fmt.Sprintf("%s (%s, %s), tab %s: %s", s.name, lang, f.Layout, tabs[i], b))
+				}
+				drainLines(ctx, lines, time.Millisecond)
+			}
+			if lang == "en" && (s.name == "iphone-portrait" || s.name == "iphone-landscape") {
+				if err := openReachTab(ctx, cdp, "settings"); err != nil {
+					return err
+				}
+				bad, err := evaluateAwait(ctx, cdp, scrollOthersJS)
+				if err != nil {
+					return err
+				}
+				if bad != "" {
+					failed = append(failed, fmt.Sprintf("%s: the Settings tab scrolled, then the page placed its parts: %s", s.name, bad))
 				}
 				drainLines(ctx, lines, time.Millisecond)
 			}
