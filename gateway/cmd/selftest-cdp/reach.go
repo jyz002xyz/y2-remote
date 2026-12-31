@@ -46,7 +46,7 @@ var reachScreens = []reachScreen{
 	{"iphone-landscape-home-screen", 852, 393, 0, 59, 21, 59, 0},
 	{"iphone-small-portrait", 375, 553, 0, 0, 0, 0, 0},
 	{"iphone-small-landscape", 667, 325, 0, 0, 0, 0, 0},
-	{"iphone-small-landscape-low", 667, 230, 0, 0, 0, 0, 0},
+	{"iphone-small-landscape-low", 520, 230, 0, 0, 0, 0, 0},
 	{"folding-open", 816, 902, 0, 0, 0, 0, 0},
 	{"folding-low", 951, 368, 0, 0, 0, 0, 0},
 	{"folding-closed", 382, 830, 0, 0, 0, 0, 0},
@@ -333,7 +333,7 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 						return err
 					}
 				}
-				if s.name == "iphone-small-landscape" && f.Layout != "overlay" { // or nothing checks a panel over the video
+				if strings.HasPrefix(s.name, "iphone-small-landscape") && f.Layout != "overlay" { // or nothing checks a panel over the video
 					f.Bad = append(f.Bad, "the layout is "+f.Layout)
 				}
 				if f.Tab != tabs[i] || f.Controls == 0 {
