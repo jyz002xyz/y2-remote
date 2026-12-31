@@ -1372,6 +1372,7 @@
   const stage = $('stage');
   const hud = $('hud');
   const hudBar = $('hud-bar');
+  const hudNotes = $('hud-notes');
   const hudDetails = $('hud-details');
   const moreBtn = $('hud-more');
   const HUD_KEY = 'y2-remote.hud.details';
@@ -1632,7 +1633,23 @@
     const tab = hudDetails.hidden ? null : hudDetails.querySelector('.tab:not([hidden])');
     if (tab !== hudLaidTab) tops.fill(0);
     hudLaidTab = tab;
+    holdBar();
     [hud, hudDetails].forEach((e, i) => { if (e.scrollTop !== tops[i]) e.scrollTop = tops[i]; });
+  }
+
+  // The bar and, in it, the warnings with the status line stay at the top of the HUD while it scrolls (style.css). Where
+  // the bar would leave less than a few rows of the panel, or the warnings less than one row of buttons, they go up as
+  // far as needed
+  function holdBar() {
+    const hold = (e, room) => {
+      const top = Math.min(-6, hud.clientHeight - room - e.offsetHeight) + 'px';
+      if (e.style.top !== top) e.style.top = top;
+      return e.offsetHeight + parseFloat(top) + 6; // how much of the HUD it covers (top counts from inside its padding)
+    };
+    const bar = hold(hudBar, 130), notes = hold(hudNotes, 40);
+    // What gets the focus must not come to lie under them
+    const pad = Math.max(0, /^(free|overlay)$/.test(hud.dataset.layout) ? Math.max(bar, notes) : notes) + 'px';
+    if (hud.style.scrollPaddingTop !== pad) hud.style.scrollPaddingTop = pad;
   }
 
   function placeHud() {
