@@ -127,7 +127,7 @@
     const valid = (list, n) => (Array.isArray(list) ? list : []).filter((c) => c && typeof c.t === 'string' && c.t && c.t.length <= 256 &&
       !/[\u0000-\u001f\u007f-\u009f]/.test(c.t) && Number.isInteger(c.n) && c.n >= 1 && c.n <= n).map((c) => ({ t: c.t, n: c.n }));
     const ready = () => !!got && got.r === reading() && got.head === head;
-    function ask() {
+    function ask(tries = 5) {
       const r = reading(), h = head;
       if (!r || ready() || asked === h + r) return;
       asked = h + r;
@@ -140,6 +140,9 @@
         wanted = null;
         if (w) w();
         opts.changed();
+        // Loading the dictionary can take longer than convert waits. What was asked for went on without the candidates;
+        // they still come if nothing has changed. Not once one is chosen: it would become another one
+        if (!j && tries > 1) setTimeout(() => { if (id === seq && reading() === r && head === h && sel < 0) ask(tries - 1); }, opts.retryMs || 1000);
       });
     }
     function clear() { comp.reset(''); sel = -1; head = 0; got = null; wanted = null; asked = ''; seq++; }

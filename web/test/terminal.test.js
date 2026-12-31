@@ -107,6 +107,31 @@ test('Japanese: without an answer, the reading and its katakana are there', asyn
   assert.deepEqual(sent, ['カンジ']);
 });
 
+test('Japanese: candidates that were not there in time still come, unless something was chosen meanwhile', async () => {
+  const later = () => new Promise((next) => setTimeout(next, 30));
+  for (const chosen of [false, true]) {
+    const asked = [];
+    const jp = K.createJapanese({ send() {}, changed() {}, retryMs: 5, convert: (r) => new Promise((resolve) => asked.push({ r, resolve })) });
+    for (const c of 'kanji') jp.type(c);
+    if (chosen) jp.key('Space');
+    for (const q of asked.splice(0)) q.resolve(null); // the dictionary is still being loaded
+    await later();
+    assert.equal(asked.length, chosen ? 0 : 1);
+    if (chosen) continue;
+    asked.pop().resolve(KANJI['かんじ']);
+    await new Promise(setImmediate);
+    assert.equal(jp.list()[0].t, '漢字');
+    await later();
+    assert.equal(asked.length, 0);
+  }
+  // It does not go on for ever
+  let n = 0;
+  const jp = K.createJapanese({ send() {}, changed() {}, retryMs: 1, convert: () => { n++; return Promise.resolve(null); } });
+  jp.type('a');
+  await later();
+  assert.equal(n, 5);
+});
+
 test('Japanese: a candidate for the first phrase leaves the rest to convert', async () => {
   const { jp, sent, answer, type } = japanese(KANJI);
   type('kyouha');
