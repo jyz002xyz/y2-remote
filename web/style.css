@@ -255,7 +255,9 @@ body.input-active #video {
 #nb-sug #nb-bar button span { display: flex; align-items: center; gap: 3px; }
 #nb-sug #nb-bar button.fkey { flex: 1 0 34px; min-width: 34px; font-size: 13px; }
 #nb-sug #nb-bar button.click { flex: 1 1 0; touch-action: none; background: #24486b; border-color: #6af; }
-#nb-sug #nb-bar button.own { max-width: 130px; background: #3a3325; border-color: #6d5d33; font-size: 13px; }
+#nb-sug #nb-bar button.own b { font-weight: normal; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#nb-sug #nb-bar button.own small { white-space: nowrap; }
+#nb-sug #nb-bar button.own { background: #3a3325; border-color: #6d5d33; font-size: 13px; }
 #nb-sug #nb-bar button.sound { border-color: #4b83b5; }
 #nb-sug #nb-bar button.volume { min-width: 116px; justify-content: space-between; touch-action: none; font-size: 18px; }
 #nb-sug #nb-bar small { color: #9cf; font-size: 10px; }

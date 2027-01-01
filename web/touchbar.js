@@ -41,12 +41,15 @@
   const IDS = ITEMS.map((i) => i.id);
   const byId = (id) => ITEMS.find((i) => i.id === id);
   const DEFAULT = ['copy', 'paste', 'switch', 'overview', 'play', 'volume'];
-  const SELECTED = ['copy', 'cut', 'paste'];
+  const SELECTED = ['copy', 'paste', 'cut']; // (the first two stay where they are in the default ones)
+  const NOT_ON = { macos: ['play'] }; // the helper there has no way to press it
 
-  // clean returns the chosen items kept on the device, in their order: known ones, each once. Anything else: the default
+  // clean returns the chosen items kept on the device, in their order: known ones, each once. Anything else, and a list
+  // of which nothing is known (from another version): the default
   function clean(v) {
     if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) return [...DEFAULT];
-    return [...new Set(v)].filter((x) => IDS.includes(x));
+    const known = [...new Set(v)].filter((x) => IDS.includes(x));
+    return v.length && !known.length ? [...DEFAULT] : known;
   }
   // toggle puts an item at the end of its group's neighbours or takes it out; move brings it one place forward
   function toggle(list, id) {
@@ -70,9 +73,9 @@
   }
 
   // idleItems: s: { chosen, selected (something was probably just selected), apps (the host lets this page switch apps),
-  // own (the person's own buttons: [{ codes, name }]) }. Returns [{ id, group }], the own ones { id: 'own-N', own: N }
+  // own (the person's own buttons: [{ codes, name }]), os }. Returns [{ id, group }], the own ones { id: 'own-N', own: N }
   function idleItems(s) {
-    const chosen = s.chosen.filter((id) => s.apps || byId(id).group !== 'apps');
+    const chosen = s.chosen.filter((id) => (s.apps || byId(id).group !== 'apps') && !(NOT_ON[s.os] || []).includes(id));
     const first = s.selected ? SELECTED : [];
     return [...[...first, ...chosen.filter((id) => !first.includes(id))].map((id) => ({ id, group: byId(id).group })),
       ...(s.own || []).map((_, n) => ({ id: 'own-' + n, group: 'own', own: n }))];
@@ -113,8 +116,8 @@
 
   // createSlide turns a finger on the volume into steps of the host's: move(x) returns how many (negative: down)
   function createSlide(x0) {
-    let done = 0;
-    return { move(x) { const n = Math.trunc((x - x0) / STEP_PX) - done; done += n; return n; }, moved: () => done !== 0 };
+    let done = 0, moved = false; // moved: also when it came back to where it began
+    return { move(x) { const n = Math.trunc((x - x0) / STEP_PX) - done; done += n; moved ||= n !== 0; return n; }, moved: () => moved };
   }
 
   // selects: does this key (with these modifiers on) probably select something on the host? Only a guess, for the order of

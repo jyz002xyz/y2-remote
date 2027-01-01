@@ -153,6 +153,46 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := want("sliding on the volume: a step of the host's for every 14 px", strings.Join([]string{up, up, up}, ", "), func() error { return slide(item("volume"), 45, 0) }); err != nil {
 		return err
 	}
+	back := func(dx float64) error { // there and back to where it began
+		l, t, w, h, err := box(item("volume"))
+		if err != nil {
+			return err
+		}
+		x, y := l+w/2, t+h/2
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {x, y}}); err != nil {
+			return err
+		}
+		for _, d := range []float64{dx / 2, dx, dx / 2, 0} {
+			if err := touches(ctx, cdp, "touchMove", map[int][2]float64{1: {x + d, y}}); err != nil {
+				return err
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		return touches(ctx, cdp, "touchEnd", map[int][2]float64{})
+	}
+	down := press("AudioVolumeDown")
+	if err := want("sliding there and back: no step more", strings.Join([]string{up, up, down, down}, ", "), func() error { return back(30) }); err != nil {
+		return err
+	}
+	// A finger that comes down in the moment in which the bar takes none, and stays for long
+	if err := want("a finger that came too early and stays presses nothing when it lifts", "", func() error {
+		l, t, w, h, err := box(item("paste"))
+		if err != nil {
+			return err
+		}
+		if _, err := js(`window.__y2SelftestControl({type: 'input_scene', scene: 'password'}), window.__y2SelftestControl({type: 'input_scene', scene: 'normal'}), 'ok'`); err != nil {
+			return err
+		}
+		for _, typ := range []string{"mousePressed", "mouseReleased"} {
+			if _, err := cdp.call(ctx, "Input.dispatchMouseEvent", map[string]any{"type": typ, "x": l + w/2, "y": t + h/2, "button": "left", "clickCount": 1}); err != nil {
+				return err
+			}
+			time.Sleep(1200 * time.Millisecond)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	if err := want("letting go far from an item presses nothing", "", func() error { return slide(item("paste"), 0, -60) }); err != nil {
 		return err
 	}
@@ -201,6 +241,16 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	if err := want("F5", press("F5"), func() error { return tap(item("F5"), 0.5) }); err != nil {
 		return err
+	}
+	for _, c := range []struct{ sel, sent string }{{item("F4"), press("F4")}, {"#nb-esc", press("Escape")}} {
+		if err := want("a modifier tapped once goes with it: "+c.sent, "AltLeft:down "+c.sent+" AltLeft:up", func() error {
+			if err := key("m-alt"); err != nil {
+				return err
+			}
+			return tap(c.sel, 0.5)
+		}); err != nil {
+			return err
+		}
 	}
 	if err := key("p-abc"); err != nil {
 		return err
@@ -272,7 +322,7 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	time.Sleep(600 * time.Millisecond)
-	if err := is("after everything was selected: copy, cut and paste first", shown, "copy cut paste switch overview play volume"); err != nil {
+	if err := is("after everything was selected: copy, cut and paste first", shown, "copy paste cut switch overview play volume"); err != nil {
 		return err
 	}
 	if err := want("cut", "ControlLeft:down "+press("KeyX")+" ControlLeft:up", func() error { return tap(item("cut"), 0.5) }); err != nil {

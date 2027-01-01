@@ -266,19 +266,24 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       know whether Caps Lock is on at the host, and so does not show it. If this keyboard may have left it on, a notice says so when a
       password field or the lock screen comes, or when you press it there. The page only counts the presses of this keyboard: the notice can
       be missing or wrong. Press Caps Lock again before you choose keys without it
-    - The touch bar: the strip above the keys shows buttons with pictures while it has no words to suggest. It shows what fits the moment:
-      the candidates of the Japanese input or the suggested words; "Left" and "Right" after a slide on the keys; otherwise the buttons that
+    - The touch bar: the strip above the keys shows buttons with pictures while it has no words to suggest. It shows the first of these that
+      applies: F1 to F12 on the Fn page (in a wide window with the keys of a Mac); nothing in a password field and the like (below); "Left"
+      and "Right" after a slide on the keys; the candidates of the Japanese input or the suggested words; otherwise the buttons that
       you chose (at first copy, paste, previous app, all windows, play or pause, and the volume) and your own buttons, which then are not
-      under the bar. After something was probably selected with this keyboard or by dragging, copy, cut and paste come first. In a wide
-      window with the keys of a Mac, Esc is at its left end, and it shows F1 to F12 on the Fn page; the keys have no row for them then.
+      under the bar. After something was probably selected with this keyboard, and after dragging, copy, paste and cut come first. In a wide
+      window with the keys of a Mac, Esc is at its left end; the keys then have no row for Esc, F1 to F12, mute, the volume and play.
       Slide on the volume, or tap − or +. "PC" marks what acts on the sound of the host, not on what you hear on the device. Swipe
       the bar sideways when not all buttons fit
       - Letting go outside of a button presses nothing. When other buttons come, the bar takes no touch for 0.4 seconds, and after words it
         is empty for a moment first (0.5 seconds after Japanese, 1.2 after English)
+      - A modifier tapped once goes with Esc, F1 to F12 and your own buttons (Alt, then F4), but not with the buttons with pictures. One
+        that is locked (tapped twice) goes with all of them
       - In a password field, on a lock screen, and while the page does not know what the host shows, it has no buttons but Esc and F1 to
-        F12. With `helper-trust = low`, the buttons for the previous app and all windows are not there
+        F12: none for the sound and none of your own. On Windows the page may not know for long. To use your own buttons then, close the
+        keyboard or switch the touch bar off. With `helper-trust = low`, the buttons for the previous app and all windows are not there
       - The buttons press shortcuts of the host: copy is Ctrl+Insert on Linux and Windows, because Ctrl+C ends the program in a
-        terminal window. "Previous app" and "All windows" open the host's own views; the page does not learn what is open
+        terminal window. In most terminals on Linux, paste (Ctrl+V) and cut (Ctrl+X) do not work, and undo (Ctrl+Z) and redo stop the
+        program for the time being. With a macOS host there is no button for play or pause. "Previous app" and "All windows" open the host's own views; the page does not learn what is open
       - "Buttons…" in the Settings tab: what is in it, in which order, and whether it is there. Without it, the strip is as in earlier
         versions, and Esc and F1 to F12 have their row. Kept on the device
     - Big keys: "Big keys" there, or A+ / A− at the right of the suggestion strip (A− goes back to the

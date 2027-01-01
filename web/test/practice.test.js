@@ -157,7 +157,7 @@ function page({ roundRect = true, broken = false, session } = {}) {
     Y2I18n: { t: (k) => k, msg: (key, vars) => ({ key, vars }), text: (m) => m.key },
     Y2KeyChars: { SYMBOLS: {} }, Y2KeyInput: { hostLayout: () => 'us' },
   };
-  for (const k of ['Y2Session', 'Y2SoftKeys', 'Y2Layout', 'Y2Clipboard', 'Y2Touch', 'Y2Cursor', 'Y2Sdp']) w[k] = {};
+  for (const k of ['Y2Session', 'Y2SoftKeys', 'Y2Layout', 'Y2Clipboard', 'Y2Touch', 'Y2Cursor', 'Y2Sdp', 'Y2Shortcuts', 'Y2AutoKbd', 'Y2TouchBar']) w[k] = {};
   w.window = w;
   vm.createContext(w);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), w);

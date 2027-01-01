@@ -8,7 +8,7 @@
   // (a fixed list), so a file added later is missing and the page would stay black without a word (2026-12-22): say so
   // and stop. Kept in the order of index.html
   const missing = ['Y2I18n', 'Y2Session', 'Y2KeyChars', 'Y2KeyInput', 'Y2SoftKeys', 'Y2Layout', 'Y2Clipboard', 'Y2Touch',
-    'Y2Cursor', 'Y2Sdp'].filter((k) => !window[k]);
+    'Y2Cursor', 'Y2Sdp', 'Y2Shortcuts', 'Y2AutoKbd', 'Y2TouchBar'].filter((k) => !window[k]);
   // On the practice page (its script tag is there) nothing may reach the host: without practice.js, do not connect
   const noPractice = !window.Y2Practice && document.querySelector('script[src$="/practice.js"]') !== null;
   if (missing.length > 0 || noPractice) {
@@ -2943,6 +2943,7 @@
       b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
     }
     showPadMods();
+    if (barRefresh) barRefresh(); // (a modifier can be at its left end)
     if (padReset) showPale(); // with a modifier on, the keys only type
   }
 
@@ -3070,7 +3071,8 @@
   // "Once" modifiers end when something outside the row (and the notebook layout's own keyboard and the person's own
   // buttons, which use them) is touched (a tap on the video or the trackpad is not meant to be Ctrl+tap)
   document.addEventListener('pointerdown', (ev) => {
-    if (!softMods || keyrow.contains(ev.target) || ev.target.closest && ev.target.closest('#nb-kbd, #sc-bar button')) return;
+    if (!softMods || keyrow.contains(ev.target) || ev.target.closest &&
+        ev.target.closest('#nb-kbd, #sc-bar button, #nb-esc, #nb-bar .fkey, #nb-bar .own')) return; // (what is a key in the touch bar)
     if (softMods.dropOnce()) showModStates();
   }, true);
 
@@ -3157,8 +3159,12 @@
   // A tap right after the page moved by itself was aimed at what was there before (web/autokbd.js createGuard)
   const guard = window.Y2AutoKbd.createGuard({ now: () => performance.now(),
     drawn: (fn) => requestAnimationFrame(() => requestAnimationFrame(fn)) }); // the layout is done in the first one (queueLayout)
+  // A click that no finger or mouse made (a screen reader, a key) has none that was down or went up just before it
+  let pointerAt = -Infinity;
+  const byPointer = () => performance.now() - pointerAt < 700;
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) {
     window.addEventListener(t, (ev) => {
+      if (t !== 'click' && t !== 'pointermove') pointerAt = performance.now();
       if (ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
       if (!guard.drops(t, ev.pointerId, ev.timeStamp, hudBar.contains(ev.target))) return;
       ev.preventDefault();
@@ -3177,7 +3183,7 @@
     },
     hide: () => { if (nbOn) { setOwnKeyboard(false, true); guard.moved('all'); } },
     isOpen: () => !!nbActive || document.activeElement === sink,
-    busy: () => ptr.b !== 0 || touchRec.count > 0 || padTouches.size > 0,
+    busy: () => ptr.b !== 0 || touchRec.count > 0 || padTouches.size > 0 || barPress.size > 0,
   });
   let autoAsked = false; // the last watch_field on this connection
   autoAsk = (fresh) => { // fresh: a new connection, which was not asked yet
@@ -3228,6 +3234,7 @@
   let bigFrom = null;    // a finger is on a page key: the page shown before it
   let bigUsed = false;   // ... and another one has touched a key since
   let padRedrawn = null; // tells the key pad that the keys were drawn again
+  let stripTop = 0;      // where the strip over the keys was then
   let padWindow = '';    // the window's size when the keys were laid out last; '': the keyboard has just been opened
   let mapDrawnFor = '';  // the keys for which "Special keys" was drawn
   let padBig = false;    // the big keys are drawn
@@ -3557,7 +3564,11 @@
         if (padWindow === window.innerWidth + 'x' + window.innerHeight) guard.moved('all');
       }
     }
-    padWindow = window.innerWidth + 'x' + window.innerHeight;
+    // The strip and the keys moved, and not by the person: a row came into the bar, or went
+    const size = window.innerWidth + 'x' + window.innerHeight;
+    if (padWindow === size && p.strip.top !== stripTop) guard.moved('all');
+    stripTop = p.strip.top;
+    padWindow = size;
     endWithoutBar();
     fitPadLabels();
     const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} strip=${p.strip.height} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
@@ -4165,19 +4176,17 @@
       sugApply(i);
     });
     let on = null;       // the pointer that went down on it
-    let takenAt = -1e9;
     // (a tap aimed at the item of the touch bar that was there before the words)
-    b.addEventListener('pointerdown', (ev) => { on = barDead() ? null : ev.pointerId; if (on === null) takenAt = performance.now(); });
+    b.addEventListener('pointerdown', (ev) => { on = barDead() ? null : ev.pointerId; });
     b.addEventListener('pointercancel', () => { on = null; });
     b.addEventListener('pointerup', (ev) => {
       if (on !== ev.pointerId) return;
       on = null;
       const r = b.getBoundingClientRect();
       if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) return;
-      takenAt = performance.now();
       take();
     });
-    b.addEventListener('click', () => { if (performance.now() - takenAt > 700) take(); });
+    b.addEventListener('click', () => { if (!byPointer() && !barDead()) take(); });
   });
   sugLearnBox.addEventListener('change', () => {
     sugLearn = sugLearnBox.checked;
@@ -4678,7 +4687,7 @@
   const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref,
     aside: (id) => slidIds.has(id) });
   for (const t of ['focus', 'blur']) kf.input.addEventListener(t, () => showPale()); // the keys only type into it
-  padReset = () => { padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); clickMore = -Infinity; clickBarReset(); showPale(); };
+  padReset = () => { if (barRefresh) barDrop(true); padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); clickMore = -Infinity; clickBarReset(); showPale(); };
   // liftSlid lifts a finger that touched the keys and is on the trackpad, and says what the next touch on them is
   // (far: how far it got from where it touched)
   function liftSlid(id, x, y, far) {
@@ -5056,7 +5065,7 @@
   }
 
   let barFlow = TB.createFlow({ now: () => performance.now() });
-  let barTimer = 0, barSig = '', barDrawn = '', barSelected = false, barDownAt = -Infinity;
+  let barTimer = 0, barSig = '', barDrawn = '', barSelected = false;
   const barPress = new Map(); // pointer id -> { b, item, slide, out }
   const barMine = () => (hostPlatform && keyset ? shortcuts[gestOS()] : []);
 
@@ -5076,7 +5085,16 @@
       b.append(mouse, I.t(item.button === 1 ? 'Left' : 'Right'));
       return b;
     }
-    if (item.own !== undefined) { const s = barMine()[item.own]; b.textContent = s.name || scLabel(s); b.setAttribute('aria-label', `${b.textContent} (${scLabel(s)})`); return b; }
+    if (item.own !== undefined) { // with what it sends, as under the bar: a name can say anything
+      const s = barMine()[item.own], keys = scLabel(s);
+      if (!s.name) { b.textContent = keys; return b; }
+      const name = document.createElement('b'), small = document.createElement('small');
+      name.textContent = s.name;
+      small.textContent = keys;
+      b.append(name, small);
+      b.setAttribute('aria-label', `${s.name} (${keys})`);
+      return b;
+    }
     b.setAttribute('aria-label', I.text(TB.byId(item.id).name));
     if (item.group === 'sound') { // it is the computer's sound, not this device's
       const pc = document.createElement('small');
@@ -5095,8 +5113,9 @@
     return b;
   }
   // A finger that is down when other things come presses nothing (the F key whose page goes is kept until it is let go)
-  function barDrop() {
-    for (const [id, p] of barPress) if (p.b !== escEl) { p.b.classList.remove('down'); barPress.delete(id); }
+  // (all: Esc as well, which stays where it is when the others change)
+  function barDrop(all) {
+    for (const [id, p] of barPress) if (all || p.b !== escEl) { p.b.classList.remove('down'); barPress.delete(id); }
   }
   barRefresh = () => {
     const on = barOn && !!nbActive;
@@ -5104,8 +5123,7 @@
     if (scBar.hidden !== (!own.length || on)) { scBar.hidden = !scBar.hidden; queueLayout(); }
     if (!on) {
       clearTimeout(barTimer);
-      barDrop();
-      barPress.clear();
+      barDrop(true);
       barFlow = TB.createFlow({ now: () => performance.now() });
       barSig = barDrawn = '';
       barSelected = false;
@@ -5131,7 +5149,7 @@
     let s = barFlow.state();
     const items = s.kind === 'fn' ? (barKeys || []).filter((k) => /^F\d+$/.test(k.code || '')).map((key) => ({ id: key.code, group: 'fkey', key }))
       : s.kind === 'click' ? [{ id: 'left', group: 'click', button: 1 }, { id: 'right', group: 'click', button: 2 }]
-      : s.kind === 'idle' ? TB.idleItems({ chosen: barItems, selected: barSelected, apps: barApps, own: barMine() }) : [];
+      : s.kind === 'idle' ? TB.idleItems({ chosen: barItems, selected: barSelected, apps: barApps, own: barMine(), os: gestOS() }) : [];
     const words = s.kind === 'words' || s.kind === 'blank';
     const sig = JSON.stringify([s.kind, I.lang(), items.map((i) => i.id), items.some((i) => i.own !== undefined) ? barMine() : 0, hostPlatform]);
     if (sig !== barSig) {
@@ -5147,6 +5165,15 @@
     sugEl.classList.toggle('bar', !words);
     barEl.classList.toggle('dead', s.dead);
     if (s.next) barTimer = setTimeout(barDraw, Math.ceil(s.next) + 1);
+  }
+  // What stands beside it in the strip comes and goes (EN, the switch to 12 keys): its items move under the finger
+  let barWide = 0;
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      const w = barEl.offsetWidth;
+      if (w && barWide && w !== barWide && barOn && nbActive) { barFlow.touch(); barDraw(); }
+      if (w) barWide = w;
+    }).observe(barEl);
   }
   barDead = () => barOn && !!nbActive && barFlow.state().dead;
   barSelect = (on) => { if (on !== barSelected) { barSelected = on; if (barOn && nbActive) barDraw(); } };
@@ -5172,7 +5199,6 @@
   for (const el of [barEl, escEl]) {
     el.addEventListener('pointerdown', (ev) => {
       ev.preventDefault(); // the focus stays where it is
-      barDownAt = performance.now();
       const b = ev.target.closest('button');
       if (!b || !b._item || ev.button > 0 || (el === barEl && barFlow.state().dead)) return;
       if (b._item.button) { // down until the finger lifts, wherever that is: to drag with another one
@@ -5181,7 +5207,8 @@
         return;
       }
       const slides = b._item.id === 'volume';
-      if (slides) b.setPointerCapture(ev.pointerId);
+      attempt('setPointerCapture', () => b.setPointerCapture(ev.pointerId)); // a mouse let go elsewhere ends it as well
+      if (b._item.group === 'fkey') bigUsed = true; // as the keys do when touched: letting go of Fn goes back
       barPress.set(ev.pointerId, { b, item: b._item, slide: slides ? TB.createSlide(ev.clientX) : null, out: false });
       b.classList.add('down');
     });
@@ -5199,7 +5226,6 @@
       const p = barPress.get(ev.pointerId);
       if (!p) return;
       barPress.delete(ev.pointerId);
-      barDownAt = performance.now();
       p.b.classList.remove('down');
       if (ok && !(p.slide && p.slide.moved()) && barOver(p.b, ev)) attempt('notebook', () => barAct(p.item, ev.clientX, p.b));
       if (p.item.group === 'fkey') barRefresh(); // the page may have gone meanwhile
@@ -5208,7 +5234,7 @@
     el.addEventListener('pointercancel', (ev) => end(ev, false)); // also when the bar begins to scroll
     el.addEventListener('click', (ev) => { // without a finger: a screen reader
       const b = ev.target.closest('button');
-      if (b && b._item && !b._item.button && performance.now() - barDownAt > 1000) attempt('notebook', () => barAct(b._item, ev.clientX, b));
+      if (b && b._item && !b._item.button && !byPointer() && !(el === barEl && barFlow.state().dead)) attempt('notebook', () => barAct(b._item, ev.clientX, b));
     });
   }
 

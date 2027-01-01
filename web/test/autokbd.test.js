@@ -201,15 +201,16 @@ test('a tap right after the page moved by itself is dropped, with its click', ()
 });
 
 test('a page that moves again and again can still be used', () => {
-  for (const every of [100, 300, 430, 1000]) {
-    let t = 1000, drawnAt = null, fn = null, free = 0, longest = 0, run = 0;
-    const g = A.createGuard({ now: () => t, drawn: (f) => { fn = f; drawnAt = t + 32; } });
+  for (const every of [4, 16, 100, 300, 400, 420, 432, 440, 448, 480, 500, 560, 600, 700, 800, 1000]) {
+    let t = 1000, free = 0, longest = 0, run = 0;
+    const draws = []; // each one is called, also when a later one waits
+    const g = A.createGuard({ now: () => t, drawn: (f) => { draws.push([t + 32, f]); } });
     for (let i = 0; i < 20000; i += 4, t += 4) {
       if (i % every === 0) g.moved('all');
-      if (fn && t >= drawnAt) { const f = fn; fn = null; f(); }
+      while (draws.length && t >= draws[0][0]) draws.shift()[1]();
       if (g.drops('pointerdown', 1, t, true)) { run += 4; longest = Math.max(longest, run); } else { run = 0; free += 4; }
     }
-    assert.ok(longest <= A.MOST_MS + 100, `every ${every} ms: dropped for ${longest} ms`);
+    assert.ok(longest <= A.MOST_MS * 1.1,`every ${every} ms: dropped for ${longest} ms`);
     assert.ok(free >= 20000 * 0.4, `every ${every} ms: usable for ${free} ms of 20000`);
   }
 });

@@ -16,6 +16,19 @@ test('keyboard detection needs active input and a visible area clearly shorter t
   assert.equal(L.keyboardOpen(true, 0, vv(0)), false);
 });
 
+test('the strip is high only for the touch bar and where there is room; with it five rows of keys fill the keyboard', () => {
+  const split = (h) => ({ top: { top: 0, height: 300 }, bottom: { top: 300, height: h }, source: 'manual' });
+  assert.equal(L.stripHeight(true, split(344), 44), L.BAR_H);
+  assert.equal(L.stripHeight(true, split(343), 44), L.STRIP_H);
+  assert.equal(L.stripHeight(false, split(600), 44), L.STRIP_H);
+  const six = L.notebookLayout(split(400), 816, 44, 42, false, null, 0, false);
+  const five = L.notebookLayout(split(400), 816, 44, 42, false, null, 0, true);
+  assert.equal(six.keyboard.height, six.keyboard.rowH * 6);
+  assert.equal(five.keyboard.height, five.keyboard.rowH * 5);
+  assert.ok(five.keyboard.rowH > six.keyboard.rowH, 'the row that is gone makes the others higher');
+  assert.equal(five.pad.top + five.pad.height, 700, 'down to the bottom');
+});
+
 test('a pinch zoom of the page is not taken for a keyboard', () => {
   assert.equal(L.keyboardOpen(true, 844, vv(844 / 2, { scale: 2 })), false);
   assert.equal(L.keyboardOpen(true, 844, vv(500 / 2, { scale: 2 })), true); // zoomed and a keyboard

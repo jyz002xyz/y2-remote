@@ -81,6 +81,7 @@ test('the chosen items: broken or unknown values, adding, taking out, moving', (
   for (const v of [null, 1, 'copy', {}, ['copy', 3]]) assert.deepEqual(TB.clean(v), TB.DEFAULT);
   assert.deepEqual(TB.clean(['mute', 'x', '__proto__', 'mute', 'copy']), ['mute', 'copy']);
   assert.deepEqual(TB.clean([]), []); // none is a choice
+  assert.deepEqual(TB.clean(['x', 'y']), TB.DEFAULT, 'nothing of it is known: from another version');
   assert.deepEqual(TB.toggle(['copy', 'paste', 'play'], 'cut'), ['copy', 'paste', 'cut', 'play']);
   assert.deepEqual(TB.toggle(['copy'], 'mute'), ['copy', 'mute']);
   assert.deepEqual(TB.toggle(['copy', 'mute'], 'copy'), ['mute']);
@@ -93,7 +94,9 @@ test('the items shown: no app switching where the host does not allow it; after 
   const ids = (s) => TB.idleItems({ chosen: TB.DEFAULT, apps: true, ...s }).map((i) => i.id);
   assert.deepEqual(ids({}), TB.DEFAULT);
   assert.deepEqual(ids({ apps: false }), TB.DEFAULT.filter((i) => i !== 'switch' && i !== 'overview'));
-  assert.deepEqual(ids({ selected: true }).slice(0, 4), ['copy', 'cut', 'paste', 'switch']);
+  assert.deepEqual(ids({ selected: true }).slice(0, 4), ['copy', 'paste', 'cut', 'switch']);
+  assert.deepEqual(ids({ os: 'macos' }), TB.DEFAULT.filter((i) => i !== 'play'), 'the helper cannot press it there');
+  assert.deepEqual(ids({ os: 'linux' }), TB.DEFAULT);
   assert.equal(new Set(ids({ selected: true })).size, ids({ selected: true }).length);
   assert.deepEqual(ids({ chosen: ['play'], own: [{}, {}] }), ['play', 'own-0', 'own-1']);
 });
@@ -119,6 +122,8 @@ test('sliding on the volume: one step for each STEP_PX, back again too', () => {
   assert.equal(s.move(100 + TB.STEP_PX * 3 + 2), 0);
   assert.equal(s.move(100 - TB.STEP_PX), -4);
   assert.equal(s.moved(), true);
+  assert.equal(s.move(100), 1);
+  assert.equal(s.moved(), true, 'back where it began: still not a tap');
 });
 
 test('what probably selects something: Shift and the arrows, and select all', () => {

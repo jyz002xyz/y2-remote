@@ -110,23 +110,30 @@
   // the clock of now()). The page can be busy just then (it reads the dictionary for the keyboard), so the time counts
   // from when the change could be seen, drawn(fn), and to when the finger came down, not to when the page got to it.
   // A finger is ignored until it is lifted, and so is its click. A finger that was down before goes on. However often
-  // things move, taps are dropped for MOST_MS at a time at most, and then not for as long: the page can always be used
+  // things move, taps are dropped for MOST_MS of any 2 * MOST_MS at most: the page can always be used
   const MOST_MS = 3000;
   function createGuard(o) {
     const until = { all: -Infinity, bar: -Infinity };
-    const from = { all: -Infinity, bar: -Infinity }; // when the first change of this time of dropping could be seen
+    const spans = { all: [], bar: [] }; // the times in which taps were dropped, [from, to], the last one maybe still open
     const last = { all: 0, bar: 0 };
     const dropped = new Set();
+    // left: for how much longer taps may be dropped at the time t
+    const left = (where, t) => {
+      const from = t - 2 * MOST_MS;
+      spans[where] = spans[where].filter((s) => s[1] > from);
+      return MOST_MS - spans[where].reduce((sum, s) => sum + Math.max(0, Math.min(s[1], t) - Math.max(s[0], from)), 0);
+    };
     return {
       moved(where) {
-        const t = o.now(), most = from[where] + MOST_MS;
-        if (t >= until[where] && (until[where] < most || t >= most + MOST_MS)) from[where] = Infinity; // a new time of it
-        else if (t >= most) return;
+        if (left(where, o.now()) <= 0) return;
         until[where] = Infinity;
         const n = ++last[where];
         o.drawn(() => {
-          from[where] = Math.min(from[where], o.now());
-          if (n === last[where]) until[where] = Math.min(from[where] + MOST_MS, o.now() + SETTLE_MS);
+          const t = o.now(), all = spans[where];
+          let s = all[all.length - 1];
+          if (!s || s[1] < t) all.push(s = [t, 0]);
+          s[1] = Infinity;
+          if (n === last[where]) s[1] = until[where] = t + Math.max(0, Math.min(SETTLE_MS, left(where, t)));
         });
       },
       drops(type, id, at, inBar) {
