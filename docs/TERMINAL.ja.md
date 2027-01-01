@@ -83,3 +83,15 @@
 ## デスクトップのないサーバー
 
 `make deb-terminal` で、パッケージ `y2-remote-terminal` を作成できます。含まれるのはゲートウェイ、ターミナル、`y2-remotectl` だけで、GNOME は不要です。すべてを含む `y2-remote` とは、同時にインストールできません。ヘルパーは含まれないため、アップデートや削除のコマンドからは `y2-remote-helper.service` を除いてください。ログインしていないときも使用するには、`loginctl enable-linger` を実行してください。
+
+このパッケージは、まだ配布していません。リリースのソースコードから、自分でビルドしてください。
+
+```sh
+git clone --branch v<バージョン> https://github.com/jyz002xyz/y2-remote && cd y2-remote
+make deb-terminal VERSION=<バージョン>
+sha256sum dist/y2-remote-terminal_<バージョン>_amd64.deb
+```
+
+- ビルドには、y2-remote 全体のビルドと同じパッケージが必要です（[README.ja.md](../README.ja.md)）。画面共有用のパッケージも含みます。信頼できる別のコンピューターでビルドして、.deb をコピーすることもできます。その場合は、インストールする前に、サーバーで SHA-256 が一致することを確認してください
+- ほかの人がビルドしたものはインストールしないでください。`gh attestation verify` で確認できるのは、Releases のパッケージだけです
+- デスクトップのないサーバーには、画面のロックがありません。許可したパスキーのあるデバイスを持つ人は、いつでもターミナルを開けます

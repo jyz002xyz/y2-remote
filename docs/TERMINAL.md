@@ -83,3 +83,15 @@ Text of several lines, with invisible characters, or with letters that are writt
 ## A server without a desktop
 
 `make deb-terminal` builds the package `y2-remote-terminal`. It has only the gateway, the terminals and `y2-remotectl`, and does not need GNOME. It cannot be installed next to `y2-remote`, which contains all of it. It has no helper: when you update or remove it, leave `y2-remote-helper.service` out of the commands. So that it works when you are not logged in: `loginctl enable-linger`.
+
+There is no finished package for it yet, so build it yourself, from the source of a release:
+
+```sh
+git clone --branch v<version> https://github.com/jyz002xyz/y2-remote && cd y2-remote
+make deb-terminal VERSION=<version>
+sha256sum dist/y2-remote-terminal_<version>_amd64.deb
+```
+
+- The build needs the same packages as the whole of y2-remote ([README.md](../README.md)), also those for the screen. You can build on another computer that you trust and copy the .deb; compare the SHA-256 on the server before you install it.
+- Do not install one that somebody else built: `gh attestation verify` can check only the packages in the Releases.
+- A server without a desktop has no lock. Whoever has a device with an allowed passkey can open a terminal at any time.

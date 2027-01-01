@@ -603,25 +603,70 @@ func checkSceneUI(ctx context.Context, cdp *client, lang string) error {
 	return waitToast(ctx, cdp, "[scene] the refusal notice ("+lang+")", want)
 }
 
-// onePaste makes the next V key press paste text, once: the page fires the event itself right after the key, before its
-// fallback (400 ms). Chrome may paste for a synthetic key press as well. That one is left out: mostly the page refuses it,
-// because it still sends the first one, but on a slow machine it went out too, in the middle of the next check.
+// onePaste puts text on the browser's clipboard and sees to it that the next V key press pastes it exactly once. Chrome's own
+// paste comes with the key press itself and goes the way a person's does; only if this Chrome makes none, the page fires one
+// right after the key, before its fallback (400 ms). __y2PasteOver says which one it was, and what is left in the field.
 func onePaste(text string) string {
-	return fmt.Sprintf(`(() => {
-	  const own = (ev) => { if (ev.isTrusted) { ev.preventDefault(); ev.stopImmediatePropagation(); } };
-	  const key = (ev) => { if (ev.code !== 'KeyV') return; window.removeEventListener('keydown', key, true); setTimeout(() => %s, 0); };
-	  window.addEventListener('paste', own, true);
+	return fmt.Sprintf(`(async () => {
+	  await navigator.clipboard.writeText(%q);
+	  let by = 'none';
+	  const seen = (ev) => { by = ev.isTrusted ? 'the browser' : 'the test'; };
+	  const key = (ev) => { if (ev.code !== 'KeyV') return; window.removeEventListener('keydown', key, true);
+	    setTimeout(() => { if (by === 'none') %s; }, 0); };
+	  window.addEventListener('paste', seen, true);
 	  window.addEventListener('keydown', key, true);
-	  window.__y2PasteOver = () => { window.removeEventListener('paste', own, true); return 'ok'; };
-	  return 'ok'; })()`, pasteTextJS(text))
+	  window.__y2PasteOver = () => { window.removeEventListener('paste', seen, true);
+	    return 'pasted by ' + by + ', left in the field: ' + JSON.stringify(document.getElementById('sink').value.trim()); };
+	  return 'ok'; })()`, text, pasteTextJS(text))
 }
 
-// checkTerminalPaste presses Ctrl+Shift+V on the input field with a paste event (onePaste), and checks that the text goes
-// to the host followed by Ctrl+Shift+V, not Ctrl+V. The held Ctrl and Shift were sent as keys and are released before the
-// paste key, so ShiftLeft releases are expected here.
+// expectOnce is expectWithout that also fails when one of the lines comes a second time, until d after the last of them.
+func expectOnce(ctx context.Context, lines <-chan string, cs []check, bad *regexp.Regexp, badName string, d time.Duration) error {
+	done := make([]bool, len(cs))
+	remaining := len(cs)
+	var end <-chan time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			var missing []string
+			for i, ok := range done {
+				if !ok {
+					missing = append(missing, cs[i].name)
+				}
+			}
+			return fmt.Errorf("not confirmed in time: %s", strings.Join(missing, "; "))
+		case <-end:
+			return nil
+		case l := <-lines:
+			fmt.Println(l)
+			if bad.MatchString(l) {
+				return fmt.Errorf("%s: %s", badName, l)
+			}
+			for i, c := range cs {
+				if !c.re.MatchString(l) {
+					continue
+				}
+				if done[i] {
+					return fmt.Errorf("%s: a second time: %s", c.name, l)
+				}
+				done[i] = true
+				fmt.Printf("  ✔ %s\n", c.name)
+				if remaining--; remaining == 0 {
+					end = time.After(d)
+				}
+			}
+		}
+	}
+}
+
+// checkTerminalPaste presses Ctrl+Shift+V on the input field with one paste (onePaste), and checks that the text goes to the
+// host once, followed by Ctrl+Shift+V once, and neither Ctrl+V nor typed text. The held Ctrl and Shift were sent as keys and
+// are released before the paste key, so ShiftLeft releases are expected here.
 func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) error {
 	allowShiftUp = true
 	defer func() { allowShiftUp = false }()
+	other := regexp.MustCompile(`^SELFTEST (clip (paste key sent$|paste fallback|not sent)|echo KEY KeyV down mods=\[ctrl\]|sent input text)`)
+	const settled = 600 * time.Millisecond // longer than the page's fallback
 	if _, err := evaluate(ctx, cdp, `(document.getElementById('sink').focus(), 'ok')`); err != nil {
 		return err
 	}
@@ -630,7 +675,7 @@ func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) e
 		_, err := cdp.call(ctx, "Input.dispatchKeyEvent", p)
 		return err
 	}
-	if _, err := evaluate(ctx, cdp, onePaste(clipText+" term")); err != nil {
+	if _, err := evaluateAwait(ctx, cdp, onePaste(clipText+" term")); err != nil {
 		return err
 	}
 	// CDP modifiers: Ctrl = 2, Shift = 8
@@ -654,29 +699,34 @@ func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) e
 			return err
 		}
 	}
-	if err := expect(ctx, lines, []check{
+	if err := expectOnce(ctx, lines, []check{
 		{"[clipboard] Ctrl+Shift+V: the text was sent to the host", regexp.MustCompile(`^SELFTEST clip sent kind=text$`)},
 		{"[clipboard] Ctrl+Shift+V: the terminals' paste key followed", regexp.MustCompile(`^SELFTEST clip paste key sent terminal$`)},
 		{"[clipboard] Ctrl+Shift+V: Ctrl+Shift+V reached the mock", regexp.MustCompile(`^SELFTEST echo KEY KeyV down mods=\[shift,ctrl\]`)},
 		{"[clipboard] Ctrl+Shift+V: the host announced the text back", regexp.MustCompile(`^SELFTEST clip available kind=text items=1 secret=false$`)},
 		{"[clipboard] Ctrl+Shift+V: the text was fetched again", regexp.MustCompile(`^SELFTEST clip received kind=text items=1$`)},
-	}); err != nil {
+	}, other, "[clipboard] Ctrl+Shift+V: something else was sent", settled); err != nil {
 		return err
 	}
+	how, err := evaluate(ctx, cdp, `window.__y2PasteOver()`)
+	if err != nil {
+		return err
+	}
+	if how != `pasted by the browser, left in the field: ""` && how != `pasted by the test, left in the field: ""` {
+		return fmt.Errorf("[clipboard] Ctrl+Shift+V: %s", how)
+	}
+	fmt.Println("  ✔ [clipboard] Ctrl+Shift+V: once, and nothing else (" + how + ")")
 	// The HUD's "Paste into terminal" (for devices without Ctrl+Shift+V): reads the browser clipboard (the text that came
 	// back above), sends it and then Ctrl+Shift+V
-	if _, err := evaluate(ctx, cdp, `window.__y2PasteOver()`); err != nil {
-		return err
-	}
 	if _, err := evaluate(ctx, cdp, `(document.getElementById('clip-send-term').click(), 'ok')`); err != nil {
 		return err
 	}
-	return expect(ctx, lines, []check{
+	return expectOnce(ctx, lines, []check{
 		{"[clipboard] Paste into terminal: the text was sent to the host", regexp.MustCompile(`^SELFTEST clip sent kind=text$`)},
 		{"[clipboard] Paste into terminal: the terminals' paste key followed", regexp.MustCompile(`^SELFTEST clip paste key sent terminal$`)},
 		{"[clipboard] Paste into terminal: Ctrl+Shift+V reached the mock", regexp.MustCompile(`^SELFTEST echo KEY KeyV down mods=\[shift,ctrl\]`)},
 		{"[clipboard] Paste into terminal: the text was fetched again", regexp.MustCompile(`^SELFTEST clip received kind=text items=1$`)},
-	})
+	}, other, "[clipboard] Paste into terminal: something else was sent", settled)
 }
 
 // inputBlockedKey is the key that makes the mock helper toggle input_blocked (mockhelper -input-blocked-key; the
