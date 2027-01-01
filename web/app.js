@@ -886,6 +886,7 @@
 
   let inputDirty = false; // whether input was sent since the last release_all
   let holds = 0; // how many times the gateway held the input (input_hold)
+  let zoomHolds = 0; // how many times a zoomed page stopped it, or let it go on (holdForZoom)
 
   // input_hold: the gateway noticed an interruption (this page may not have) and discards input until it reads this
   // answer. The input channel is ordered, so what was sent before the answer counts as old. Everything starts over as
@@ -948,10 +949,12 @@
     releaseAll('keyfield'); // release keys still held down (Shift and so on) first
     let r;
     let first = true;
-    const holdsBefore = holds;
+    const holdsBefore = holds, zoomsBefore = zoomHolds;
+    const zoomed = () => pageZoomed || zoomHolds !== zoomsBefore;
     try {
       r = await window.Y2KeyInput.submit(kf.input, kf.enter.checked, (k) => {
-        if (holds !== holdsBefore) return false;
+        // (a Shift held for the next character was released then: going on would type another password)
+        if (holds !== holdsBefore || zoomed()) return false;
         const ok = sendInput({ t: 'key', code: k.code, down: k.down, mods: k.mods, src: first ? 'keyfield.start' : 'keyfield' });
         if (ok) first = false;
         return ok;
@@ -962,7 +965,7 @@
       kf.send.disabled = false;
     }
     if (r.aborted) releaseAll('keyfield aborted');
-    setStatus(kf.status, r.text, r.kind);
+    setStatus(kf.status, r.aborted && zoomed() ? msg('The page was zoomed while sending (only part of the input was sent)') : r.text, r.kind);
     if (selftest) console.log('SELFTEST keyfield ' + r.kind);
   });
 
@@ -1374,11 +1377,10 @@
   // turned, the two widths may change one after the other, which is no zoom
   let heldSkipped = false; // something was not sent, maybe the end of a press
   function heldNow() {
-    if (!pageZoomed && fitPlace()) {
-      pageZoomed = true;
-      showPageFitSoon();
-    }
-    return pageZoomed;
+    if (!pageZoomed && !fitPlace()) return false;
+    pageZoomed = true;
+    showPageFitSoon(); // while it is zoomed too: should the browser not tell about the end, the next input finds it
+    return true;
   }
   // holdForZoom: what is held down is released. At the start of the page nothing was sent yet, and there is nothing to release.
   // heldHook (set below, once the parts that it uses are there): a paste that is under way leaves its key to the user, and
@@ -1389,10 +1391,15 @@
     const skipped = heldSkipped;
     heldSkipped = false;
     if (on === zoomHeld) {
-      if (!on && skipped) releaseAll('page zoom');
+      if (!on && skipped) {
+        zoomHolds++;
+        releaseAll('page zoom');
+        if (sugOnInput) sugOnInput({}); // a key of the word may be missing
+      }
       return;
     }
     zoomHeld = on;
+    zoomHolds++;
     if (inputDirty || !on) releaseAll('page zoom');
     if (heldHook) heldHook(on);
     if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
@@ -3783,6 +3790,7 @@
 
   // A key of the own keyboard, before it is sent: the word grows, shrinks or ends
   function sugBeforeKey(k) {
+    if (heldNow()) { sugTracker.clear(); return; } // not sent: no word of it, and nothing learned
     if (sugStopReason() !== '' && sugStopReason() !== 'modifier') { sugTracker.clear(); return; }
     // with a modifier other than Shift on, the key is a shortcut: the word ends without being learned
     const other = padRows && padRows.flat().some((x) => x.kind === 'mod' && x.mod !== 'shift' && softMods.state(x.mod) !== 'off');
@@ -4925,6 +4933,7 @@
     clip.held(on);
     pasteSeen(); // a paste key that still waits is not sent
     if (jaHook) jaHook.drop();
+    if (sugOnInput) sugOnInput({}); // what was typed meanwhile is not on the computer: no suggestion may replace it there
     if (terminal) terminal.drop();
   };
   if (zoomHeld) heldHook(true);

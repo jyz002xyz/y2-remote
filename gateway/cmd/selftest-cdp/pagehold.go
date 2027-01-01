@@ -121,6 +121,36 @@ func (z zoomHold) unannounced() error {
 	return err
 }
 
+// password checks that a password being sent as keystrokes stops for good when the page is zoomed meanwhile, even for a
+// moment (a Shift held for the next character was released), and that the reason is shown.
+func (z zoomHold) password() error {
+	if _, err := evaluateAwait(z.ctx, z.cdp, `(async () => {
+	  const i = document.getElementById('kf-input'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+	  i.value = 'o'.repeat(128);
+	  i.form.requestSubmit();
+	  await wait(200);
+	  Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 });
+	  window.dispatchEvent(new Event('resize'));
+	  await wait(200);
+	  delete visualViewport.width;
+	  window.dispatchEvent(new Event('resize'));
+	  return 'ok';
+	})()`); err != nil {
+		return err
+	}
+	if err := expect(z.ctx, z.lines, []check{{"[page zoom] sending a password stops", regexp.MustCompile(`^SELFTEST keyfield bad$`)}}); err != nil {
+		return err
+	}
+	if err := expectNone(z.ctx, z.lines, "[page zoom] and does not go on afterwards", regexp.MustCompile(`^SELFTEST sent input key `), 500*time.Millisecond); err != nil {
+		return err
+	}
+	v, err := evaluate(z.ctx, z.cdp, `document.getElementById('kf-status').textContent`)
+	if err == nil && !strings.HasPrefix(v, "The page was zoomed while sending") {
+		err = fmt.Errorf("[page zoom] the reason should be the zoom: %q", v)
+	}
+	return err
+}
+
 // turned checks widths that do not fit together for less than a frame, as while the device is turned. That is no zoom:
 // what is held down stays down.
 func (z zoomHold) turned() error {
@@ -149,6 +179,9 @@ func (z zoomHold) after() error {
 		return err
 	}
 	if err := z.turned(); err != nil {
+		return err
+	}
+	if err := z.password(); err != nil {
 		return err
 	}
 	if err := z.press(); err != nil {

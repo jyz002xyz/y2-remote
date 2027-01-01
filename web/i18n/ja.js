@@ -406,7 +406,8 @@
     'Not sent: {n} characters cannot be typed with the host keyboard layout': 'ホストのキー配列で入力できない文字が {n} 文字あるため、送信しませんでした',
     'Not sent: the page is zoomed': 'ページが拡大されているため、送信しませんでした',
     'Sent to the host\'s clipboard ({what}), but not pasted, because the page was zoomed. Paste it on the host.': 'ホストのクリップボードへ送りました（{what}）。ページが拡大されていたため、貼り付けはしていません。ホストで貼り付けてください。',
-    'The connection was lost while sending (only part of the input was sent)':'送信中に接続が切断されました（入力の一部だけが送信されました）',
+    'The connection was lost while sending (only part of the input was sent)': '送信中に接続が切断されました（入力の一部だけが送信されました）',
+    'The page was zoomed while sending (only part of the input was sent)': '送信中にページが拡大されたため、途中で中止しました（入力の一部だけが送信されました）',
     'Sent {n} characters as keystrokes': '{n} 文字をキー入力として送信しました',
     'Sent {n} characters as keystrokes (plus Enter)': '{n} 文字をキー入力として送信しました（Enter 付き）',
 

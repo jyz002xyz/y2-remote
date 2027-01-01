@@ -460,6 +460,7 @@ journalctl --user -u y2-remote-gateway --since -1min | grep 'idle disconnect'   
 | 場所 | 内容 | `apt remove` | `apt purge` |
 |---|---|---|---|
 | `/usr/bin/y2-remote-gateway`・`y2-remotectl`・`y2-remote-settings`、`/usr/libexec/y2-remote/`、`/usr/share/y2-remote/`、`/usr/share/doc/y2-remote/`、ユーザーユニット | プログラム | 削除される | 削除される |
+| `/usr/share/keyrings/y2-remote.asc`（.deb のみ） | 準備中の apt リポジトリの公開鍵。自分でリポジトリを追加するまで、apt は使用しない | 削除される | 削除される |
 | `/etc/y2-remote/gateway.conf`・`helper.conf` | システムの設定 | 残る | 削除される |
 | `/etc/y2-remote/tls/`、システムグループ `y2-remote-tls` | TLS の証明書と秘密鍵 | 残る | 残る |
 | `~/.config/y2-remote/` | 自分の設定と、登録したパスキー（`credentials/`） | 残る | 残る |

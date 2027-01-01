@@ -84,6 +84,7 @@ sudo apt install ./y2-remote_<version>_amd64.deb
 - ユーザーユニット `/usr/lib/systemd/user/y2-remote-{gateway,helper}.service`。**自動では有効になりません**
 - 設定ファイルのサンプル `/etc/y2-remote/gateway.conf` と `helper.conf`。すべての行がコメントアウトされています
 - システムグループ `y2-remote-tls` と、証明書用のディレクトリ `/etc/y2-remote/tls/`（0750）
+- 準備中の apt リポジトリの公開鍵 `/usr/share/keyrings/y2-remote.asc`（自分でリポジトリを追加するまで**使用しません**）
 - システムの設定を変更するスクリプト `/usr/share/y2-remote/contrib/system/`。使用は任意で、**自動では実行されません**
 
 新しいバージョンにアップデートする場合も、同じ手順で .deb パッケージをインストールします。その後、y2-remote を使用しているユーザーでサービスを再起動します。接続中のデバイスは切断されます。

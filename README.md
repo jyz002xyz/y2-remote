@@ -80,6 +80,7 @@ What gets installed:
 - User units `/usr/lib/systemd/user/y2-remote-{gateway,helper}.service` (**not enabled**)
 - Sample configuration `/etc/y2-remote/gateway.conf` and `helper.conf` (all lines commented out)
 - The system group `y2-remote-tls` and the certificate directory `/etc/y2-remote/tls/` (0750)
+- The public key for an apt repository that is being prepared, `/usr/share/keyrings/y2-remote.asc` (**not used** until you add the repository yourself)
 - Optional scripts that change system settings, in `/usr/share/y2-remote/contrib/system/` (**not run**)
 
 To update, install the .deb of the new version the same way, then restart the services as your own user (connected devices are disconnected):

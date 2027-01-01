@@ -401,6 +401,7 @@ Installing the package alone does not apply them. Read the contents and run only
 | Place | Contents | `apt remove` | `apt purge` |
 |---|---|---|---|
 | `/usr/bin/y2-remote-gateway`, `y2-remotectl`, `y2-remote-settings`, `/usr/libexec/y2-remote/`, `/usr/share/y2-remote/`, `/usr/share/doc/y2-remote/`, the user units | The programs | removed | removed |
+| `/usr/share/keyrings/y2-remote.asc` (.deb only) | The public key for an apt repository that is being prepared. apt does not use it until you add the repository yourself | removed | removed |
 | `/etc/y2-remote/gateway.conf`, `helper.conf` | System configuration | kept | removed |
 | `/etc/y2-remote/tls/`, the system group `y2-remote-tls` | TLS certificate and private key | kept | kept |
 | `~/.config/y2-remote/` | Your configuration, and the registered passkeys (`credentials/`) | kept | kept |
