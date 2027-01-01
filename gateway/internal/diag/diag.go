@@ -160,12 +160,12 @@ var (
 
 var afterKinds = setOf("click", "again", "key", "backspace", "left", "right", "keys")
 
-// CleanAfterSlide keeps the last touches of a known kind, with times in steps of 50 ms (not the rhythm of typing).
+// CleanAfterSlide keeps the last touches of a known kind, with times in steps of 100 ms, as for the events (not the rhythm of typing).
 func CleanAfterSlide(as []AfterSlide) []AfterSlide {
 	var out []AfterSlide
 	for _, a := range as {
 		if afterKinds[a.What] && a.Ms >= 0 && a.Ms <= maxAfterMs && a.Keep >= 0 && a.Keep <= maxAfterMs {
-			out = append(out, AfterSlide{Ms: 50 * math.Floor(a.Ms/50), What: a.What, Keep: 100 * math.Floor(a.Keep/100)})
+			out = append(out, AfterSlide{Ms: 100 * math.Floor(a.Ms/100), What: a.What, Keep: 100 * math.Floor(a.Keep/100)})
 		}
 	}
 	return out[max(0, len(out)-maxAfterSlide):]
