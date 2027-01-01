@@ -114,16 +114,41 @@ func (z zoomHold) unannounced() error {
 	if err := z.lift(); err != nil {
 		return err
 	}
-	if err := expectNone(z.ctx, z.lines, "[page zoom] before the browser tells about the zoom, a click and a key send nothing", regexp.MustCompile(`^SELFTEST (sent input|echo (BUTTON|KEY))`), 500*time.Millisecond); err != nil {
+	if err := expectNone(z.ctx, z.lines, "[page zoom] before the browser tells about the zoom, a click and a key send nothing", regexp.MustCompile(`^SELFTEST (sent input|echo (BUTTON|KEY|MOTION))`), 500*time.Millisecond); err != nil {
 		return err
 	}
 	_, err := evaluateAwait(z.ctx, z.cdp, `delete visualViewport.width, window.dispatchEvent(new Event('resize')), new Promise((r) => setTimeout(() => r('ok'), 200))`)
 	return err
 }
 
+// turned checks widths that do not fit together for less than a frame, as while the device is turned. That is no zoom:
+// what is held down stays down.
+func (z zoomHold) turned() error {
+	if err := z.before(); err != nil {
+		return err
+	}
+	if _, err := evaluate(z.ctx, z.cdp, `Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 }),
+	  window.dispatchEvent(new Event('resize')), delete visualViewport.width, window.dispatchEvent(new Event('resize')), 'ok'`); err != nil {
+		return err
+	}
+	if err := expectNone(z.ctx, z.lines, "[page zoom] while the device is turned, nothing is released", regexp.MustCompile(`^SELFTEST (page zoom input|echo RELEASE_ALL)`), 300*time.Millisecond); err != nil {
+		return err
+	}
+	if err := z.lift(); err != nil {
+		return err
+	}
+	return expect(z.ctx, z.lines, []check{
+		{"[page zoom] the left button is lifted as usual", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[\]$`)},
+		{"[page zoom] and so is the key", regexp.MustCompile(`^SELFTEST echo KEY KeyK up `)},
+	})
+}
+
 // after checks that all goes on at the usual size.
 func (z zoomHold) after() error {
 	if err := z.unannounced(); err != nil {
+		return err
+	}
+	if err := z.turned(); err != nil {
 		return err
 	}
 	if err := z.press(); err != nil {
