@@ -267,10 +267,10 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       type it takes 28 px, so that a finger that slips is not taken for a slide. After a slide of 40 px or more the keys stay pale: a tap on
       them then clicks, and another one at the same place within 0.35 seconds makes it a double click. After the click the keys type again, so
       that you can click into a field and type. When the time runs out, a frame around the keys lights up for a moment. "Then taps click for" says how long the keys wait for that tap: 1.2, 2.5 (the default) or 5 seconds, or until you
-      press ⌨, also after clicks. (Where the window is too low for the button ⌨, it is 2.5 seconds then.) With the other choices, a click
+      press ⌨, also after clicks. (Where the window is too low for the button ⌨, it is 2.5 seconds then; if it gets too low while the keys wait, they type again at once.) With the other choices, a click
       somewhere else, on the video for example, ends the time, too. Meanwhile the trackpad below the keys shows the buttons "Left" and "Right", ⌨ (back to typing at once) and a
       line for the time left. "Left" and "Right" stay a moment longer after a click, until you type; hold "Left" and slide with another finger
-      to drag. While a finger rests on the keys after its slide, a tap of another finger clicks, too. Two fingers scroll. Hold a key for half a second and then slide 28 px or more to drag. On the 12 keys a slide is a flick; hold Space there,
+      to drag. While a finger rests on the keys after its slide, a tap of another finger on the keys clicks, too. Two fingers scroll. Hold a key for half a second and then slide 28 px or more to drag. On the 12 keys a slide is a flick; hold Space there,
       and the keys are the trackpad while you hold it. Page keys (123 and so on), a key that is repeating, and a mouse do not move the pointer.
       The keys only type, and a slip does nothing, in a password field, on a lock screen, in the key-input field, and while a modifier
       (Shift, Ctrl …) is on. When one of these begins, the time for a click ends, and "Left" and "Right" are let go and go away. Use the trackpad below the keys then, for a click with Ctrl for example
@@ -375,7 +375,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   key, Backspace, "Left", "Right" or ⌨; never which key) with the time since the slide in steps of 100 ms and the time chosen under "Then
   taps click for", the last 30 of them, to see whether that time is right (the second click of a double click is told apart). Nothing of it
   is kept in a password field or on a lock screen that the host has recognized, in the key-input field or while a modifier is on. A password that you type
-  in a terminal is not recognized: of it, up to two such touches can be kept. Pressing the button does not take the focus from the
+  in a terminal is not recognized: of it, up to three such touches can be kept. Pressing the button does not take the focus from the
   input field
 - Practice: "Log in and practice first" on the login page, or "Practice" in the Settings tab (address `/practice`), opens the same page with a
   computer that exists only in the browser. It has seven short exercises for the fingers or the mouse, and for the keyboard. No clicks,

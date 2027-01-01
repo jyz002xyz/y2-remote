@@ -338,6 +338,19 @@ func faceClicks(ctx context.Context, cdp *client, lines <-chan string, set func(
 			if err := expect(ctx, lines, []check{{"[face] kept on, without room for ⌨: the time is up", regexp.MustCompile(`^SELFTEST notebook keys-again`)}}); err != nil {
 				return err
 			}
+		} else {
+			// The layout notices it, and the keys show that they type, before anything is touched
+			if _, err := evaluate(ctx, cdp, `window.dispatchEvent(new Event('resize')), 'ok'`); err != nil {
+				return err
+			}
+			time.Sleep(300 * time.Millisecond)
+			pale, err := evaluate(ctx, cdp, `String(document.getElementById('nb-kbd').classList.contains('as-pad') || !document.getElementById('nb-click').hidden)`)
+			if err != nil {
+				return err
+			}
+			if pale != "false" {
+				return fmt.Errorf("[face] the trackpad got too low for ⌨, and the keys still look as if a tap on them clicked")
+			}
 		}
 		if err := typeT("kept on, with a trackpad " + when); err != nil {
 			return err

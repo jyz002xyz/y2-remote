@@ -3269,6 +3269,12 @@
       trackpad.cancel(id);
     }
   }
+  // The window got lower while the keys waited for ⌨, and there is no ⌨ any more: they type again, and show it
+  function endWithoutBar() {
+    if (afterSlide.left() !== Infinity || afterNow() === 'stay') return;
+    afterSlide.end();
+    showPale();
+  }
   // The keys are pale while a touch on them goes to the trackpad
   let spaceHeld = false;
   let paleTimer = null;
@@ -3434,6 +3440,7 @@
     sugEl.style.height = p.strip.height + 'px';
     nbKbd.style.height = p.keyboard.height + 'px';
     nbKbd.style.setProperty('--row-h', p.keyboard.rowH + 'px');
+    endWithoutBar();
     fitPadLabels();
     const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} strip=${p.strip.height} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
     if (state !== hudState) {
@@ -4806,7 +4813,7 @@
     // with it, and shortly after a slide a tap clicks
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
-    if (afterSlide.left() === Infinity && afterNow() !== 'stay') afterSlide.end(); // the window got lower: no ⌨ any more
+    endWithoutBar();
     const slid = onKeys && !mouse && !keysOnlyType() && (slidIds.size > 0 || clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY));
     if (onKeys && slidIds.size === 0) noteAfter(slid ? (afterSlide.again() ? 'again' : 'click') : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
     if (onKeys && !slid) {
