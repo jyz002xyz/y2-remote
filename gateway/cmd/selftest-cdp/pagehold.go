@@ -157,10 +157,18 @@ func (z zoomHold) after() error {
 	if err := z.lift(); err != nil {
 		return err
 	}
-	return expect(z.ctx, z.lines, []check{
+	if err := expect(z.ctx, z.lines, []check{
 		{"[page zoom] back at the usual size, a click is sent", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[left\]$`)},
 		{"[page zoom] and ends", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[\]$`)},
 		{"[page zoom] and so is a key", regexp.MustCompile(`^SELFTEST echo KEY KeyK down `)},
 		{"[page zoom] and its end", regexp.MustCompile(`^SELFTEST echo KEY KeyK up `)},
-	})
+	}); err != nil {
+		return err
+	}
+	// The clicks left the focus in the input field. The checks that follow start without it: the keyboard button would
+	// close the keyboard instead of opening it
+	if _, err := evaluate(z.ctx, z.cdp, `document.activeElement.blur(), 'ok'`); err != nil {
+		return err
+	}
+	return expect(z.ctx, z.lines, []check{{"[page zoom] the input field lets go of the focus", regexp.MustCompile(`^SELFTEST echo RELEASE_ALL keys=\[\] buttons=\[\]$`)}})
 }
