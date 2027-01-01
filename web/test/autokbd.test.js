@@ -201,17 +201,23 @@ test('a tap right after the page moved by itself is dropped, with its click', ()
 });
 
 test('a page that moves again and again can still be used', () => {
-  for (const every of [4, 16, 100, 300, 400, 420, 432, 440, 448, 480, 500, 560, 600, 700, 800, 1000]) {
-    let t = 1000, free = 0, longest = 0, run = 0;
-    const draws = []; // each one is called, also when a later one waits
-    const g = A.createGuard({ now: () => t, drawn: (f) => { draws.push([t + 32, f]); } });
-    for (let i = 0; i < 20000; i += 4, t += 4) {
-      if (i % every === 0) g.moved('all');
-      while (draws.length && t >= draws[0][0]) draws.shift()[1]();
-      if (g.drops('pointerdown', 1, t, true)) { run += 4; longest = Math.max(longest, run); } else { run = 0; free += 4; }
+  // wait: how long the page takes to draw; barFrom: when the bar begins to move by itself as well, over and over
+  for (const [wait, barFrom] of [[32, Infinity], [200, Infinity], [32, 1500], [32, 3000], [200, 3000]]) {
+    for (const every of [4, 16, 100, 300, 400, 420, 432, 440, 448, 480, 500, 560, 600, 700, 800, 1000]) {
+      for (const inBar of [true, false]) {
+        let t = 1000, free = 0, longest = 0, run = 0;
+        const draws = []; // each one is called, also when a later one waits
+        const g = A.createGuard({ now: () => t, drawn: (f) => { draws.push([t + wait, f]); } });
+        for (let i = 0; i < 24000; i += 4, t += 4) {
+          if (i % every === 0) { g.moved('all'); if (i >= barFrom) g.moved('bar'); }
+          while (draws.length && t >= draws[0][0]) draws.shift()[1]();
+          if (g.drops('pointerdown', 1, t, inBar)) { run += 4; longest = Math.max(longest, run); } else { run = 0; free += 4; }
+        }
+        const what = `every ${every} ms, drawn after ${wait}, the bar from ${barFrom}, in it ${inBar}`;
+        assert.ok(longest <= A.MOST_MS + wait + 50, `${what}: dropped for ${longest} ms`);
+        assert.ok(free >= 24000 * 0.45, `${what}: usable for ${free} ms of 24000`);
+      }
     }
-    assert.ok(longest <= A.MOST_MS * 1.1, `every ${every} ms: dropped for ${longest} ms`);
-    assert.ok(free >= 20000 * 0.4, `every ${every} ms: usable for ${free} ms of 20000`);
   }
 });
 

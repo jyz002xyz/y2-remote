@@ -142,6 +142,35 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 			return err
 		}
 	}
+	// A modifier that another finger taps meanwhile is not for the pictures
+	if err := want("copy, with Alt tapped while the finger is on it", "ControlLeft:down "+press("Insert")+" ControlLeft:up", func() error {
+		l, t, w, h, err := box(item("copy"))
+		if err != nil {
+			return err
+		}
+		x, y, err := padKeyPoint(ctx, cdp, "m-alt")
+		if err != nil {
+			return err
+		}
+		on, mod := [2]float64{l + w/2, t + h/2}, [2]float64{x, y}
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: on}); err != nil {
+			return err
+		}
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: on, 2: mod}); err != nil {
+			return err
+		}
+		time.Sleep(60 * time.Millisecond)
+		if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{2: mod}); err != nil { // (with points, just those lift)
+			return err
+		}
+		time.Sleep(60 * time.Millisecond)
+		if v, err := js(`document.querySelector('#nb-kbd button[data-id=m-alt]').dataset.state || ''`); err != nil || v != "once" {
+			return fmt.Errorf("Alt is %q (%v), want it on once", v, err)
+		}
+		return touches(ctx, cdp, "touchEnd", map[int][2]float64{})
+	}); err != nil {
+		return err
+	}
 	if err := want("Esc at the left end", press("Escape"), func() error { return tap("#nb-esc", 0.5) }); err != nil {
 		return err
 	}
@@ -335,7 +364,7 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	time.Sleep(600 * time.Millisecond)
-	if err := is("after everything was selected: copy, cut and paste first", shown, "copy paste cut switch overview play volume"); err != nil {
+	if err := is("after everything was selected: copy, paste and cut first", shown, "copy paste cut switch overview play volume"); err != nil {
 		return err
 	}
 	if err := want("cut", "ControlLeft:down "+press("KeyX")+" ControlLeft:up", func() error { return tap(item("cut"), 0.5) }); err != nil {
@@ -425,6 +454,45 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	if err := is("both are kept on the device", `localStorage.getItem('y2-remote.notebook.bar')`, `{"on":false,"items":["paste","switch","overview","play","volume","undo"]}`); err != nil {
 		return err
+	}
+
+	// The bar above, in one line or more: whatever the status line says is seen, and the buttons can be pressed
+	for _, w := range []int{600, 700, 768, 820, 1024} {
+		if err := setFold(ctx, cdp, w, 1000, 0); err != nil {
+			return err
+		}
+		time.Sleep(700 * time.Millisecond)
+		v, err := evaluateAwait(ctx, cdp, `(async () => {
+		  const $ = (id) => document.getElementById(id), frames = async (n) => { while (n--) await new Promise(requestAnimationFrame); };
+		  const bar = $('hud-bar'), bad = [], lines = [];
+		  const marks = { 'st-alert': 'The keyboard layouts differ', 'st-blocked': '', 'st-scene': 'Password field: send with "Key input"', 'st-sound': '' };
+		  const all = [...Object.keys(marks), 'tm-warning', 'term-open', 'clip-open'], was = all.map((id) => [$(id), $(id).hidden, $(id).textContent]);
+		  for (const on of [[], ['st-sound'], ['st-scene', 'st-sound'], ['st-blocked', 'st-scene', 'st-sound'], Object.keys(marks)]) {
+		    for (const [e] of was) e.hidden = true;
+		    for (const id of [...on, 'term-open', 'clip-open', ...(on.length > 2 ? ['tm-warning'] : [])]) { $(id).hidden = false; if (marks[id]) $(id).textContent = marks[id]; }
+		    window.dispatchEvent(new Event('resize'));
+		    await frames(4);
+		    for (const id of [...on, 'st-conn', 'term-open', 'hud-more', ...(on.length > 2 ? ['tm-warning'] : [])]) {
+		      for (const r of $(id).getClientRects()) for (const x of [r.left + 2, r.right - 2]) {
+		        const hit = document.elementFromPoint(x, r.top + r.height / 2);
+		        if (!hit || !$(id).contains(hit)) bad.push(id + ' with ' + on.length + ' marks at ' + Math.round(x));
+		      }
+		    }
+		    lines.push(bar.offsetHeight);
+		  }
+		  for (const [e, hidden, text] of was) { e.hidden = hidden; if (e.id in marks) e.textContent = text; }
+		  window.dispatchEvent(new Event('resize'));
+		  await frames(4);
+		  if (document.getElementById('hud').dataset.layout !== 'notebook') bad.push('not the split screen');
+		  if (lines[0] > 50) bad.push('not one line with nothing to say: ' + lines[0]);
+		  return bad.slice(0, 6).join(', ') || 'ok ' + lines.join(' '); })()`)
+		if err != nil {
+			return err
+		}
+		if s := fmt.Sprint(v); !strings.HasPrefix(s, "ok") {
+			return fmt.Errorf("[bar] the status line in a window of %d px: %s", w, s)
+		}
+		fmt.Printf("  ✔ [bar] in a window of %d px the whole status line is seen (the bar's height, with more and more in it: %v)\n", w, v)
 	}
 
 	// A narrow window: the items only, inside the window

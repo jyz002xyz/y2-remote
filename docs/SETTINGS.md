@@ -399,7 +399,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   Reconnecting does not load the page again, so each later connection asks again; when the server's files changed, the row
   shows both versions and a notice asks for a reload
 - Input diagnostics: "Save diagnostics" in the Status tab sends the last 30 keyboard and input events to the gateway, with a note of up
-  to 200 characters if you write one beside the button (it is kept as you wrote it: no passwords)
+  to 200 characters if you write one beside the button (its words are kept, in one line: no passwords)
   (`POST /api/diag`), which keeps them in `diag.jsonl` next to the audit log (at most 30 saves and 256 KiB, the oldest dropped
   first; 0600 on Linux and macOS; on Windows readable by the gateway's account, SYSTEM and administrators). Kept: the kind,
   `code` (for keys that enter characters only whether it is a letter, a digit, a symbol or another one), the key's name only for named keys (Shift, Process), the IME flags, the input type, how many characters an event

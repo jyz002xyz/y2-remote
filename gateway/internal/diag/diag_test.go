@@ -166,6 +166,23 @@ func TestCleanAfterSlide(t *testing.T) {
 	}
 }
 
+// A note is one line that can neither control a terminal nor turn the writing around, of MaxNote characters at most.
+func TestCleanNote(t *testing.T) {
+	for _, c := range [][2]string{
+		{"  a  b\t", "a b"},
+		{"クリックが\u3000ずれた", "クリックが\u3000ずれた"},
+		{"a\x1b[2Jb\r\nc\x00\u2028d\u0085", "a [2Jb c d"},
+		{"a\u202eb\u2066c\u200fd", "a b c d"},
+		{"\xff\xfea", "a"},
+		{strings.Repeat("あ", MaxNote+1), strings.Repeat("あ", MaxNote)},
+		{"\n", ""},
+	} {
+		if got := CleanNote(c[0]); got != c[1] {
+			t.Errorf("%q became %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
 func TestCleanLimitsAndBadPage(t *testing.T) {
 	var evs []Event
 	for i := 0; i < MaxEvents+5; i++ {

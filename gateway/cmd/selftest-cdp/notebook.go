@@ -377,7 +377,45 @@ func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
 	if v, err := evaluate(ctx, cdp, `document.getElementById('diag-note').value`); err != nil || v != "" {
 		return fmt.Errorf("[diag] the note is still in its field after it was saved: %q (%v)", v, err)
 	}
-	return nil
+
+	// Enter in its field saves, and no key of it goes to the host, also when Enter comes twice. Then the field is left. A
+	// note that could not be saved stays, with the focus
+	enter := func() error {
+		for _, typ := range []string{"rawKeyDown", "keyUp"} {
+			if _, err := cdp.call(ctx, "Input.dispatchKeyEvent", map[string]any{"type": typ, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, c := range []struct{ name, before, want string }{
+		{"could not be saved", `window.y2Fetch = window.fetch, window.fetch = () => Promise.reject(new Error('selftest'))`, "a note, still in it"},
+		{"saved", `window.fetch = window.y2Fetch`, ", left"},
+	} {
+		if _, err := evaluate(ctx, cdp, c.before+`, document.getElementById('diag-note').value = 'a note', document.getElementById('diag-note').focus(), 'ok'`); err != nil {
+			return err
+		}
+		drainLines(ctx, lines, 200*time.Millisecond)
+		for range 2 {
+			if err := enter(); err != nil {
+				return err
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		if err := noKeys(lines, "Enter twice in the note", 900*time.Millisecond); err != nil {
+			return err
+		}
+		v, err := evaluate(ctx, cdp, `(() => { const e = document.getElementById('diag-note'); return e.value + ', ' + (document.activeElement === e ? 'still in it' : 'left'); })()`)
+		if err != nil {
+			return err
+		}
+		if fmt.Sprint(v) != c.want {
+			return fmt.Errorf("[diag] Enter in the note (%s): %q, want %q", c.name, v, c.want)
+		}
+		fmt.Printf("  ✔ [diag] Enter twice in the note (%s): nothing for the host; %s\n", c.name, v)
+	}
+	_, err := evaluate(ctx, cdp, `document.activeElement.blur(), 'ok'`)
+	return err
 }
 
 // notebookInput checks what the bottom part sends (at the first size).

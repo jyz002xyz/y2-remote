@@ -110,9 +110,11 @@
   // the clock of now()). The page can be busy just then (it reads the dictionary for the keyboard), so the time counts
   // from when the change could be seen, drawn(fn), and to when the finger came down, not to when the page got to it.
   // A finger is ignored until it is lifted, and so is its click. A finger that was down before goes on. However often
-  // things move, taps are dropped for MOST_MS of any 2 * MOST_MS at most: the page can always be used
-  const MOST_MS = 3000;
+  // things move, taps are dropped for MOST_MS of any 2 * MOST_MS at most, and from then on a change goes unguarded: the
+  // page can always be used
+  const MOST_MS = 3000, WAIT_MS = 1000;
   function createGuard(o) {
+    // 'bar' is for a tap on the bar, where both kinds of changes count, 'all' for one elsewhere
     const until = { all: -Infinity, bar: -Infinity };
     const spans = { all: [], bar: [] }; // the times in which taps were dropped, [from, to], the last one maybe still open
     const last = { all: 0, bar: 0 };
@@ -123,23 +125,31 @@
       spans[where] = spans[where].filter((s) => s[1] > from);
       return MOST_MS - spans[where].reduce((sum, s) => sum + Math.max(0, Math.min(s[1], t) - Math.max(s[0], from)), 0);
     };
+    // (the time until it is drawn counts as well, as taps are dropped then; but of one long wait, in which the page did
+    // nothing at all, only WAIT_MS: a tap that came then was made blindly)
+    const start = (where) => {
+      const t = o.now();
+      if (left(where, t) <= 0) return () => {};
+      const list = spans[where], first = !list.length || list[list.length - 1][1] < t;
+      if (first) list.push([t, 0]);
+      const s = list[list.length - 1], n = ++last[where];
+      s[1] = until[where] = Infinity;
+      return () => { // drawn
+        if (n !== last[where]) return; // a later change has not been yet
+        const d = o.now();
+        if (first) s[0] = Math.max(s[0], d - WAIT_MS);
+        s[1] = until[where] = d + Math.max(0, Math.min(SETTLE_MS, left(where, d)));
+      };
+    };
     return {
       moved(where) {
-        if (left(where, o.now()) <= 0) return;
-        until[where] = Infinity;
-        const n = ++last[where];
-        o.drawn(() => {
-          const t = o.now(), all = spans[where];
-          let s = all[all.length - 1];
-          if (!s || s[1] < t) all.push(s = [t, 0]);
-          s[1] = Infinity;
-          if (n === last[where]) s[1] = until[where] = t + Math.max(0, Math.min(SETTLE_MS, left(where, t)));
-        });
+        const drawn = (where === 'all' ? ['all', 'bar'] : ['bar']).map(start);
+        o.drawn(() => { for (const f of drawn) f(); });
       },
       drops(type, id, at, inBar) {
         if (type === 'pointerdown') {
           dropped.delete(id); // the browser may use a number again
-          if (at < until.all || inBar && at < until.bar) dropped.add(id);
+          if (at < until[inBar ? 'bar' : 'all']) dropped.add(id);
         }
         return dropped.has(id);
       },

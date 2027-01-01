@@ -2226,7 +2226,7 @@
       const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
       const res = await r.json();
       if (!r.ok || !res.ok) throw new Error(res.error || String(r.status));
-      if (diagNote.value === body.note) diagNote.value = '';
+      if (diagNote.value === body.note) { diagNote.value = ''; noteLeave(); }
       showToast(msg('Diagnostics saved ({count} events)', { count: res.events }), 4000, 'diag');
       if (selftest) console.log('SELFTEST diag saved events=' + res.events);
     } catch (e) {
@@ -2237,14 +2237,24 @@
   // pressing it keeps the focus where it is (the iOS keyboard stays open for the 'now' view)
   $('diag-save').addEventListener('pointerdown', (ev) => ev.preventDefault());
   $('diag-save').addEventListener('click', (ev) => { ev.stopPropagation(); saveDiagnostics(); });
-  // Enter saves. The field is left when the key is let go: a held key would go on to the host from the page
-  let noteEnter = false;
+  // Enter saves. When the note is saved and its field still empty a moment later, the field is left: what is typed next is
+  // meant for the host and must not become a note. Not at once, and not while the key is held, or a second Enter would go
+  // to the host. A note that could not be saved stays, and so does the focus
+  let noteEnter = false, noteTimer = 0;
+  function noteLeave() {
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => {
+      noteTimer = 0;
+      if (noteEnter) noteLeave();
+      else if (!diagNote.value && document.activeElement === diagNote) diagNote.blur();
+    }, 500);
+  }
   diagNote.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
     noteEnter = true;
-    saveDiagnostics();
+    if (diagNote.value || !noteTimer) saveDiagnostics();
   });
-  diagNote.addEventListener('keyup', (ev) => { if (noteEnter && ev.key === 'Enter') diagNote.blur(); noteEnter = false; });
+  for (const t of ['keyup', 'blur']) diagNote.addEventListener(t, (ev) => { if (t === 'blur' || ev.key === 'Enter') noteEnter = false; });
 
   // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real
   // devices, e.g. "keydown Digit2 (composing) → beforeinput insertText" in a nested client; never the typed characters).
@@ -3160,13 +3170,16 @@
   const guard = window.Y2AutoKbd.createGuard({ now: () => performance.now(),
     drawn: (fn) => requestAnimationFrame(() => requestAnimationFrame(fn)) }); // the layout is done in the first one (queueLayout)
   // A click that no finger or mouse made (a screen reader, a key) has none that was down or went up just before it
-  let pointerAt = -Infinity;
-  const byPointer = () => performance.now() - pointerAt < 700;
+  // (by the times of the events: the page can be busy between them)
+  let lastPointer = { type: '', id: 0, at: -Infinity };
+  const byPointer = (click) => click.timeStamp - lastPointer.at < 700;
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) {
     window.addEventListener(t, (ev) => {
-      if (t !== 'click' && t !== 'pointermove') pointerAt = performance.now();
-      if (ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
-      if (!guard.drops(t, ev.pointerId, ev.timeStamp, hudBar.contains(ev.target))) return;
+      if (t !== 'click' && t !== 'pointermove') lastPointer = { type: ev.pointerType, id: ev.pointerId, at: ev.timeStamp };
+      let type = ev.pointerType, id = ev.pointerId;
+      if (type === undefined && byPointer(ev)) ({ type, id } = lastPointer); // a browser whose click does not say what made it
+      if (type !== 'touch' && type !== 'pen') return;
+      if (!guard.drops(t, id, ev.timeStamp, hudBar.contains(ev.target))) return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
       if (selftest && t === 'pointerdown') console.log('SELFTEST tap dropped: the page has just moved');
@@ -3235,7 +3248,7 @@
   let bigUsed = false;   // ... and another one has touched a key since
   let padRedrawn = null; // tells the key pad that the keys were drawn again
   let stripTop = 0;      // where the strip over the keys was then
-  let barHeight = 0;     // ... and how high the bar over it
+  let stripCause = '';   // ... and what can move it without the person: the height of the bar, the shape of the picture
   let padWindow = '';    // the window's size when the keys were laid out last; '': the keyboard has just been opened
   let mapDrawnFor = '';  // the keys for which "Special keys" was drawn
   let padBig = false;    // the big keys are drawn
@@ -3565,12 +3578,12 @@
         if (padWindow === window.innerWidth + 'x' + window.innerHeight) guard.moved('all');
       }
     }
-    // The strip and the keys moved because a row came into the bar, or went. (What the person chose for the keys moves
-    // them as well, but leaves the bar as high as it was.)
-    const size = window.innerWidth + 'x' + window.innerHeight;
-    if (padWindow === size && p.strip.top !== stripTop && p.bar.height !== barHeight) guard.moved('all');
+    // The strip and the keys moved because a row came into the bar, or went, or the host's picture has another shape. (What
+    // the person chose for the keys moves them as well, but changes neither.)
+    const size = window.innerWidth + 'x' + window.innerHeight, cause = p.bar.height + ' ' + videoAspect();
+    if (padWindow === size && p.strip.top !== stripTop && cause !== stripCause) guard.moved('all');
     stripTop = p.strip.top;
-    barHeight = p.bar.height;
+    stripCause = cause;
     padWindow = size;
     endWithoutBar();
     fitPadLabels();
@@ -4189,7 +4202,7 @@
       if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) return;
       take();
     });
-    b.addEventListener('click', () => { if (!byPointer() && !barDead()) take(); });
+    b.addEventListener('click', (ev) => { if (!byPointer(ev) && !barDead()) take(); });
   });
   sugLearnBox.addEventListener('change', () => {
     sugLearn = sugLearnBox.checked;
@@ -5135,6 +5148,7 @@
       sugEl.classList.remove('bar');
       return;
     }
+    if (!barKeys && !escEl.hidden) barDrop(true); // (Esc would not hear of its finger any more)
     escEl.hidden = !barKeys;
     if (barKeys) {
       const k = barKeys[0], st = k.kind === 'mod' && softMods ? softMods.state(k.mod) : 'off';
@@ -5190,6 +5204,7 @@
     if (!softMods) return;
     if (item.key) { bigUsed = true; onKeyPad({ t: 'key', key: item.key }); return; } // as the key that it is
     if (item.own !== undefined) { const s = barMine()[item.own]; if (s) barSend(s.codes); return; }
+    softMods.dropOnce(); // a modifier tapped once is not for the pictures, also when another finger tapped it meanwhile
     const it = TB.byId(item.id);
     if (it.slide) { const r = b.getBoundingClientRect(); barSend([it.slide[x < r.left + r.width / 2 ? 0 : 1]]); return; }
     barSend(it.keys[gestOS()]);
@@ -5220,6 +5235,7 @@
       if (!p) return;
       if (p.slide) {
         const n = p.slide.move(ev.clientX);
+        if (n) softMods.dropOnce();
         for (let i = 0; i < Math.min(10, Math.abs(n)); i++) barSend([TB.byId('volume').slide[n < 0 ? 0 : 1]]);
         return;
       }
@@ -5237,7 +5253,7 @@
     el.addEventListener('pointercancel', (ev) => end(ev, false)); // also when the bar begins to scroll
     el.addEventListener('click', (ev) => { // without a finger: a screen reader
       const b = ev.target.closest('button');
-      if (b && b._item && !b._item.button && !byPointer() && !(el === barEl && barFlow.state().dead)) attempt('notebook', () => barAct(b._item, ev.clientX, b));
+      if (b && b._item && !b._item.button && !byPointer(ev) && !(el === barEl && barFlow.state().dead)) attempt('notebook', () => barAct(b._item, ev.clientX, b));
     });
   }
 

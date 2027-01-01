@@ -7,7 +7,7 @@
 //   'click'  the two mouse buttons, from a slide on the keys until they are no longer needed (as below the keys)
 //   'words'  the candidates of the Japanese input or the suggested words (drawn by app.js)
 //   'blank'  nothing for a moment after the words have gone: the next finger may still be meant for them
-//   'idle'   the items that the person chose; after something was selected, copy, cut and paste first
+//   'idle'   the items that the person chose; after something was selected, copy, paste and cut first
 // Whenever other things come under the finger, the bar takes no touch for a moment (dead), and a finger that is down then
 // presses nothing (app.js).
 (function (root) {
