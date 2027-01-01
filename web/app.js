@@ -2237,7 +2237,14 @@
   // pressing it keeps the focus where it is (the iOS keyboard stays open for the 'now' view)
   $('diag-save').addEventListener('pointerdown', (ev) => ev.preventDefault());
   $('diag-save').addEventListener('click', (ev) => { ev.stopPropagation(); saveDiagnostics(); });
-  diagNote.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { diagNote.blur(); saveDiagnostics(); } });
+  // Enter saves. The field is left when the key is let go: a held key would go on to the host from the page
+  let noteEnter = false;
+  diagNote.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
+    noteEnter = true;
+    saveDiagnostics();
+  });
+  diagNote.addEventListener('keyup', (ev) => { if (noteEnter && ev.key === 'Enter') diagNote.blur(); noteEnter = false; });
 
   // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real
   // devices, e.g. "keydown Digit2 (composing) → beforeinput insertText" in a nested client; never the typed characters).
