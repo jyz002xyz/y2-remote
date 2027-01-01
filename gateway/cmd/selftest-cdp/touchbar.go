@@ -96,6 +96,19 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := host(false); err != nil {
 		return err
 	}
+	// The test before typed a letter, and its words are there unless the keyboard was gone for long enough to be drawn in
+	// between: a space ends the word, and the items come a moment later
+	if words, err := js(`[...document.querySelectorAll('#nb-sug .sug')].map((b) => b.textContent).join(' ')`); err != nil {
+		return err
+	} else if strings.TrimSpace(words) != "" {
+		fmt.Printf("  (the words of the test before: %s)\n", words)
+		if err := key("k-Space"); err != nil {
+			return err
+		}
+	}
+	if _, err := waitJS(ctx, cdp, `String(!document.getElementById('nb-bar').hidden && !document.getElementById('nb-bar').classList.contains('dead'))`, "true", 5*time.Second); err != nil {
+		return fmt.Errorf("[bar] it does not come: %w", err)
+	}
 	if err := is("with nothing else to show: the items that were chosen", shown, normal); err != nil {
 		return err
 	}
