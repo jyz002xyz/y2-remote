@@ -200,6 +200,37 @@ test('a tap right after the page moved by itself is dropped, with its click', ()
   assert.equal(g.drops('pointerdown', 5, t + A.SETTLE_MS, true), false);
 });
 
+test('a long time without drawing does not use up the guard, however much changed in it', () => {
+  for (const kinds of [['all'], ['all', 'all'], ['bar', 'all'], ['all', 'bar'], ['bar', 'all', 'bar', 'all']]) {
+    let t = 1000, draws = [];
+    const g = A.createGuard({ now: () => t, drawn: (f) => draws.push(f) });
+    const draw = () => { for (const f of draws.splice(0)) f(); };
+    for (const k of kinds) { g.moved(k); t += 700; }
+    t += 600000; // the page was in the background
+    draw();
+    for (const inBar of [false, true]) {
+      assert.equal(g.drops('pointerdown', 1, t + A.SETTLE_MS - 1, inBar), true, `${kinds}: back again, bar ${inBar}`);
+      assert.equal(g.drops('pointerdown', 1, t + A.SETTLE_MS, inBar), false, `${kinds}: a moment later, bar ${inBar}`);
+    }
+    t += 500;
+    g.moved('all');
+    t += 32;
+    draw();
+    for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 1, t + 300, inBar), true, `${kinds}: the next change, bar ${inBar}`);
+  }
+});
+
+test('on the bar both kinds of changes count together', () => {
+  let t = 1000, draws = [];
+  const g = A.createGuard({ now: () => t, drawn: (f) => draws.push(f) });
+  for (let i = 0; i < 40; i++) { // the bar alone, for longer than taps may be dropped
+    g.moved('bar'); t += 32; for (const f of draws.splice(0)) f(); t += 68;
+  }
+  g.moved('all');
+  assert.equal(g.drops('pointerdown', 1, t, true), false, 'on the bar');
+  assert.equal(g.drops('pointerdown', 1, t, false), true, 'elsewhere');
+});
+
 test('a page that moves again and again can still be used', () => {
   // wait: how long the page takes to draw; barFrom: when the bar begins to move by itself as well, over and over
   for (const [wait, barFrom] of [[32, Infinity], [200, Infinity], [32, 1500], [32, 3000], [200, 3000]]) {

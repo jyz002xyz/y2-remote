@@ -354,7 +354,7 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// Something was selected with the keys: copy, cut and paste come first
+	// Something was selected with the keys: copy, paste and cut come first
 	if err := want("Control and A", "ControlLeft:down "+press("KeyA")+" ControlLeft:up", func() error {
 		if err := key("m-ctrl"); err != nil {
 			return err
@@ -456,8 +456,25 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// The bar above, in one line or more: whatever the status line says is seen, and the buttons can be pressed
-	for _, w := range []int{600, 700, 768, 820, 1024} {
+	// A click that does not say what made it belongs to the finger that was lifted last: that of a dropped touch is dropped
+	if err := is("a click without the kind of its pointer", `(async () => {
+	  const bar = document.getElementById('hud-bar'), clip = document.getElementById('clip-bar'), el = bar.appendChild(document.createElement('i'));
+	  const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+	  let clicks = 0; el.addEventListener('click', () => { clicks++; });
+	  const send = (t, id) => el.dispatchEvent(new PointerEvent(t, { pointerType: 'touch', pointerId: id, bubbles: true, cancelable: true }));
+	  const click = (detail) => { clicks = 0; el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })); return clicks; };
+	  const out = [];
+	  clip.hidden = true; await wait(1200); clip.hidden = true; await null; // hidden again: nothing moved
+	  send('pointerdown', 91); send('pointerup', 91); out.push(click(1));
+	  clip.hidden = false; await null;
+	  send('pointerdown', 92); send('pointerup', 92); send('pointerdown', 93); out.push(click(1), click(0));
+	  clip.hidden = true; el.remove(); await wait(1200);
+	  return out.join(' '); })()`, "1 0 1"); err != nil {
+		return err
+	}
+
+	// The bar above: whatever the status line says, each mark is seen and can be pressed, and nothing moves
+	for _, w := range []int{375, 600, 719, 720, 744, 820, 1024} {
 		if err := setFold(ctx, cdp, w, 1000, 0); err != nil {
 			return err
 		}
@@ -465,26 +482,37 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		v, err := evaluateAwait(ctx, cdp, `(async () => {
 		  const $ = (id) => document.getElementById(id), frames = async (n) => { while (n--) await new Promise(requestAnimationFrame); };
 		  const bar = $('hud-bar'), bad = [], lines = [];
-		  const marks = { 'st-alert': 'The keyboard layouts differ', 'st-blocked': '', 'st-scene': 'Password field: send with "Key input"', 'st-sound': '' };
-		  const all = [...Object.keys(marks), 'tm-warning', 'term-open', 'clip-open'], was = all.map((id) => [$(id), $(id).hidden, $(id).textContent]);
-		  for (const on of [[], ['st-sound'], ['st-scene', 'st-sound'], ['st-blocked', 'st-scene', 'st-sound'], Object.keys(marks)]) {
-		    for (const [e] of was) e.hidden = true;
-		    for (const id of [...on, 'term-open', 'clip-open', ...(on.length > 2 ? ['tm-warning'] : [])]) { $(id).hidden = false; if (marks[id]) $(id).textContent = marks[id]; }
-		    window.dispatchEvent(new Event('resize'));
-		    await frames(4);
-		    for (const id of [...on, 'st-conn', 'term-open', 'hud-more', ...(on.length > 2 ? ['tm-warning'] : [])]) {
-		      for (const r of $(id).getClientRects()) for (const x of [r.left + 2, r.right - 2]) {
-		        const hit = document.elementFromPoint(x, r.top + r.height / 2);
-		        if (!hit || !$(id).contains(hit)) bad.push(id + ' with ' + on.length + ' marks at ' + Math.round(x));
+		  const marks = { 'st-alert': 'The keyboard layout of the host is not the one that is set here: ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'st-blocked': '',
+		    'st-scene': 'Password field: send with "Key input", as the host does not take a text there', 'st-sound': '' };
+		  const all = [...Object.keys(marks), 'st-sum', 'tm-warning', 'term-open', 'clip-open', 'zoom-reset'];
+		  const was = all.map((id) => [$(id), $(id).hidden, $(id).textContent]);
+		  const where = () => ['nb', 'stage', 'hud-more', 'st-line'].map((id) => { const r = $(id).getBoundingClientRect(); return [id === 'hud-more' ? r.left : 0, r.top, id === 'st-line' ? 0 : r.height].map(Math.round); }).join(' / ');
+		  for (const warning of [false, true]) {
+		    let first = '';
+		    for (const on of [[], ['st-sound'], ['st-scene', 'st-sound'], ['st-blocked', 'st-scene', 'st-sound'], Object.keys(marks)]) for (const [sum, zoom] of [['9 fps', false], ['120 fps \u00b7 Windows', true]]) {
+		      for (const [e] of was) e.hidden = e.id !== 'st-sum';
+		      for (const id of [...on, 'term-open', 'clip-open', ...(warning ? ['tm-warning'] : []), ...(zoom ? ['zoom-reset'] : [])]) { $(id).hidden = false; if (marks[id]) $(id).textContent = marks[id]; }
+		      $('zoom-reset').textContent = 'Fit (150%)';
+		      await frames(4); // the page itself notices
+		      $('st-sum').textContent = sum;
+		      const say = on.length + ' marks, ' + sum + (warning ? ', a warning' : '');
+		      // (on a phone the buttons can be scrolled sideways)
+		      for (const id of [...on, 'st-conn', ...(innerWidth < 600 ? [] : ['term-open', 'hud-more']), ...(warning ? ['tm-warning'] : [])]) {
+		        const r = $(id).getBoundingClientRect();
+		        if (r.width < (id === 'st-conn' ? 1 : 28)) bad.push(id + ' is ' + Math.round(r.width) + ' wide with ' + say);
+		        for (const x of [r.left + 3, id === 'st-conn' ? r.left + 20 : r.right - 3]) {
+		          const hit = document.elementFromPoint(x, r.top + r.height / 2);
+		          if (!hit || !$(id).contains(hit)) bad.push(id + ' is not seen with ' + say + ' at ' + Math.round(x));
+		        }
 		      }
+		      const at = innerWidth < 720 ? where().replace(/\/ [-\d]+,(?=[-\d]+,[-\d]+ \/ 0)/, '/ ') : where(); // (in its own line "..." goes right for the zoom)
+		      if (!first) { first = at; lines.push(bar.offsetHeight); } else if (at !== first) bad.push('it moved with ' + say + ': ' + first + ' to ' + at);
 		    }
-		    lines.push(bar.offsetHeight);
 		  }
-		  for (const [e, hidden, text] of was) { e.hidden = hidden; if (e.id in marks) e.textContent = text; }
-		  window.dispatchEvent(new Event('resize'));
+		  for (const [e, hidden, text] of was) { e.hidden = hidden; if (e.id in marks || e.id === 'zoom-reset') e.textContent = text; }
 		  await frames(4);
-		  if (document.getElementById('hud').dataset.layout !== 'notebook') bad.push('not the split screen');
-		  if (lines[0] > 50) bad.push('not one line with nothing to say: ' + lines[0]);
+		  if ($('hud').dataset.layout !== 'notebook') bad.push('not the split screen');
+		  if ((lines[0] < 50) !== (innerWidth >= 720)) bad.push('the bar is ' + lines[0] + ' high');
 		  return bad.slice(0, 6).join(', ') || 'ok ' + lines.join(' '); })()`)
 		if err != nil {
 			return err
@@ -492,7 +520,7 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		if s := fmt.Sprint(v); !strings.HasPrefix(s, "ok") {
 			return fmt.Errorf("[bar] the status line in a window of %d px: %s", w, s)
 		}
-		fmt.Printf("  ✔ [bar] in a window of %d px the whole status line is seen (the bar's height, with more and more in it: %v)\n", w, v)
+		fmt.Printf("  ✔ [bar] in a window of %d px every mark of the status line is seen, and none moves anything (the bar's height, without and with a warning: %v)\n", w, v)
 	}
 
 	// A narrow window: the items only, inside the window

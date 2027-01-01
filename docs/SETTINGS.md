@@ -240,7 +240,9 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     - "Open by itself" next to it (off by default, stored per device; shown when the host can say it: Linux with IBus, not with
       `helper-trust = low`): this keyboard opens when your tap on the video puts a text field of the host in focus, and closes
       a moment after no text field has it. It waits until your fingers are off the screen, and long enough for a double tap.
-      For 0.4 seconds after it opened or closed by itself, taps do nothing: they were aimed at what was there before.
+      For 0.4 seconds after it opened or closed by itself, taps do nothing: they were aimed at what was there before. The
+      same goes for other changes that move the keys or the buttons by themselves, such as the clipboard row (in all, for
+      about half of the time at most).
       What you opened with the button stays open; closed with the button, it stays closed until you go to another field.
       A key of a physical keyboard closes it and keeps it closed until you open it yourself. The device's own
       keyboard cannot open this way: browsers on a phone allow that only during the tap itself

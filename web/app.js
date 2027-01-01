@@ -2212,7 +2212,7 @@
   }
   document.addEventListener('focusin', () => setTimeout(noteKbView, 300));
 
-  async function saveDiagnostics() {
+  async function saveDiagnostics(enter) { // enter: with Enter in the note's field
     noteKbView();
     const body = {
       page: { web: webLoaded, platform: hostPlatform, layout: window.Y2KeyInput.hostLayout(), user_agent: navigator.userAgent.slice(0, 200) },
@@ -2226,7 +2226,7 @@
       const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
       const res = await r.json();
       if (!r.ok || !res.ok) throw new Error(res.error || String(r.status));
-      if (diagNote.value === body.note) { diagNote.value = ''; noteLeave(); }
+      if (diagNote.value === body.note) { diagNote.value = ''; if (enter) noteLeave(); }
       showToast(msg('Diagnostics saved ({count} events)', { count: res.events }), 4000, 'diag');
       if (selftest) console.log('SELFTEST diag saved events=' + res.events);
     } catch (e) {
@@ -2237,10 +2237,11 @@
   // pressing it keeps the focus where it is (the iOS keyboard stays open for the 'now' view)
   $('diag-save').addEventListener('pointerdown', (ev) => ev.preventDefault());
   $('diag-save').addEventListener('click', (ev) => { ev.stopPropagation(); saveDiagnostics(); });
-  // Enter saves. When the note is saved and its field still empty a moment later, the field is left: what is typed next is
-  // meant for the host and must not become a note. Not at once, and not while the key is held, or a second Enter would go
-  // to the host. A note that could not be saved stays, and so does the focus
-  let noteEnter = false, noteTimer = 0;
+  // Enter saves (once: not again before the answer came). When the note is saved and its field still empty a moment later,
+  // the field is left: what is typed next is meant for the host and must not become a note. Not at once, and not while the
+  // key is held, or a second Enter would go to the host; and not when the person goes on there. A note that could not be
+  // saved stays, and so does the focus
+  let noteEnter = false, noteTimer = 0, noteSaving = false;
   function noteLeave() {
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => {
@@ -2252,8 +2253,11 @@
   diagNote.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
     noteEnter = true;
-    if (diagNote.value || !noteTimer) saveDiagnostics();
+    if (noteSaving || noteTimer && !diagNote.value) return;
+    noteSaving = true;
+    saveDiagnostics(true).finally(() => { noteSaving = false; });
   });
+  for (const t of ['focus', 'pointerdown', 'input']) diagNote.addEventListener(t, () => { clearTimeout(noteTimer); noteTimer = 0; });
   for (const t of ['keyup', 'blur']) diagNote.addEventListener(t, (ev) => { if (t === 'blur' || ev.key === 'Enter') noteEnter = false; });
 
   // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real
@@ -3169,15 +3173,15 @@
   // A tap right after the page moved by itself was aimed at what was there before (web/autokbd.js createGuard)
   const guard = window.Y2AutoKbd.createGuard({ now: () => performance.now(),
     drawn: (fn) => requestAnimationFrame(() => requestAnimationFrame(fn)) }); // the layout is done in the first one (queueLayout)
-  // A click that no finger or mouse made (a screen reader, a key) has none that was down or went up just before it
-  // (by the times of the events: the page can be busy between them)
-  let lastPointer = { type: '', id: 0, at: -Infinity };
-  const byPointer = (click) => click.timeStamp - lastPointer.at < 700;
+  // A click that no finger or mouse made (a screen reader, a key) has none that went up just before it, by the times of the
+  // events or by when the page got to them (it can be busy between them)
+  let lastUp = { type: '', id: 0, at: -Infinity, seen: -Infinity };
+  const byPointer = (click) => click.detail !== 0 && (click.timeStamp - lastUp.at < 700 || performance.now() - lastUp.seen < 700);
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) {
     window.addEventListener(t, (ev) => {
-      if (t !== 'click' && t !== 'pointermove') lastPointer = { type: ev.pointerType, id: ev.pointerId, at: ev.timeStamp };
+      if (t === 'pointerup') lastUp = { type: ev.pointerType, id: ev.pointerId, at: ev.timeStamp, seen: performance.now() };
       let type = ev.pointerType, id = ev.pointerId;
-      if (type === undefined && byPointer(ev)) ({ type, id } = lastPointer); // a browser whose click does not say what made it
+      if (type === undefined && byPointer(ev)) ({ type, id } = lastUp); // a browser whose click does not say what made it
       if (type !== 'touch' && type !== 'pen') return;
       if (!guard.drops(t, id, ev.timeStamp, hudBar.contains(ev.target))) return;
       ev.preventDefault();
@@ -3186,7 +3190,13 @@
     }, true);
   }
   // The clipboard row of the bar comes and goes with what is copied on the host, and moves the buttons below it
-  new MutationObserver(() => guard.moved('bar')).observe($('clip-bar'), { attributes: true, attributeFilter: ['hidden'] });
+  // (it is hidden again and again while it is hidden: only a change counts)
+  let clipHidden = $('clip-bar').hidden;
+  new MutationObserver(() => {
+    if (clipHidden === $('clip-bar').hidden) return;
+    clipHidden = !clipHidden;
+    guard.moved('bar');
+  }).observe($('clip-bar'), { attributes: true, attributeFilter: ['hidden'] });
   autoKbd = window.Y2AutoKbd.create({
     show: () => {
       if (!window.Y2Layout.splitOf(null, true, nbRatio, window.innerWidth, window.innerHeight)) return false;
@@ -3578,10 +3588,10 @@
         if (padWindow === window.innerWidth + 'x' + window.innerHeight) guard.moved('all');
       }
     }
-    // The strip and the keys moved because a row came into the bar, or went, or the host's picture has another shape. (What
-    // the person chose for the keys moves them as well, but changes neither.)
+    // A row came into the bar, or went (it grows over the picture, or moves the strip and the keys), or the host's picture
+    // has another shape and they moved. (What the person chose for the keys moves them as well, but changes neither.)
     const size = window.innerWidth + 'x' + window.innerHeight, cause = p.bar.height + ' ' + videoAspect();
-    if (padWindow === size && p.strip.top !== stripTop && cause !== stripCause) guard.moved('all');
+    if (padWindow === size && cause !== stripCause && (p.strip.top !== stripTop || p.bar.height !== parseInt(stripCause, 10))) guard.moved('all');
     stripTop = p.strip.top;
     stripCause = cause;
     padWindow = size;

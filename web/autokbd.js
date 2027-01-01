@@ -127,17 +127,20 @@
     };
     // (the time until it is drawn counts as well, as taps are dropped then; but of one long wait, in which the page did
     // nothing at all, only WAIT_MS: a tap that came then was made blindly)
+    const since = { all: 0, bar: 0 }; // while something is not drawn yet: when the last thing was, or when the wait began
     const start = (where) => {
       const t = o.now();
       if (left(where, t) <= 0) return () => {};
-      const list = spans[where], first = !list.length || list[list.length - 1][1] < t;
-      if (first) list.push([t, 0]);
+      const list = spans[where];
+      if (until[where] !== Infinity) since[where] = t;
+      if (!list.length || list[list.length - 1][1] < t) list.push([t, 0]);
       const s = list[list.length - 1], n = ++last[where];
       s[1] = until[where] = Infinity;
       return () => { // drawn
-        if (n !== last[where]) return; // a later change has not been yet
         const d = o.now();
-        if (first) s[0] = Math.max(s[0], d - WAIT_MS);
+        s[0] += Math.max(0, d - since[where] - WAIT_MS); // (however many changes came in that one wait)
+        since[where] = d;
+        if (n !== last[where]) return; // a later change has not been drawn yet
         s[1] = until[where] = d + Math.max(0, Math.min(SETTLE_MS, left(where, d)));
       };
     };

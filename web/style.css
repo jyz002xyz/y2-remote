@@ -184,16 +184,24 @@ body.input-active #video {
 }
 #hud[data-layout=notebook] .status { margin-bottom: 2px; }
 #hud[data-layout=notebook].details-float #hud-details { left: 0; right: 0; bottom: 100%; }
-/* Where there is room, the status line and the buttons share one line: the height goes to the keys and the picture. Only
-   when the whole status line fits: what it ends with (input blocked, a password field, the sound that is on) must not be
-   cut off. Otherwise it has a line of its own, or more */
-@media (min-width: 600px) {
-  #hud[data-layout=notebook] #hud-bar { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
-  #hud[data-layout=notebook] #hud-warn { flex: 0 0 100%; }
-  #hud[data-layout=notebook] #hud-status { flex: 1 1 auto; min-width: 0; }
-  #hud[data-layout=notebook] #hud-status .status { margin-bottom: 0; white-space: normal; }
-  #hud[data-layout=notebook] .clip-bar { flex: 0 0 100%; order: -1; }
-  #hud[data-layout=notebook] .tools { flex: 0 1 auto; min-width: 0; }
+/* The status line is one line whatever it says, so that nothing moves when the host makes it say more. Without room for
+   all of it the marks (input blocked, a password field, the sound that is on) get shorter, and none goes away */
+#hud[data-layout=notebook] .status { display: flex; align-items: center; }
+#hud[data-layout=notebook] .status > * { flex: 0 1 auto; min-width: 31px; overflow: hidden; text-overflow: ellipsis; }
+#hud[data-layout=notebook] .status > #hud-grip { flex: none; min-width: 0; }
+#hud[data-layout=notebook] .status > .st-line { flex-shrink: 4; min-width: 44px; }
+#hud[data-layout=notebook] .status > #st-alert { flex-shrink: 4; margin-left: 6px; }
+#hud[data-layout=notebook] .status > #st-scene { margin-left: 6px; }
+#hud[data-layout=notebook] .status > #st-sound { min-width: 31px; }
+/* Where there is room, the status line and the buttons share one line: the height goes to the keys and the picture. The
+   width of the window decides it, and nothing that changes meanwhile */
+@media (min-width: 720px) {
+  #hud[data-layout=notebook] #hud-bar { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(calc(100% - 212px)); align-items: center; column-gap: 12px; }
+  #hud[data-layout=notebook] #hud-bar > * { grid-column: 1 / -1; min-width: 0; }
+  #hud[data-layout=notebook] #hud-bar > #hud-status { grid-column: 1; }
+  #hud[data-layout=notebook] #hud-bar > .tools { grid-column: 2; }
+  #hud[data-layout=notebook] #hud-status .status { margin-bottom: 0; }
+  #hud[data-layout=notebook] .clip-bar { order: -1; }
   #hud[data-layout=notebook] .tools button:last-child { margin-right: 0; }
 }
 /* The own keyboard and the trackpad under the bar. Fingers here never reach the page's gestures */

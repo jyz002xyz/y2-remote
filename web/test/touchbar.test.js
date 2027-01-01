@@ -90,7 +90,7 @@ test('the chosen items: broken or unknown values, adding, taking out, moving', (
   assert.deepEqual(TB.move(['copy', 'cut'], 'copy'), ['copy', 'cut']);
 });
 
-test('the items shown: no app switching where the host does not allow it; after a selection copy, cut and paste first', () => {
+test('the items shown: no app switching where the host does not allow it; after a selection copy, paste and cut first', () => {
   const ids = (s) => TB.idleItems({ chosen: TB.DEFAULT, apps: true, ...s }).map((i) => i.id);
   assert.deepEqual(ids({}), TB.DEFAULT);
   assert.deepEqual(ids({ apps: false }), TB.DEFAULT.filter((i) => i !== 'switch' && i !== 'overview'));

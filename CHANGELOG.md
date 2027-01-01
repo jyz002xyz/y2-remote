@@ -17,7 +17,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - A touch bar above the own keyboard: buttons with pictures for copy, paste, the previous app, all windows, play or pause and the volume of
   the host, where the suggested words are while you type. You choose what is in it, or switch it off, under "Buttons…" in the Settings tab
   ([Changing server settings](docs/SETTINGS.md))
-- In a window of 600 px and wider, the status line and the buttons between the video and the own keyboard share one line while both fit
+- In a window of 720 px and wider, the status line and the buttons between the video and the own keyboard share one line
 - "Save diagnostics" has a field for a note. It is kept with the diagnostics on the host, and is not sent anywhere else
 
 ## 0.2.0-rc.1
