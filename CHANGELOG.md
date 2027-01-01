@@ -4,7 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
-## Unreleased
+## 0.2.0-rc.1
+
+The first pre-release of 0.2.0. It lists everything that has changed since 0.1.0-rc.5, also the fixes that 0.1.0, which is still being
+prepared, contains too. The limits of 0.1.0-rc.5 still apply. To update on Linux, install the new .deb in the same way and restart the services as your user
+([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
 
 - The big keyboard: after a slide on the keys there is more time for the tap that clicks (2.5 seconds instead of 0.7; you choose it in the
   Settings tab), and the trackpad below shows large buttons for a left and a right click, one to go back to typing at once, and the time
@@ -12,7 +16,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   finger that slid rests on the keys, a tap of another one clicks. "Save diagnostics" keeps the kinds of the first touches after a slide
   ([Changing server settings](docs/SETTINGS.md))
 - An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
-  time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only.
+  time, the device asks for the passkey again. It also works on a server without a desktop, with a package that you build yourself for now
+  ([A server without a desktop](docs/TERMINAL.md#a-server-without-a-desktop)). Read [Terminals](docs/TERMINAL.md) first. Linux only.
   The new settings in `gateway.conf` are `shell`, `shell-when-locked` and `shell-socket`; remove them before you go back to an older version
 - "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
   missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs

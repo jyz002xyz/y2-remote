@@ -603,9 +603,22 @@ func checkSceneUI(ctx context.Context, cdp *client, lang string) error {
 	return waitToast(ctx, cdp, "[scene] the refusal notice ("+lang+")", want)
 }
 
-// checkTerminalPaste presses Ctrl+Shift+V on the input field and then fires a paste event (a synthetic key press does
-// not make Chrome paste), and checks that the text goes to the host followed by Ctrl+Shift+V, not Ctrl+V. The held
-// Ctrl and Shift were sent as keys and are released before the paste key, so ShiftLeft releases are expected here.
+// onePaste makes the next V key press paste text, once: the page fires the event itself right after the key, before its
+// fallback (400 ms). Chrome may paste for a synthetic key press as well. That one is left out: mostly the page refuses it,
+// because it still sends the first one, but on a slow machine it went out too, in the middle of the next check.
+func onePaste(text string) string {
+	return fmt.Sprintf(`(() => {
+	  const own = (ev) => { if (ev.isTrusted) { ev.preventDefault(); ev.stopImmediatePropagation(); } };
+	  const key = (ev) => { if (ev.code !== 'KeyV') return; window.removeEventListener('keydown', key, true); setTimeout(() => %s, 0); };
+	  window.addEventListener('paste', own, true);
+	  window.addEventListener('keydown', key, true);
+	  window.__y2PasteOver = () => { window.removeEventListener('paste', own, true); return 'ok'; };
+	  return 'ok'; })()`, pasteTextJS(text))
+}
+
+// checkTerminalPaste presses Ctrl+Shift+V on the input field with a paste event (onePaste), and checks that the text goes
+// to the host followed by Ctrl+Shift+V, not Ctrl+V. The held Ctrl and Shift were sent as keys and are released before the
+// paste key, so ShiftLeft releases are expected here.
 func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) error {
 	allowShiftUp = true
 	defer func() { allowShiftUp = false }()
@@ -615,6 +628,9 @@ func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) e
 	key := func(typ, k, code string, vk, mods int) error {
 		p := map[string]any{"type": typ, "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk, "modifiers": mods}
 		_, err := cdp.call(ctx, "Input.dispatchKeyEvent", p)
+		return err
+	}
+	if _, err := evaluate(ctx, cdp, onePaste(clipText+" term")); err != nil {
 		return err
 	}
 	// CDP modifiers: Ctrl = 2, Shift = 8
@@ -629,10 +645,6 @@ func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) e
 		if err := key(k.typ, k.key, k.code, k.vk, k.mods); err != nil {
 			return err
 		}
-	}
-	// The paste event follows within the client's fallback time (400 ms)
-	if _, err := evaluate(ctx, cdp, pasteTextJS(clipText+" term")); err != nil {
-		return err
 	}
 	for _, k := range []struct {
 		key, code string
@@ -653,6 +665,9 @@ func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) e
 	}
 	// The HUD's "Paste into terminal" (for devices without Ctrl+Shift+V): reads the browser clipboard (the text that came
 	// back above), sends it and then Ctrl+Shift+V
+	if _, err := evaluate(ctx, cdp, `window.__y2PasteOver()`); err != nil {
+		return err
+	}
 	if _, err := evaluate(ctx, cdp, `(document.getElementById('clip-send-term').click(), 'ok')`); err != nil {
 		return err
 	}
