@@ -283,7 +283,8 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
         keyboard or switch the touch bar off. With `helper-trust = low`, the buttons for the previous app and all windows are not there
       - The buttons press shortcuts of the host: copy is Ctrl+Insert on Linux and Windows, because Ctrl+C ends the program in a
         terminal window. In most terminals on Linux, paste (Ctrl+V) and cut (Ctrl+X) do not work, and undo (Ctrl+Z) and redo stop the
-        program for the time being. With a macOS host there is no button for play or pause. "Previous app" and "All windows" open the host's own views; the page does not learn what is open
+        program for the time being. With a macOS host there is no button for play or pause. "Previous app" and "All windows"
+        open the host's own views; the page does not learn what is open
       - "Buttons…" in the Settings tab: what is in it, in which order, and whether it is there. Without it, the strip is as in earlier
         versions, and Esc and F1 to F12 have their row. Kept on the device
     - Big keys: "Big keys" there, or A+ / A− at the right of the suggestion strip (A− goes back to the

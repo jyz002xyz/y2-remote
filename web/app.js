@@ -3235,6 +3235,7 @@
   let bigUsed = false;   // ... and another one has touched a key since
   let padRedrawn = null; // tells the key pad that the keys were drawn again
   let stripTop = 0;      // where the strip over the keys was then
+  let barHeight = 0;     // ... and how high the bar over it
   let padWindow = '';    // the window's size when the keys were laid out last; '': the keyboard has just been opened
   let mapDrawnFor = '';  // the keys for which "Special keys" was drawn
   let padBig = false;    // the big keys are drawn
@@ -3564,10 +3565,12 @@
         if (padWindow === window.innerWidth + 'x' + window.innerHeight) guard.moved('all');
       }
     }
-    // The strip and the keys moved, and not by the person: a row came into the bar, or went
+    // The strip and the keys moved because a row came into the bar, or went. (What the person chose for the keys moves
+    // them as well, but leaves the bar as high as it was.)
     const size = window.innerWidth + 'x' + window.innerHeight;
-    if (padWindow === size && p.strip.top !== stripTop) guard.moved('all');
+    if (padWindow === size && p.strip.top !== stripTop && p.bar.height !== barHeight) guard.moved('all');
     stripTop = p.strip.top;
+    barHeight = p.bar.height;
     padWindow = size;
     endWithoutBar();
     fitPadLabels();

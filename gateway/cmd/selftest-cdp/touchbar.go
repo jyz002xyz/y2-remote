@@ -368,6 +368,37 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
+	// The keys move: because a row came into the bar over them (a touch that comes then was meant for something else), or
+	// because the person chose it (the next touch counts)
+	moved := func(change string) string {
+		return `(async () => { const kbd = document.getElementById('nb-kbd'), top = () => kbd.getBoundingClientRect().top;
+		  const frames = async (n) => { while (n--) await new Promise(requestAnimationFrame); };
+		  const before = top(); let reached = false;
+		  const see = (ev) => { if (ev.pointerId === 79) { reached = true; ev.stopImmediatePropagation(); } };
+		  kbd.addEventListener('pointerdown', see, true);
+		  ` + change + `; await frames(3);
+		  const went = top() !== before;
+		  for (const t of ['pointerdown', 'pointerup']) kbd.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 79 }));
+		  kbd.removeEventListener('pointerdown', see, true);
+		  return (went ? 'moved' : 'stayed') + ', ' + (reached ? 'taken' : 'dropped'); })()`
+	}
+	const clip, gain = `document.getElementById('clip-bar')`, `document.getElementById('nb-gain')`
+	for _, c := range []struct{ name, change, want string }{
+		// (with the room under the keys, which then move with the bar; otherwise the video takes up the difference)
+		{"the person gives the room to the trackpad: the next touch counts", gain + `.value = 'pad', ` + gain + `.dispatchEvent(new Event('change'))`, "moved, taken"},
+		{"a row comes into the bar above: a touch on the keys is dropped", clip + `.hidden = !` + clip + `.hidden`, "moved, dropped"},
+		{"and goes", clip + `.hidden = !` + clip + `.hidden`, "moved, dropped"},
+		{"and back to the keys", gain + `.value = 'keys', ` + gain + `.dispatchEvent(new Event('change'))`, "moved, taken"},
+	} {
+		if err := is(c.name, moved(c.change), c.want); err != nil {
+			return err
+		}
+		time.Sleep(1200 * time.Millisecond)
+	}
+	if _, err := js(`localStorage.removeItem('y2-remote.notebook.gain'), 'ok'`); err != nil {
+		return err
+	}
+
 	// Its settings
 	if err := is("an item is taken out and another added", `(() => { document.querySelector('#tb-list button:last-child').click();
 	  const a = document.getElementById('tb-add'); a.value = 'undo'; a.dispatchEvent(new Event('change')); return `+shown+`; })()`,

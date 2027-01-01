@@ -210,7 +210,7 @@ test('a page that moves again and again can still be used', () => {
       while (draws.length && t >= draws[0][0]) draws.shift()[1]();
       if (g.drops('pointerdown', 1, t, true)) { run += 4; longest = Math.max(longest, run); } else { run = 0; free += 4; }
     }
-    assert.ok(longest <= A.MOST_MS * 1.1,`every ${every} ms: dropped for ${longest} ms`);
+    assert.ok(longest <= A.MOST_MS * 1.1, `every ${every} ms: dropped for ${longest} ms`);
     assert.ok(free >= 20000 * 0.4, `every ${every} ms: usable for ${free} ms of 20000`);
   }
 });
