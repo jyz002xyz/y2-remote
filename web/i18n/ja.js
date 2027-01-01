@@ -16,6 +16,7 @@
     'Reconnect': '再接続',
     'Reset zoom': '等倍に戻す',
     'Reset page size': '元の大きさに戻す',
+    'Clicks and keys are paused': 'クリックとキー入力を停止中',
     'Details': '詳細',
     'Status details': '状態の詳細',
     'Input blocked': '入力が届きません',

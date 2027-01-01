@@ -48,7 +48,7 @@ func waitPageFit(ctx context.Context, cdp *client, what string, ok func(pageFitS
 	return s, fmt.Errorf("[page zoom] not so: %s: %+v", what, s)
 }
 
-func runPageFit(ctx context.Context, cdp *client) error {
+func runPageFit(ctx context.Context, cdp *client, lines <-chan string) error {
 	// Every box that can scroll (and takes touches) says itself that it does not zoom: Safari does not ask the elements
 	// around it. The details scroll by themselves only while they float
 	v, err := evaluate(ctx, cdp, `(() => { const bad = [], hud = document.getElementById('hud'), floats = hud.classList.contains('details-float');
@@ -70,6 +70,10 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	} else if s.Shown || s.Scale != 1 {
 		return fmt.Errorf("[page zoom] before the zoom: %+v", s)
 	}
+	hold := zoomHold{ctx, cdp, lines}
+	if err := hold.before(); err != nil {
+		return err
+	}
 	if _, err := cdp.call(ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": 2}); err != nil {
 		return err
 	}
@@ -77,6 +81,9 @@ func runPageFit(ctx context.Context, cdp *client) error {
 		return s.Scale > 1.9 && s.Shown && s.Inside && math.Abs(s.W-220) < 2
 	})
 	if err != nil {
+		return err
+	}
+	if err := hold.during(); err != nil {
 		return err
 	}
 	for _, t := range []string{"resize", "pageshow"} {
@@ -92,7 +99,7 @@ func runPageFit(ctx context.Context, cdp *client) error {
 		return err
 	}
 	// Touch events are given from the corner of the visible part, in the page's pixels (DevTools applies the zoom)
-	if _, err := evaluate(ctx, cdp, `window.__y2Tapped = 'nothing', window.addEventListener('pointerdown', (ev) => { window.__y2Tapped = (ev.target.id || ev.target.nodeName) + ' at ' + ev.clientX + ',' + ev.clientY; }, { capture: true, once: true }),
+	if _, err := evaluate(ctx, cdp, `window.__y2Tapped = 'nothing', window.addEventListener('pointerdown', (ev) => { const e = ev.target.closest('button') || ev.target; window.__y2Tapped = (e.id || e.nodeName) + ' at ' + ev.clientX + ',' + ev.clientY; }, { capture: true, once: true }),
 	  window.__y2Went = 'nowhere', navigation.addEventListener('navigate', (ev) => { window.__y2Went = ev.navigationType + ' ' + (ev.destination.url === location.href.replace(/#.*/, '') ? 'here' : ev.destination.url); ev.preventDefault(); }, { once: true }), 'ok'`); err != nil {
 		return err
 	}
@@ -139,5 +146,5 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	} else if now != focus {
 		return errors.New("[page zoom] the tap moved the focus from " + focus + " to " + now)
 	}
-	return nil
+	return hold.after()
 }

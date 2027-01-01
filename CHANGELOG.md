@@ -13,7 +13,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   and if you copied a whole unit to `~/.config/systemd/user/`, make your copy again ([Updating](docs/CONFIGURATION.md#updating))
 - Fixed: on iPhone and iPad, the whole page could get zoomed when one finger was in the panel (for example in the Status tab) and others touched
   the keys or something else, and it could not be zoomed out again. If the page gets zoomed all the same, "Reset page size" appears at the top.
-  It opens the page again and connects again: the sound is off afterwards, and a transfer in progress stops
+  It opens the page again and connects again: the sound is off afterwards, and a transfer in progress stops. Until then, clicks and keys are
+  not sent, because in a zoomed page they could land in the wrong place
 - Fixed: where the panel does not fit, such as on a phone held sideways or with the keyboard open, it jumped back to its top while you were
   scrolling in it, for example when something in the status line changed. The status line and the warning now stay in sight there (where
   there is room for one of them only, the warning)
