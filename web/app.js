@@ -1127,9 +1127,11 @@
   }
 
   // Button changes are sent at once on the input channel together with the coordinates
+  let clickedElsewhere = null; // set with the own keyboard
   function sendButtons(b) {
     if (b === ptr.b) return;
     if (b) autoKbd.tap();
+    if (b && clickedElsewhere) clickedElsewhere();
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
   }
@@ -3250,12 +3252,26 @@
   function keysOnlyType() {
     return typeof scene === 'string' && scene !== 'normal' || document.activeElement === kf.input || !!softMods && softMods.active();
   }
+  // endSlides: from now on the keys only type, for the fingers that are on them as well (one that rests there after its slide
+  // does nothing more, and another one beside it types). What was held down for them is let go, and it stays so afterwards
+  function endSlides() {
+    afterSlide.end();
+    clickMore = -Infinity;
+    clickBarReset();
+    for (const id of [...slidIds]) {
+      slidIds.delete(id);
+      padTouches.delete(id);
+      padPoints.delete(id);
+      trackpad.cancel(id);
+    }
+  }
   // The keys are pale while a touch on them goes to the trackpad
   let spaceHeld = false;
   let paleTimer = null;
   function showPale() {
     clearTimeout(paleTimer);
-    const left = keysOnlyType() ? 0 : afterSlide.left();
+    if (keysOnlyType()) endSlides();
+    const left = afterSlide.left();
     const points = slidIds.size > 0 || left > 0;
     nbKbd.classList.toggle('as-pad', spaceHeld || points || clickHeld !== 0);
     showClickBar(points, left);
@@ -3272,20 +3288,21 @@
   }
   // The mouse buttons on the trackpad below the keys, while a tap on the keys clicks. After a click the keys type again,
   // but the buttons stay for a while (clickMore): they are no keys, so nothing typed can hit them. Once they are gone,
-  // the trackpad there takes no touch for CLICK_GONE_MS: it would be a left click in place of the button aimed at
+  // the trackpad takes no touch where they were for CLICK_GONE_MS: it would be a left click in place of the button aimed at
   const nbClick = $('nb-click');
   const nbLeft = $('nb-left');
   const CLICK_GONE_MS = 400;
   let clickHeld = 0;             // the button held there (bits as in sendButtons)
   let clickMore = -Infinity;     // the buttons stay until then
-  let clickGone = -Infinity;     // when they went away
+  let clickGone = -Infinity;     // when they went away,
+  let clickBottom = 0;           // and how far down they were (they are as wide as the trackpad)
   let clickLine = null, clickEnds = 0; // the line of the time left, and when it ends
   function showClickBar(points, left) {
     const now = performance.now();
     const on = !keysOnlyType() && (points || clickHeld !== 0 || clickMore > now);
     if (nbClick.hidden === on) {
+      if (!on) { clickGone = now; clickBottom = nbClick.getBoundingClientRect().bottom; }
       nbClick.hidden = !on;
-      if (!on) clickGone = now;
       if (selftest) console.log('SELFTEST notebook click-bar=' + on);
     }
     const ends = left > 0 && left < Infinity ? now + left : 0;
@@ -3298,6 +3315,7 @@
   function clickBarDown(ev, b) {
     noteAfter(b === 1 ? 'left' : b === 2 ? 'right' : 'keys');
     if (b === 0) { // back to typing
+      clickBarReset(); // (should the lift of a button be lost)
       afterSlide.end();
       clickMore = -Infinity;
       showPale();
@@ -3319,6 +3337,7 @@
     sendButtons(0);
   }
   function clickBarUp() {
+    if (!clickHeld) return; // it was let go already (endSlides)
     sendMotionNow();
     clickBarReset();
     // A click was made: what follows is typing, unless the person chose to switch back themselves
@@ -4417,6 +4436,13 @@
 
   // ---- the trackpad ----
   let padClicked = false; // the left button was pressed since the last finger began to lift (liftSlid)
+  let lifting = false;    // liftSlid is at it
+  // A click made anywhere else, on the video or on the trackpad below the keys, is the click that the keys waited for
+  clickedElsewhere = () => {
+    if (lifting || clickHeld || slidIds.size > 0 || nbAfter === 'stay' || afterSlide.left() === 0) return;
+    afterSlide.end();
+    showPale();
+  };
   function onTrackpad(a) {
     if (a.t === 'button' && a.b === 1) padClicked = true;
     switch (a.t) {
@@ -4458,7 +4484,9 @@
       default:
     }
   }
-  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref });
+  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref,
+    aside: () => slidIds.size > 0 });
+  for (const t of ['focus', 'blur']) kf.input.addEventListener(t, () => showPale()); // the keys only type into it
   padReset = () => { padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); clickMore = -Infinity; clickBarReset(); showPale(); };
   // liftSlid lifts a finger that touched the keys and is on the trackpad, and says what the next touch on them is
   // (far: how far it got from where it touched)
@@ -4466,10 +4494,12 @@
     slidIds.delete(id);
     const moved = trackpad.mode === 'one';
     padClicked = false;
+    lifting = true;
     trackpad.up(id);
+    lifting = false;
+    if (padClicked && nbAfter !== 'stay') clickMore = performance.now() + AFTER[nbAfter];
     if (trackpad.size() === 0 && !clickHeld) {
       afterSlide.lifted(padClicked ? 'click' : moved ? 'slide' : '', x, y, far);
-      if (padClicked && nbAfter !== 'stay') clickMore = performance.now() + AFTER[nbAfter];
       if (!padClicked && moved && far >= window.Y2Touch.SLIDE_CLICK_PX) { afterFrom = performance.now(); afterMore = 3; }
     }
     showPale();
@@ -4758,7 +4788,7 @@
       clickBarDown(ev, Number(barButton.dataset.b));
       return;
     }
-    if (nbPad.contains(ev.target) && performance.now() - clickGone < CLICK_GONE_MS) return;
+    if (nbPad.contains(ev.target) && ev.clientY <= clickBottom && performance.now() - clickGone < CLICK_GONE_MS) return;
     const point = { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, far: 0 };
     padPoints.set(ev.pointerId, point);
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
@@ -4766,7 +4796,7 @@
     // with it, and shortly after a slide a tap clicks
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
-    const slid = onKeys && !mouse && (slidIds.size > 0 || !keysOnlyType() && (clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY)));
+    const slid = onKeys && !mouse && !keysOnlyType() && (slidIds.size > 0 || clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY));
     if (onKeys && slidIds.size === 0) noteAfter(slid ? (afterSlide.again() ? 'again' : 'click') : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
     if (onKeys && !slid) {
       afterSlide.end();

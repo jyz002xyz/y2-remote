@@ -120,6 +120,8 @@ of somebody who knows its PIN opens a terminal, as it opens the screen. Programs
 
 - Logs and the audit log do not record input contents (key types, committed text) or per-event timestamps. The audit log records only per-connection counts per input path
 - For the key-input field (a field sent as key presses; meant for passwords), contents, character counts, and key counts are never recorded. Only the number of submissions is recorded
+- "Save diagnostics" is the exception, and only when you press it: it keeps the kinds of the last keyboard events and of the touches after a slide
+  on the keys on the host, never which character, with times in steps of 100 ms ([what it keeps](docs/SETTINGS.md))
 - Content written to the clipboard for committed text is cleared a few seconds after the last such text and on disconnect (on Linux; elsewhere on disconnect), if y2-remote still owns the clipboard
 - Text being composed (pre-edit) is shown only on the client screen and is not sent to the gateway. The exception is the on-screen keyboard's Japanese conversion: the reading is sent to the gateway to be converted, and is not logged or kept
 - Idle connections are closed after 30 minutes by default (so that a tab left open does not keep exposing the screen)

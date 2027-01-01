@@ -383,8 +383,11 @@
   const SWIPE_DIST = 40; // CSS px: four fingers moving this far is a swipe
   // The three-finger tap follows the setting (as above, a 'gesture' has no position here); what a swipe does is up to the
   // caller, which has the settings.
+  // opts.aside says whether a tap beside a finger that moves the pointer is a click: on the keys, where a finger rests after
+  // its slide. On the trackpad itself it may be the palm.
   function createTrackpad(opts) {
     const emit = opts.emit;
+    const besides = opts.aside || (() => false);
     const pref = opts.pref || ((k) => GESTURE_CHOICES[k][0]);
     const now = opts.now || (() => Date.now());
     const touches = new Map(); // id -> { x, y }
@@ -424,7 +427,7 @@
         touches.set(id, { x, y });
         giveUp();
         return;
-      } else if (mode === 'one' && moved) {
+      } else if (mode === 'one' && moved && besides()) {
         mode = 'aside';
         aside = { id, t: now(), x, y, far: 0 };
       } else if (mode !== 'done') {
@@ -543,19 +546,26 @@
     const now = (opts && opts.now) || (() => Date.now());
     const keep = (opts && opts.keep) || (() => AFTER_SLIDE_MS.normal);
     let until = -Infinity, at = null;
+    let second = false; // the touch that is down now is the second one of a double click, however late it is lifted
     return {
       // lifted: the last finger lifted. what: 'slide' (one finger moved the pointer; far: how far it got from where it
       // touched), 'click' (at x, y) or anything else
       lifted(what, x, y, far) {
         if (until === Infinity) return;
-        if (what === 'click' && at && now() <= until) what = ''; // the second of a double click: what follows is typing
+        if (what === 'click' && second) what = ''; // what follows is typing
+        second = false;
         until = what === 'slide' && far >= SLIDE_CLICK_PX ? now() + keep() : what === 'click' ? now() + AGAIN_MS : -Infinity;
         at = what === 'click' ? { x, y } : null;
       },
-      takes: (x, y) => now() <= until && (!at || Math.hypot(x - at.x, y - at.y) <= AGAIN_PX),
+      // takes: a finger touches at x, y. Does it go to the trackpad?
+      takes(x, y) {
+        const yes = now() <= until && (!at || Math.hypot(x - at.x, y - at.y) <= AGAIN_PX);
+        second = yes && at !== null;
+        return yes;
+      },
       again: () => at !== null && now() <= until, // only the second touch of a double click is taken now
       left: () => Math.max(0, until - now()),
-      end() { until = -Infinity; at = null; },
+      end() { until = -Infinity; at = null; second = false; },
     };
   }
 

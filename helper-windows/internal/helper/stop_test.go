@@ -295,19 +295,22 @@ func TestStopIsImmediate(t *testing.T) {
 type gateEncoder struct {
 	onMeta func(cursor.Event)
 	asked  atomic.Int32 // keyframes asked for
-	turn   atomic.Int32 // the test's count of switches: pictures and positions carry the value from before they are handed over
+	runs   atomic.Int32 // captures that have begun
+	turn   atomic.Int32 // the test's count of switches: pictures, shapes and positions carry the value from before they are handed over
 }
 
 func (e *gateEncoder) Run(ctx context.Context, out func(video.Frame) error) error {
 	e.onMeta(cursor.Monitor{Width: 1280, Height: 720})
 	e.onMeta(cursor.Format{Width: 1280, Height: 720})
+	e.runs.Add(1)
 	for i := 0; ctx.Err() == nil; i++ {
 		turn := e.turn.Load()
+		shape := 11 + uint32(turn)
 		if err := out(video.Frame{Data: []byte{0, 0, 0, 1, 0x65, byte(e.asked.Load()), byte(turn)}, Keyframe: i%4 == 0, PTSMicro: 1}); err != nil {
 			return err
 		}
-		e.onMeta(cursor.Shape{ID: 11, Width: 4, Height: 4, RGBA: []byte(strings.Repeat("x", 64))})
-		e.onMeta(cursor.State{Visible: true, ShapeID: 11, X: 320 + 640*int(turn), Y: 360}) // x = 0.25, and 0.75 after the switch
+		e.onMeta(cursor.Shape{ID: shape, Width: 4, Height: 4, RGBA: []byte(strings.Repeat("x", 64))})
+		e.onMeta(cursor.State{Visible: true, ShapeID: shape, X: 320 + 640*int(turn), Y: 360}) // x = 0.25, and 0.75 after the switch
 		time.Sleep(2 * time.Millisecond)
 	}
 	return nil
@@ -351,8 +354,14 @@ func TestSecureHelperSendsOnlySecureDesktop(t *testing.T) {
 		}
 		r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
 	}
+	runs := enc.runs.Load()
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
-	seen(20 * time.Millisecond)
+	for end := time.Now().Add(10 * time.Second); enc.runs.Load() == runs; {
+		if time.Now().After(end) {
+			t.Fatal("the capture did not start")
+		}
+		seen(5 * time.Millisecond)
+	}
 
 	// The next picture, however long a busy machine takes
 	next := func(what string) *ipc.VideoFrame {
@@ -394,6 +403,10 @@ func TestSecureHelperSendsOnlySecureDesktop(t *testing.T) {
 			case *ipc.VideoFrame:
 				if int32(v.Data[6]) == turn {
 					t.Fatal("a picture from after the switch back")
+				}
+			case *ipc.CursorShape:
+				if v.ID == 11+uint32(turn) {
+					t.Fatal("a cursor shape from after the switch back")
 				}
 			case *ipc.CursorState:
 				if v.X > 0.5 {
