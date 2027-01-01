@@ -823,8 +823,9 @@
     look();
     fit();
     begin();
+    // drop: what is being composed on its keyboard is not sent any more.
     // ends: whether what runs in it ends when the page goes away
-    return { connected, interrupted, dropped, lost, close, ends: () => state === 'open' && !keeps };
+    return { connected, interrupted, dropped, lost, close, drop: () => kbd.reset(), ends: () => state === 'open' && !keeps };
   }
 
   const api = { open, reason, cleanPaste, turns, chunks, kindOf, wheel };

@@ -102,8 +102,30 @@ func (z zoomHold) during() error {
 	return nil
 }
 
+// unannounced checks the moment in which the page is zoomed already, but the browser has not told about it (no resize, no
+// scroll): a click is not sent then either.
+func (z zoomHold) unannounced() error {
+	if _, err := evaluate(z.ctx, z.cdp, `Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 }), 'ok'`); err != nil {
+		return err
+	}
+	if err := z.press(); err != nil {
+		return err
+	}
+	if err := z.lift(); err != nil {
+		return err
+	}
+	if err := expectNone(z.ctx, z.lines, "[page zoom] before the browser tells about the zoom, a click and a key send nothing", regexp.MustCompile(`^SELFTEST (sent input|echo (BUTTON|KEY))`), 500*time.Millisecond); err != nil {
+		return err
+	}
+	_, err := evaluateAwait(z.ctx, z.cdp, `delete visualViewport.width, window.dispatchEvent(new Event('resize')), new Promise((r) => setTimeout(() => r('ok'), 200))`)
+	return err
+}
+
 // after checks that all goes on at the usual size.
 func (z zoomHold) after() error {
+	if err := z.unannounced(); err != nil {
+		return err
+	}
 	if err := z.press(); err != nil {
 		return err
 	}

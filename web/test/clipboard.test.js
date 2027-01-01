@@ -323,7 +323,12 @@ test('no paste key for content sent while the connection was interrupted', async
   await send(() => {}, () => { ctrl.interrupted(true); ctrl.interrupted(false); });
   await send(() => ctrl.interrupted(true), () => ctrl.interrupted(false));
   assert.equal(pasted, 0);
-  assert.match(env.notices.at(-1).en, /not pasted/);
+  assert.match(env.notices.at(-1).en, /not pasted, because the connection/);
+  // the same while the page is zoomed
+  await send(() => {}, () => { ctrl.held(true); ctrl.held(false); });
+  await send(() => ctrl.held(true), () => ctrl.held(false));
+  assert.equal(pasted, 0);
+  assert.match(env.notices.at(-1).en, /not pasted, because the page/);
   await send(() => {}, () => {});
   assert.equal(pasted, 1);
 });
