@@ -6,12 +6,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 ## 0.2.0-rc.1
 
-The first pre-release of 0.2.0. It lists everything that has changed since 0.1.0-rc.5, also what is a part of 0.1.0. The limits of 0.1.0-rc.5
-still apply. To update on Linux, install the new .deb in the same way and restart the services as your user
+The first pre-release of 0.2.0. It lists everything that has changed since 0.1.0-rc.5, also the fixes that 0.1.0, which is still being
+prepared, contains too. The limits of 0.1.0-rc.5 still apply. To update on Linux, install the new .deb in the same way and restart the services as your user
 ([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
 
 - An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
-  time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only.
+  time, the device asks for the passkey again. It also works on a server without a desktop, with a package that you build yourself for now
+  ([A server without a desktop](docs/TERMINAL.md#a-server-without-a-desktop)). Read [Terminals](docs/TERMINAL.md) first. Linux only.
   The new settings in `gateway.conf` are `shell`, `shell-when-locked` and `shell-socket`; remove them before you go back to an older version
 - "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
   missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs

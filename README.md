@@ -77,7 +77,7 @@ sudo apt install ./y2-remote_<version>_amd64.deb
 What gets installed:
 
 - `/usr/bin/y2-remote-gateway` (the gateway) and `/usr/libexec/y2-remote/` (helper-linux, y2-capture)
-- User units `/usr/lib/systemd/user/y2-remote-{gateway,helper}.service` (**not enabled**)
+- User units `/usr/lib/systemd/user/y2-remote-{gateway,helper,shell}.service` (**not enabled**)
 - Sample configuration `/etc/y2-remote/gateway.conf` and `helper.conf` (all lines commented out)
 - The system group `y2-remote-tls` and the certificate directory `/etc/y2-remote/tls/` (0750)
 - Optional scripts that change system settings, in `/usr/share/y2-remote/contrib/system/` (**not run**)
