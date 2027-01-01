@@ -48,6 +48,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   nothing for 0.4 seconds: it was aimed at what was there before
 - Windows: `gateway.exe`, run by hand, does not start with the service's settings, and its `check-config` and `doctor` open only files on
   this computer for them ([Configuration](docs/CONFIGURATION.md))
+- The .deb contains the public key for an apt repository that is being prepared (`/usr/share/keyrings/y2-remote.asc`). Nothing uses it until you
+  add that repository yourself
 - Corrected in the documents: the optional file system sandboxing has no effect with the default settings of Ubuntu 26.04, and nothing says
   so. If you use it, check it with the new command in [Configuration and usage](docs/CONFIGURATION.md)
 

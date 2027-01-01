@@ -295,17 +295,19 @@ func TestStopIsImmediate(t *testing.T) {
 type gateEncoder struct {
 	onMeta func(cursor.Event)
 	asked  atomic.Int32 // keyframes asked for
+	turn   atomic.Int32 // the test's count of switches: pictures and positions carry the value from before they are handed over
 }
 
 func (e *gateEncoder) Run(ctx context.Context, out func(video.Frame) error) error {
 	e.onMeta(cursor.Monitor{Width: 1280, Height: 720})
 	e.onMeta(cursor.Format{Width: 1280, Height: 720})
 	for i := 0; ctx.Err() == nil; i++ {
-		if err := out(video.Frame{Data: []byte{0, 0, 0, 1, 0x65, byte(e.asked.Load())}, Keyframe: i%4 == 0, PTSMicro: 1}); err != nil {
+		turn := e.turn.Load()
+		if err := out(video.Frame{Data: []byte{0, 0, 0, 1, 0x65, byte(e.asked.Load()), byte(turn)}, Keyframe: i%4 == 0, PTSMicro: 1}); err != nil {
 			return err
 		}
 		e.onMeta(cursor.Shape{ID: 11, Width: 4, Height: 4, RGBA: []byte(strings.Repeat("x", 64))})
-		e.onMeta(cursor.State{Visible: true, ShapeID: 11, X: 640, Y: 360})
+		e.onMeta(cursor.State{Visible: true, ShapeID: 11, X: 320 + 640*int(turn), Y: 360}) // x = 0.25, and 0.75 after the switch
 		time.Sleep(2 * time.Millisecond)
 	}
 	return nil
@@ -352,32 +354,64 @@ func TestSecureHelperSendsOnlySecureDesktop(t *testing.T) {
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
 	seen(20 * time.Millisecond)
 
-	// a UAC prompt comes up: first a new keyframe, and nothing captured before it
-	asked := enc.asked.Load()
-	secure.Store(true)
-	if f, _ := seen(gateSettle / 2); len(f) != 0 {
-		t.Fatalf("%d pictures right after the switch", len(f))
-	}
-	f, c := seen(2 * gateSettle)
-	if len(f) == 0 || c == 0 {
-		t.Fatalf("%d pictures and %d cursor messages of the secure desktop", len(f), c)
-	}
-	if !f[0].Keyframe || int32(f[0].Data[5]) != asked+1 {
-		t.Fatalf("the first picture: keyframe %v, after %d requests (want %d)", f[0].Keyframe, f[0].Data[5], asked+1)
+	// The next picture, however long a busy machine takes
+	next := func(what string) *ipc.VideoFrame {
+		t.Helper()
+		for end := time.After(10 * time.Second); ; {
+			select {
+			case m := <-r.msgs:
+				if f, ok := m.(*ipc.VideoFrame); ok {
+					return f
+				}
+			case <-end:
+				t.Fatalf("no picture of %s", what)
+			}
+		}
 	}
 
-	// and goes away
+	// a UAC prompt comes up: first a new keyframe, and nothing captured before it
+	asked := enc.asked.Load()
+	switched := time.Now()
+	secure.Store(true)
+	f := next("the secure desktop")
+	if d := time.Since(switched); d < gateSettle {
+		t.Fatalf("a picture %v after the switch", d)
+	}
+	if !f.Keyframe || int32(f.Data[5]) != asked+1 {
+		t.Fatalf("the first picture: keyframe %v, after %d requests (want %d)", f.Keyframe, f.Data[5], asked+1)
+	}
+	if f, c := seen(gateSettle); len(f) == 0 || c == 0 {
+		t.Fatalf("%d pictures and %d cursor messages of the secure desktop", len(f), c)
+	}
+
+	// and goes away. What was let out before the switch can still arrive; what was handed over after it must not
 	secure.Store(false)
-	seen(20 * time.Millisecond)
-	if f, c := seen(60 * time.Millisecond); len(f) != 0 || c != 0 {
-		t.Fatalf("%d pictures and %d cursor messages after the switch back", len(f), c)
+	turn := enc.turn.Add(1)
+	for end := time.After(150 * time.Millisecond); end != nil; {
+		select {
+		case m := <-r.msgs:
+			switch v := m.(type) {
+			case *ipc.VideoFrame:
+				if int32(v.Data[6]) == turn {
+					t.Fatal("a picture from after the switch back")
+				}
+			case *ipc.CursorState:
+				if v.X > 0.5 {
+					t.Fatal("a cursor position from after the switch back")
+				}
+			}
+		case <-end:
+			end = nil
+		}
 	}
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStop})
 
 	// started on the lock screen: at once
+	asked = enc.asked.Load()
 	secure.Store(true)
 	r.send(&ipc.Control{Kind: ipc.CtrlCaptureStart})
-	if f, _ := seen(gateSettle / 2); len(f) == 0 || !f[0].Keyframe {
-		t.Fatalf("%d pictures of the lock screen", len(f))
+	// (at once: the picture was not asked for, as it is after the time the gate waits)
+	if f := next("the lock screen"); !f.Keyframe || int32(f.Data[5]) != asked {
+		t.Fatalf("the first picture of the lock screen: keyframe %v, after %d requests (want %d)", f.Keyframe, f.Data[5], asked)
 	}
 }
