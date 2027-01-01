@@ -68,7 +68,8 @@ func TestWatch(t *testing.T) {
 	at := time.Now()
 	paused.Store(false)
 	ended(done, errHidden)
-	if d := time.Since(at); d < grace*9/10 {
+	// (counted from the last look before, and a timer on Windows can be about 16 ms apart)
+	if d := time.Since(at); d < grace*3/4 {
 		t.Errorf("ended after %v, before the grace period of %v", d, grace)
 	}
 
