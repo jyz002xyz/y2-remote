@@ -375,7 +375,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
   key, Backspace, "Left", "Right" or ⌨; never which key) with the time since the slide in steps of 100 ms and the time chosen under "Then
   taps click for", the last 30 of them, to see whether that time is right (the second click of a double click is told apart). Nothing of it
   is kept in a password field or on a lock screen that the host has recognized, in the key-input field or while a modifier is on. A password that you type
-  in a terminal is not recognized: of it, up to three such touches can be kept. Pressing the button does not take the focus from the
+  in a terminal is not recognized: of it, up to three such touches after each slide can be kept. Pressing the button does not take the focus from the
   input field
 - Practice: "Log in and practice first" on the login page, or "Practice" in the Settings tab (address `/practice`), opens the same page with a
   computer that exists only in the browser. It has seven short exercises for the fingers or the mouse, and for the keyboard. No clicks,

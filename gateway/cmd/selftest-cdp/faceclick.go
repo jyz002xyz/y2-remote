@@ -323,36 +323,59 @@ func faceClicks(ctx context.Context, cdp *client, lines <-chan string, set func(
 		_, err := evaluate(ctx, cdp, js+`, 'ok'`)
 		return err
 	}
-	if err := slide(); err != nil {
-		return err
-	}
-	for _, when := range []string{"which got low after the slide", "which was low before it"} {
-		if err := low(true); err != nil {
+	pale := func(what string, want bool) error {
+		if _, err := wantClickBar(ctx, cdp, 1, what, want); err != nil {
 			return err
 		}
-		if when == "which was low before it" {
-			time.Sleep(400 * time.Millisecond)
-			if err := slide(); err != nil {
+		v, err := evaluate(ctx, cdp, `String(document.getElementById('nb-kbd').classList.contains('as-pad'))`)
+		if err == nil && v != fmt.Sprint(want) {
+			err = fmt.Errorf("[face] %s: the keys look as if a tap on them clicked: %s", what, v)
+		}
+		return err
+	}
+	keysAgain := regexp.MustCompile(`^SELFTEST notebook keys-again`)
+	for _, c := range []struct {
+		when           string
+		before, layout bool // low before the slide; the layout runs before anything is touched
+	}{{"which got low, and nothing noticed it yet", false, false}, {"which got low", false, true}, {"which was low before the slide", true, false}} {
+		what := "kept on, with a trackpad " + c.when
+		if c.before {
+			if err := low(true); err != nil {
 				return err
 			}
-			if err := expect(ctx, lines, []check{{"[face] kept on, without room for ⌨: the time is up", regexp.MustCompile(`^SELFTEST notebook keys-again`)}}); err != nil {
+			time.Sleep(400 * time.Millisecond)
+		}
+		if err := slide(); err != nil {
+			return err
+		}
+		if c.before {
+			if err := expect(ctx, lines, []check{{"[face] " + what + ": the time is up", keysAgain}}); err != nil {
 				return err
 			}
 		} else {
-			// The layout notices it, and the keys show that they type, before anything is touched
+			if err := pale(what+", before that", true); err != nil {
+				return err
+			}
+			drainLines(ctx, lines, 100*time.Millisecond)
+			if err := low(true); err != nil {
+				return err
+			}
+		}
+		if c.layout {
 			if _, err := evaluate(ctx, cdp, `window.dispatchEvent(new Event('resize')), 'ok'`); err != nil {
 				return err
 			}
-			time.Sleep(300 * time.Millisecond)
-			pale, err := evaluate(ctx, cdp, `String(document.getElementById('nb-kbd').classList.contains('as-pad') || !document.getElementById('nb-click').hidden)`)
-			if err != nil {
+			if err := expect(ctx, lines, []check{{"[face] " + what + ": the keys show that they type", keysAgain}}); err != nil {
 				return err
 			}
-			if pale != "false" {
-				return fmt.Errorf("[face] the trackpad got too low for ⌨, and the keys still look as if a tap on them clicked")
+			if err := pale(what, false); err != nil {
+				return err
 			}
 		}
-		if err := typeT("kept on, with a trackpad " + when); err != nil {
+		if err := typeT(what); err != nil {
+			return err
+		}
+		if err := pale(what+", after typing", false); err != nil {
 			return err
 		}
 		if err := low(false); err != nil {

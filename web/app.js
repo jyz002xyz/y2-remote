@@ -3291,7 +3291,7 @@
   function endWithoutBar() {
     if (afterSlide.left() !== Infinity || afterNow() === 'stay') return;
     afterSlide.end();
-    showPale();
+    paleOver();
   }
   // The keys are pale while a touch on them goes to the trackpad
   let spaceHeld = false;
