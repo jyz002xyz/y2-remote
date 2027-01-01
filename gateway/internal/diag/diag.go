@@ -4,7 +4,7 @@
 // from the screen.
 //
 // What is kept is checked again here, whatever the page sent: never a typed character, inserted text, clipboard
-// content or a secret. A key is kept only when it names a key (Shift, Process); a character only counts (data_len),
+// content or a secret. The one exception is the note that the person writes for it, in a field of its own (Note). A key is kept only when it names a key (Shift, Process); a character only counts (data_len),
 // and the code of a key that enters a character is replaced with its kind (letter, digit, symbol).
 // Of the events in the key-input field or in a secure scene only the kind of the first one of a run is kept. Views
 // (J-c) are sizes, rectangles and states from fixed lists, nothing else. The file holds at most MaxBatches saves
@@ -23,12 +23,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
 	MaxEvents  = 30        // events kept from one save
 	MaxBatches = 30        // saves kept in the file
 	MaxBytes   = 256 << 10 // size of the file
+	MaxNote    = 200       // characters of the person's own note
 	FileName   = "diag.jsonl"
 )
 
@@ -120,13 +122,15 @@ type Request struct {
 	Views      []View       `json:"views,omitempty"`
 	Connection []ConnStep   `json:"connection,omitempty"`
 	AfterSlide []AfterSlide `json:"after_slide,omitempty"`
+	Note       string       `json:"note,omitempty"`
 }
 
 // Batch is one line of the file.
 type Batch struct {
 	Time      string  `json:"time"`
-	Session   string  `json:"session"`    // audit.Ref of the login session
-	ServerWeb string  `json:"server_web"` // the web version the gateway serves now
+	Note      string  `json:"note,omitempty"` // what the person wrote about it, for themselves (2027-01-01)
+	Session   string  `json:"session"`        // audit.Ref of the login session
+	ServerWeb string  `json:"server_web"`     // the web version the gateway serves now
 	Page      Page    `json:"page"`
 	Events    []Event `json:"events"`
 	Views     []View  `json:"views,omitempty"`
@@ -169,6 +173,15 @@ func CleanAfterSlide(as []AfterSlide) []AfterSlide {
 		}
 	}
 	return out[max(0, len(out)-maxAfterSlide):]
+}
+
+// CleanNote keeps one line of printable characters, at most MaxNote of them.
+func CleanNote(s string) string {
+	s = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(s, ""), func(r rune) bool { return !unicode.IsPrint(r) && r != '\u3000' || r == ' ' }), " ")
+	if r := []rune(s); len(r) > MaxNote {
+		s = string(r[:MaxNote])
+	}
+	return s
 }
 
 // CleanConnection keeps the last steps with known states.
@@ -387,7 +400,7 @@ func (s *Store) Save(req Request, session, serverWeb string) (int, error) {
 	page, evs, dropped := Clean(req)
 	line, err := json.Marshal(Batch{Time: s.now().UTC().Format(time.RFC3339Nano), Session: session, ServerWeb: serverWeb,
 		Page: page, Events: evs, Views: CleanViews(req.Views), Dropped: dropped, Connection: CleanConnection(req.Connection),
-		AfterSlide: CleanAfterSlide(req.AfterSlide)})
+		AfterSlide: CleanAfterSlide(req.AfterSlide), Note: CleanNote(req.Note)})
 	if err != nil {
 		return 0, err
 	}

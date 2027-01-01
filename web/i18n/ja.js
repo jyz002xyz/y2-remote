@@ -123,6 +123,8 @@
     'Input source': '入力切替',
     'Page': 'ページ',
     'Save diagnostics': '診断を保存',
+    'Note (may stay empty)': 'メモ（省略可）',
+    'Note for the diagnostics': '診断に付けるメモ',
     'Diagnostics saved ({count} events)': '診断を保存しました（{count} 件）',
     'Could not save the diagnostics': '診断を保存できませんでした',
     '{loaded} (server: {server})': '{loaded}（サーバー：{server}）',

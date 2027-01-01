@@ -70,6 +70,13 @@ func TestDiagAPI(t *testing.T) {
 			t.Fatalf("mode: %v %v", fi, err)
 		}
 	}
+	// the person's own note: one line, and only what is in its field
+	if rec := postDiag(h, `{"note":"  右クリックが\n二回 出た\u0000  "}`, origin, user); rec.Code != http.StatusOK {
+		t.Fatalf("note: %d %s", rec.Code, rec.Body)
+	}
+	if b, err := os.ReadFile(s.diag.Path()); err != nil || !strings.Contains(string(b), `"note":"右クリックが 二回 出た"`) || strings.Count(string(b), `"note"`) != 1 {
+		t.Fatalf("note: %v %s", err, b)
+	}
 	if v, _ := s.sessionExtra(false)["web_version"].(string); v != s.webVersion() || len(v) != 8 {
 		t.Fatalf("web_version in /api/session: %q", v)
 	}

@@ -147,8 +147,9 @@
          reloading the page) -->
     <div id="tab-status" class="tab" role="tabpanel" data-tab="status" aria-labelledby="tab-btn-status">
       <!-- "Save diagnostics": the kinds of the last keyboard events (never what was typed) go to the gateway's state
-           folder for the owner's checks -->
-      <div class="acts"><button id="reconnect" type="button" data-i18n>Reconnect</button> <button id="diag-save" type="button" data-i18n>Save diagnostics</button></div>
+           folder for the owner's checks, with the note written beside it, if any -->
+      <div class="acts"><button id="reconnect" type="button" data-i18n>Reconnect</button> <button id="diag-save" type="button" data-i18n>Save diagnostics</button>
+        <input id="diag-note" type="text" maxlength="200" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="Note (may stay empty)" aria-label="Note for the diagnostics" data-i18n-attr="placeholder,aria-label"></div>
       <div><span class="label" data-i18n>Video</span> <span id="st-fps">– fps</span> <span id="st-size"></span></div>
       <div><span class="label" data-i18n>Host</span> <span id="st-platform">–</span></div>
       <div><span class="label" data-i18n>Input</span> <span id="st-focus">–</span></div>

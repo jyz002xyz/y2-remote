@@ -476,7 +476,8 @@ body.input-active #video {
 #hud .nbkeys > #st-nbkeys { flex: 0 99 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A row pressed to show its whole text (app.js; one at a time) */
 #hud .tab > div.open:not(.links):not(.clip) { white-space: normal; overflow-wrap: anywhere; }
-#hud .tab .acts { margin-bottom: 4px; }
+#hud .tab .acts { margin-bottom: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+#hud #diag-note { flex: 1 1 130px; min-width: 0; box-sizing: border-box; min-height: 30px; font-size: 16px; }
 #hud .tab .acts button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
 #hud .tab .set + .set { margin-top: 6px; }
 /* The settings take the whole width of the window in these places. Each fits on a phone, so two are next to each other on

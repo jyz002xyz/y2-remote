@@ -356,7 +356,7 @@ func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	// with the input field focused (the iOS keyboard open), pressing the button keeps the focus there (J-c: the view
 	// is taken with the keyboard still open)
-	if _, err := evaluate(ctx, cdp, `document.getElementById('sink').focus(), 'ok'`); err != nil {
+	if _, err := evaluate(ctx, cdp, `document.getElementById('diag-note').value = 'a note', document.getElementById('sink').focus(), 'ok'`); err != nil {
 		return err
 	}
 	if err := tapElement(ctx, cdp, "diag-save"); err != nil {
@@ -371,7 +371,13 @@ func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
 	if _, err := evaluate(ctx, cdp, `document.activeElement.blur(), 'ok'`); err != nil {
 		return err
 	}
-	return expect(ctx, lines, []check{{"[diag] \"Save diagnostics\" kept the last events on the gateway", regexp.MustCompile(`^SELFTEST diag saved events=([1-9]|[12][0-9]|30)$`)}})
+	if err := expect(ctx, lines, []check{{"[diag] \"Save diagnostics\" kept the last events on the gateway", regexp.MustCompile(`^SELFTEST diag saved events=([1-9]|[12][0-9]|30)$`)}}); err != nil {
+		return err
+	}
+	if v, err := evaluate(ctx, cdp, `document.getElementById('diag-note').value`); err != nil || v != "" {
+		return fmt.Errorf("[diag] the note is still in its field after it was saved: %q (%v)", v, err)
+	}
+	return nil
 }
 
 // notebookInput checks what the bottom part sends (at the first size).

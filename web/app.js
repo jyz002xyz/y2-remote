@@ -2135,8 +2135,10 @@
   const DIAG_EVENTS = 30; // as many as the gateway keeps (diag.MaxEvents)
   let diagEvents = [];
   let diagLast = null;
+  const diagNote = $('diag-note'); // the person's own words for it, kept with it at the host and nowhere else
   function diagRecord(ev) {
     if (terminal) { diagLast = null; return; } // passwords are typed there, and it is not the input of the screen
+    if (ev.target === diagNote) { diagLast = null; return; } // it would push out what the note is about
     const target = ev.target === sink ? 'sink' : ev.target === kf.input ? 'keyfield' : 'other';
     const secure = typeof scene === 'string' && scene !== 'normal';
     const r = { at: Math.round(performance.now()), type: ev.type, target, secure };
@@ -2218,11 +2220,13 @@
       views: [diagView('now'), diagKbView].filter(Boolean),
       connection: connSteps,
       after_slide: afterNotes,
+      note: diagNote.value,
     };
     try {
       const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
       const res = await r.json();
       if (!r.ok || !res.ok) throw new Error(res.error || String(r.status));
+      if (diagNote.value === body.note) diagNote.value = '';
       showToast(msg('Diagnostics saved ({count} events)', { count: res.events }), 4000, 'diag');
       if (selftest) console.log('SELFTEST diag saved events=' + res.events);
     } catch (e) {
@@ -2233,6 +2237,7 @@
   // pressing it keeps the focus where it is (the iOS keyboard stays open for the 'now' view)
   $('diag-save').addEventListener('pointerdown', (ev) => ev.preventDefault());
   $('diag-save').addEventListener('click', (ev) => { ev.stopPropagation(); saveDiagnostics(); });
+  diagNote.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { diagNote.blur(); saveDiagnostics(); } });
 
   // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real
   // devices, e.g. "keydown Digit2 (composing) → beforeinput insertText" in a nested client; never the typed characters).
