@@ -4,7 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, settings and behavior may change between versions.
 
-## Unreleased
+## 0.2.0-rc.1
+
+The first pre-release of 0.2.0. It lists everything that has changed since 0.1.0-rc.5, also what is a part of 0.1.0. The limits of 0.1.0-rc.5
+still apply. To update on Linux, install the new .deb in the same way and restart the services as your user
+([Updating](docs/CONFIGURATION.md#updating)). Settings and passkeys are kept.
 
 - An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
   time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only.
