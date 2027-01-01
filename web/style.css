@@ -107,8 +107,13 @@ body.input-active #video {
   max-height: calc(var(--y2-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   border-radius: 6px;
 }
-/* Keep the bar with the grip visible when Details are open and the HUD scrolls */
-#hud[data-layout=free] #hud-bar { position: sticky; top: -6px; background: rgba(0, 0, 0, 0.9); }
+/* Keep the bar with the grip visible when Details are open and the HUD scrolls (in the other placements Details scroll by
+   themselves). There, the bar scrolls when it is higher than its place: the warnings and the status line stay in sight.
+   holdBar in app.js sets a smaller top where they would leave too little room for the rest */
+#hud:is([data-layout=free], [data-layout=overlay]) #hud-bar { position: sticky; top: -6px; z-index: 1; margin: 0 -10px; padding: 0 10px; background: #111; }
+#hud .keep { display: flow-root; position: sticky; top: -6px; z-index: 1; margin: 0 -10px; padding: 0 10px; background: #000; }
+#hud #hud-warn { z-index: 2; }
+#hud:is([data-layout=free], [data-layout=overlay]) .keep { background: #111; }
 
 /* The grip (drag to move the HUD). No default touch actions (scrolling, zoom) */
 #hud-grip {
@@ -507,7 +512,7 @@ html:lang(en) #hud .label { min-width: 5em; }
 #hud .tools, #hud .sc-bar, #hud .clip-dir { touch-action: pan-x pan-y; }
 /* Shown while the page is zoomed all the same (app.js puts it into the visible part, at its usual size) */
 #page-fit {
-  position: fixed; left: 0; top: 0; z-index: 21; /* above the terminal */ transform-origin: 0 0; width: 220px; height: 48px; margin: 0; padding: 0 12px; box-sizing: border-box;
+  position: fixed; left: 0; top: 0; z-index: 21; /* above the terminal */ transform-origin: 0 0; width: 220px; margin: 0; padding: 6px 12px; box-sizing: border-box;
   border: 2px solid #fff; border-radius: 24px; background: rgba(20, 80, 160, 0.97); color: #fff; font: 600 16px/1.2 system-ui, sans-serif;
   touch-action: none; -webkit-user-select: none; user-select: none;
 }

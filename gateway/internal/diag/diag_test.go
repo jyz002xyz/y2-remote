@@ -156,9 +156,9 @@ func TestCleanAfterSlide(t *testing.T) {
 	}
 	in = nil
 	for i := range maxAfterSlide + 5 {
-		in = append(in, AfterSlide{Ms: float64(50 * i), What: "key"})
+		in = append(in, AfterSlide{Ms: float64(100 * i), What: "key"})
 	}
-	if got = CleanAfterSlide(in); len(got) != maxAfterSlide || got[0].Ms != 250 {
+	if got = CleanAfterSlide(in); len(got) != maxAfterSlide || got[0].Ms != 500 {
 		t.Fatalf("%d kept, the first at %v", len(got), got[0].Ms)
 	}
 	if CleanAfterSlide(nil) != nil {

@@ -46,6 +46,7 @@ var reachScreens = []reachScreen{
 	{"iphone-landscape-home-screen", 852, 393, 0, 59, 21, 59, 0},
 	{"iphone-small-portrait", 375, 553, 0, 0, 0, 0, 0},
 	{"iphone-small-landscape", 667, 325, 0, 0, 0, 0, 0},
+	{"iphone-small-landscape-low", 400, 200, 0, 0, 0, 0, 0},
 	{"folding-open", 816, 902, 0, 0, 0, 0, 0},
 	{"folding-low", 951, 368, 0, 0, 0, 0, 0},
 	{"folding-closed", 382, 830, 0, 0, 0, 0, 0},
@@ -74,8 +75,9 @@ const reachJS = `((sa) => {
   const bad = [];
   for (const e of all) {
     for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
-      const b = r(e), q = r(p);
-      if (scrolls(p, 'Y')) p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < q.top ? b.top - q.top - 4 : 0;
+      const b = r(e), q = r(p), bar = document.getElementById('hud-bar');
+      const top = p === hud && !bar.contains(e) ? r(bar).bottom : q.top; // the bar stays at the top
+      if (scrolls(p, 'Y')) p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < top ? b.top - top - 4 : 0;
       if (scrolls(p, 'X')) p.scrollLeft += b.right > q.right ? b.right - q.right + 4 : b.left < q.left ? b.left - q.left - 4 : 0;
     }
     const b = r(e), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
@@ -102,6 +104,124 @@ const reachJS = `((sa) => {
     font: parseFloat(getComputedStyle(last).fontSize), lastHeight: Math.round(r(last).height), width: innerWidth, height: innerHeight,
     tabs: [...document.querySelectorAll('#hud-tabs [role=tab]')].filter((b) => !b.hidden).map((b) => b.dataset.tab)});
 })(%s)`
+
+// framesJS waits until the page has placed its parts (queueLayout of web/app.js does it in the next frame).
+const framesJS = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r('ok'))))`
+
+// scrollKeptJS scrolls a box to its end and lets the page place its parts again. The box must stay there. Then a warning
+// comes up in the bar, which must be seen.
+const scrollKeptJS = `(async () => { const e = document.getElementById(%q); e.scrollTop = 1e6; const was = e.scrollTop;
+  const again = () => { window.dispatchEvent(new Event('resize')); return ` + framesJS + `; };
+  await again();
+  if (Math.abs(e.scrollTop - was) > 1) return was + ' px, then ' + e.scrollTop;
+  for (const id of ['tm-warning', 'st-scene']) {
+    const w = document.getElementById(id), text = w.textContent;
+    if (!w.hidden) return id + ' is there already';
+    e.scrollTop = 1e6;
+    w.textContent = text || 'Locked';
+    w.hidden = false;
+    await ` + framesJS + `; // (the page need not place its parts for it: the bar may stay as high as it was)
+    const b = w.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    w.hidden = true;
+    w.textContent = text;
+    await again();
+    if (b.height === 0 || hit !== w) return id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom);
+  }
+  if (e.id !== 'hud') return 'kept';
+  // The bar with every row it can have: the panel must still be usable, from its tabs to its last control
+  const w = document.getElementById('tm-warning'), clip = document.getElementById('clip-bar'), sc = document.getElementById('sc-bar'), mine = document.createElement('button');
+  mine.textContent = 'Button';
+  sc.append(mine);
+  w.hidden = clip.hidden = sc.hidden = false;
+  await again();
+  const panel = document.querySelector('#hud-details .tab:not([hidden])'), bad = [];
+  const list = [...document.querySelectorAll('#hud-tabs button:not([hidden])'), ...panel.querySelectorAll('button, select, input, a')].filter((c) => c.getClientRects().length > 0);
+  for (const from of [0, 1e6]) for (const c of list) {
+    e.scrollTop = from;
+    c.scrollIntoView({block: 'nearest'}); // as the browser does for what gets the focus
+    const b = c.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    if (!hit || !(c === hit || c.contains(hit) || hit.contains(c) && hit.tagName === 'LABEL')) bad.push((c.id || c.textContent) + ' at ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' under ' + (hit && (hit.id || hit.className || hit.tagName)) + ', scrolled ' + Math.round(e.scrollTop) + ' of ' + (e.scrollHeight - e.clientHeight));
+    const n = w.getBoundingClientRect();
+    if (from && [n.top + 4, n.bottom - 4].some((y) => document.elementFromPoint(n.left + n.width / 2, y) !== w)) bad.push('the warning at ' + Math.round(n.top) + '-' + Math.round(n.bottom));
+  }
+  const low = document.getElementById('hud-bar').getBoundingClientRect().bottom, all = e.getBoundingClientRect();
+  if (all.bottom - low < 100) bad.push('only ' + Math.round(all.bottom - low) + ' px are left for the panel');
+  mine.remove();
+  w.hidden = clip.hidden = sc.hidden = true;
+  await again();
+  return bad.length ? 'with a high bar, out of reach: ' + bad.slice(0, 4).join(', ') : 'kept'; })()`
+
+// scrollOthersJS does the like with the Settings tab, open already, while the device's keyboard is open and, on a screen
+// held upright, with the own keyboard below. Another tab must then start at its top.
+const scrollOthersJS = `(async () => { const e = document.getElementById('hud-details'), sink = document.getElementById('sink'), bad = [];
+  const again = () => { window.dispatchEvent(new Event('resize')); return ` + framesJS + `; };
+  const look = async (what, layout) => {
+    await again();
+    if (document.getElementById('hud').dataset.layout !== layout) { bad.push(what + ': the layout is ' + document.getElementById('hud').dataset.layout); return; }
+    e.scrollTop = 1e6;
+    const was = e.scrollTop;
+    if (was < 10) { bad.push(what + ': nothing to scroll'); return; }
+    await again();
+    if (Math.abs(e.scrollTop - was) > 1) bad.push(what + ': ' + was + ' px, then ' + e.scrollTop);
+    document.getElementById('gest-open').click();
+    await again();
+    if (e.scrollTop !== 0) bad.push(what + ': another tab starts at ' + e.scrollTop);
+    document.getElementById('gest-back').click();
+    await again();
+  };
+  // With the panel closed and everything in the bar, the bar scrolls by itself: the warnings must stay in sight, and the
+  // last button must be reachable
+  const hud = document.getElementById('hud'), more = document.getElementById('hud-more'), sc = document.getElementById('sc-bar'), clip = document.getElementById('clip-bar');
+  const notes = async (what, layout, ids = ['tm-warning', 'st-scene']) => {
+    const mine = [...Array(8)].map((_, i) => { const b = document.createElement('button'); b.textContent = 'Button ' + i; return b; });
+    more.click();
+    sc.append(...mine);
+    sc.hidden = clip.hidden = false;
+    await again();
+    hud.scrollTop = 1e6;
+    if (hud.dataset.layout !== layout || hud.scrollTop < 10) bad.push(what + ': the bar scrolls ' + hud.scrollTop + ' px in the layout ' + hud.dataset.layout);
+    for (const id of ids) {
+      const w = document.getElementById(id), text = w.textContent;
+      w.textContent = text || 'Locked';
+      w.hidden = false;
+      await ` + framesJS + `;
+      for (const top of [0, 1e6]) {
+        hud.scrollTop = top;
+        const b = w.getBoundingClientRect();
+        if (b.height === 0 || [b.top + 4, b.bottom - 4].some((y) => document.elementFromPoint(b.left + b.width / 2, y) !== w)) bad.push(what + ': ' + id + ' came up out of sight at ' + Math.round(b.top) + '-' + Math.round(b.bottom) + ' in ' + hud.clientHeight + ' px, scrolled ' + Math.round(hud.scrollTop));
+      }
+      const last = layout === 'side' ? mine[7] : mine[0], l = last.getBoundingClientRect();
+      if (document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2) !== last) bad.push(what + ': with ' + id + ' the last button is out of reach at ' + Math.round(l.top) + '-' + Math.round(l.bottom));
+      w.hidden = true;
+      w.textContent = text;
+    }
+    mine.forEach((b) => b.remove());
+    sc.hidden = clip.hidden = true;
+    more.click();
+    await again();
+  };
+  if (hud.dataset.layout === 'side') await notes('beside the video', 'side');
+  sink.focus();
+  window.__y2SelftestKeyboard(Math.round(innerHeight * 0.45));
+  await look('keyboard', 'kbd');
+  if (innerWidth > innerHeight) {
+    await notes('keyboard', 'kbd');
+    for (const part of [0.55, 0.6]) { // the status line gives way to the warning
+      window.__y2SelftestKeyboard(Math.round(innerHeight * part));
+      await again();
+      await notes('keyboard of ' + part, 'kbd', ['tm-warning']);
+    }
+  }
+  window.__y2SelftestKeyboard(0);
+  sink.blur();
+  await again();
+  if (innerHeight > innerWidth) {
+    document.getElementById('nb-on').click();
+    await look('own keyboard', 'notebook');
+    document.getElementById('nb-on').click();
+    await again();
+  }
+  return bad.join('; '); })()`
 
 type reached struct {
 	Tab      string   `json:"tab"`
@@ -215,17 +335,40 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 					if top != "true" {
 						f.Bad = append(f.Bad, fmt.Sprintf("#%s has %.0f px more below but does not scroll under a finger", f.Swipe.ID, f.Swipe.More))
 					}
+					kept, err := evaluateAwait(ctx, cdp, fmt.Sprintf(scrollKeptJS, f.Swipe.ID))
+					if err != nil {
+						return err
+					}
+					if kept != "kept" {
+						f.Bad = append(f.Bad, fmt.Sprintf("#%s scrolled, then the page placed its parts: %s", f.Swipe.ID, kept))
+					}
 				}
 				if hudShots != "" {
 					if err := saveShot(ctx, cdp, filepath.Join(hudShots, fmt.Sprintf("reach-%s-%s-%s.png", s.name, lang, tabs[i]))); err != nil {
 						return err
 					}
 				}
+				if strings.HasPrefix(s.name, "iphone-small-landscape") && f.Layout != "overlay" { // or nothing checks a panel over the video
+					f.Bad = append(f.Bad, "the layout is "+f.Layout)
+				}
 				if f.Tab != tabs[i] || f.Controls == 0 {
 					f.Bad = append(f.Bad, fmt.Sprintf("the tab shown is %s with %d controls", f.Tab, f.Controls))
 				}
 				for _, b := range f.Bad {
 					failed = append(failed, fmt.Sprintf("%s (%s, %s), tab %s: %s", s.name, lang, f.Layout, tabs[i], b))
+				}
+				drainLines(ctx, lines, time.Millisecond)
+			}
+			if lang == "en" && (s.name == "iphone-portrait" || s.name == "iphone-landscape") {
+				if err := openReachTab(ctx, cdp, "settings"); err != nil {
+					return err
+				}
+				bad, err := evaluateAwait(ctx, cdp, scrollOthersJS)
+				if err != nil {
+					return err
+				}
+				if bad != "" {
+					failed = append(failed, fmt.Sprintf("%s: the Settings tab scrolled, then the page placed its parts: %s", s.name, bad))
 				}
 				drainLines(ctx, lines, time.Millisecond)
 			}
@@ -248,11 +391,16 @@ func runReach(ctx context.Context, cdp *client, lines <-chan string) error {
 // openReachTab opens the panel and shows tab t by tapping, after scrolling to what it taps where a finger can scroll.
 func openReachTab(ctx context.Context, cdp *client, t string) error {
 	tap := func(id string) error {
+		// On a busy machine a tab just opened may not have its place yet, and would move under the finger
+		if _, err := evaluateAwait(ctx, cdp, framesJS); err != nil {
+			return err
+		}
 		if _, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const e = document.getElementById(%q);
 		  for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
 		    if (!/^(auto|scroll)$/.test(getComputedStyle(p).overflowY)) continue;
-		    const b = e.getBoundingClientRect(), q = p.getBoundingClientRect();
-		    p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < q.top ? b.top - q.top - 4 : 0;
+		    const b = e.getBoundingClientRect(), q = p.getBoundingClientRect(), bar = document.getElementById('hud-bar');
+		    const top = p.id === 'hud' && !bar.contains(e) ? bar.getBoundingClientRect().bottom : q.top; // the bar stays at the top
+		    p.scrollTop += b.bottom > q.bottom ? b.bottom - q.bottom + 4 : b.top < top ? b.top - top - 4 : 0;
 		  } return 'ok'; })()`, id)); err != nil {
 			return err
 		}

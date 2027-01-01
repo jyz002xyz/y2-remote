@@ -8,12 +8,22 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 
 - The big keyboard: after a slide on the keys there is more time for the tap that clicks (2.5 seconds instead of 0.7; you choose it in the
   Settings tab), and the trackpad below shows large buttons for a left and a right click, one to go back to typing at once, and the time
-  left. After a click the keys type at once ([The big keyboard and its trackpad](docs/SETTINGS.md))
+  left. After a click the keys type at once. The second tap of a double click may come within 0.35 seconds, at the same place. While the
+  finger that slid rests on the keys, a tap of another one on the keys clicks. "Save diagnostics" keeps the kinds of the first touches after a slide
+  ([Changing server settings](docs/SETTINGS.md))
 - The own keyboard has its special keys where a Mac has them, also on a phone, where the letters are big. You can swap Control and Caps Lock
   with one press, and choose what each special key does ("Special keys…" in the Settings tab). The keyboard of earlier versions is still
   there: choose "Full keyboard" for "Keys" in the Settings tab. If you chose the full keyboard or the big keys before, nothing changes
+
+## 0.2.0-rc.1
+
+The first pre-release of 0.2.0. It lists everything that has changed since 0.1.0-rc.5, also the fixes that 0.1.0, which is still being
+prepared, contains too. The limits of 0.1.0-rc.5 still apply. To update on Linux, install the new .deb in the same way and restart the services as your user
+([Updating](docs/CONFIGURATION.md#updating)). On Windows, open the new installer ([Update](docs/WINDOWS.md#4-update)). Settings and passkeys are kept.
+
 - An experiment: a terminal on the host, in the same page. It is off until you switch it on, on the host, and allow each passkey there; every
-  time, the device asks for the passkey again. It also works on a server without a desktop. Read [Terminals](docs/TERMINAL.md) first. Linux only.
+  time, the device asks for the passkey again. It also works on a server without a desktop, with a package that you build yourself for now
+  ([A server without a desktop](docs/TERMINAL.md#a-server-without-a-desktop)). Read [Terminals](docs/TERMINAL.md) first. Linux only.
   The new settings in `gateway.conf` are `shell`, `shell-when-locked` and `shell-socket`; remove them before you go back to an older version
 - "Set Up y2-remote" in the settings window (or `y2-remote-settings --guide`) is a guide for the first setup: it looks for what is
   missing, shows every file before writing it, and ends with a QR code for your device. It shows commands that need root and never runs
@@ -34,7 +44,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   be used ([Audit log](docs/SETTINGS.md#5-audit-log))
 - Fixed: on iPhone and iPad, the whole page could get zoomed when one finger was in the panel (for example in the Status tab) and others touched
   the keys or something else, and it could not be zoomed out again. If the page gets zoomed all the same, "Reset page size" appears at the top.
-  It opens the page again and connects again: the sound is off afterwards, and a transfer in progress stops
+  It opens the page again and connects again: the sound is off afterwards, and a transfer in progress stops.
+  An open terminal closes; without `tmux` on the computer it ends, and the button asks for a second press first.
+  While the page is zoomed, the pointer, the keys and text are not sent, neither to the screen nor to the terminal: a click could land in the
+  wrong place
+- Fixed: where the panel does not fit, such as on a phone held sideways or with the keyboard open, it jumped back to its top while you were
+  scrolling in it, for example when something in the status line changed. The status line and the warning now stay in sight there (where
+  there is room for one of them only, the warning)
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
 - A tablet whose keyboard was taken off after the page was opened now stops the sound in the background, like any other tablet
@@ -46,6 +62,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   nothing for 0.4 seconds: it was aimed at what was there before
 - Windows: `gateway.exe`, run by hand, does not start with the service's settings, and its `check-config` and `doctor` open only files on
   this computer for them ([Configuration](docs/CONFIGURATION.md))
+- The .deb contains the public key for an apt repository that is being prepared (`/usr/share/keyrings/y2-remote.asc`). Nothing uses it until you
+  add that repository yourself
 - Corrected in the documents: the optional file system sandboxing has no effect with the default settings of Ubuntu 26.04, and nothing says
   so. If you use it, check it with the new command in [Configuration and usage](docs/CONFIGURATION.md)
 

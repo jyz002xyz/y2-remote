@@ -34,6 +34,7 @@
 
   // create({ select, row, area, typing, send, log })
   //   select: the choice; row: shown when the computer can do it; area(): the {w, h} to fill; typing(): a keyboard may be up
+  //   held(): the page is zoomed, and its size says nothing about the device. Nothing is asked for then
   //   send(w, h): asks the gateway (set_screen; 0, 0: the usual size) and returns whether it could be sent
   function create(o) {
     const KEY = 'y2-remote.fit';
@@ -49,6 +50,7 @@
     const size = (a) => (a && sizeFor(a.w, a.h, mode)) || { w: 0, h: 0 };
 
     function update(force) {
+      if (!force && o.held && o.held()) return; // changed() comes again afterwards
       const a = area();
       if (!known || (!force && !differs(used, a, o.typing()))) return;
       const s = size(a);

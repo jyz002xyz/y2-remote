@@ -311,6 +311,7 @@
   const notices = {
     sent: (kind, names) => msg('Sent to host: {what}', { what: what(kind, names) }),
     sentNoKey: (kind) => msg('Sent to the host\'s clipboard ({what}), but not pasted, because the connection was interrupted. Paste it on the host.', { what: what(kind) }),
+    sentZoomed: (kind) => msg('Sent to the host\'s clipboard ({what}), but not pasted, because the page was zoomed. Paste it on the host.', { what: what(kind) }),
     copied: (kind) => msg('Copied from host: {what}', { what: what(kind) }),
     downloaded: (names) => msg('Downloaded from host: {names}', { names: names.join(', ') }),
     downloadedN: (n) => msg('Downloaded from host: files ({n})', { n }),
@@ -388,6 +389,7 @@
     let device = loadDevice(env.storage);
     let open = false;
     let cut = false;                 // the connection is interrupted for now
+    let zoomed = false;              // the page is zoomed for now, and sends no input
     let nextId = 1 + Math.floor(Math.random() * (MAX_ID - 1));
     let out = null;                  // client -> host: { id, kind, items, sources, names, state, opts, timer }
     let inb = null;                  // host -> client: { id, kind, state, asm, commit, resolve, timer }
@@ -430,10 +432,10 @@
       clearTimer(t.timer);
       if (ok) {
         const shown = t.kind === 'file' && names && names.length === t.items.length ? names : t.names;
-        const noKey = t.interrupted && !!t.opts.after;
-        env.notify(noKey ? notices.sentNoKey(t.kind) : notices.sent(t.kind, shown), noKey ? 'warn' : 'ok');
+        // after() says false if the page turns out to be zoomed only now
+        const noKey = !!t.opts.after && (t.interrupted || t.zoomed || t.opts.after() === false);
+        env.notify(noKey ? notices[t.interrupted ? 'sentNoKey' : 'sentZoomed'](t.kind) : notices.sent(t.kind, shown), noKey ? 'warn' : 'ok');
         log(`clip sent kind=${t.kind}${noKey ? ' without the paste key' : ''}`);
-        if (t.opts.after && !noKey) t.opts.after();
       } else {
         env.notify(notices.notSent(t.kind, t.names, reason), 'bad');
         log(`clip not sent kind=${t.kind} reason=${reason}`);
@@ -475,7 +477,7 @@
       if (r) return fail(r);
       const id = newId();
       return new Promise((resolve) => {
-        out = { id, kind, items, sources, names, state: 'offered', opts, timer: 0, resolve, sent: 0, interrupted: cut };
+        out = { id, kind, items, sources, names, state: 'offered', opts, timer: 0, resolve, sent: 0, interrupted: cut, zoomed };
         out.total = items.reduce((a, it) => a + it.size, 0);
         armOut();
         env.sendJSON({ type: 'clip_offer', id, kind, items });
@@ -729,6 +731,11 @@
       cut = on;
       if (on && out) out.interrupted = true;
     }
+    // held: the same while the page sends no input because it is zoomed
+    function held(on) {
+      zoomed = on;
+      if (on && out) out.zoomed = true;
+    }
 
     // setDevice turns a kind on or off for this device and tells the gateway. A kind the server disabled cannot be
     // turned on (it stays off in the effective policy either way)
@@ -744,7 +751,7 @@
     }
 
     return {
-      onOpen, onClose, onMessage, send, fetch, setDevice, interrupted,
+      onOpen, onClose, onMessage, send, fetch, setDevice, interrupted, held,
       cancel() { abortOut('canceled', true); abortIn('canceled', true); },
       server: () => server,
       device: () => device,
@@ -1341,7 +1348,7 @@
     }
 
     render();
-    return { ctrl, attach, detach, render, auto, setByTap, interrupted: ctrl.interrupted };
+    return { ctrl, attach, detach, render, auto, setByTap, interrupted: ctrl.interrupted, held: ctrl.held };
   }
 
   const api = {

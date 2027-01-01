@@ -460,6 +460,7 @@ journalctl --user -u y2-remote-gateway --since -1min | grep 'idle disconnect'   
 | 場所 | 内容 | `apt remove` | `apt purge` |
 |---|---|---|---|
 | `/usr/bin/y2-remote-gateway`・`y2-remotectl`・`y2-remote-settings`、`/usr/libexec/y2-remote/`、`/usr/share/y2-remote/`、`/usr/share/doc/y2-remote/`、ユーザーユニット | プログラム | 削除される | 削除される |
+| `/usr/share/keyrings/y2-remote.asc`（.deb のみ） | 準備中の apt リポジトリの公開鍵。自分でリポジトリを追加するまで、apt は使用しない | 削除される | 削除される |
 | `/etc/y2-remote/gateway.conf`・`helper.conf` | システムの設定 | 残る | 削除される |
 | `/etc/y2-remote/tls/`、システムグループ `y2-remote-tls` | TLS の証明書と秘密鍵 | 残る | 残る |
 | `~/.config/y2-remote/` | 自分の設定と、登録したパスキー（`credentials/`） | 残る | 残る |
@@ -472,7 +473,7 @@ contrib/system のスクリプトは、これ以外の場所も変更します�
 
 ### アップデート
 
-新しいバージョンの .deb パッケージをインストールしてから、サービスを再起動します。接続中のデバイスは切断されます。
+新しいバージョンの .deb パッケージを、このリポジトリの Releases からダウンロードし、最初にインストールしたときと同じように `gh attestation verify` で確認してからインストールします（[インストール](../README.ja.md#インストールパッケージ)）。その後、サービスを再起動します。接続中のデバイスは切断されます。
 
 ```sh
 systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway.service y2-remote-helper.service y2-remote-shell.service
@@ -485,7 +486,8 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 
 設定の誤りや異常終了の繰り返しで停止していたサービスは、このコマンドでは起動しません。`systemctl --user start` で起動してください。
 
-ユニットファイル全体を `~/.config/systemd/user/` にコピーして使用している場合は、アップデート後もそのコピーが使用されます。`/usr/lib/systemd/user/` の新しいファイルからコピーし直してください（ドロップインの場合は不要です）。
+ユニットファイル全体を `~/.config/systemd/user/` にコピーして使用している場合は、アップデート後もそのコピーが使用されます。`/usr/lib/systemd/user/` の新しいファイルからコピーし直してください。自分で書いたドロップインは、そのままで使用できます。
+書き込み可能なファイルを制限する任意のドロップイン（2 つ）を 0.1.0 以前から使用している場合は、両方をコピーし直してください。制限が効いていないことをログに記録するのは、新しいドロップインだけです。
 0.1.0-rc.5 以前のユニットでは、サービスが異常終了しても再起動されません。この場合は、ログに `the user unit is from an older version` と記録されます。このドキュメントで 78 と記載している終了コードは、すべて 2 になります。
 
 自分で書いたユニットや変更したユニットを使用する場合は、`RestartPreventExitStatus=78` と `Environment=Y2_REMOTE_NO_RESTART_ON=78` の両方を記述してください。ドロップインで `Environment=` を空にしないでください。

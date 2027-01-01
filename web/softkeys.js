@@ -586,7 +586,8 @@
           emit({ t: 'pad', on: true });
         }, REPEAT_DELAY_MS);
       } else if (key.repeat) {
-        const again = () => { typed = now(); emit({ t: 'repeat', key }); p.timer = setTimer(again, REPEAT_MS); };
+        // (the timer first: what emit calls may reset the pad)
+        const again = () => { typed = now(); p.timer = setTimer(again, REPEAT_MS); emit({ t: 'repeat', key }); };
         p.timer = setTimer(() => { p.repeated = true; again(); }, REPEAT_DELAY_MS);
       } else if (key.kind === 'mod') {
         p.timer = setTimer(() => { p.timer = null; p.done = true; emit({ t: 'alone', key }); }, LONG_MS);

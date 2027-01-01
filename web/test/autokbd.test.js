@@ -163,6 +163,8 @@ test('connected again, an old text field is forgotten', () => {
 });
 
 test('a tap right after the page moved by itself is dropped, with its click', () => {
+  // The host can choose when the page moves: long enough for a person to see it and aim again. The rest uses the name only
+  assert.ok(A.SETTLE_MS >= 400, `SETTLE_MS is ${A.SETTLE_MS}`);
   let t = 1000;
   const drawn = [];
   const g = A.createGuard({ now: () => t, drawn: (fn) => drawn.push(fn) });
@@ -179,6 +181,13 @@ test('a tap right after the page moved by itself is dropped, with its click', ()
   assert.equal(g.drops('pointerdown', 6, early, false), true, 'the page was busy and gets to it only now');
   for (const type of ['pointermove', 'pointerup', 'click']) assert.equal(g.drops(type, 2, t, false), true, type);
   assert.equal(g.drops('pointerdown', 2, t, false), false, 'the number is used again');
+
+  g.moved('all'); // the keyboard goes again: the same as the first time, in the bar too
+  for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 7, t, inBar), true, `not drawn, bar ${inBar}`);
+  drawn.shift()();
+  for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 7, t + A.SETTLE_MS - 1, inBar), true, `just drawn, bar ${inBar}`);
+  t += A.SETTLE_MS;
+  for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 7, t, inBar), false, `long drawn, bar ${inBar}`);
 
   g.moved('bar');
   assert.equal(g.drops('pointerdown', 4, t, false), false, 'only the bar moved');

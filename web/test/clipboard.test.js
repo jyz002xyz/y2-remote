@@ -323,9 +323,22 @@ test('no paste key for content sent while the connection was interrupted', async
   await send(() => {}, () => { ctrl.interrupted(true); ctrl.interrupted(false); });
   await send(() => ctrl.interrupted(true), () => ctrl.interrupted(false));
   assert.equal(pasted, 0);
-  assert.match(env.notices.at(-1).en, /not pasted/);
+  assert.match(env.notices.at(-1).en, /not pasted, because the connection/);
+  // the same while the page is zoomed
+  await send(() => {}, () => { ctrl.held(true); ctrl.held(false); });
+  await send(() => ctrl.held(true), () => ctrl.held(false));
+  assert.equal(pasted, 0);
+  assert.match(env.notices.at(-1).en, /not pasted, because the page/);
   await send(() => {}, () => {});
   assert.equal(pasted, 1);
+  // the zoom is found only when the key should be sent
+  const p = ctrl.send('text', [{ data: new TextEncoder().encode('x') }], { after: () => false });
+  const { id } = lastJSON(env);
+  ctrl.onMessage(J({ type: 'clip_accept', id }));
+  await flush();
+  ctrl.onMessage(J({ type: 'clip_done', id }));
+  assert.equal(await p, true);
+  assert.match(env.notices.at(-1).en, /not pasted, because the page/);
 });
 
 test('sending a large file: 16 KiB chunks, contiguous offsets, waits while 256 KiB are buffered', async () => {

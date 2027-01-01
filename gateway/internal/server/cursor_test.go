@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/binary"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ type fakeCursorTarget struct {
 	mu      sync.Mutex
 	control []map[string]any
 	cursor  []map[string]any
+	early   []uint32 // IDs of states sent before their shape (they use two channels, so only the order here can tell)
 }
 
 func (f *fakeCursorTarget) SendControl(v any) {
@@ -25,7 +27,12 @@ func (f *fakeCursorTarget) SendControl(v any) {
 func (f *fakeCursorTarget) SendCursor(v any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.cursor = append(f.cursor, v.(map[string]any))
+	m := v.(map[string]any)
+	f.cursor = append(f.cursor, m)
+	id := m["id"].(uint32)
+	if id != 0 && !slices.ContainsFunc(f.control, func(c map[string]any) bool { return c["type"] == "cursor_shape" && c["id"] == id }) {
+		f.early = append(f.early, id)
+	}
 }
 
 func (f *fakeCursorTarget) counts() (shapes int, states int, ids []uint32) {
@@ -93,6 +100,9 @@ func TestCursorRelayShapeOncePerID(t *testing.T) {
 	if shapes != 2 || states != 4 || ids[0] != 1 || ids[1] != 2 {
 		t.Fatalf("shapes %d times %v, states %d times (want: shapes 2 times [1 2], states 4 times)", shapes, ids, states)
 	}
+	if len(ft.early) != 0 {
+		t.Fatalf("states sent before their shape: %v", ft.early)
+	}
 	if ft.cursor[3]["id"].(uint32) != 0 {
 		t.Fatalf("id of the do-not-draw state is not 0: %v", ft.cursor[3])
 	}
@@ -118,6 +128,9 @@ func TestCursorRelayResendOnNewClient(t *testing.T) {
 	shapes, states, _ := ft2.counts()
 	if shapes != 1 || states != 1 {
 		t.Fatalf("to the new client: shapes %d times, states %d times (want 1 each)", shapes, states)
+	}
+	if len(ft2.early) != 0 {
+		t.Fatalf("to the new client: states sent before their shape: %v", ft2.early)
 	}
 	if ft2.control[0]["type"] != "cursor_mode" {
 		t.Fatalf("the drawing mode should be sent first: %v", ft2.control[0])

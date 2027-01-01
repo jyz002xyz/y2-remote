@@ -53,7 +53,7 @@ function page(saved) {
   p.row = { hidden: true };
   p.choose = (v) => { p.select.value = v; change(); };
   p.fit = F.create({
-    select: p.select, row: p.row, area: () => p.size, typing: () => p.typing, log() {},
+    select: p.select, row: p.row, area: () => p.size, typing: () => p.typing, held: () => p.zoomed, log() {},
     send(w, h) { if (p.open) p.sent.push(`${w}x${h}`); return p.open; },
   });
   return p;
@@ -109,6 +109,26 @@ test('the next connection asks from the start, and again only if the device was 
   p.size = { w: 844, h: 390 };
   p.fit.available(true);
   assert.deepEqual(p.sent, ['1248x576']);
+});
+
+test('a zoomed page does not change the size, but the choice does', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = page('normal');
+  p.fit.query();
+  p.fit.available(true);
+  p.zoomed = true;
+  p.size = { w: 217, h: 335 };
+  p.fit.changed();
+  t.mock.timers.tick(400);
+  assert.deepEqual(p.sent, []);
+  p.zoomed = false;
+  p.size = { w: 844, h: 390 }; // turned meanwhile
+  p.fit.changed();
+  t.mock.timers.tick(400);
+  assert.deepEqual(p.sent, ['1248x576']);
+  p.zoomed = true;
+  p.choose('off');
+  assert.deepEqual(p.sent, ['1248x576', '0x0']);
 });
 
 test('a computer that cannot do it is not asked, and what could not be sent is sent later', (t) => {

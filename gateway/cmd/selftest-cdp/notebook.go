@@ -101,11 +101,19 @@ func touches(ctx context.Context, cdp *client, typ string, pts map[int][2]float6
 
 // padSlide puts n fingers on the trackpad around (x, y), slides them by (dx, dy) in steps and lifts them.
 func padSlide(ctx context.Context, cdp *client, n int, x, y, dx, dy float64) error {
+	_, err := padSlideTimed(ctx, cdp, n, x, y, dx, dy)
+	return err
+}
+
+// padSlideTimed also returns how long the fingers were down at most when they were halfway: a finger that rests on a key for
+// half a second before it slides is a drag, and a busy machine can make one of any slide.
+func padSlideTimed(ctx context.Context, cdp *client, n int, x, y, dx, dy float64) (halfway time.Duration, err error) {
+	t0 := time.Now()
 	pts := map[int][2]float64{}
 	for i := 0; i < n; i++ {
 		pts[i+1] = [2]float64{x + float64(i)*30, y}
 		if err := touches(ctx, cdp, "touchStart", pts); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	const steps = 8
@@ -114,15 +122,18 @@ func padSlide(ctx context.Context, cdp *client, n int, x, y, dx, dy float64) err
 			pts[i+1] = [2]float64{x + float64(i)*30 + dx*float64(s)/steps, y + dy*float64(s)/steps}
 		}
 		if err := touches(ctx, cdp, "touchMove", pts); err != nil {
-			return err
+			return 0, err
+		}
+		if s == steps/2 {
+			halfway = time.Since(t0)
 		}
 		time.Sleep(16 * time.Millisecond)
 	}
 	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
-		return err
+		return 0, err
 	}
 	time.Sleep(150 * time.Millisecond)
-	return nil
+	return halfway, nil
 }
 
 // padTap taps the trackpad with n fingers at once.

@@ -48,6 +48,7 @@
   let autoAsk = () => {};
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
+  let pageZoomed = false; // the browser has zoomed the whole page: input is not sent (heldNow below)
   const lowlatBox = $('lowlat');
   const curRow = $('cur-row');
   const curBox = $('cur-local');
@@ -105,6 +106,7 @@
       const e = document.activeElement;
       return window.matchMedia('(pointer: coarse)').matches && !!e && (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT');
     },
+    held: () => pageZoomed, // a zoomed page may have another size
     log: (s) => { if (selftest) console.log('SELFTEST fit ' + s); },
     send: (width, height) => {
       const c = ch.control;
@@ -885,6 +887,7 @@
 
   let inputDirty = false; // whether input was sent since the last release_all
   let holds = 0; // how many times the gateway held the input (input_hold)
+  let zoomHolds = 0; // how many times a zoomed page stopped it, or let it go on (holdForZoom)
 
   // input_hold: the gateway noticed an interruption (this page may not have) and discards input until it reads this
   // answer. The input channel is ordered, so what was sent before the answer counts as old. Everything starts over as
@@ -906,7 +909,9 @@
   }
 
   function sendInput(obj) {
-    if (interrupted) {
+    const zoomed = obj.t !== 'release_all' && heldNow();
+    if (interrupted || zoomed) {
+      if (zoomed) heldSkipped = true;
       countSent('input', obj.t, false);
       return false;
     }
@@ -935,15 +940,22 @@
   kf.form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (kfBusy) { kf.input.value = ''; return; }
+    if (heldNow()) {
+      kf.input.value = '';
+      setStatus(kf.status, msg('Not sent: the page is zoomed'), 'bad');
+      return;
+    }
     kfBusy = true;
     kf.send.disabled = true;
     releaseAll('keyfield'); // release keys still held down (Shift and so on) first
     let r;
     let first = true;
-    const holdsBefore = holds;
+    const holdsBefore = holds, zoomsBefore = zoomHolds;
+    const zoomed = () => pageZoomed || zoomHolds !== zoomsBefore;
     try {
       r = await window.Y2KeyInput.submit(kf.input, kf.enter.checked, (k) => {
-        if (holds !== holdsBefore) return false;
+        // (a Shift held for the next character was released then: going on would type another password)
+        if (holds !== holdsBefore || zoomed()) return false;
         const ok = sendInput({ t: 'key', code: k.code, down: k.down, mods: k.mods, src: first ? 'keyfield.start' : 'keyfield' });
         if (ok) first = false;
         return ok;
@@ -954,7 +966,7 @@
       kf.send.disabled = false;
     }
     if (r.aborted) releaseAll('keyfield aborted');
-    setStatus(kf.status, r.text, r.kind);
+    setStatus(kf.status, r.aborted && zoomed() ? msg('The page was zoomed while sending (only part of the input was sent)') : r.text, r.kind);
     if (selftest) console.log('SELFTEST keyfield ' + r.kind);
   });
 
@@ -1084,7 +1096,7 @@
     ptr.moved = false;
     lastMotionAt = performance.now();
     const c = ch.motion;
-    if (c && c.readyState === 'open' && !interrupted) {
+    if (c && c.readyState === 'open' && !interrupted && !heldNow()) {
       c.send(JSON.stringify({ x: ptr.x, y: ptr.y }));
       countSent('motion', 'motion', true);
     } else {
@@ -1119,9 +1131,11 @@
   }
 
   // Button changes are sent at once on the input channel together with the coordinates
+  let clickedElsewhere = null; // set with the own keyboard
   function sendButtons(b) {
     if (b === ptr.b) return;
     if (b) autoKbd.tap();
+    if (b && clickedElsewhere) clickedElsewhere();
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
   }
@@ -1132,12 +1146,16 @@
   // completed from button.
   const BUTTON_BITS = [1, 4, 2, 8, 16]; // PointerEvent.button (0 left, 1 middle, 2 right, 3 back, 4 forward) -> buttons bit
   let activePointer = null;             // pointer held down (only one pen is handled; touch is handled by touchRec)
+  let heldButtons = 0;                  // of the mouse, down in a zoomed page: no press for the computer, until they are lifted
 
   function buttonsOf(ev) {
     let b = ev.buttons & 0x1f;
     if (ev.pointerType === 'mouse') {
       if (ev.type === 'pointerdown' && b === 0) b = BUTTON_BITS[ev.button] || 1;
-      return b;
+      if (heldNow()) heldButtons = b & ~ptr.b; // (what was down before is released in holdForZoom, if it is a zoom)
+      else if (ev.type === 'pointerdown') heldButtons = 0; // the first button: none was down before
+      else heldButtons &= b;
+      return b & ~heldButtons;
     }
     if (ev.type === 'pointerup' || ev.type === 'pointercancel') return 0;
     return ev.pointerId === activePointer ? (b || 1) : 0;
@@ -1341,20 +1359,84 @@
   // connection starts again. Nothing gentler helped in Safari: not limits in the viewport meta element, not the focus in a
   // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
+  let fitAsked = 0, fitTimer = 0; // when it was pressed once although a terminal would end with the page
+  const fitPlace = () => window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
   function showPageFit() {
-    const p = window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
+    const p = fitPlace();
+    const ends = !!(terminal && terminal.ends()); // (without tmux on the host)
+    if (!p || !ends) fitAsked = 0;
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
-    $('page-fit-note').hidden = !(terminal && terminal.ends()); // (without tmux on the host)
+    $('page-fit-note').hidden = !ends || !!fitAsked;
+    $('page-fit-sure').hidden = !fitAsked;
+    holdForZoom(!!p);
+  }
+  let fitQueued = false;
+  function showPageFitSoon() {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(() => { fitQueued = false; showPageFit(); });
+  }
+  // In Safari a tap in a zoomed page is not where the finger is: the pointer came out to the left and above it. So while the
+  // page is zoomed, neither the pointer nor the keys reach the computer (sendInput, sendMotionNow) or the terminal.
+  // heldNow looks at the zoom itself: the browser may tell about it only later (resize, scroll). It only stops the input.
+  // The rest is for the next frame (holdForZoom), not for the middle of whatever sends the input; and while the device is
+  // turned, the two widths may change one after the other, which is no zoom
+  let heldSkipped = false; // something was not sent, maybe the end of a press
+  function heldNow() {
+    if (!pageZoomed && !fitPlace()) return false;
+    pageZoomed = true;
+    showPageFitSoon(); // while it is zoomed too: should the browser not tell about the end, the next input finds it
+    return true;
+  }
+  // holdForZoom: what is held down is released. At the start of the page nothing was sent yet, and there is nothing to release.
+  // heldHook (set below, once the parts that it uses are there): a paste that is under way leaves its key to the user, and
+  // a reading composed meanwhile is dropped, so that nothing of it arrives later
+  let zoomHeld = false, heldHook = null;
+  function holdForZoom(on) {
+    pageZoomed = on;
+    const skipped = heldSkipped;
+    heldSkipped = false;
+    if (on === zoomHeld) {
+      if (!on && skipped) {
+        zoomHolds++;
+        releaseAll('page zoom');
+        if (sugOnInput) sugOnInput({}); // a key of the word may be missing
+      }
+      return;
+    }
+    zoomHeld = on;
+    zoomHolds++;
+    clearTimeout(motionTimer); // a position from the zoomed page is the wrong one
+    motionTimer = 0;
+    ptr.moved = false;
+    heldButtons |= ptr.b;
+    if (inputDirty || !on) releaseAll('page zoom');
+    if (heldHook) heldHook(on);
+    if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
+  }
+  // The button comes up by itself, maybe under a finger that types: it takes a second press, for a while, to end a
+  // terminal. That is at least a second later: whoever goes on typing there has to read it first
+  function fitSure() {
+    if (!(terminal && terminal.ends())) return true;
+    const now = performance.now();
+    if (fitAsked) return now - fitAsked >= 1000;
+    fitAsked = now;
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(() => { fitAsked = 0; showPageFit(); }, 5000);
+    showPageFit();
+    return false;
   }
   if (window.visualViewport) {
-    for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, showPageFit);
-    for (const t of ['resize', 'pageshow']) window.addEventListener(t, showPageFit);
+    const later = () => { heldNow(); showPageFitSoon(); };
+    for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, later);
+    for (const t of ['resize', 'pageshow']) window.addEventListener(t, later);
     showPageFit(); // after a reload() the page is zoomed from the start
   }
   for (const t of ['pointerdown', 'mousedown']) pageFit.addEventListener(t, (ev) => { ev.preventDefault(); ev.stopPropagation(); }); // the focus stays
   pageFit.addEventListener('click', (ev) => {
     ev.stopPropagation();
+    if (!fitSure()) return;
     const u = new URL(window.location.href);
     u.hash = ''; // with it, the page would not be loaded
     window.location.replace(u.href);
@@ -1382,6 +1464,7 @@
   const stage = $('stage');
   const hud = $('hud');
   const hudBar = $('hud-bar');
+  const hudWarn = $('hud-warn'), hudStatus = $('hud-status');
   const hudDetails = $('hud-details');
   const moreBtn = $('hud-more');
   const HUD_KEY = 'y2-remote.hud.details';
@@ -1634,7 +1717,40 @@
     hudDetails.style.maxHeight = '';
   }
 
+  // Places the HUD. That measures the panel without its limits, or takes it away for a moment, and with it goes how far it
+  // was scrolled: put back here, unless another tab is shown now, which starts at its top
+  let hudLaidTab = null; // the tab shown the last time
   function layoutHud() {
+    const tops = [hud, hudDetails].map((e) => e.scrollTop);
+    placeHud();
+    const tab = hudDetails.hidden ? null : hudDetails.querySelector('.tab:not([hidden])');
+    if (tab !== hudLaidTab) tops.fill(0);
+    hudLaidTab = tab;
+    holdBar();
+    [hud, hudDetails].forEach((e, i) => { if (e.scrollTop !== tops[i]) e.scrollTop = tops[i]; });
+  }
+
+  // The bar and, in it, the warning and the status line below it stay at the top of the HUD while it scrolls (style.css).
+  // Where these two would leave less than one row of buttons, the status line goes up behind the warning, and the warning
+  // only where less than 24 px would be left (a button can still be pressed there). Where the bar
+  // would leave less than a few rows of the panel, it goes up as far as needed, but does not take these two with it
+  function holdBar() {
+    // Lets the end of e come to lie at most at this height of the HUD. top counts from inside the HUD's padding
+    const hold = (e, end) => {
+      const top = end - e.offsetHeight - 6 + 'px';
+      if (e.style.top !== top) e.style.top = top;
+      return end;
+    };
+    const h = hud.clientHeight, warnH = hudWarn.offsetHeight;
+    hold(hudWarn, Math.min(warnH, h - 24));
+    const notes = hold(hudStatus, Math.min(warnH + hudStatus.offsetHeight, Math.max(warnH, h - 34), h - 24));
+    const bar = hold(hudBar, Math.min(hudBar.offsetHeight, Math.max(notes, h - 124)));
+    // What gets the focus must not come to lie under them
+    const pad = Math.max(0, /^(free|overlay)$/.test(hud.dataset.layout) ? bar : notes) + 'px';
+    if (hud.style.scrollPaddingTop !== pad) hud.style.scrollPaddingTop = pad;
+  }
+
+  function placeHud() {
     const kb = keyboardOpen();
     // The notebook layout (split screen) unless the iOS keyboard is open (it is switched to from the own keyboard;
     // then F1 applies until it closes)
@@ -2196,8 +2312,10 @@
   document.addEventListener('keyup', (ev) => onDocKey(ev, false));
 
   // ---- IMEs (Japanese and so on) ----
+  let heldText = false; // the page was zoomed while this text was composed: none of it is sent (heldHook)
   sink.addEventListener('compositionstart', () => {
     composing = true;
+    heldText = heldNow();
     noteKeyEvent('compositionstart');
     // The key row's modifiers do not apply to text being composed (it is committed as text)
     if (softMods && softMods.active()) {
@@ -2213,7 +2331,7 @@
     composing = false;
     attempt('preedit', () => showPreedit(''));
     noteKeyEvent('compositionend');
-    if (ev.data) sendText(ev.data, 'compositionend');
+    if (ev.data && !heldText) sendText(ev.data, 'compositionend');
     // Safari sometimes fires input after compositionend, so restore the field in the next task
     setTimeout(resetSink, 0);
   });
@@ -3145,7 +3263,10 @@
   const AFTER = window.Y2Touch.AFTER_SLIDE_MS;
   const cleanAfter = (v) => (typeof v === 'string' && Object.hasOwn(AFTER, v) ? v : 'normal');
   let nbAfter = 'normal';
-  const afterSlide = window.Y2Touch.createAfterSlide({ now: () => performance.now(), keep: () => AFTER[nbAfter] });
+  // "Until ⌨ is pressed" needs a ⌨ that can be pressed: where the trackpad is too low for the buttons, it is the usual time
+  const CLICK_BAR_MIN = 40; // CSS px
+  const afterNow = () => (nbAfter === 'stay' && nbPad.clientHeight < CLICK_BAR_MIN ? 'normal' : nbAfter);
+  const afterSlide = window.Y2Touch.createAfterSlide({ now: () => performance.now(), keep: () => AFTER[afterNow()] });
   try { nbAfter = cleanAfter(localStorage.getItem(NB_AFTER_KEY)); } catch (_) { /* private mode */ }
   nbAfterSel.value = nbAfter;
   nbAfterSel.addEventListener('change', () => {
@@ -3178,12 +3299,33 @@
   function keysOnlyType() {
     return typeof scene === 'string' && scene !== 'normal' || document.activeElement === kf.input || !!softMods && softMods.active();
   }
+  // endSlides: from now on the keys only type, for the fingers that are on them as well (one that rests there after its slide
+  // does nothing more, and another one beside it types). What was held down for them is let go, and it stays so afterwards
+  function endSlides() {
+    afterSlide.end();
+    afterMore = 0;
+    clickMore = -Infinity;
+    clickBarReset();
+    for (const id of [...slidIds]) {
+      slidIds.delete(id);
+      padTouches.delete(id);
+      padPoints.delete(id);
+      trackpad.cancel(id);
+    }
+  }
+  // The window got lower while the keys waited for ⌨, and there is no ⌨ any more: they type again, and show it
+  function endWithoutBar() {
+    if (afterSlide.left() !== Infinity || afterNow() === 'stay') return;
+    afterSlide.end();
+    paleOver();
+  }
   // The keys are pale while a touch on them goes to the trackpad
   let spaceHeld = false;
   let paleTimer = null;
   function showPale() {
     clearTimeout(paleTimer);
-    const left = keysOnlyType() ? 0 : afterSlide.left();
+    if (keysOnlyType()) endSlides();
+    const left = afterSlide.left();
     const points = slidIds.size > 0 || left > 0;
     nbKbd.classList.toggle('as-pad', spaceHeld || points || clickHeld !== 0);
     showClickBar(points, left);
@@ -3200,20 +3342,22 @@
   }
   // The mouse buttons on the trackpad below the keys, while a tap on the keys clicks. After a click the keys type again,
   // but the buttons stay for a while (clickMore): they are no keys, so nothing typed can hit them. Once they are gone,
-  // the trackpad there takes no touch for CLICK_GONE_MS: it would be a left click in place of the button aimed at
+  // the trackpad takes no touch where they were for CLICK_GONE_MS: it would be a left click in place of the button aimed at
   const nbClick = $('nb-click');
   const nbLeft = $('nb-left');
   const CLICK_GONE_MS = 400;
-  let clickHeld = 0;             // the button held there (bits as in sendButtons)
+  let clickHeld = 0;             // the button held there (bits as in sendButtons),
+  let clickBy = null;            // and the finger that holds it: once it was let go, that finger does nothing more
   let clickMore = -Infinity;     // the buttons stay until then
-  let clickGone = -Infinity;     // when they went away
+  let clickGone = -Infinity;     // when they went away,
+  let clickBottom = 0;           // and how far down they were (they are as wide as the trackpad)
   let clickLine = null, clickEnds = 0; // the line of the time left, and when it ends
   function showClickBar(points, left) {
     const now = performance.now();
     const on = !keysOnlyType() && (points || clickHeld !== 0 || clickMore > now);
     if (nbClick.hidden === on) {
+      if (!on) { clickGone = now; clickBottom = nbClick.getBoundingClientRect().bottom; }
       nbClick.hidden = !on;
-      if (!on) clickGone = now;
       if (selftest) console.log('SELFTEST notebook click-bar=' + on);
     }
     const ends = left > 0 && left < Infinity ? now + left : 0;
@@ -3226,6 +3370,7 @@
   function clickBarDown(ev, b) {
     noteAfter(b === 1 ? 'left' : b === 2 ? 'right' : 'keys');
     if (b === 0) { // back to typing
+      clickBarReset(); // (should the lift of a button be lost)
       afterSlide.end();
       clickMore = -Infinity;
       showPale();
@@ -3233,6 +3378,7 @@
     }
     if (clickHeld) return; // one at a time
     clickHeld = b;
+    clickBy = ev.pointerId;
     padTouches.set(ev.pointerId, 'click');
     ev.target.classList.add('down');
     sendMotionNow();
@@ -3244,15 +3390,18 @@
     for (const b of nbClick.querySelectorAll('.down')) b.classList.remove('down');
     if (!clickHeld) return;
     clickHeld = 0;
+    clickBy = null;
     sendButtons(0);
   }
-  function clickBarUp() {
+  function clickBarUp(id) {
+    if (id !== clickBy) return;
     sendMotionNow();
     clickBarReset();
     // A click was made: what follows is typing, unless the person chose to switch back themselves
-    if (nbAfter !== 'stay') {
+    const after = afterNow();
+    if (after !== 'stay') {
       afterSlide.end();
-      clickMore = performance.now() + AFTER[nbAfter];
+      clickMore = performance.now() + AFTER[after];
     }
     showPale();
   }
@@ -3266,7 +3415,7 @@
     if (ms > 10000 || keysOnlyType() || afterMore <= 0) return;
     afterMore--;
     // keep, the time chosen, tells a touch just before the keys typed again from one just after (0: until ⌨)
-    afterNotes.push({ ms, what, keep: nbAfter === 'stay' ? 0 : AFTER[nbAfter] });
+    afterNotes.push({ ms, what, keep: afterNow() === 'stay' ? 0 : AFTER[afterNow()] });
     if (afterNotes.length > AFTER_NOTES) afterNotes = afterNotes.slice(-AFTER_NOTES);
   }
 
@@ -3337,6 +3486,7 @@
     nbKbd.style.height = p.keyboard.height + 'px';
     nbKbd.style.setProperty('--row-h', p.keyboard.rowH + 'px');
     if (padFlat !== p.keyboard.rowH < FLAT_ROW) { padFlat = !padFlat; if (padMac === 'wide') renderPadKeys(); }
+    endWithoutBar();
     fitPadLabels();
     const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} strip=${p.strip.height} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
     if (state !== hudState) {
@@ -3735,6 +3885,7 @@
 
   // A key of the own keyboard, before it is sent: the word grows, shrinks or ends
   function sugBeforeKey(k) {
+    if (heldNow()) { sugTracker.clear(); return; } // not sent: no word of it, and nothing learned
     if (sugStopReason() !== '' && sugStopReason() !== 'modifier') { sugTracker.clear(); return; }
     // with a modifier other than Shift on, the key is a shortcut: the word ends without being learned
     const other = padRows && padRows.flat().some((x) => x.kind === 'mod' && x.mod !== 'shift' && softMods.state(x.mod) !== 'off');
@@ -4245,6 +4396,8 @@
   function jaSetFlick(on) {
     jaCommitNow();
     jaFlick = on;
+    endSlides(); // on the 12 keys a slide is a flick
+    showPale();
     try { localStorage.setItem(JA_FLICK_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
     if (selftest) console.log(`SELFTEST ja layout=${on ? 'flick' : 'qwerty'}`);
     jaShow();
@@ -4341,6 +4494,7 @@
       return true;
     },
     commitNow: () => { if (jaStopReason() === '') jaCommitNow(); },
+    drop: () => { if (jaComposing()) { jaDrop(); jaShow(); } },
     beforeInput(obj) {
       if (jaSending || obj.src === 'ja' || !jaComposing()) return;
       if (obj.t === 'release_all') { jaDrop(); jaShow(); return; }
@@ -4376,10 +4530,18 @@
 
   // ---- the trackpad ----
   let padClicked = false; // the left button was pressed since the last finger began to lift (liftSlid)
+  let lifting = false;    // liftSlid is at it
+  // A click made anywhere else, on the video or on the trackpad below the keys, is the click that the keys waited for
+  clickedElsewhere = () => {
+    if (lifting || clickHeld || slidIds.size > 0 || afterNow() === 'stay' || afterSlide.left() === 0) return;
+    afterSlide.end();
+    showPale();
+  };
   function onTrackpad(a) {
     if (a.t === 'button' && a.b === 1) padClicked = true;
     switch (a.t) {
       case 'move': {
+        if (heldNow()) break; // the next click would be where the pointer went meanwhile
         // the pointer moves by the finger movement (with acceleration) in host pixels, then is sent as a position
         const dist = Math.hypot(a.dx, a.dy);
         const gain = PAD_GAIN * Math.min(PAD_ACCEL_MAX, 1 + dist * PAD_ACCEL) * gestureSpeed('pointer');
@@ -4417,7 +4579,9 @@
       default:
     }
   }
-  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref });
+  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref,
+    aside: (id) => slidIds.has(id) });
+  for (const t of ['focus', 'blur']) kf.input.addEventListener(t, () => showPale()); // the keys only type into it
   padReset = () => { padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); clickMore = -Infinity; clickBarReset(); showPale(); };
   // liftSlid lifts a finger that touched the keys and is on the trackpad, and says what the next touch on them is
   // (far: how far it got from where it touched)
@@ -4425,10 +4589,12 @@
     slidIds.delete(id);
     const moved = trackpad.mode === 'one';
     padClicked = false;
+    lifting = true;
     trackpad.up(id);
+    lifting = false;
+    if (padClicked && afterNow() !== 'stay') clickMore = performance.now() + AFTER[afterNow()];
     if (trackpad.size() === 0 && !clickHeld) {
       afterSlide.lifted(padClicked ? 'click' : moved ? 'slide' : '', x, y, far);
-      if (padClicked && nbAfter !== 'stay') clickMore = performance.now() + AFTER[nbAfter];
       if (!padClicked && moved && far >= window.Y2Touch.SLIDE_CLICK_PX) { afterFrom = performance.now(); afterMore = 3; }
     }
     showPale();
@@ -4779,7 +4945,7 @@
       clickBarDown(ev, Number(barButton.dataset.b));
       return;
     }
-    if (nbPad.contains(ev.target) && performance.now() - clickGone < CLICK_GONE_MS) return;
+    if (nbPad.contains(ev.target) && ev.clientY <= clickBottom && performance.now() - clickGone < CLICK_GONE_MS) return;
     const point = { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, far: 0 };
     padPoints.set(ev.pointerId, point);
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
@@ -4787,7 +4953,8 @@
     // with it, and shortly after a slide a tap clicks
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
-    const slid = onKeys && !mouse && (slidIds.size > 0 || !keysOnlyType() && (clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY)));
+    endWithoutBar();
+    const slid = onKeys && !mouse && !keysOnlyType() && (slidIds.size > 0 || clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY));
     if (onKeys && slidIds.size === 0) noteAfter(slid ? (afterSlide.again() ? 'again' : 'click') : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
     if (onKeys && !slid) {
       afterSlide.end();
@@ -4823,7 +4990,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       if (where === 'click') {
-        clickBarUp();
+        clickBarUp(ev.pointerId);
       } else if (where === 'kbd') {
         if (type === 'pointerup') keyPad.up(ev.pointerId, ev.clientX, ev.clientY);
         else keyPad.cancel(ev.pointerId);
@@ -4928,8 +5095,9 @@
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),
     // not at the HUD's own fields
     isInputTarget: (t) => !t || t === sink || t === video || t === document.body || t === document.documentElement,
-    pasteKey: () => sendPasteKey('normal'),
-    pasteKeyTerminal: () => sendPasteKey('terminal'),
+    // (false: the page is zoomed, and the notice says that it was not pasted)
+    pasteKey: () => !heldNow() && (sendPasteKey('normal'), true),
+    pasteKeyTerminal: () => !heldNow() && (sendPasteKey('terminal'), true),
     onPaste: pasteSeen,
     scene: () => scene,
     typeText: (t) => sendText(t, 'paste.secure'),
@@ -4942,6 +5110,16 @@
     noteError,
   });
   clipRender = clip.render;
+  heldHook = (on) => {
+    clip.held(on);
+    pasteSeen(); // a paste key that still waits is not sent
+    heldText = true; // (what the next composition is, compositionstart says)
+    if (!on) fit.changed(); // the device may have been turned meanwhile
+    if (jaHook) jaHook.drop();
+    if (sugOnInput) sugOnInput({}); // what was typed meanwhile is not on the computer: no suggestion may replace it there
+    if (terminal) terminal.drop();
+  };
+  if (zoomHeld) heldHook(true);
   selftestSetup.push(() => {
     // The state the page started with (it was set up before the self-test was known to be on)
     console.log(`SELFTEST hud details=${hudDetails.hidden ? 'closed' : 'open'} (restored)`);
@@ -5479,10 +5657,11 @@
       terminal = window.Y2Terminal.open({
         channel: terminalChannel,
         canConvert: () => termConv,
-        onState: showPageFit,
+        held: heldNow,
+        onState: showPageFitSoon, // (not at once: see heldNow)
         onClose: () => {
           terminal = null;
-          showPageFit();
+          showPageFitSoon();
           if (fieldBelow !== null) { autoKbd.field(fieldBelow); fieldBelow = null; }
           termOpen.focus({ preventScroll: true });
           termOpen.blur();

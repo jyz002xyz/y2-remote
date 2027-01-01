@@ -401,6 +401,7 @@ Installing the package alone does not apply them. Read the contents and run only
 | Place | Contents | `apt remove` | `apt purge` |
 |---|---|---|---|
 | `/usr/bin/y2-remote-gateway`, `y2-remotectl`, `y2-remote-settings`, `/usr/libexec/y2-remote/`, `/usr/share/y2-remote/`, `/usr/share/doc/y2-remote/`, the user units | The programs | removed | removed |
+| `/usr/share/keyrings/y2-remote.asc` (.deb only) | The public key for an apt repository that is being prepared. apt does not use it until you add the repository yourself | removed | removed |
 | `/etc/y2-remote/gateway.conf`, `helper.conf` | System configuration | kept | removed |
 | `/etc/y2-remote/tls/`, the system group `y2-remote-tls` | TLS certificate and private key | kept | kept |
 | `~/.config/y2-remote/` | Your configuration, and the registered passkeys (`credentials/`) | kept | kept |
@@ -413,7 +414,8 @@ The scripts in contrib/system change more places, listed in [contrib/system/READ
 
 ### Updating
 
-Install the .deb of the new version. The running gateway and helper are not restarted, because they belong to your user session. Restart them yourself
+Download the .deb of the new version from this repository's Releases, check it with `gh attestation verify` and install it, all as the first time
+([Installation](../README.md#installation-packages)). The running gateway and helper are not restarted, because they belong to your user session. Restart them yourself
 (connected devices are disconnected). Until then the old gateway goes on running with the new web page, and the page may show a notice instead of the screen:
 
 ```sh
@@ -425,7 +427,8 @@ systemctl --user daemon-reload && systemctl --user try-restart y2-remote-gateway
 This does not start a service that had stopped (after a wrong setting or too many crashes): start it with `systemctl --user start`.
 
 If you copied a whole unit to `~/.config/systemd/user/`, your copy goes on being used after an update: make it again from the new one in
-`/usr/lib/systemd/user/` (drop-ins need nothing). With a unit of 0.1.0-rc.5 or older, a service is not started again after a crash,
+`/usr/lib/systemd/user/`. Drop-ins that you wrote need nothing. If you use the optional file system sandboxing with its two drop-ins from 0.1.0 or older,
+copy both again: only the new ones make the log say so when the sandboxing has no effect. With a unit of 0.1.0-rc.5 or older, a service is not started again after a crash,
 and says so in its log (`the user unit is from an older version`); the exit code is then 2 wherever this document says 78.
 
 In a unit that you wrote or changed yourself, keep the lines `RestartPreventExitStatus=78` and `Environment=Y2_REMOTE_NO_RESTART_ON=78` together, and do not

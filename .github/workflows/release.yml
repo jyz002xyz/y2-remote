@@ -60,6 +60,8 @@ jobs:
           for b in dist/root/usr/bin/y2-remote-gateway dist/root/usr/bin/y2-remotectl dist/root/usr/libexec/y2-remote/helper-linux; do
             govulncheck -mode=binary "$b"
           done
+      - name: Check the public key for apt in the .deb (the last step before the upload)
+        run: ./scripts/check-apt-key.sh dist/*.deb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb

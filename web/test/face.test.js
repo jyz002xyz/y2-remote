@@ -209,10 +209,14 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
   t += T.AGAIN_MS + 1;
   assert.equal(a.takes(100, 100), false);
   assert.equal(a.again(), false);
-  a.lifted('click', 100, 100);
-  t += 100;
-  a.lifted('click', 110, 100);
-  assert.equal(a.takes(110, 100), false, 'no third click: that is typing');
+  for (const held of [80, T.AGAIN_MS + 80]) { // the second touch, lifted soon or only after the time
+    a.lifted('click', 100, 100);
+    t += T.AGAIN_MS - 50;
+    assert.equal(a.takes(110, 100), true);
+    t += held;
+    a.lifted('click', 110, 100);
+    assert.equal(a.takes(110, 100), false, 'no third click: that is typing');
+  }
   for (const end of [() => a.lifted('', 0, 0), () => a.end()]) {
     a.lifted('slide', 0, 0, Infinity);
     end();
@@ -241,9 +245,9 @@ test('the time after a slide is what was chosen, and "stay" lasts until it is en
 });
 
 test('beside a finger that moves the pointer, another one that taps clicks', () => {
-  let t = 0;
+  let t = 0, keys = true;
   const out = [];
-  const tp = T.createTrackpad({ now: () => t, emit: (a) => out.push(a.t === 'move' ? `move ${a.dx},${a.dy}` : a.t === 'button' ? `b${a.b}` : a.t) });
+  const tp = T.createTrackpad({ now: () => t, aside: (id) => keys && id === 2, emit: (a) => out.push(a.t === 'move' ? `move ${a.dx},${a.dy}` : a.t === 'button' ? `b${a.b}` : a.t) });
   const tap = (ms, dx) => { tp.down(2, 200, 0); tp.move(1, 21, 0); t += ms; if (dx) tp.move(2, 200 + dx, 0); tp.up(2); };
   tp.down(1, 0, 0, 'slid'); tp.move(1, 20, 0);
   out.length = 0;
@@ -269,6 +273,13 @@ test('beside a finger that moves the pointer, another one that taps clicks', () 
   // two fingers that touch together are a right click as before
   tp.down(1, 0, 0); tp.down(2, 50, 0); tp.up(1); tp.up(2);
   assert.deepEqual(out, ['b2', 'b0']);
+  // not on the trackpad itself
+  keys = false;
+  tp.down(1, 0, 0); tp.move(1, 20, 0);
+  out.length = 0;
+  tap(100);
+  tp.up(1);
+  assert.deepEqual(out, []);
 });
 
 test('sliding: flicks and the page keys keep their slides', () => {

@@ -48,27 +48,37 @@ func waitPageFit(ctx context.Context, cdp *client, what string, ok func(pageFitS
 	return s, fmt.Errorf("[page zoom] not so: %s: %+v", what, s)
 }
 
-func runPageFit(ctx context.Context, cdp *client) error {
-	// Every box that can scroll (and takes touches) says itself that it does not zoom: Safari does not ask the elements
-	// around it. The details scroll by themselves only while they float
+// checkNoZoomBoxes: every box that can scroll (and takes touches) says itself that it does not zoom, as Safari does not
+// ask the elements around it. The details scroll by themselves only while they float.
+func checkNoZoomBoxes(ctx context.Context, cdp *client, where string) error {
 	v, err := evaluate(ctx, cdp, `(() => { const bad = [], hud = document.getElementById('hud'), floats = hud.classList.contains('details-float');
 	  for (const f of [false, true]) { hud.classList.toggle('details-float', f);
 	    for (const e of document.querySelectorAll('body *')) { const c = getComputedStyle(e);
-	      if (c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); } }
+	      if (!e.classList.contains('xterm-viewport') /* never shown (web/terminal.css) */ && c.pointerEvents !== 'none' && /auto|scroll/.test(c.overflowX + c.overflowY) && !/^(none|pan-x|pan-y|pan-x pan-y)$/.test(c.touchAction)) bad.push(e.id || e.className || e.nodeName); } }
 	  hud.classList.toggle('details-float', floats);
 	  return bad.join(' ') || 'none'; })()`)
 	if err != nil {
 		return err
 	}
 	if v != "none" {
-		return fmt.Errorf("[page zoom] boxes that scroll and let Safari zoom the page: %s", v)
+		return fmt.Errorf("[page zoom] boxes that scroll and let Safari zoom the page (%s): %s", where, v)
 	}
-	fmt.Println("  ✔ [page zoom] no box that scrolls lets the page zoom")
+	fmt.Printf("  ✔ [page zoom] no box that scrolls lets the page zoom (%s)\n", where)
+	return nil
+}
 
+func runPageFit(ctx context.Context, cdp *client, lines <-chan string) error {
+	hold := zoomHold{ctx, cdp, lines}
+	if err := checkNoZoomBoxes(ctx, cdp, "the screen"); err != nil {
+		return err
+	}
 	if s, err := pageFit(ctx, cdp); err != nil {
 		return err
 	} else if s.Shown || s.Scale != 1 {
 		return fmt.Errorf("[page zoom] before the zoom: %+v", s)
+	}
+	if err := hold.before(); err != nil {
+		return err
 	}
 	if _, err := cdp.call(ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": 2}); err != nil {
 		return err
@@ -79,6 +89,17 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	if err != nil {
 		return err
 	}
+	if err := hold.during(); err != nil {
+		return err
+	}
+	for _, t := range []string{"resize", "pageshow"} {
+		if _, err := evaluate(ctx, cdp, fmt.Sprintf(`document.getElementById('page-fit').hidden = true, window.dispatchEvent(new Event(%q)), 'ok'`, t)); err != nil {
+			return err
+		}
+		if _, err := waitPageFit(ctx, cdp, "the window's "+t+" shows it, too", func(s pageFitState) bool { return s.Shown }); err != nil {
+			return err
+		}
+	}
 	focus, err := activeID(ctx, cdp)
 	if err != nil {
 		return err
@@ -88,7 +109,7 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	  window.__y2Went = 'nowhere', navigation.addEventListener('navigate', (ev) => { window.__y2Went = ev.navigationType + ' ' + (ev.destination.url === location.href.replace(/#.*/, '') ? 'here' : ev.destination.url); ev.preventDefault(); }, { once: true }), 'ok'`); err != nil {
 		return err
 	}
-	v, err = evaluate(ctx, cdp, `JSON.stringify([visualViewport.offsetLeft, visualViewport.offsetTop])`)
+	v, err := evaluate(ctx, cdp, `JSON.stringify([visualViewport.offsetLeft, visualViewport.offsetTop])`)
 	if err != nil {
 		return err
 	}
@@ -131,5 +152,5 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	} else if now != focus {
 		return errors.New("[page zoom] the tap moved the focus from " + focus + " to " + now)
 	}
-	return nil
+	return hold.after()
 }
