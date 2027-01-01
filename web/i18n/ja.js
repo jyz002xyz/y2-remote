@@ -16,6 +16,7 @@
     'Reconnect': '再接続',
     'Reset zoom': '全体表示に戻す',
     'Reset page size': '元の大きさに戻す',
+    'Clicks and keys are paused': 'クリックとキー入力を停止中',
     'Details': '詳細',
     'Status details': '状態の詳細',
     'Input blocked': '入力が届きません',
@@ -403,7 +404,9 @@
     'Nothing to send (the field is empty)': '入力が空です',
     'Not sent: too long (up to {max} characters)': '長すぎるため送信しませんでした（{max} 文字まで）',
     'Not sent: {n} characters cannot be typed with the host keyboard layout': 'ホストのキー配列で入力できない文字が {n} 文字あるため、送信しませんでした',
-    'The connection was lost while sending (only part of the input was sent)': '送信中に接続が切断されました（入力の一部だけが送信されました）',
+    'Not sent: the page is zoomed': 'ページが拡大されているため、送信しませんでした',
+    'Sent to the host\'s clipboard ({what}), but not pasted, because the page was zoomed. Paste it on the host.': 'ホストのクリップボードへ送りました（{what}）。ページが拡大されていたため、貼り付けはしていません。ホストで貼り付けてください。',
+    'The connection was lost while sending (only part of the input was sent)':'送信中に接続が切断されました（入力の一部だけが送信されました）',
     'Sent {n} characters as keystrokes': '{n} 文字をキー入力として送信しました',
     'Sent {n} characters as keystrokes (plus Enter)': '{n} 文字をキー入力として送信しました（Enter 付き）',
 

@@ -86,6 +86,23 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	time.Sleep(300 * time.Millisecond)
 
+	// The taps right after the keyboard opened come from the page itself: one as soon as the code that opened it is done,
+	// before anything is drawn, and one in the frame in which the guard starts to count its SETTLE_MS (right after it, so
+	// the time is not over yet on any machine). One from here can come seconds later on a busy machine, and then the page
+	// is right to take it. The taps below are real
+	if _, err := evaluate(ctx, cdp, `(() => { const log = console.log, v = document.getElementById('video');
+	  const tap = (id) => { const r = v.getBoundingClientRect();
+	    for (const t of ['pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(t, { pointerType: 'touch', pointerId: id,
+	      isPrimary: true, bubbles: true, cancelable: true, buttons: t === 'pointerdown' ? 1 : 0,
+	      clientX: r.left + r.width * 0.8, clientY: r.top + r.height * 0.5 })); };
+	  console.log = (...a) => { log(...a);
+	    if (a[0] !== 'SELFTEST notebook switch=true auto') return;
+	    console.log = log;
+	    queueMicrotask(() => { tap(77);
+	      requestAnimationFrame(() => requestAnimationFrame(() => { log('SELFTEST the keyboard is drawn'); tap(78); })); }); };
+	  return 'ok'; })()`); err != nil {
+		return err
+	}
 	if err := tap(0.2); err != nil {
 		return err
 	}
@@ -95,10 +112,16 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := see("the keyboard opened", opened); err != nil {
 		return err
 	}
-	if err := tap(0.8); err != nil {
+	if err := see("a tap right after that was aimed at something else", `tap dropped: .*`); err != nil {
 		return err
 	}
-	if err := see("a tap right after that was aimed at something else", `tap dropped: .*`); err != nil {
+	if err := see("the keyboard is drawn", `the keyboard is drawn`); err != nil {
+		return err
+	}
+	if err := see("so was one as soon as it could be seen", `tap dropped: .*`); err != nil {
+		return err
+	}
+	if err := quiet("neither was sent to the host", `(sent input button|text_field)`, 500*time.Millisecond); err != nil {
 		return err
 	}
 	if v, err := evaluate(ctx, cdp, `String(localStorage.getItem('y2-remote.notebook'))`); err != nil || v == "1" {

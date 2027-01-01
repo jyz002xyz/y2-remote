@@ -111,6 +111,10 @@ func (p terminalPage) pageFit(name, note string) error {
 	if err := p.shot("page-fit-" + note); err != nil {
 		return err
 	}
+	// Typed in the zoomed page, nothing reaches the shell: with this in front, the next command would fail
+	if err := p.keys("zz"); err != nil {
+		return err
+	}
 	press := p.pressOnce
 	if note == "true" {
 		press = p.pressTwice

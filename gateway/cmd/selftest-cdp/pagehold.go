@@ -1,0 +1,174 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// While the browser has zoomed the whole page, a tap is not where the finger is (seen in Safari on an iPhone), so the page
+// sends neither the pointer nor the keys, and releases what was held down.
+
+// zoomHold presses and lifts the left button and the key K, in the middle of the visible part.
+type zoomHold struct {
+	ctx   context.Context
+	cdp   *client
+	lines <-chan string
+}
+
+// mouse sends a mouse event to the middle of the visible part, a little below (the button is at its top).
+func (z zoomHold) mouse(typ string, more map[string]any) error {
+	v, err := evaluate(z.ctx, z.cdp, `JSON.stringify([visualViewport.width / 2, visualViewport.height * 0.6])`)
+	if err != nil {
+		return err
+	}
+	var at [2]float64
+	if err := json.Unmarshal([]byte(v), &at); err != nil {
+		return err
+	}
+	ev := map[string]any{"type": typ, "x": at[0], "y": at[1], "button": "left", "clickCount": 1}
+	for k, v := range more {
+		ev[k] = v
+	}
+	_, err = z.cdp.call(z.ctx, "Input.dispatchMouseEvent", ev)
+	return err
+}
+
+func (z zoomHold) key(typ string) error {
+	_, err := z.cdp.call(z.ctx, "Input.dispatchKeyEvent", map[string]any{"type": typ, "key": "k", "code": "KeyK", "windowsVirtualKeyCode": 75})
+	return err
+}
+
+func (z zoomHold) press() error {
+	if err := z.mouse("mousePressed", map[string]any{"buttons": 1}); err != nil {
+		return err
+	}
+	return z.key("rawKeyDown")
+}
+
+func (z zoomHold) lift() error {
+	if err := z.mouse("mouseReleased", map[string]any{"buttons": 0}); err != nil {
+		return err
+	}
+	return z.key("keyUp")
+}
+
+// before holds the left button and a key down, before the page is zoomed.
+func (z zoomHold) before() error {
+	if err := z.press(); err != nil {
+		return err
+	}
+	return expect(z.ctx, z.lines, []check{
+		{"[page zoom] the left button is held down", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[left\]$`)},
+		{"[page zoom] a key is held down", regexp.MustCompile(`^SELFTEST echo KEY KeyK down `)},
+	})
+}
+
+// during checks the zoomed page: both were released, and nothing more is sent.
+func (z zoomHold) during() error {
+	if err := expect(z.ctx, z.lines, []check{{"[page zoom] both were released on the computer", regexp.MustCompile(`^SELFTEST echo RELEASE_ALL keys=\[KeyK\] buttons=\[left\]$`)}}); err != nil {
+		return err
+	}
+	if err := z.lift(); err != nil {
+		return err
+	}
+	if _, err := evaluate(z.ctx, z.cdp, `window.__y2Hit = [], window.__y2Hits = (ev) => __y2Hit.push(ev.type + ' ' + (ev.target.id || ev.target.nodeName)),
+	  ['pointerdown', 'wheel', 'keydown'].forEach((t) => window.addEventListener(t, __y2Hits, true)), 'ok'`); err != nil {
+		return err
+	}
+	if err := z.press(); err != nil {
+		return err
+	}
+	if err := z.lift(); err != nil {
+		return err
+	}
+	if err := z.mouse("mouseWheel", map[string]any{"button": "none", "deltaX": 0, "deltaY": 120}); err != nil {
+		return err
+	}
+	if err := expectNone(z.ctx, z.lines, "[page zoom] the pointer, the wheel and the keys send nothing", regexp.MustCompile(`^SELFTEST (sent input|echo )`), 500*time.Millisecond); err != nil {
+		return err
+	}
+	// They did arrive in the page, on the video
+	v, err := evaluate(z.ctx, z.cdp, `['pointerdown', 'wheel', 'keydown'].forEach((t) => window.removeEventListener(t, __y2Hits, true)), __y2Hit.join(', ')`)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(v, "pointerdown video") || !strings.Contains(v, "wheel video") || !strings.Contains(v, "keydown ") {
+		return fmt.Errorf("[page zoom] the page should get a press and the wheel on the video, and a key: %s", v)
+	}
+	return nil
+}
+
+// unannounced checks the moment in which the page is zoomed already, but the browser has not told about it (no resize, no
+// scroll): a click is not sent then either.
+func (z zoomHold) unannounced() error {
+	if _, err := evaluate(z.ctx, z.cdp, `Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 }), 'ok'`); err != nil {
+		return err
+	}
+	if err := z.press(); err != nil {
+		return err
+	}
+	if err := z.lift(); err != nil {
+		return err
+	}
+	if err := expectNone(z.ctx, z.lines, "[page zoom] before the browser tells about the zoom, a click and a key send nothing", regexp.MustCompile(`^SELFTEST (sent input|echo (BUTTON|KEY|MOTION))`), 500*time.Millisecond); err != nil {
+		return err
+	}
+	_, err := evaluateAwait(z.ctx, z.cdp, `delete visualViewport.width, window.dispatchEvent(new Event('resize')), new Promise((r) => setTimeout(() => r('ok'), 200))`)
+	return err
+}
+
+// turned checks widths that do not fit together for less than a frame, as while the device is turned. That is no zoom:
+// what is held down stays down.
+func (z zoomHold) turned() error {
+	if err := z.before(); err != nil {
+		return err
+	}
+	if _, err := evaluate(z.ctx, z.cdp, `Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 }),
+	  window.dispatchEvent(new Event('resize')), delete visualViewport.width, window.dispatchEvent(new Event('resize')), 'ok'`); err != nil {
+		return err
+	}
+	if err := expectNone(z.ctx, z.lines, "[page zoom] while the device is turned, nothing is released", regexp.MustCompile(`^SELFTEST (page zoom input|echo RELEASE_ALL)`), 300*time.Millisecond); err != nil {
+		return err
+	}
+	if err := z.lift(); err != nil {
+		return err
+	}
+	return expect(z.ctx, z.lines, []check{
+		{"[page zoom] the left button is lifted as usual", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[\]$`)},
+		{"[page zoom] and so is the key", regexp.MustCompile(`^SELFTEST echo KEY KeyK up `)},
+	})
+}
+
+// after checks that all goes on at the usual size.
+func (z zoomHold) after() error {
+	if err := z.unannounced(); err != nil {
+		return err
+	}
+	if err := z.turned(); err != nil {
+		return err
+	}
+	if err := z.press(); err != nil {
+		return err
+	}
+	if err := z.lift(); err != nil {
+		return err
+	}
+	if err := expect(z.ctx, z.lines, []check{
+		{"[page zoom] back at the usual size, a click is sent", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[left\]$`)},
+		{"[page zoom] and ends", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[\]$`)},
+		{"[page zoom] and so is a key", regexp.MustCompile(`^SELFTEST echo KEY KeyK down `)},
+		{"[page zoom] and its end", regexp.MustCompile(`^SELFTEST echo KEY KeyK up `)},
+	}); err != nil {
+		return err
+	}
+	// The clicks left the focus in the input field. The checks that follow start without it: the keyboard button would
+	// close the keyboard instead of opening it
+	if _, err := evaluate(z.ctx, z.cdp, `document.activeElement.blur(), 'ok'`); err != nil {
+		return err
+	}
+	return expect(z.ctx, z.lines, []check{{"[page zoom] the input field lets go of the focus", regexp.MustCompile(`^SELFTEST echo RELEASE_ALL keys=\[\] buttons=\[\]$`)}})
+}

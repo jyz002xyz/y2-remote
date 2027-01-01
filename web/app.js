@@ -48,6 +48,7 @@
   let autoAsk = () => {};
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
+  let pageZoomed = false; // the browser has zoomed the whole page: input is not sent (heldNow below)
   const lowlatBox = $('lowlat');
   const curRow = $('cur-row');
   const curBox = $('cur-local');
@@ -906,7 +907,9 @@
   }
 
   function sendInput(obj) {
-    if (interrupted) {
+    const zoomed = obj.t !== 'release_all' && heldNow();
+    if (interrupted || zoomed) {
+      if (zoomed) heldSkipped = true;
       countSent('input', obj.t, false);
       return false;
     }
@@ -935,6 +938,11 @@
   kf.form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (kfBusy) { kf.input.value = ''; return; }
+    if (heldNow()) {
+      kf.input.value = '';
+      setStatus(kf.status, msg('Not sent: the page is zoomed'), 'bad');
+      return;
+    }
     kfBusy = true;
     kf.send.disabled = true;
     releaseAll('keyfield'); // release keys still held down (Shift and so on) first
@@ -1084,7 +1092,7 @@
     ptr.moved = false;
     lastMotionAt = performance.now();
     const c = ch.motion;
-    if (c && c.readyState === 'open' && !interrupted) {
+    if (c && c.readyState === 'open' && !interrupted && !heldNow()) {
       c.send(JSON.stringify({ x: ptr.x, y: ptr.y }));
       countSent('motion', 'motion', true);
     } else {
@@ -1342,14 +1350,52 @@
   // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
   let fitAsked = 0, fitTimer = 0; // when it was pressed once although a terminal would end with the page
+  const fitPlace = () => window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
   function showPageFit() {
-    const p = window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
+    const p = fitPlace();
     const ends = !!(terminal && terminal.ends()); // (without tmux on the host)
     if (!p || !ends) fitAsked = 0;
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
     $('page-fit-note').hidden = !ends || !!fitAsked;
     $('page-fit-sure').hidden = !fitAsked;
+    holdForZoom(!!p);
+  }
+  let fitQueued = false;
+  function showPageFitSoon() {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(() => { fitQueued = false; showPageFit(); });
+  }
+  // In Safari a tap in a zoomed page is not where the finger is: the pointer came out to the left and above it. So while the
+  // page is zoomed, neither the pointer nor the keys reach the computer (sendInput, sendMotionNow) or the terminal.
+  // heldNow looks at the zoom itself: the browser may tell about it only later (resize, scroll). It only stops the input.
+  // The rest is for the next frame (holdForZoom), not for the middle of whatever sends the input; and while the device is
+  // turned, the two widths may change one after the other, which is no zoom
+  let heldSkipped = false; // something was not sent, maybe the end of a press
+  function heldNow() {
+    if (!pageZoomed && fitPlace()) {
+      pageZoomed = true;
+      showPageFitSoon();
+    }
+    return pageZoomed;
+  }
+  // holdForZoom: what is held down is released. At the start of the page nothing was sent yet, and there is nothing to release.
+  // heldHook (set below, once the parts that it uses are there): a paste that is under way leaves its key to the user, and
+  // a reading composed meanwhile is dropped, so that nothing of it arrives later
+  let zoomHeld = false, heldHook = null;
+  function holdForZoom(on) {
+    pageZoomed = on;
+    const skipped = heldSkipped;
+    heldSkipped = false;
+    if (on === zoomHeld) {
+      if (!on && skipped) releaseAll('page zoom');
+      return;
+    }
+    zoomHeld = on;
+    if (inputDirty || !on) releaseAll('page zoom');
+    if (heldHook) heldHook(on);
+    if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
   }
   // The button comes up by itself, maybe under a finger that types: it takes a second press, for a while, to end a
   // terminal. That is at least a second later: whoever goes on typing there has to read it first
@@ -1364,13 +1410,7 @@
     return false;
   }
   if (window.visualViewport) {
-    // In the next frame: while the device is turned, the two widths may change one after the other
-    let queued = false;
-    const later = () => {
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(() => { queued = false; showPageFit(); });
-    };
+    const later = () => { heldNow(); showPageFitSoon(); };
     for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, later);
     for (const t of ['resize', 'pageshow']) window.addEventListener(t, later);
     showPageFit(); // after a reload() the page is zoomed from the start
@@ -4341,6 +4381,7 @@
       return true;
     },
     commitNow: () => { if (jaStopReason() === '') jaCommitNow(); },
+    drop: () => { if (jaComposing()) { jaDrop(); jaShow(); } },
     beforeInput(obj) {
       if (jaSending || obj.src === 'ja' || !jaComposing()) return;
       if (obj.t === 'release_all') { jaDrop(); jaShow(); return; }
@@ -4880,6 +4921,13 @@
     noteError,
   });
   clipRender = clip.render;
+  heldHook = (on) => {
+    clip.held(on);
+    pasteSeen(); // a paste key that still waits is not sent
+    if (jaHook) jaHook.drop();
+    if (terminal) terminal.drop();
+  };
+  if (zoomHeld) heldHook(true);
   selftestSetup.push(() => {
     // The state the page started with (it was set up before the self-test was known to be on)
     console.log(`SELFTEST hud details=${hudDetails.hidden ? 'closed' : 'open'} (restored)`);
@@ -5412,6 +5460,7 @@
       terminal = window.Y2Terminal.open({
         channel: terminalChannel,
         canConvert: () => termConv,
+        held: heldNow,
         onState: showPageFit,
         onClose: () => {
           terminal = null;

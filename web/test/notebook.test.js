@@ -384,6 +384,15 @@ test('a held Backspace repeats while held and is not sent again on the lift', ()
   assert.equal(out[out.length - 1], 'key k-Backspace');
 });
 
+test('a pad that is reset while it sends a repeat does not go on repeating', () => {
+  const c = clock();
+  let n = 0;
+  const p = SK.createKeyPad({ emit: (a) => { if (a.t === 'repeat') { n++; p.reset(); } }, ...c });
+  p.down(1, bs);
+  c.advance(SK.REPEAT_DELAY_MS + SK.REPEAT_MS * 20);
+  assert.equal(n, 1);
+});
+
 test('a modifier: a tap is a tap, a long press is "alone"; a cancelled finger sends nothing', () => {
   const { p, c, out } = pad();
   p.down(1, ctrl); p.up(1);

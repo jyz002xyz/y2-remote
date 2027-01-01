@@ -145,9 +145,10 @@
 
   // open draws the terminal over the page and asks for the passkey. Returns { connected(), lost(), close(), ends(), ... }.
   // opts: { channel() -> the RTCDataChannel (open or opening) or null, canConvert() -> bool, onState() (ends() may be
-  // another now), onClose(), log(text) }
+  // another now), held() -> whether nothing may be typed for now, onClose(), log(text) }
   function open(opts) {
     const log = opts.log || (() => {});
+    const held = () => !!(opts.held && opts.held());
     const touch = navigator.maxTouchPoints > 0;
     const root = el('section');
     root.id = 'term';
@@ -243,11 +244,12 @@
     function send(data) {
       if (closed || state !== 'open' || !ch || ch.readyState !== 'open') return;
       if (away) { interrupted(true); return; }
+      if (held()) return; // the button over the page says so
       for (const c of chunks(enc.encode(data))) ch.send(c);
     }
     function type(data) { dropSelection(); toBottom(false); send(data); }
     term.onData(send); // a physical keyboard, pasted text, and the terminal's own answers to the host
-    term.onBinary((s) => { if (state === 'open' && !away && ch && ch.readyState === 'open') ch.send(Uint8Array.from(s, (c) => c.charCodeAt(0))); });
+    term.onBinary((s) => { if (state === 'open' && !away && !held() && ch && ch.readyState === 'open') ch.send(Uint8Array.from(s, (c) => c.charCodeAt(0))); });
 
     // begin asks the host for a challenge. The passkey prompt itself needs a tap in some browsers, so the challenge is
     // there before the button is pressed
@@ -821,8 +823,9 @@
     look();
     fit();
     begin();
+    // drop: what is being composed on its keyboard is not sent any more.
     // ends: whether what runs in it ends when the page goes away
-    return { connected, interrupted, dropped, lost, close, ends: () => state === 'open' && !keeps };
+    return { connected, interrupted, dropped, lost, close, drop: () => kbd.reset(), ends: () => state === 'open' && !keeps };
   }
 
   const api = { open, reason, cleanPaste, turns, chunks, kindOf, wheel };
