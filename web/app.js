@@ -48,6 +48,7 @@
   let autoAsk = () => {};
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
+  let pageZoomed = false; // the browser has zoomed the whole page: input is not sent (holdForZoom below)
   const lowlatBox = $('lowlat');
   const curRow = $('cur-row');
   const curBox = $('cur-local');
@@ -906,7 +907,7 @@
   }
 
   function sendInput(obj) {
-    if (interrupted) {
+    if (interrupted || (pageZoomed && obj.t !== 'release_all')) {
       countSent('input', obj.t, false);
       return false;
     }
@@ -1084,7 +1085,7 @@
     ptr.moved = false;
     lastMotionAt = performance.now();
     const c = ch.motion;
-    if (c && c.readyState === 'open' && !interrupted) {
+    if (c && c.readyState === 'open' && !interrupted && !pageZoomed) {
       c.send(JSON.stringify({ x: ptr.x, y: ptr.y }));
       countSent('motion', 'motion', true);
     } else {
@@ -1350,6 +1351,16 @@
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
     $('page-fit-note').hidden = !ends || !!fitAsked;
     $('page-fit-sure').hidden = !fitAsked;
+    holdForZoom(!!p);
+  }
+  // In Safari a tap in a zoomed page is not where the finger is: the pointer came out to the left and above it. So while the
+  // button is there, neither the pointer nor the keys reach the computer (sendInput, sendMotionNow) or the terminal, and what
+  // is held down is released. At the start of the page nothing was sent yet, and there is nothing to release
+  function holdForZoom(on) {
+    if (on === pageZoomed) return;
+    pageZoomed = on;
+    if (inputDirty || !on) releaseAll('page zoom');
+    if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
   }
   // The button comes up by itself, maybe under a finger that types: it takes a second press, for a while, to end a
   // terminal. That is at least a second later: whoever goes on typing there has to read it first
@@ -5296,6 +5307,7 @@
       terminal = window.Y2Terminal.open({
         channel: terminalChannel,
         canConvert: () => termConv,
+        held: () => pageZoomed,
         onState: showPageFit,
         onClose: () => {
           terminal = null;

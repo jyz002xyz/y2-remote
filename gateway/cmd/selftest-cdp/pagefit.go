@@ -67,7 +67,8 @@ func checkNoZoomBoxes(ctx context.Context, cdp *client, where string) error {
 	return nil
 }
 
-func runPageFit(ctx context.Context, cdp *client) error {
+func runPageFit(ctx context.Context, cdp *client, lines <-chan string) error {
+	hold := zoomHold{ctx, cdp, lines}
 	if err := checkNoZoomBoxes(ctx, cdp, "the screen"); err != nil {
 		return err
 	}
@@ -76,6 +77,9 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	} else if s.Shown || s.Scale != 1 {
 		return fmt.Errorf("[page zoom] before the zoom: %+v", s)
 	}
+	if err := hold.before(); err != nil {
+		return err
+	}
 	if _, err := cdp.call(ctx, "Emulation.setPageScaleFactor", map[string]any{"pageScaleFactor": 2}); err != nil {
 		return err
 	}
@@ -83,6 +87,9 @@ func runPageFit(ctx context.Context, cdp *client) error {
 		return s.Scale > 1.9 && s.Shown && s.Inside && math.Abs(s.W-220) < 2
 	})
 	if err != nil {
+		return err
+	}
+	if err := hold.during(); err != nil {
 		return err
 	}
 	for _, t := range []string{"resize", "pageshow"} {
@@ -145,5 +152,5 @@ func runPageFit(ctx context.Context, cdp *client) error {
 	} else if now != focus {
 		return errors.New("[page zoom] the tap moved the focus from " + focus + " to " + now)
 	}
-	return nil
+	return hold.after()
 }
