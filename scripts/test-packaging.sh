@@ -58,17 +58,8 @@ for v in '' v1.2.3 '1.2 3' "1;touch $work/ran" "1\$(shell touch $work/ran)" "1\`
 done
 [[ ! -e $work/ran ]] && ok "no command in VERSION was run" || ng "a command in VERSION was run"
 
-# The primary key and the two that sign, in this order, and nothing else: no other key, and no secret one
 echo "=== The public key for apt"
-if command -v gpg >/dev/null; then
-  mkdir -m 700 "$work/gnupg"
-  fprs=$(GNUPGHOME=$work/gnupg gpg --batch --with-colons --show-keys packaging/y2-remote.asc 2>/dev/null |
-    awk -F: '$1 ~ /^(pub|sub|sec|ssb)$/ {t = $1} $1 == "fpr" {printf "%s %s ", t, $10}') || fprs="(gpg failed) ${fprs:-}"
-  [[ $fprs == "pub 3B343F7E97DF020C75D1D6CD4F8AE23031085C5A sub 12EBB010097026752C4529B22516C3FAC22D4C62 sub 838A25D53BB46AF346032FB325EA78BC84132C8A " ]] &&
-    ok "packaging/y2-remote.asc is the expected key" || ng "packaging/y2-remote.asc: $fprs"
-else
-  ng "gpg not found: the public key for apt cannot be checked"
-fi
+./scripts/check-apt-key.sh && ok "packaging/y2-remote.asc" || ng "packaging/y2-remote.asc"
 
 nfpm=$(command -v nfpm || true)
 [[ -n $nfpm ]] || nfpm=$HOME/go/bin/nfpm
@@ -115,9 +106,12 @@ for f in ./usr/share/y2-remote/web/index.html ./usr/share/y2-remote/web/app.js .
   ./usr/share/doc/y2-remote/deploy/systemd-user/y2-remote-gateway-sandbox.conf; do
   grep -qE "^-rw-r--r-- root/root .* $f$" "$work/list" && ok "$f (0644 root)" || ng "$f is missing or has the wrong permissions"
 done
-# The public key for apt (checked above)
-cmp -s packaging/y2-remote.asc "$work/x/usr/share/keyrings/y2-remote.asc" &&
-  grep -qE '^-rw-r--r-- root/root .* \./usr/share/keyrings/y2-remote\.asc$' "$work/list" && ok "the public key for apt (0644 root)" || ng "the public key for apt in the .deb"
+# The public key for apt: the primary key and the two that sign, and no secret key
+mkdir -m 700 "$work/gnupg"
+key=$work/x/usr/share/keyrings/y2-remote.asc
+fprs=$(GNUPGHOME=$work/gnupg gpg --batch --with-colons --show-keys "$key" 2>/dev/null | awk -F: '$1 ~ /^(pub|sub|sec|ssb)$/ {t = $1} $1 == "fpr" {printf "%s %s ", t, $10}') || fprs="gpg is missing or failed. $fprs"
+[[ $fprs == "pub 3B343F7E97DF020C75D1D6CD4F8AE23031085C5A sub 12EBB010097026752C4529B22516C3FAC22D4C62 sub 838A25D53BB46AF346032FB325EA78BC84132C8A " ]] &&
+  grep -qE '^-rw-r--r-- root/root .* \./usr/share/keyrings/y2-remote\.asc$' "$work/list" && ok "the public key for apt (0644 root)" || ng "the public key for apt: $fprs"
 # Every relative link in the installed documents leads to an installed file, and the paths named in the samples exist
 doc=$work/x/usr/share/doc/y2-remote
 broken=$(find "$doc" -name '*.md' | while read -r f; do
@@ -207,6 +201,7 @@ if VERSION=0.0.0~test RELEASE=1 ARCH=amd64 "$nfpm" package -f packaging/nfpm-ter
   # (the documents are the same)
   parts=$(grep -v ' ./usr/share/doc/' "$work/tlist" | grep -E 'helper|y2-capture|settings|contrib' || true)
   [[ -z $parts ]] && ok "no parts for the screen" || ng "it has parts for the screen: $parts"
+  grep -q keyrings "$work/tlist" && ng "it has a key for apt" || ok "no key for apt"
   grep -qE 'Depends:.*(gnome|gstreamer|pipewire|python)' "$work/tinfo" && ng "it depends on a desktop" || ok "it does not depend on a desktop"
   [[ $(grep -c 'Conflicts:' "$work/tinfo" "$work/info" | grep -c ':1$') == 2 ]] && ok "the two packages exclude each other" || ng "Conflicts"
   [[ $(sed -n 's/^ *Version: //p' "$work/tinfo") == 0.0.0~test* ]] && ok "the version" || ng "the version"
