@@ -193,10 +193,13 @@ body.input-active #video {
 #hud[data-layout=notebook] .status > #st-alert { flex-shrink: 4; margin-left: 6px; }
 #hud[data-layout=notebook] .status > #st-scene { margin-left: 6px; }
 #hud[data-layout=notebook] .status > #st-sound { min-width: 31px; }
+/* (a scroll bar that comes with one more button would move the keys) */
+#hud[data-layout=notebook] .tools { scrollbar-width: none; }
 /* Where there is room, the status line and the buttons share one line: the height goes to the keys and the picture. The
-   width of the window decides it, and nothing that changes meanwhile */
+   width of the window decides it, and nothing that changes meanwhile. 224px: the gap, and the status line with every mark
+   at its shortest */
 @media (min-width: 720px) {
-  #hud[data-layout=notebook] #hud-bar { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(calc(100% - 212px)); align-items: center; column-gap: 12px; }
+  #hud[data-layout=notebook] #hud-bar { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(calc(100% - 224px)); align-items: center; column-gap: 12px; }
   #hud[data-layout=notebook] #hud-bar > * { grid-column: 1 / -1; min-width: 0; }
   #hud[data-layout=notebook] #hud-bar > #hud-status { grid-column: 1; }
   #hud[data-layout=notebook] #hud-bar > .tools { grid-column: 2; }
@@ -462,9 +465,9 @@ body.input-active #video {
 /* The mark while the computer's sound arrives; pressing it stops the sound */
 #hud #st-sound { margin: 0 0 0 6px; padding: 0 6px; font-size: 12px; min-width: 0; min-height: 0; vertical-align: middle; }
 /* Bar buttons do not wrap (showing the zoom reset button or changing texts would change the bar height and move the
-   video). If they do not fit, the bar scrolls sideways */
+   video). If they do not fit, the bar scrolls sideways, under "…", which is always there */
 #hud .tools { white-space: nowrap; overflow-x: auto; }
-#hud .tools #hud-more { min-width: 40px; font-weight: bold; }
+#hud .tools #hud-more { min-width: 40px; font-weight: bold; position: sticky; right: 0; }
 #hud-details { margin-top: 2px; border-top: 1px solid #333; padding-top: 4px; }
 /* Tabs: one panel at a time */
 #hud .tabs { display: flex; gap: 4px; margin: 0 0 6px; white-space: nowrap; }

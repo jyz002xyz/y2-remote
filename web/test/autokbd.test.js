@@ -220,6 +220,27 @@ test('a long time without drawing does not use up the guard, however much change
   }
 });
 
+test('what was dropped before a long time without drawing keeps its time', () => {
+  for (const before of [300, 1500, 2100, 2700]) { // changes that are drawn, one after the other, and then one that is not
+    for (const away of [7000, 600000]) {
+      let t = 1000, draws = [];
+      const g = A.createGuard({ now: () => t, drawn: (f) => draws.push(f) });
+      const draw = () => { for (const f of draws.splice(0)) f(); };
+      for (let i = 0; i < before; i += 300) { g.moved('all'); t += 32; draw(); t += 268; }
+      g.moved('all');
+      t += away;
+      draw();
+      const what = `${before} ms of changes, ${away} ms away`;
+      for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 1, t + A.SETTLE_MS - 1, inBar), true, `${what}: back again, bar ${inBar}`);
+      t += 1000;
+      g.moved('all');
+      t += 32;
+      draw();
+      for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 1, t + 300, inBar), true, `${what}: the next change, bar ${inBar}`);
+    }
+  }
+});
+
 test('on the bar both kinds of changes count together', () => {
   let t = 1000, draws = [];
   const g = A.createGuard({ now: () => t, drawn: (f) => draws.push(f) });

@@ -126,7 +126,7 @@
       return MOST_MS - spans[where].reduce((sum, s) => sum + Math.max(0, Math.min(s[1], t) - Math.max(s[0], from)), 0);
     };
     // (the time until it is drawn counts as well, as taps are dropped then; but of one long wait, in which the page did
-    // nothing at all, only WAIT_MS: a tap that came then was made blindly)
+    // nothing at all, only WAIT_MS: a tap that came then was made blindly. What was dropped before that wait keeps its time)
     const since = { all: 0, bar: 0 }; // while something is not drawn yet: when the last thing was, or when the wait began
     const start = (where) => {
       const t = o.now();
@@ -134,14 +134,18 @@
       const list = spans[where];
       if (until[where] !== Infinity) since[where] = t;
       if (!list.length || list[list.length - 1][1] < t) list.push([t, 0]);
-      const s = list[list.length - 1], n = ++last[where];
-      s[1] = until[where] = Infinity;
+      const n = ++last[where];
+      list[list.length - 1][1] = until[where] = Infinity;
       return () => { // drawn
-        const d = o.now();
-        s[0] += Math.max(0, d - since[where] - WAIT_MS); // (however many changes came in that one wait)
+        const d = o.now(), open = spans[where][spans[where].length - 1], waited = since[where];
         since[where] = d;
+        if (d - waited > WAIT_MS) { // (however many changes came in that one wait)
+          if (open[0] < waited) spans[where].push([open[0], waited]);
+          open[0] = d - WAIT_MS;
+          spans[where].sort((a, b) => a[0] - b[0]);
+        }
         if (n !== last[where]) return; // a later change has not been drawn yet
-        s[1] = until[where] = d + Math.max(0, Math.min(SETTLE_MS, left(where, d)));
+        open[1] = until[where] = d + Math.max(0, Math.min(SETTLE_MS, left(where, d)));
       };
     };
     return {

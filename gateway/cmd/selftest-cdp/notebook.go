@@ -414,6 +414,36 @@ func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 		fmt.Printf("  ✔ [diag] Enter twice in the note (%s): nothing for the host; %s\n", c.name, v)
 	}
+
+	// One save at a time, and the field is left after it only when the person did not go on there
+	const press, touch = `$.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })), $.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))`,
+		`$.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`
+	const button = `document.getElementById('diag-save').click()`
+	for _, c := range []struct{ name, start, during, after, want string }{
+		{"with Enter, and Enter again before the answer", press, press, `0`, "1 saved, left"},
+		{"with the button, and Enter before the answer", button, press, `0`, "1 saved, left"},
+		{"with Enter, and the field touched before the answer", press, touch, `0`, "1 saved, still in it"},
+		{"with the button, and the field touched after the answer", button, `0`, touch, "1 saved, still in it"},
+	} {
+		v, err := evaluateAwait(ctx, cdp, `(async () => { const $ = document.getElementById('diag-note'), wait = (ms) => new Promise((res) => setTimeout(res, ms));
+		  const was = window.fetch; let n = 0, answer;
+		  const answered = new Promise((res) => { answer = res; });
+		  window.fetch = async (...a) => { n++; await wait(300); const r = await was(...a); answer(); return r; };
+		  try {
+		    $.value = 'a note'; $.focus();
+		    `+c.start+`; await wait(100);
+		    `+c.during+`; await answered; await wait(150);
+		    `+c.after+`; await wait(900);
+		    return n + ($.value ? ' not' : '') + ' saved, ' + (document.activeElement === $ ? 'still in it' : 'left');
+		  } finally { window.fetch = was; $.blur(); } })()`)
+		if err != nil {
+			return err
+		}
+		if fmt.Sprint(v) != c.want {
+			return fmt.Errorf("[diag] the note saved %s: %q, want %q", c.name, v, c.want)
+		}
+		fmt.Printf("  ✔ [diag] the note saved %s: %s\n", c.name, v)
+	}
 	_, err := evaluate(ctx, cdp, `document.activeElement.blur(), 'ok'`)
 	return err
 }

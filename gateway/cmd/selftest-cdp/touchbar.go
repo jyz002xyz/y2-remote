@@ -431,6 +431,8 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		{"a row comes into the bar above: a touch on the keys is dropped", clip + `.hidden = !` + clip + `.hidden`, "moved, dropped"},
 		{"and goes", clip + `.hidden = !` + clip + `.hidden`, "moved, dropped"},
 		{"and back to the keys", gain + `.value = 'keys', ` + gain + `.dispatchEvent(new Event('change'))`, "moved, taken"},
+		{"a row comes into the bar, which grows over the video: a touch is dropped as well", clip + `.hidden = !` + clip + `.hidden`, "stayed, dropped"},
+		{"and goes again", clip + `.hidden = !` + clip + `.hidden`, "stayed, dropped"},
 	} {
 		if err := is(c.name, moved(c.change), c.want); err != nil {
 			return err
@@ -456,26 +458,56 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
-	// A click that does not say what made it belongs to the finger that was lifted last: that of a dropped touch is dropped
+	// A click that does not say what made it belongs to the finger that was lifted last: that of a dropped touch is dropped,
+	// also with a count of 0 (at the same place; elsewhere, that is a screen reader)
 	if err := is("a click without the kind of its pointer", `(async () => {
-	  const bar = document.getElementById('hud-bar'), clip = document.getElementById('clip-bar'), el = bar.appendChild(document.createElement('i'));
+	  const bar = document.getElementById('hud-bar'), clip = document.getElementById('clip-bar');
+	  const el = bar.appendChild(document.createElement('i')), other = bar.appendChild(document.createElement('i'));
 	  const wait = (ms) => new Promise((res) => setTimeout(res, ms));
-	  let clicks = 0; el.addEventListener('click', () => { clicks++; });
+	  let clicks = 0; for (const e of [el, other]) e.addEventListener('click', () => { clicks++; });
 	  const send = (t, id) => el.dispatchEvent(new PointerEvent(t, { pointerType: 'touch', pointerId: id, bubbles: true, cancelable: true }));
-	  const click = (detail) => { clicks = 0; el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })); return clicks; };
+	  const click = (detail, on = el) => { clicks = 0; on.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })); return clicks; };
 	  const out = [];
 	  clip.hidden = true; await wait(1200); clip.hidden = true; await null; // hidden again: nothing moved
 	  send('pointerdown', 91); send('pointerup', 91); out.push(click(1));
+	  send('pointerdown', 92); send('pointerup', 92);
 	  clip.hidden = false; await null;
-	  send('pointerdown', 92); send('pointerup', 92); send('pointerdown', 93); out.push(click(1), click(0));
-	  clip.hidden = true; el.remove(); await wait(1200);
-	  return out.join(' '); })()`, "1 0 1"); err != nil {
+	  send('pointerdown', 93); out.push(click(1)); // that of 92
+	  send('pointerup', 93); out.push(click(1), click(0), click(0, other));
+	  clip.hidden = true; el.remove(); other.remove(); await wait(1200);
+	  return out.join(' '); })()`, "1 1 0 0 1"); err != nil {
+		return err
+	}
+	if err := is("in the clipboard row, Download comes where Copy was: a tap is dropped", `(async () => {
+	  const $ = (id) => document.getElementById(id), bar = $('hud-bar'), clip = $('clip-bar'), copy = $('clip-copy'), load = $('clip-download');
+	  const was = [clip, copy, load].map((e) => [e, e.hidden]), wait = (ms) => new Promise((res) => setTimeout(res, ms));
+	  const el = bar.appendChild(document.createElement('i')), out = [];
+	  let id = 95, reached = 0; el.addEventListener('pointerdown', () => { reached++; });
+	  const send = () => { reached = 0; id++; for (const t of ['pointerdown', 'pointerup']) el.dispatchEvent(new PointerEvent(t, { pointerType: 'touch', pointerId: id, bubbles: true, cancelable: true })); out.push(reached); };
+	  clip.hidden = copy.hidden = false; load.hidden = true; await wait(1200);
+	  copy.hidden = true; copy.hidden = false; await null; send(); // drawn anew, with the same button
+	  copy.hidden = true; load.hidden = false; await null; send();
+	  for (const [e, h] of was) e.hidden = h;
+	  el.remove(); await wait(1200);
+	  return out.join(' '); })()`, "1 0"); err != nil {
 		return err
 	}
 
-	// The bar above: whatever the status line says, each mark is seen and can be pressed, and nothing moves
-	for _, w := range []int{375, 600, 719, 720, 744, 820, 1024} {
+	// The bar above: whatever the status line says, each mark is seen and can be pressed, and nothing moves. In the
+	// language with the longest buttons as well, and with the edges of a phone that lies on its side
+	for _, c := range []struct {
+		w, edge int
+		lang    string
+	}{{375, 0, "en"}, {600, 0, "en"}, {719, 0, "en"}, {720, 0, "en"}, {744, 0, "en"}, {820, 0, "en"}, {1024, 0, "en"},
+		{375, 0, "ja"}, {719, 0, "ja"}, {720, 0, "ja"}, {744, 0, "ja"}, {820, 0, "ja"}, {744, 47, "en"}} {
+		w := c.w
 		if err := setFold(ctx, cdp, w, 1000, 0); err != nil {
+			return err
+		}
+		if _, err := cdp.call(ctx, "Emulation.setSafeAreaInsetsOverride", map[string]any{"insets": map[string]any{"top": 0, "right": c.edge, "bottom": 0, "left": c.edge}}); err != nil {
+			return fmt.Errorf("Emulation.setSafeAreaInsetsOverride: %w", err)
+		}
+		if _, err := js(`Y2I18n.setLang('` + c.lang + `'), 'ok'`); err != nil {
 			return err
 		}
 		time.Sleep(700 * time.Millisecond)
@@ -496,8 +528,8 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		      await frames(4); // the page itself notices
 		      $('st-sum').textContent = sum;
 		      const say = on.length + ' marks, ' + sum + (warning ? ', a warning' : '');
-		      // (on a phone the buttons can be scrolled sideways)
-		      for (const id of [...on, 'st-conn', ...(innerWidth < 600 ? [] : ['term-open', 'hud-more']), ...(warning ? ['tm-warning'] : [])]) {
+		      // (without room for the buttons they can be scrolled sideways, under "...")
+		      for (const id of [...on, 'st-conn', 'hud-more', ...(innerWidth < 600 || Y2I18n.lang() === 'ja' ? [] : ['term-open']),...(warning ? ['tm-warning'] : [])]) {
 		        const r = $(id).getBoundingClientRect();
 		        if (r.width < (id === 'st-conn' ? 1 : 28)) bad.push(id + ' is ' + Math.round(r.width) + ' wide with ' + say);
 		        for (const x of [r.left + 3, id === 'st-conn' ? r.left + 20 : r.right - 3]) {
@@ -518,9 +550,12 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 			return err
 		}
 		if s := fmt.Sprint(v); !strings.HasPrefix(s, "ok") {
-			return fmt.Errorf("[bar] the status line in a window of %d px: %s", w, s)
+			return fmt.Errorf("[bar] the status line in a window of %d px (%s, edges of %d): %s", w, c.lang, c.edge, s)
 		}
-		fmt.Printf("  ✔ [bar] in a window of %d px every mark of the status line is seen, and none moves anything (the bar's height, without and with a warning: %v)\n", w, v)
+		fmt.Printf("  ✔ [bar] in a window of %d px (%s, edges of %d) every mark of the status line is seen, and none moves anything (the bar's height, without and with a warning: %v)\n", w, c.lang, c.edge, v)
+	}
+	if _, err := cdp.call(ctx, "Emulation.setSafeAreaInsetsOverride", map[string]any{"insets": map[string]any{}}); err != nil {
+		return fmt.Errorf("Emulation.setSafeAreaInsetsOverride: %w", err)
 	}
 
 	// A narrow window: the items only, inside the window
@@ -535,6 +570,15 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 	if err := want("in a narrow window the last item can be reached and pressed", "ControlLeft:down "+press("KeyZ")+" ControlLeft:up", func() error { return tap(item("undo"), 0.5) }); err != nil {
+		return err
+	}
+	if err := want("once, also when its click has a count of 0", "ControlLeft:down "+press("KeyZ")+" ControlLeft:up", func() error {
+		_, err := js(`(() => { const b = document.querySelector('` + item("undo") + `'), r = b.getBoundingClientRect();
+		  const at = { pointerType: 'touch', pointerId: 97, bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+		  for (const t of ['pointerdown', 'pointerup']) b.dispatchEvent(new PointerEvent(t, at));
+		  b.dispatchEvent(new MouseEvent('click', { ...at, detail: 0 })); return 'ok'; })()`)
+		return err
+	}); err != nil {
 		return err
 	}
 	if _, err := js(`localStorage.removeItem('y2-remote.notebook.bar'), window.__y2SelftestKeysDefault('full'), document.getElementById('nb-on').click(), 'ok'`); err != nil {

@@ -2212,7 +2212,10 @@
   }
   document.addEventListener('focusin', () => setTimeout(noteKbView, 300));
 
-  async function saveDiagnostics(enter) { // enter: with Enter in the note's field
+  // (once: not again before the answer came, and not for ever without one)
+  let noteSaving = false, noteTouched = false;
+  async function saveDiagnostics() {
+    if (noteSaving) return;
     noteKbView();
     const body = {
       page: { web: webLoaded, platform: hostPlatform, layout: window.Y2KeyInput.hostLayout(), user_agent: navigator.userAgent.slice(0, 200) },
@@ -2222,26 +2225,30 @@
       after_slide: afterNotes,
       note: diagNote.value,
     };
+    noteSaving = true;
+    noteTouched = false;
     try {
-      const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+      const r = await fetch('/api/diag', { method: 'POST', credentials: 'same-origin', headers: window.Y2Session.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
       const res = await r.json();
       if (!r.ok || !res.ok) throw new Error(res.error || String(r.status));
-      if (diagNote.value === body.note) { diagNote.value = ''; if (enter) noteLeave(); }
+      if (diagNote.value === body.note) { diagNote.value = ''; if (!noteTouched) noteLeave(); }
       showToast(msg('Diagnostics saved ({count} events)', { count: res.events }), 4000, 'diag');
       if (selftest) console.log('SELFTEST diag saved events=' + res.events);
     } catch (e) {
       showToast(msg('Could not save the diagnostics'), 4000, 'diag');
       if (selftest) console.log('SELFTEST diag failed ' + e);
+    } finally {
+      noteSaving = false;
     }
   }
   // pressing it keeps the focus where it is (the iOS keyboard stays open for the 'now' view)
   $('diag-save').addEventListener('pointerdown', (ev) => ev.preventDefault());
   $('diag-save').addEventListener('click', (ev) => { ev.stopPropagation(); saveDiagnostics(); });
-  // Enter saves (once: not again before the answer came). When the note is saved and its field still empty a moment later,
-  // the field is left: what is typed next is meant for the host and must not become a note. Not at once, and not while the
-  // key is held, or a second Enter would go to the host; and not when the person goes on there. A note that could not be
-  // saved stays, and so does the focus
-  let noteEnter = false, noteTimer = 0, noteSaving = false;
+  // Enter saves. When the note is saved, with Enter or with the button, and its field still empty a moment later, the field
+  // is left: what is typed next is meant for the host and must not become a note. Not at once, and not while the key is
+  // held, or a second Enter would go to the host; and not when the person went on there since it was sent. A note that
+  // could not be saved stays, and so does the focus
+  let noteEnter = false, noteTimer = 0;
   function noteLeave() {
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => {
@@ -2253,11 +2260,9 @@
   diagNote.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
     noteEnter = true;
-    if (noteSaving || noteTimer && !diagNote.value) return;
-    noteSaving = true;
-    saveDiagnostics(true).finally(() => { noteSaving = false; });
+    if (!noteTimer || diagNote.value) saveDiagnostics();
   });
-  for (const t of ['focus', 'pointerdown', 'input']) diagNote.addEventListener(t, () => { clearTimeout(noteTimer); noteTimer = 0; });
+  for (const t of ['focus', 'pointerdown', 'input']) diagNote.addEventListener(t, () => { noteTouched = true; clearTimeout(noteTimer); noteTimer = 0; });
   for (const t of ['keyup', 'blur']) diagNote.addEventListener(t, (ev) => { if (t === 'blur' || ev.key === 'Enter') noteEnter = false; });
 
   // Show the kinds of the last KEY_EVENTS_SHOWN keyboard events in the HUD, oldest first (for troubleshooting on real
@@ -3174,12 +3179,14 @@
   const guard = window.Y2AutoKbd.createGuard({ now: () => performance.now(),
     drawn: (fn) => requestAnimationFrame(() => requestAnimationFrame(fn)) }); // the layout is done in the first one (queueLayout)
   // A click that no finger or mouse made (a screen reader, a key) has none that went up just before it, by the times of the
-  // events or by when the page got to them (it can be busy between them)
-  let lastUp = { type: '', id: 0, at: -Infinity, seen: -Infinity };
-  const byPointer = (click) => click.detail !== 0 && (click.timeStamp - lastUp.at < 700 || performance.now() - lastUp.seen < 700);
+  // events or by when the page got to them (it can be busy between them). A count of 0 alone does not say so: a browser may
+  // give that to a long press as well, so the click must also be elsewhere
+  let lastUp = { type: '', id: 0, on: null, at: -Infinity, seen: -Infinity };
+  const byPointer = (click) => (click.timeStamp - lastUp.at < 700 || performance.now() - lastUp.seen < 700) &&
+    (click.detail !== 0 || lastUp.on.contains(click.target) || click.target.contains(lastUp.on));
   for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) {
     window.addEventListener(t, (ev) => {
-      if (t === 'pointerup') lastUp = { type: ev.pointerType, id: ev.pointerId, at: ev.timeStamp, seen: performance.now() };
+      if (t === 'pointerup') lastUp = { type: ev.pointerType, id: ev.pointerId, on: ev.target, at: ev.timeStamp, seen: performance.now() };
       let type = ev.pointerType, id = ev.pointerId;
       if (type === undefined && byPointer(ev)) ({ type, id } = lastUp); // a browser whose click does not say what made it
       if (type !== 'touch' && type !== 'pen') return;
@@ -3190,13 +3197,15 @@
     }, true);
   }
   // The clipboard row of the bar comes and goes with what is copied on the host, and moves the buttons below it
-  // (it is hidden again and again while it is hidden: only a change counts)
-  let clipHidden = $('clip-bar').hidden;
+  // (it is hidden again and again while it is hidden: only a change counts). While it is there, "Download" can take the
+  // place of "Copy to this device", and the other way round
+  const clipShows = () => ($('clip-bar').hidden ? 'none' : ['clip-copy', 'clip-download'].filter((id) => !$(id).hidden).join(' '));
+  let clipShown = clipShows();
   new MutationObserver(() => {
-    if (clipHidden === $('clip-bar').hidden) return;
-    clipHidden = !clipHidden;
+    if (clipShown === clipShows()) return;
+    clipShown = clipShows();
     guard.moved('bar');
-  }).observe($('clip-bar'), { attributes: true, attributeFilter: ['hidden'] });
+  }).observe($('clip-bar'), { attributes: true, attributeFilter: ['hidden'], subtree: true });
   autoKbd = window.Y2AutoKbd.create({
     show: () => {
       if (!window.Y2Layout.splitOf(null, true, nbRatio, window.innerWidth, window.innerHeight)) return false;
@@ -4956,6 +4965,8 @@
   function scSave() {
     try { localStorage.setItem(SC_KEY, JSON.stringify(shortcuts)); } catch (_) { /* private mode: until the page is closed */ }
     showShortcuts();
+    padWindow = ''; // (the person did this: no tap is dropped when the row of them comes or goes)
+    queueLayout();
     if (selftest) console.log('SELFTEST buttons ' + JSON.stringify(shortcuts[gestOS()]));
   }
 
