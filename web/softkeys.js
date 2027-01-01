@@ -684,11 +684,11 @@
       if (p.key && p.key.kind === 'page') emit({ t: 'cancel', key: p.key });
     }
     function reset() { for (const id of [...touches.keys()]) cancel(id); }
-    // redrawn: the keys were drawn again, perhaps others. same(key) says whether this key is still there (and shows it
-    // pressed). One that is not does not repeat any more: what the finger is on now says something else
+    // redrawn: the keys were drawn again, perhaps others. same(key, id) says whether this key is still under that finger
+    // (and shows it pressed). One that is not does not repeat any more: what the finger is on now says something else
     function redrawn(same) {
-      for (const p of touches.values()) {
-        if (p.key && !p.done && !p.swiping && !same(p.key) && p.key.repeat && !p.key.flick) stop(p);
+      for (const [id, p] of touches) {
+        if (p.key && !p.done && !p.swiping && !same(p.key, id) && p.key.repeat && !p.key.flick) stop(p);
       }
     }
     return { down, move, up, cancel, reset, redrawn, size: () => touches.size };

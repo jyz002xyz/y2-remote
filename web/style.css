@@ -223,6 +223,34 @@ body.input-active #video {
 #nb-sug #nb-ios { font-size: 18px; }
 /* (in a narrow window the candidates of a reading need the room) */
 @media (max-width: 599px) { #nb-sug:has(#nb-read:not([hidden])) .tool { display: none; } }
+/* The touch bar (web/touchbar.js). High, it leaves a gap to the keys below. Items of a group stand together; what acts on
+   the sound of the host has its colour and says so */
+#nb-sug.high { padding-bottom: 7px; }
+#nb-sug.bar button.sug { display: none; }
+#nb-sug #nb-bar { flex: 1 1 0; min-width: 0; display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; transition: opacity 0.12s; }
+#nb-sug #nb-bar[hidden], #nb-sug #nb-esc[hidden] { display: none; }
+#nb-bar::-webkit-scrollbar { display: none; }
+#nb-sug #nb-bar.dead { opacity: 0.4; }
+#nb-sug #nb-esc { flex: 0 0 auto; width: 54px; font-size: 13px; background: #333; }
+#nb-sug #nb-esc[data-state=once] { background: #2f5f8f; }
+#nb-sug #nb-esc[data-state=locked] { background: #3a8; }
+#nb-sug #nb-bar button {
+  flex: 0 0 auto; min-width: 42px; display: flex; align-items: center; justify-content: center; gap: 3px;
+  background: #2b2b2b; border: 1px solid #484848; touch-action: pan-x;
+}
+#nb-sug #nb-bar button.first { margin-left: 6px; }
+#nb-sug #nb-bar button.first.sound { margin-left: auto; }
+#nb-sug #nb-bar button:first-child { margin-left: 0; }
+#nb-sug #nb-bar button span { display: flex; align-items: center; gap: 3px; }
+#nb-sug #nb-bar button.fkey { flex: 1 0 34px; min-width: 34px; font-size: 13px; }
+#nb-sug #nb-bar button.click { flex: 1 1 0; touch-action: none; background: #24486b; border-color: #6af; }
+#nb-sug #nb-bar button.own { max-width: 130px; background: #3a3325; border-color: #6d5d33; font-size: 13px; }
+#nb-sug #nb-bar button.sound { border-color: #4b83b5; }
+#nb-sug #nb-bar button.volume { min-width: 116px; justify-content: space-between; touch-action: none; font-size: 18px; }
+#nb-sug #nb-bar small { color: #9cf; font-size: 10px; }
+#nb-sug #nb-bar svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#nb-sug #nb-bar button.down, #nb-sug #nb-esc.down { background: #4a6fa5; border-color: #9cf; }
+#hud .tb-set { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 4px; }
 /* Swipe typing (E2): the finger's path */
 #nb-trace { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 30; pointer-events: none; }
 #nb-trace polyline { fill: none; stroke: #5af; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; }

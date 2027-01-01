@@ -99,8 +99,12 @@
   // word suggestions (stripH, 0 for none; E1), the keyboard (six rows) and the trackpad under it. Row heights shrink
   // with a low bottom part (KEY_ROW_MIN to KEY_ROW_MAX) so that the trackpad keeps at least PAD_MIN. width is the
   // window's width. Returns rectangles { left, top, width, height }.
-  // big: the big-key layout (five rows, up to BIG_ROW_MAX each).
+  // big: the big-key layout (five rows, up to BIG_ROW_MAX each). five: five rows of the ordinary height (the touch bar has
+  // the F keys then).
   const KEY_ROW_MIN = 26, KEY_ROW_MAX = 44, BIG_ROW_MAX = 54, PAD_MIN = 80, STRIP_H = 30;
+  // The strip with the touch bar is higher, with a gap to the keys below it, where the bottom part has the room
+  const BAR_H = 42, BAR_ROOM = 300;
+  function stripHeight(bar, split, barH) { return bar && split.bottom.height - (barH || 0) >= BAR_ROOM ? BAR_H : STRIP_H; }
   // The choice between the full keyboard and the big keys is kept for each of these two widths of the window: a folding
   // phone is both narrow (its outer screen, half of its inner one) and wide, where the full keyboard's keys are big
   // enough. From WIDE_MIN on, a letter key of the full keyboard is about 38 px or wider
@@ -111,14 +115,14 @@
   // take goes to the video in both, except when the fold is in between. lost: what the low bar loses at its bottom (the
   // home indicator).
   const PAD_SLIM = 56, KEY_ROW_TALL = 56, BIG_ROW_TALL = 66;
-  function notebookLayout(split, width, barH, stripH, big, slim, lost) {
+  function notebookLayout(split, width, barH, stripH, big, slim, lost, five) {
     const low = PAD_SLIM + Math.max(0, Math.round(lost || 0));
     width = Math.max(0, Math.round(width));
     barH = Math.max(0, Math.round(barH || 0));
     const b = split.bottom;
     stripH = Math.max(0, Math.min(Math.round(stripH || 0), b.height - barH));
     const room = Math.max(0, b.height - barH - stripH);
-    const rows = big ? 5 : 6;
+    const rows = big || five ? 5 : 6;
     const rowMax = slim === 'keys' ? (big ? BIG_ROW_TALL : KEY_ROW_TALL) : (big ? BIG_ROW_MAX : KEY_ROW_MAX);
     const rowH = Math.max(KEY_ROW_MIN, Math.min(rowMax, Math.floor((room - (slim ? low : PAD_MIN)) / rows)));
     const kbH = Math.min(room, rowH * rows);
@@ -135,7 +139,7 @@
   }
 
   const api = { KEYBOARD_MIN_PX, keyboardOpen, keyboardLayout, pageFitPlace, PAGE_FIT_W, NOTEBOOK_MIN_BOTTOM, splitOf, fitStage, STAGE_MIN, notebookLayout, KEY_ROW_MIN, KEY_ROW_MAX, BIG_ROW_MAX,
-    PAD_MIN, PAD_SLIM, KEY_ROW_TALL, BIG_ROW_TALL, STRIP_H, WIDE_MIN, widthClass };
+    PAD_MIN, PAD_SLIM, KEY_ROW_TALL, BIG_ROW_TALL, STRIP_H, BAR_H, stripHeight, WIDE_MIN, widthClass };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2Layout = api;
 })(typeof window !== 'undefined' ? window : this);

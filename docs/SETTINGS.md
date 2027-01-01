@@ -264,7 +264,23 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       place stays where it is there, and the panel says which; the rest of your choice applies. The choice
       is kept on the device, one for each operating system of the host, and "Back to the defaults" undoes it. It does not change the key row, a physical keyboard or anything on the host. The page cannot
       know whether Caps Lock is on at the host, and so does not show it. If this keyboard may have left it on, a notice says so when a
-      password field or the lock screen comes. Press Caps Lock again before you choose keys without it
+      password field or the lock screen comes, or when you press it there. The page only counts the presses of this keyboard: the notice can
+      be missing or wrong. Press Caps Lock again before you choose keys without it
+    - The touch bar: the strip above the keys shows buttons with pictures while it has no words to suggest. It shows what fits the moment:
+      the candidates of the Japanese input or the suggested words; "Left" and "Right" after a slide on the keys; otherwise the buttons that
+      you chose (at first copy, paste, previous app, all windows, play or pause, and the volume) and your own buttons, which then are not
+      under the bar. After something was probably selected with this keyboard or by dragging, copy, cut and paste come first. In a wide
+      window with the keys of a Mac, Esc is at its left end, and it shows F1 to F12 on the Fn page; the keys have no row for them then.
+      Slide on the volume, or tap − or +. "PC" marks what acts on the sound of the host, not on what you hear on the device. Swipe
+      the bar sideways when not all buttons fit
+      - Letting go outside of a button presses nothing. When other buttons come, the bar takes no touch for 0.4 seconds, and after words it
+        is empty for a moment first (0.5 seconds after Japanese, 1.2 after English)
+      - In a password field, on a lock screen, and while the page does not know what the host shows, it has no buttons but Esc and F1 to
+        F12. With `helper-trust = low`, the buttons for the previous app and all windows are not there
+      - The buttons press shortcuts of the host: copy is Ctrl+Insert on Linux and Windows, because Ctrl+C ends the program in a
+        terminal window. "Previous app" and "All windows" open the host's own views; the page does not learn what is open
+      - "Buttons…" in the Settings tab: what is in it, in which order, and whether it is there. Without it, the strip is as in earlier
+        versions, and Esc and F1 to F12 have their row. Kept on the device
     - Big keys: "Big keys" there, or A+ / A− at the right of the suggestion strip (A− goes back to the
       keys before): ten to a row, in five rows, on four pages (letters; 123: digits and symbols; #+=: the other symbols
       and Home, End and the like; Fn: F1 to F12, the input source and the volume). Esc, Tab, the modifiers,

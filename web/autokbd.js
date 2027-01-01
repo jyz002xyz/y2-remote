@@ -109,16 +109,25 @@
   // drops(type, id, at, inBar) says for each pointer event whether to ignore it; at: when it happened (its timeStamp, on
   // the clock of now()). The page can be busy just then (it reads the dictionary for the keyboard), so the time counts
   // from when the change could be seen, drawn(fn), and to when the finger came down, not to when the page got to it.
-  // A finger is ignored until it is lifted, and so is its click. A finger that was down before goes on
+  // A finger is ignored until it is lifted, and so is its click. A finger that was down before goes on. However often
+  // things move, taps are dropped for MOST_MS at a time at most, and then not for as long: the page can always be used
+  const MOST_MS = 3000;
   function createGuard(o) {
     const until = { all: -Infinity, bar: -Infinity };
+    const from = { all: -Infinity, bar: -Infinity }; // when the first change of this time of dropping could be seen
     const last = { all: 0, bar: 0 };
     const dropped = new Set();
     return {
       moved(where) {
+        const t = o.now(), most = from[where] + MOST_MS;
+        if (t >= until[where] && (until[where] < most || t >= most + MOST_MS)) from[where] = Infinity; // a new time of it
+        else if (t >= most) return;
         until[where] = Infinity;
         const n = ++last[where];
-        o.drawn(() => { if (n === last[where]) until[where] = o.now() + SETTLE_MS; });
+        o.drawn(() => {
+          from[where] = Math.min(from[where], o.now());
+          if (n === last[where]) until[where] = Math.min(from[where] + MOST_MS, o.now() + SETTLE_MS);
+        });
       },
       drops(type, id, at, inBar) {
         if (type === 'pointerdown') {
@@ -130,7 +139,7 @@
     };
   }
 
-  const api = { create, createGuard, ASK_MS, HIDE_MS, STAY_MS, AGAIN_MS, BUSY_MS, SETTLE_MS };
+  const api = { create, createGuard, ASK_MS, HIDE_MS, STAY_MS, AGAIN_MS, BUSY_MS, SETTLE_MS, MOST_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2AutoKbd = api;
 })(typeof window !== 'undefined' ? window : this);

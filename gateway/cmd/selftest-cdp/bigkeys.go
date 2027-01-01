@@ -45,6 +45,9 @@ func runBigKeys(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := runMacKeys(ctx, cdp, lines); err != nil {
 		return err
 	}
+	if err := runTouchBar(ctx, cdp, lines); err != nil {
+		return err
+	}
 	drainLines(ctx, lines, 200*time.Millisecond)
 	// folded: the switch is off, the segments split the screen; then the HUD switch
 	for i, s := range []struct{ w, h, fold int }{{816, 902, 451}, {951, 736, 368}, {382, 830, 415}, {390, 844, 0}, {470, 736, 0}, {669, 869, 0}} {

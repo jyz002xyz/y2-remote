@@ -200,6 +200,20 @@ test('a tap right after the page moved by itself is dropped, with its click', ()
   assert.equal(g.drops('pointerdown', 5, t + A.SETTLE_MS, true), false);
 });
 
+test('a page that moves again and again can still be used', () => {
+  for (const every of [100, 300, 430, 1000]) {
+    let t = 1000, drawnAt = null, fn = null, free = 0, longest = 0, run = 0;
+    const g = A.createGuard({ now: () => t, drawn: (f) => { fn = f; drawnAt = t + 32; } });
+    for (let i = 0; i < 20000; i += 4, t += 4) {
+      if (i % every === 0) g.moved('all');
+      if (fn && t >= drawnAt) { const f = fn; fn = null; f(); }
+      if (g.drops('pointerdown', 1, t, true)) { run += 4; longest = Math.max(longest, run); } else { run = 0; free += 4; }
+    }
+    assert.ok(longest <= A.MOST_MS + 100, `every ${every} ms: dropped for ${longest} ms`);
+    assert.ok(free >= 20000 * 0.4, `every ${every} ms: usable for ${free} ms of 20000`);
+  }
+});
+
 test('switched off, nothing happens, and switching off leaves no timer behind', () => {
   const r = rig(false);
   r.tapField(); r.a.key(); r.a.field(false); r.wait(5000);

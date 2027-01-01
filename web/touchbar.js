@@ -1,0 +1,131 @@
+// The touch bar over the own keyboard (2027-01-01): what it shows and when it takes a finger. The rules only (unit tests
+// in web/test/touchbar.test.js); app.js draws it and sends. window.Y2TouchBar, or module.exports.
+//
+// It shows, the first that applies:
+//   'fn'     F1 to F12, while the Fn page of the keys is shown (the keys themselves have no row for them then)
+//   'rest'   nothing to press: a password field, the lock screen, or a screen of which nothing is known
+//   'click'  the two mouse buttons, from a slide on the keys until they are no longer needed (as below the keys)
+//   'words'  the candidates of the Japanese input or the suggested words (drawn by app.js)
+//   'blank'  nothing for a moment after the words have gone: the next finger may still be meant for them
+//   'idle'   the items that the person chose; after something was selected, copy, cut and paste first
+// Whenever other things come under the finger, the bar takes no touch for a moment (dead), and a finger that is down then
+// presses nothing (app.js).
+(function (root) {
+  'use strict';
+
+  const msg = (key, vars) => ({ key, vars: vars || null });
+
+  const BLANK_JA_MS = 500, BLANK_EN_MS = 1200; // English words go while one is still typing; the next ones follow
+  const DEAD_MS = 400;
+  const LEAVE_PX = 10;  // a finger this far outside of what it pressed presses nothing
+  const STEP_PX = 14;   // sliding on the volume: one step of the host's for each
+
+  // The items that can be chosen, in the order of the groups. keys: what is pressed on each OS. Copy is not Ctrl+C: in a
+  // terminal window that ends the program. Ctrl+Z stops it there, so Undo is not among the default ones
+  const C = { linux: 'ControlLeft', windows: 'ControlLeft', macos: 'MetaLeft' };
+  const all = (f) => ({ linux: f('linux'), windows: f('windows'), macos: f('macos') });
+  const ITEMS = [
+    { id: 'copy', group: 'clip', name: msg('Copy'), keys: { linux: ['ControlLeft', 'Insert'], windows: ['ControlLeft', 'Insert'], macos: ['MetaLeft', 'KeyC'] } },
+    { id: 'cut', group: 'clip', name: msg('Cut'), keys: all((o) => [C[o], 'KeyX']) },
+    { id: 'paste', group: 'clip', name: msg('Paste'), keys: all((o) => [C[o], 'KeyV']) },
+    { id: 'undo', group: 'edit', name: msg('Undo'), keys: all((o) => [C[o], 'KeyZ']) },
+    { id: 'redo', group: 'edit', name: msg('Redo'), keys: { linux: ['ControlLeft', 'ShiftLeft', 'KeyZ'], windows: ['ControlLeft', 'KeyY'], macos: ['MetaLeft', 'ShiftLeft', 'KeyZ'] } },
+    { id: 'find', group: 'edit', name: msg('Find'), keys: all((o) => [C[o], 'KeyF']) },
+    // The host's own switcher and overview, by their shortcuts: no list of what is open comes to this page
+    { id: 'switch', group: 'apps', name: msg('Previous app'), keys: { linux: ['MetaLeft', 'Tab'], windows: ['AltLeft', 'Tab'], macos: ['MetaLeft', 'Tab'] } },
+    { id: 'overview', group: 'apps', name: msg('All windows'), keys: { linux: ['MetaLeft'], windows: ['MetaLeft', 'Tab'], macos: ['ControlLeft', 'ArrowUp'] } },
+    { id: 'play', group: 'sound', name: msg('Play or pause on the host'), keys: all(() => ['MediaPlayPause']) },
+    { id: 'volume', group: 'sound', name: msg('Volume of the host'), slide: ['AudioVolumeDown', 'AudioVolumeUp'] },
+    { id: 'mute', group: 'sound', name: msg('Mute the host'), keys: all(() => ['AudioVolumeMute']) },
+  ];
+  const IDS = ITEMS.map((i) => i.id);
+  const byId = (id) => ITEMS.find((i) => i.id === id);
+  const DEFAULT = ['copy', 'paste', 'switch', 'overview', 'play', 'volume'];
+  const SELECTED = ['copy', 'cut', 'paste'];
+
+  // clean returns the chosen items kept on the device, in their order: known ones, each once. Anything else: the default
+  function clean(v) {
+    if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) return [...DEFAULT];
+    return [...new Set(v)].filter((x) => IDS.includes(x));
+  }
+  // toggle puts an item at the end of its group's neighbours or takes it out; move brings it one place forward
+  function toggle(list, id) {
+    if (!IDS.includes(id)) return [...list];
+    if (list.includes(id)) return list.filter((x) => x !== id);
+    const at = list.findLastIndex((x) => byId(x).group === byId(id).group);
+    return at < 0 ? [...list, id] : [...list.slice(0, at + 1), id, ...list.slice(at + 1)];
+  }
+  function move(list, id) {
+    const i = list.indexOf(id);
+    if (i < 1) return [...list];
+    return [...list.slice(0, i - 1), id, list[i - 1], ...list.slice(i + 1)];
+  }
+
+  // kindOf: what the bar is for now. s: { scene, fn, words }
+  function kindOf(s) {
+    if (s.fn) return 'fn';
+    if (s.scene !== 'normal') return 'rest';
+    if (s.click) return 'click';
+    return s.words ? 'words' : 'idle';
+  }
+
+  // idleItems: s: { chosen, selected (something was probably just selected), apps (the host lets this page switch apps),
+  // own (the person's own buttons: [{ codes, name }]) }. Returns [{ id, group }], the own ones { id: 'own-N', own: N }
+  function idleItems(s) {
+    const chosen = s.chosen.filter((id) => s.apps || byId(id).group !== 'apps');
+    const first = s.selected ? SELECTED : [];
+    return [...[...first, ...chosen.filter((id) => !first.includes(id))].map((id) => ({ id, group: byId(id).group })),
+      ...(s.own || []).map((_, n) => ({ id: 'own-' + n, group: 'own', own: n }))];
+  }
+
+  // createFlow follows the kinds over time. set(kind, lang) is told what the bar is for now (kindOf; lang 'ja' | 'en': of
+  // the words); state() says what to show: { kind, dead, next }: dead: it takes no finger; next: in how many ms to ask
+  // again (0: nothing will change by itself). touch(): other items came under the finger although the kind is the same
+  function createFlow(opts) {
+    const now = opts.now;
+    let kind = null, blankTill = -Infinity, deadTill = -Infinity, lang = 'en';
+    return {
+      set(k, l) {
+        if (k === kind) { if (k === 'words' && l) lang = l; return; }
+        const t = now(), was = kind;
+        const blank = t < blankTill;
+        kind = k;
+        blankTill = -Infinity;
+        if (was === null) { if (l) lang = l; return; }
+        if (was === 'words' && k === 'idle') {
+          blankTill = t + (lang === 'ja' ? BLANK_JA_MS : BLANK_EN_MS);
+          deadTill = blankTill + DEAD_MS;
+        } else if (blank && k === 'words') {
+          deadTill = -Infinity; // the words again, where the finger expects them
+        } else {
+          deadTill = t + DEAD_MS;
+        }
+        if (l) lang = l;
+      },
+      touch() { deadTill = Math.max(deadTill, now() + DEAD_MS); },
+      state() {
+        const t = now();
+        if (t < blankTill) return { kind: 'blank', dead: true, next: blankTill - t };
+        return { kind, dead: t < deadTill, next: t < deadTill ? deadTill - t : 0 };
+      },
+    };
+  }
+
+  // createSlide turns a finger on the volume into steps of the host's: move(x) returns how many (negative: down)
+  function createSlide(x0) {
+    let done = 0;
+    return { move(x) { const n = Math.trunc((x - x0) / STEP_PX) - done; done += n; return n; }, moved: () => done !== 0 };
+  }
+
+  // selects: does this key (with these modifiers on) probably select something on the host? Only a guess, for the order of
+  // the items: the host does not say what is selected
+  const MOVES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
+  function selects(code, mods, os) {
+    if (code === 'KeyA') return mods.length === 1 && mods[0] === (os === 'macos' ? 'meta' : 'ctrl');
+    return MOVES.includes(code) && mods.includes('shift');
+  }
+
+  const api = { ITEMS, IDS, DEFAULT, BLANK_JA_MS, BLANK_EN_MS, DEAD_MS, LEAVE_PX, STEP_PX, byId, clean, toggle, move, kindOf, idleItems, createFlow, createSlide, selects };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Y2TouchBar = api;
+})(typeof window !== 'undefined' ? window : this);

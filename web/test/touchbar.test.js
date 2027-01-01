@@ -1,0 +1,132 @@
+// Unit tests for the rules of the touch bar (web/touchbar.js).
+// Run: node --test web/test/touchbar.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const TB = require('../touchbar.js');
+
+const flow = () => { const c = { t: 1000 }; const f = TB.createFlow({ now: () => c.t }); return { c, f }; };
+const at = (f) => { const s = f.state(); return s.kind + (s.dead ? ' dead' : ''); };
+
+test('password fields, the lock screen and an unknown screen: nothing to press, whatever else is on', () => {
+  for (const scene of ['password', 'locked', 'unknown', undefined]) {
+    for (const words of [false, true]) {
+      assert.equal(TB.kindOf({ scene, fn: false, words, click: true }), 'rest');
+      assert.equal(TB.kindOf({ scene: 'normal', fn: false, words, click: true }), 'click');
+      assert.equal(TB.kindOf({ scene, fn: false, words }), 'rest');
+      assert.equal(TB.kindOf({ scene, fn: true, words }), 'fn'); // F1 to F12 tell and change nothing by themselves
+    }
+  }
+  assert.equal(TB.kindOf({ scene: 'normal', fn: true, words: true }), 'fn');
+  assert.equal(TB.kindOf({ scene: 'normal', fn: false, words: true }), 'words');
+  assert.equal(TB.kindOf({ scene: 'normal', fn: false, words: false }), 'idle');
+});
+
+test('after the words: empty for a moment, then the items, which take no finger at first', () => {
+  for (const [lang, blank] of [['ja', TB.BLANK_JA_MS], ['en', TB.BLANK_EN_MS]]) {
+    const { c, f } = flow();
+    f.set('idle');
+    assert.equal(at(f), 'idle'); // (opened by the person: nothing was there to aim at)
+    f.set('words', lang);
+    c.t += TB.DEAD_MS;
+    assert.equal(at(f), 'words');
+    f.set('idle');
+    assert.equal(at(f), 'blank dead');
+    assert.equal(f.state().next, blank);
+    c.t += blank;
+    assert.equal(at(f), 'idle dead');
+    assert.equal(f.state().next, TB.DEAD_MS);
+    c.t += TB.DEAD_MS;
+    assert.equal(at(f), 'idle');
+    assert.equal(f.state().next, 0);
+  }
+});
+
+test('the words come back within that moment: at once, and they take the finger', () => {
+  const { c, f } = flow();
+  f.set('idle'); f.set('words', 'en'); c.t += 1000;
+  f.set('idle'); c.t += 300;
+  f.set('words', 'en');
+  assert.equal(at(f), 'words');
+});
+
+test('every other change under the finger is dead for a moment; the same kind again is not a change', () => {
+  const { c, f } = flow();
+  f.set('idle');
+  for (const k of ['words', 'fn', 'idle', 'rest', 'idle']) {
+    c.t += 5000;
+    f.set(k);
+    assert.equal(at(f), k + ' dead');
+    c.t += TB.DEAD_MS - 1;
+    f.set(k);
+    assert.equal(at(f), k + ' dead');
+    c.t += 1;
+    assert.equal(at(f), k);
+  }
+  f.touch();
+  assert.equal(at(f), 'idle dead');
+});
+
+test('a password field right after the words: not the items for even a moment', () => {
+  const { c, f } = flow();
+  f.set('idle'); f.set('words', 'ja'); c.t += 1000;
+  f.set('idle'); c.t += 100;
+  f.set('rest');
+  assert.equal(at(f), 'rest dead');
+  c.t += 5000;
+  assert.equal(at(f), 'rest');
+});
+
+test('the chosen items: broken or unknown values, adding, taking out, moving', () => {
+  for (const v of [null, 1, 'copy', {}, ['copy', 3]]) assert.deepEqual(TB.clean(v), TB.DEFAULT);
+  assert.deepEqual(TB.clean(['mute', 'x', '__proto__', 'mute', 'copy']), ['mute', 'copy']);
+  assert.deepEqual(TB.clean([]), []); // none is a choice
+  assert.deepEqual(TB.toggle(['copy', 'paste', 'play'], 'cut'), ['copy', 'paste', 'cut', 'play']);
+  assert.deepEqual(TB.toggle(['copy'], 'mute'), ['copy', 'mute']);
+  assert.deepEqual(TB.toggle(['copy', 'mute'], 'copy'), ['mute']);
+  assert.deepEqual(TB.toggle(['copy'], 'x'), ['copy']);
+  assert.deepEqual(TB.move(['copy', 'cut', 'play'], 'play'), ['copy', 'play', 'cut']);
+  assert.deepEqual(TB.move(['copy', 'cut'], 'copy'), ['copy', 'cut']);
+});
+
+test('the items shown: no app switching where the host does not allow it; after a selection copy, cut and paste first', () => {
+  const ids = (s) => TB.idleItems({ chosen: TB.DEFAULT, apps: true, ...s }).map((i) => i.id);
+  assert.deepEqual(ids({}), TB.DEFAULT);
+  assert.deepEqual(ids({ apps: false }), TB.DEFAULT.filter((i) => i !== 'switch' && i !== 'overview'));
+  assert.deepEqual(ids({ selected: true }).slice(0, 4), ['copy', 'cut', 'paste', 'switch']);
+  assert.equal(new Set(ids({ selected: true })).size, ids({ selected: true }).length);
+  assert.deepEqual(ids({ chosen: ['play'], own: [{}, {}] }), ['play', 'own-0', 'own-1']);
+});
+
+test('every item sends keys that exist, and has a name', () => {
+  for (const i of TB.ITEMS) {
+    assert.ok(i.name.key);
+    for (const os of ['linux', 'windows', 'macos']) for (const c of i.slide || i.keys[os]) assert.match(c, /^[A-Z][A-Za-z0-9]{0,31}$/);
+  }
+  assert.ok(TB.DEFAULT.every((d) => TB.IDS.includes(d)));
+  // nothing that ends or stops the program in a terminal window is there without being chosen
+  for (const os of ['linux', 'windows']) {
+    for (const d of TB.DEFAULT) assert.ok(!['ControlLeft+KeyC', 'ControlLeft+KeyZ'].includes((TB.byId(d).keys || { [os]: [] })[os].join('+')), d);
+  }
+  assert.notEqual(TB.byId('copy').keys.linux.join('+'), 'ControlLeft+KeyC');
+});
+
+test('sliding on the volume: one step for each STEP_PX, back again too', () => {
+  const s = TB.createSlide(100);
+  assert.equal(s.move(100 + TB.STEP_PX - 1), 0);
+  assert.equal(s.moved(), false);
+  assert.equal(s.move(100 + TB.STEP_PX * 3), 3);
+  assert.equal(s.move(100 + TB.STEP_PX * 3 + 2), 0);
+  assert.equal(s.move(100 - TB.STEP_PX), -4);
+  assert.equal(s.moved(), true);
+});
+
+test('what probably selects something: Shift and the arrows, and select all', () => {
+  assert.equal(TB.selects('ArrowLeft', ['shift'], 'linux'), true);
+  assert.equal(TB.selects('End', ['shift', 'ctrl'], 'linux'), true);
+  assert.equal(TB.selects('ArrowLeft', [], 'linux'), false);
+  assert.equal(TB.selects('KeyA', ['ctrl'], 'windows'), true);
+  assert.equal(TB.selects('KeyA', ['ctrl'], 'macos'), false);
+  assert.equal(TB.selects('KeyA', ['meta'], 'macos'), true);
+  assert.equal(TB.selects('KeyA', ['shift'], 'linux'), false);
+});

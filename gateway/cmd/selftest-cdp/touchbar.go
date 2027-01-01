@@ -1,0 +1,354 @@
+package main
+
+// The touch bar over the own keyboard (added 2027-01-01; web/touchbar.js), with real touches on the wide Mac keys: what
+// it shows when, what each item sends, sliding on the volume, letting go outside, the moment in which it takes no touch,
+// and the form without it.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
+	fmt.Println("--- the touch bar")
+	js := func(expr string) (string, error) { return evaluateAwait(ctx, cdp, expr) }
+	is := func(name, expr, want string) error {
+		got, err := js(expr)
+		if err != nil {
+			return fmt.Errorf("[bar] %s: %w", name, err)
+		}
+		if got != want {
+			return fmt.Errorf("[bar] %s: %q, want %q", name, got, want)
+		}
+		fmt.Printf("  ✔ [bar] %s\n", name)
+		return nil
+	}
+	want := func(name, sent string, do func() error) error {
+		got, err := sentBy(ctx, lines, 250*time.Millisecond, do)
+		if err != nil {
+			return fmt.Errorf("[bar] %s: %w", name, err)
+		}
+		if got != sent {
+			return fmt.Errorf("[bar] %s: sent %q, want %q", name, got, sent)
+		}
+		fmt.Printf("  ✔ [bar] %s\n", name)
+		return nil
+	}
+	box := func(sel string) (l, t, w, h float64, err error) {
+		v, err := js(fmt.Sprintf(`(() => { const e = document.querySelector(%q); if (!e || !e.getClientRects().length) return 'null';
+		  e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return JSON.stringify([r.left, r.top, r.width, r.height]); })()`, sel))
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+		var r []float64
+		if err := json.Unmarshal([]byte(v), &r); err != nil || len(r) != 4 {
+			return 0, 0, 0, 0, fmt.Errorf("%s is not shown", sel)
+		}
+		return r[0], r[1], r[2], r[3], nil
+	}
+	tap := func(sel string, at float64) error { // at: how far across it
+		l, t, w, h, err := box(sel)
+		if err != nil {
+			return err
+		}
+		return quickTap(ctx, cdp, l+w*at, t+h/2)
+	}
+	item := func(id string) string { return "#nb-bar button[data-item=" + id + "]" }
+	key := func(id string) error {
+		x, y, err := padKeyPoint(ctx, cdp, id)
+		if err != nil {
+			return err
+		}
+		return quickTap(ctx, cdp, x, y)
+	}
+	host := func(low bool) error {
+		_, err := js(fmt.Sprintf(`window.__y2SelftestControl({type: 'helper', connected: true, platform: 'linux-wayland', capabilities: [], copy_by_tap: %v}), 'ok'`, low))
+		time.Sleep(600 * time.Millisecond)
+		return err
+	}
+	scene := func(s string) error {
+		_, err := js(fmt.Sprintf(`window.__y2SelftestControl({type: 'input_scene', scene: %q}), 'ok'`, s))
+		time.Sleep(600 * time.Millisecond)
+		return err
+	}
+	shot := func(name string) error {
+		if hudShots == "" {
+			return nil
+		}
+		return saveShot(ctx, cdp, filepath.Join(hudShots, "bar-"+name+".png"))
+	}
+	press := func(code string) string { return code + ":down " + code + ":up" }
+	const shown = `document.getElementById('nb-bar').hidden ? 'hidden' : [...document.querySelectorAll('#nb-bar button')].map((b) => b.dataset.item).join(' ')`
+	const normal = "copy paste switch overview play volume"
+
+	// (with the focus in the field for passwords no words are suggested)
+	if _, err := js(`document.activeElement.blur(), document.getElementById('nb-on').checked || document.getElementById('nb-on').click(), window.__y2SelftestKeysDefault('auto')`); err != nil {
+		return err
+	}
+	if err := setFold(ctx, cdp, 816, 902, 0); err != nil {
+		return err
+	}
+	if err := host(false); err != nil {
+		return err
+	}
+	if err := is("with nothing else to show: the items that were chosen", shown, normal); err != nil {
+		return err
+	}
+	if err := shot("idle"); err != nil {
+		return err
+	}
+	if err := is("its parts are high enough, inside the strip, and a gap is left to the keys", `(() => {
+	  const k = document.querySelector('#nb-kbd button').getBoundingClientRect().top, s = document.getElementById('nb-sug').getBoundingClientRect(), bad = [];
+	  for (const b of document.querySelectorAll('#nb-esc, #nb-bar button')) {
+	    const r = b.getBoundingClientRect();
+	    if (r.height < 30 || r.width < 40 || r.top < s.top || k - r.bottom < 5 || b.scrollWidth > b.clientWidth + 1 || !(b.textContent || b.getAttribute('aria-label'))) bad.push(b.id || b.dataset.item);
+	  }
+	  return bad.join(' ');
+	})()`, ""); err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		id   string
+		at   float64
+		sent string
+	}{
+		{"copy", 0.5, "ControlLeft:down " + press("Insert") + " ControlLeft:up"},
+		{"paste", 0.5, "ControlLeft:down " + press("KeyV") + " ControlLeft:up"},
+		{"switch", 0.5, "MetaLeft:down " + press("Tab") + " MetaLeft:up"},
+		{"overview", 0.5, press("MetaLeft")},
+		{"play", 0.5, press("MediaPlayPause")},
+		{"volume", 0.15, press("AudioVolumeDown")},
+		{"volume", 0.85, press("AudioVolumeUp")},
+	} {
+		if err := want(fmt.Sprintf("%s at %.2f", c.id, c.at), c.sent, func() error { return tap(item(c.id), c.at) }); err != nil {
+			return err
+		}
+	}
+	if err := want("Esc at the left end", press("Escape"), func() error { return tap("#nb-esc", 0.5) }); err != nil {
+		return err
+	}
+	slide := func(sel string, dx, dy float64) error {
+		l, t, w, h, err := box(sel)
+		if err != nil {
+			return err
+		}
+		x, y := l+w/2, t+h/2
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {x, y}}); err != nil {
+			return err
+		}
+		for i := 1; i <= 6; i++ {
+			if err := touches(ctx, cdp, "touchMove", map[int][2]float64{1: {x + dx*float64(i)/6, y + dy*float64(i)/6}}); err != nil {
+				return err
+			}
+			time.Sleep(16 * time.Millisecond)
+		}
+		return touches(ctx, cdp, "touchEnd", map[int][2]float64{})
+	}
+	up := press("AudioVolumeUp")
+	if err := want("sliding on the volume: a step of the host's for every 14 px", strings.Join([]string{up, up, up}, ", "), func() error { return slide(item("volume"), 45, 0) }); err != nil {
+		return err
+	}
+	if err := want("letting go far from an item presses nothing", "", func() error { return slide(item("paste"), 0, -60) }); err != nil {
+		return err
+	}
+	if err := want("nor does letting go far from Esc", "", func() error { return slide("#nb-esc", 0, -60) }); err != nil {
+		return err
+	}
+
+	// Password fields, the lock screen, and a screen of which nothing is known
+	for _, s := range []string{"password", "locked", "unknown"} {
+		if err := scene(s); err != nil {
+			return err
+		}
+		if err := is(s+": nothing in it", `document.querySelectorAll('#nb-bar button').length + ' ' + [...document.querySelectorAll('#nb-sug .sug')].map((b) => b.textContent).join('')`, "0 "); err != nil {
+			return err
+		}
+	}
+	if err := shot("locked"); err != nil {
+		return err
+	}
+	if err := scene("normal"); err != nil {
+		return err
+	}
+	if err := host(true); err != nil {
+		return err
+	}
+	if err := is("helper-trust low: nothing that switches between programs", shown, "copy paste play volume"); err != nil {
+		return err
+	}
+	if err := host(false); err != nil {
+		return err
+	}
+
+	// The Fn page: the keys have no row of F keys, the bar has them
+	if err := is("the keys have no F keys of their own", `String(document.querySelectorAll('#nb-kbd button[data-id=k-F5], #nb-kbd button[data-id=k-Escape]').length)`, "0"); err != nil {
+		return err
+	}
+	if err := key("p-fn"); err != nil {
+		return err
+	}
+	time.Sleep(600 * time.Millisecond)
+	if err := is("on the Fn page: F1 to F12", shown, "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12"); err != nil {
+		return err
+	}
+	if err := shot("fn"); err != nil {
+		return err
+	}
+	if err := want("F5", press("F5"), func() error { return tap(item("F5"), 0.5) }); err != nil {
+		return err
+	}
+	if err := key("p-abc"); err != nil {
+		return err
+	}
+	time.Sleep(600 * time.Millisecond)
+	if err := is("and back", shown, normal); err != nil {
+		return err
+	}
+
+	// Words come and go: a tap meant for what was there before does nothing
+	if err := want("a word is typed", press("KeyT")+", "+press("KeyH"), func() error {
+		if err := key("k-KeyT"); err != nil {
+			return err
+		}
+		time.Sleep(40 * time.Millisecond)
+		return key("k-KeyH")
+	}); err != nil {
+		return err
+	}
+	if words, err := js(`String([...document.querySelectorAll('#nb-sug .sug')].some((b) => b.textContent))`); err != nil {
+		return err
+	} else if words != "true" {
+		return fmt.Errorf("[bar] no words are suggested for \"th\"")
+	}
+	if err := is("the words are in its place", shown, "hidden"); err != nil {
+		return err
+	}
+	if err := shot("words"); err != nil {
+		return err
+	}
+	if err := want("the word ends, and a tap where the words were", press("Space"), func() error {
+		if err := key("k-Space"); err != nil {
+			return err
+		}
+		time.Sleep(60 * time.Millisecond)
+		l, t, w, h, err := box("#nb-sug")
+		if err != nil {
+			return err
+		}
+		return quickTap(ctx, cdp, l+w/2, t+h/2)
+	}); err != nil {
+		return err
+	}
+	// The items are back after 1.2 s, and take no touch for 0.4 s more
+	if err := want("a tap in the moment in which the items come back", "", func() error {
+		v, err := js(`new Promise((res) => { const t0 = performance.now(), f = () => { const b = document.querySelector('#nb-bar button[data-item=paste]');
+		  if (!document.getElementById('nb-bar').hidden && b) { const r = b.getBoundingClientRect();
+		    for (const t of ['pointerdown', 'pointerup']) b.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 78, clientX: r.left + 5, clientY: r.top + 5 }));
+		    res('ok'); } else if (performance.now() - t0 > 4000) res('never back'); else requestAnimationFrame(f); }; f(); })`)
+		if err == nil && v != "ok" {
+			err = fmt.Errorf("the items: %s", v)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	time.Sleep(600 * time.Millisecond)
+	if err := want("and a moment later", "ControlLeft:down "+press("KeyV")+" ControlLeft:up", func() error { return tap(item("paste"), 0.5) }); err != nil {
+		return err
+	}
+
+	// Something was selected with the keys: copy, cut and paste come first
+	if err := want("Control and A", "ControlLeft:down "+press("KeyA")+" ControlLeft:up", func() error {
+		if err := key("m-ctrl"); err != nil {
+			return err
+		}
+		return key("k-KeyA")
+	}); err != nil {
+		return err
+	}
+	time.Sleep(600 * time.Millisecond)
+	if err := is("after everything was selected: copy, cut and paste first", shown, "copy cut paste switch overview play volume"); err != nil {
+		return err
+	}
+	if err := want("cut", "ControlLeft:down "+press("KeyX")+" ControlLeft:up", func() error { return tap(item("cut"), 0.5) }); err != nil {
+		return err
+	}
+	time.Sleep(600 * time.Millisecond)
+	if err := is("then nothing is selected any more", shown, normal); err != nil {
+		return err
+	}
+
+	// A slide on the keys: the two mouse buttons, and then the items again
+	x, y, err := padKeyPoint(ctx, cdp, "k-KeyG")
+	if err != nil {
+		return err
+	}
+	time.Sleep(700 * time.Millisecond) // (a slide right after a key is typing)
+	if err := padSlide(ctx, cdp, 1, x, y, 80, 20); err != nil {
+		return err
+	}
+	if err := is("after a slide on the keys: the mouse buttons", shown, "left right"); err != nil {
+		return err
+	}
+	if err := shot("click"); err != nil {
+		return err
+	}
+	button := func(held string) *regexp.Regexp {
+		return regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=[0-9.]+ y=[0-9.]+ buttons=\[` + held + `\]`)
+	}
+	for _, c := range []struct{ id string }{{"left"}, {"right"}} {
+		drainLines(ctx, lines, 300*time.Millisecond)
+		if err := tap(item(c.id), 0.5); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{
+			{"[bar] " + c.id + " goes down", button(c.id)},
+			{"[bar] and up", button("")},
+		}); err != nil {
+			return err
+		}
+	}
+	time.Sleep(3500 * time.Millisecond)
+	if err := is("a while later: the items", shown, normal); err != nil {
+		return err
+	}
+
+	// Its settings
+	if err := is("an item is taken out and another added", `(() => { document.querySelector('#tb-list button:last-child').click();
+	  const a = document.getElementById('tb-add'); a.value = 'undo'; a.dispatchEvent(new Event('change')); return `+shown+`; })()`,
+		"paste switch overview play volume undo"); err != nil {
+		return err
+	}
+	if err := is("without it: the keys have Esc and the F keys again, and there is no bar", `new Promise((res) => { document.getElementById('tb-on').click();
+	  setTimeout(() => res([document.querySelectorAll('#nb-kbd button[data-id=k-F5], #nb-kbd button[data-id=k-Escape]').length, document.getElementById('nb-esc').hidden, `+shown+`].join(' ')), 300); })`,
+		"2 true hidden"); err != nil {
+		return err
+	}
+	if err := is("both are kept on the device", `localStorage.getItem('y2-remote.notebook.bar')`, `{"on":false,"items":["paste","switch","overview","play","volume","undo"]}`); err != nil {
+		return err
+	}
+
+	// A narrow window: the items only, inside the window
+	if _, err := js(`document.getElementById('tb-on').click(), 'ok'`); err != nil {
+		return err
+	}
+	if err := setFold(ctx, cdp, 390, 844, 0); err != nil {
+		return err
+	}
+	time.Sleep(900 * time.Millisecond)
+	if err := shot("narrow"); err != nil {
+		return err
+	}
+	if err := want("in a narrow window the last item can be reached and pressed", "ControlLeft:down "+press("KeyZ")+" ControlLeft:up", func() error { return tap(item("undo"), 0.5) }); err != nil {
+		return err
+	}
+	if _, err := js(`localStorage.removeItem('y2-remote.notebook.bar'), window.__y2SelftestKeysDefault('full'), document.getElementById('nb-on').click(), 'ok'`); err != nil {
+		return err
+	}
+	return setFold(ctx, cdp, 390, 844, 0)
+}

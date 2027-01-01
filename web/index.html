@@ -43,10 +43,14 @@
        tapping a word replaces the word typed on this keyboard. Empty while they cannot be used (docs/SETTINGS.md) -->
   <div id="nb-sug" role="group" aria-label="Suggestions" data-i18n-attr="aria-label">
     <!-- Japanese input (J1, web/romaji.js): the reading being composed, then its candidates; … shows the next ones -->
+    <!-- The touch bar (web/touchbar.js): Esc at its left end with the wide Mac keys, which have no row of F keys then;
+         nb-bar takes the place of the words while there are none. app.js fills both -->
+    <button id="nb-esc" type="button" tabindex="-1" hidden></button>
     <span id="nb-read" hidden></span>
     <button id="nb-en" type="button" tabindex="-1" aria-pressed="true">EN</button>
     <button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button><button class="sug" type="button" tabindex="-1"></button>
     <button id="nb-more" type="button" tabindex="-1" aria-label="More candidates" data-i18n-attr="aria-label" hidden>…</button>
+    <div id="nb-bar" role="toolbar" aria-label="Touch bar" data-i18n-attr="aria-label" hidden></div>
     <!-- With the big keys: to the 12 keys (while the Japanese input is on) and to the device's keyboard. Then between the
          full keyboard and the big keys (the "Keys" setting; web/softkeys.js bigKeys): A+ or A−. In a narrow
          window all three give their room to the candidates while a reading is composed (style.css) -->
@@ -292,6 +296,10 @@
          for the host's OS, kept on this device (web/shortcuts.js). app.js fills the lists -->
     <div id="tab-buttons" class="tab" role="group" aria-label="Your buttons" data-i18n-attr="aria-label" data-tab="buttons" hidden>
       <div class="gest-head"><button id="sc-back" type="button" data-i18n>Back</button> <span id="sc-state" class="sc-state"></span></div>
+      <!-- The touch bar over the own keyboard: whether it is there, its items in their order, and one more -->
+      <div class="tb-set"><label><input id="tb-on" type="checkbox"> <span data-i18n>Touch bar on the own keyboard</span></label>
+        <select id="tb-add" aria-label="Add to the touch bar" data-i18n-attr="aria-label"></select></div>
+      <div id="tb-list" class="sc-list"></div>
       <div id="sc-list" class="sc-list"></div>
       <div id="sc-form" class="gest">
         <label><span data-i18n>Start from</span><select id="sc-example"></select></label>
@@ -322,6 +330,7 @@
 <script src="/fit.js"></script>
 <script src="/shortcuts.js"></script>
 <script src="/autokbd.js"></script>
+<script src="/touchbar.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -855,7 +855,7 @@ var (
 	privateFiles = map[string]string{"/app.js": "app.js", "/admin.js": "admin.js", "/keyinput.js": "keyinput.js", "/touch.js": "touch.js", "/cursor.js": "cursor.js", "/sdp.js": "sdp.js",
 		"/keychars.js": "keychars.js", "/clipboard.js": "clipboard.js", "/layout.js": "layout.js", "/softkeys.js": "softkeys.js",
 		"/suggest.js": "suggest.js", "/romaji.js": "romaji.js", "/flick.js": "flick.js", "/swipe.js": "swipe.js", "/sound.js": "sound.js",
-		"/fit.js": "fit.js", "/shortcuts.js": "shortcuts.js", "/autokbd.js": "autokbd.js", "/practice.js": "practice.js"}
+		"/fit.js": "fit.js", "/shortcuts.js": "shortcuts.js", "/autokbd.js": "autokbd.js", "/touchbar.js": "touchbar.js", "/practice.js": "practice.js"}
 	// terminalFiles are private too, and only there when terminals are switched on (docs/TERMINAL.md)
 	terminalFiles = map[string]string{"/terminal.js": "terminal.js", "/termkeys.js": "termkeys.js", "/terminal.css": "terminal.css",
 		"/vendor/xterm/xterm.js": "vendor/xterm/xterm.js", "/vendor/xterm/xterm.css": "vendor/xterm/xterm.css",

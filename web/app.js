@@ -597,6 +597,7 @@
   function onControl(m) {
     if (m.type === 'helper') {
       clip.setByTap(m.copy_by_tap === true);
+      barApps = m.connected === true && m.copy_by_tap === false;
       sound.available(m.connected && m.sound === true);
       fit.available(m.connected && m.fit_screen === true);
       $('nb-auto-row').hidden = !(m.connected && m.text_field === true);
@@ -1135,10 +1136,13 @@
 
   // Button changes are sent at once on the input channel together with the coordinates
   let clickedElsewhere = null; // set with the own keyboard
+  let pressedAt = null; // where the left button went down
   function sendButtons(b) {
     if (b === ptr.b) return;
     if (b) autoKbd.tap();
     if (b && clickedElsewhere) clickedElsewhere();
+    if (b === 1) pressedAt = { x: ptr.x, y: ptr.y };
+    else if (barSelect && pressedAt) { barSelect(!b && Math.hypot(ptr.x - pressedAt.x, ptr.y - pressedAt.y) > 0.01); pressedAt = null; } // a drag
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
   }
@@ -1488,6 +1492,10 @@
   const sugEl = $('nb-sug'); // the strip of word suggestions (E1; "Word suggestions" below)
   let sugOnInput = null;    // set there: told of every input sent (anything not from the own keyboard ends the word)
   let jaHook = null;        // the Japanese input (J1; "Japanese input" below), once it is set up
+  let barRefresh = null;    // redraws the touch bar ("Touch bar" below)
+  let barDead = () => false; // set there: other things have just come into the strip, a tap is not meant for them
+  let barApps = false;      // the buttons that switch between programs: not with helper-trust = low (copy_by_tap tells), nor before it is known
+  let barSelect = null;     // told whether something was probably just selected on the host
   let sugRefresh = null;    // set there: redraws the strip (the layout, the scene or the modifiers changed)
 
   function savedDetailsOpen() {
@@ -1985,8 +1993,9 @@
   // src is the event the input came from (keydown, beforeinput.insertText, compositionend and so on).
   // It is logged only with the gateway's -debug (for troubleshooting the text input paths; it is not carried over IPC)
   function sendKey(code, down, m, src) {
-    if (!sendInput({ t: 'key', code, down, mods: m, src })) return;
+    if (!sendInput({ t: 'key', code, down, mods: m, src })) return false;
     if (down) pressed.add(code); else pressed.delete(code);
+    return true;
   }
 
   // Control characters other than newline and tab are not sent (the gateway rejects them as well)
@@ -2863,9 +2872,7 @@
     if (clipRender) clipRender(); // the clipboard row says when copies from the host are paused (locked, unknown)
     if (sugRefresh && scene !== prev) sugRefresh(); // no suggestions outside the normal scene
     if (padReset && scene !== prev) showPale(); // the keys only type there
-    if (padReset && scene !== 'normal' && scene !== prev && capsOdd) {
-      showToast(msg('Caps Lock may still be on at the host. In a password, capital and small letters can be swapped then'), TOAST_MS, 'caps');
-    }
+    if (padReset && scene !== prev) capsNotice();
     // The lock that ended screen sharing is reported after capture_closed: now the notice can say so
     if (captureClosed && scene === 'locked' && prev !== 'locked') {
       showCaptureClosed(K.captureClosedNotice(captureClosedReason, scene));
@@ -2904,8 +2911,15 @@
   const modButtons = new Map(); // modifier id -> button
   const padButtons = new Map(); // of the own keyboard: key id -> button element. Up here: showModStates runs while the page is loading
 
+  let capsOdd = false; // this keyboard may have left Caps Lock on at the host
+  function capsNotice() {
+    if (!capsOdd || scene !== 'password' && scene !== 'locked') return;
+    showToast(msg('Caps Lock may still be on at the host. In a password, capital and small letters can be swapped then'), TOAST_MS, 'caps');
+  }
   function sendSoft(evs, src) {
-    for (const e of evs) sendKey(e.code, e.down, e.mods, src);
+    for (const e of evs) {
+      if (sendKey(e.code, e.down, e.mods, src) && e.down && e.code === 'CapsLock') { capsOdd = !capsOdd; capsNotice(); }
+    }
     if (selftest && evs.length) console.log('SELFTEST keyrow sent ' + evs.map((e) => `${e.code}:${e.down ? 'down' : 'up'}`).join(' '));
   }
 
@@ -3179,6 +3193,7 @@
     if (!(r >= 0.5 && r <= 0.7)) return;
     nbRatio = r;
     try { localStorage.setItem(NB_RATIO_KEY, String(r)); } catch (_) { /* private mode */ }
+    padWindow = '';
     queueLayout();
   });
 
@@ -3215,6 +3230,15 @@
       if (NB_KEYS.includes(b) && b !== 'big') beforeBig[c] = b;
     }
   } catch (_) { /* private mode */ }
+  // The touch bar (web/touchbar.js; drawn in "Touch bar" below), kept on the device: whether it is there, and its items
+  const NB_BAR_KEY = 'y2-remote.notebook.bar';
+  let barOn = true;
+  let barItems = window.Y2TouchBar.clean(null);
+  let barKeys = null;    // the row of Esc and the F keys of the wide Mac keys, when the bar has it instead of them
+  try {
+    const v = JSON.parse(localStorage.getItem(NB_BAR_KEY) || 'null');
+    if (v && typeof v === 'object') { barOn = v.on !== false; barItems = window.Y2TouchBar.clean(v.items); }
+  } catch (_) { /* private mode, or broken */ }
   const nbWidth = () => window.Y2Layout.widthClass(window.innerWidth);
   const keysKind = () => nbKeys[nbWidth()] || nbKeys[nbWidth() === 'wide' ? 'narrow' : 'wide'] || keysDefault;
   const keysAreBig = () => keysKind() === 'big';
@@ -3244,6 +3268,7 @@
     } catch (_) { /* private mode */ }
     bigPage = 'abc';
     showKeysChoice();
+    padWindow = ''; // (the person did this, not the host: no tap is dropped)
     queueLayout();
     if (selftest) console.log(`SELFTEST notebook keys=${v} width=${nbWidth()}`);
   }
@@ -3310,6 +3335,7 @@
   nbGainSel.addEventListener('change', () => {
     nbGain = cleanGain(nbGainSel.value);
     try { localStorage.setItem(NB_GAIN_KEY, nbGain); } catch (_) { /* private mode */ }
+    padWindow = '';
     queueLayout();
   });
   // On the 12 keys a slide is a flick, so there it is Space held as well
@@ -3379,6 +3405,7 @@
       if (!on) { clickGone = now; clickBottom = nbClick.getBoundingClientRect().bottom; }
       nbClick.hidden = !on;
       if (selftest) console.log('SELFTEST notebook click-bar=' + on);
+      if (barRefresh) barRefresh(); // they are in the touch bar as well
     }
     const ends = left > 0 && left < Infinity ? now + left : 0;
     if (Math.abs(ends - clickEnds) < 5) return;
@@ -3400,14 +3427,14 @@
     clickHeld = b;
     clickBy = ev.pointerId;
     padTouches.set(ev.pointerId, 'click');
-    ev.target.classList.add('down');
+    ev.target.closest('button').classList.add('down');
     sendMotionNow();
     sendButtons(b);
     lastPointerType = 'touch';
     showPale();
   }
   function clickBarReset() {
-    for (const b of nbClick.querySelectorAll('.down')) b.classList.remove('down');
+    for (const b of nbEl.querySelectorAll('#nb-click .down, #nb-bar .click.down')) b.classList.remove('down');
     if (!clickHeld) return;
     clickHeld = 0;
     clickBy = null;
@@ -3487,9 +3514,12 @@
     nbEl.classList.toggle('nb-full', portrait);
     // the top part is no higher than the video (manual split); the rest goes to the keyboard and the trackpad
     split = window.Y2Layout.fitStage(split, window.innerWidth, videoAspect());
-    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, window.Y2Layout.STRIP_H, padBig,
+    const stripH = window.Y2Layout.stripHeight(barOn, split, hud.offsetHeight);
+    sugEl.classList.toggle('high', stripH === window.Y2Layout.BAR_H);
+    const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, stripH, padBig,
       nbGain === 'pad' ? null : nbGain,
-      parseFloat(getComputedStyle(nbEl).paddingBottom) + parseFloat(getComputedStyle(nbPad).marginBottom) - 6); // (style.css: 6px without a safe area)
+      parseFloat(getComputedStyle(nbEl).paddingBottom) + parseFloat(getComputedStyle(nbPad).marginBottom) - 6, // (style.css: 6px without a safe area)
+      !!barKeys);
     for (const [el, r] of [[stage, p.stage]]) {
       el.style.left = r.left + 'px';
       el.style.top = r.top + 'px';
@@ -3540,7 +3570,7 @@
   // full keyboard (the 12-key switch shown only while the Japanese input is on)
   function padWant() {
     const mode = jaHook ? jaHook.padMode() : 'qwerty';
-    return keyrowSig + '|' + mode + (mode === 'flick' ? '' : `|${keysKind()} ${nbWidth()} ${bigPage} ${JSON.stringify(keyMap())}`);
+    return keyrowSig + '|' + mode + (mode === 'flick' ? '' : `|${keysKind()} ${nbWidth()} ${bigPage} ${barOn} ${JSON.stringify(keyMap())}`);
   }
 
   function renderPadKeys() {
@@ -3560,13 +3590,18 @@
       : SK.mapKeys(big ? SK.bigKeys(hostPlatform, layout, symbols, bigPage)
         : padMac ? SK.macKeys(hostPlatform, layout, symbols, { shape: { 'mac-jp': 'jp', 'mac-us': 'us' }[keysKind()], narrow: padMac === 'narrow', page: bigPage, flat: padFlat })
           : SK.padKeys(hostPlatform, layout, symbols), keyMap(), hostPlatform);
+    const hadBar = !!barKeys;
+    barKeys = barOn && padMac === 'wide' ? padRows[0] : null;
+    if (barKeys) padRows = padRows.slice(1);
+    if (hadBar !== !!barKeys) queueLayout(); // one row more or less
     nbKbd.textContent = '';
     nbKbd.classList.toggle('flick', flick);
     nbKbd.classList.toggle('big', wide);
     nbKbd.style.setProperty('--units', String(big ? SK.BIG_UNITS : padMac === 'narrow' ? SK.MAC_NARROW_UNITS : SK.PAD_UNITS));
     padButtons.clear();
     padUp = null;
-    padRows.forEach((row, i) => {
+    padRows.forEach((row, n) => {
+      const i = barKeys ? n + 1 : n;
       const r = document.createElement('div');
       let halves = null; // the up and the down arrow, one above the other
       const units = wide || (!flick && i >= 1 && (i <= 4 || padMac !== '')); // on one scale: the digits to Z (padKeys), or all
@@ -3614,6 +3649,7 @@
     if (jaHook) jaHook.showKey();
     padFit = '';
     fitPadLabels();
+    if (barRefresh) barRefresh();
   }
 
   // The label of a key and the room for it: [label width, label height, room across, room down]
@@ -3681,10 +3717,9 @@
     }
   }
 
-  let capsOdd = false; // this keyboard may have left Caps Lock on at the host
   function sendPadKey(k, src) {
     if (!softMods) return;
-    if (k.code === 'CapsLock') capsOdd = !capsOdd;
+    if (barSelect) barSelect(window.Y2TouchBar.selects(k.code, ['ctrl', 'shift', 'alt', 'meta'].filter((m) => softMods.state(m) !== 'off'), window.Y2SoftKeys.osOf(hostPlatform)));
     if (k.combo) sendSoft(softMods.combo(k.combo), src);
     else sendSoft(softMods.press(k.code, !!k.shift), src);
     showModStates();
@@ -3848,9 +3883,12 @@
   const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
     dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key),
     face: () => { const f = keysFace(); return f === 'slide' && keysOnlyType() ? 'apart' : f; } });
-  padRedrawn = () => keyPad.redrawn((key) => {
+  padRedrawn = () => keyPad.redrawn((key, id) => {
     const b = padButtons.get(key.id);
     if (!b || b._key.code !== key.code) return false;
+    const r = b.getBoundingClientRect(), p = padPoints.get(id);
+    // (a finger may have come down a little beside its key: the gaps, the upper arrow)
+    if (p && (p.x < r.left - r.width / 2 || p.x > r.right + r.width / 2)) return false;
     b.classList.add('down');
     return true;
   });
@@ -3927,7 +3965,7 @@
     if (heldNow()) { sugTracker.clear(); return; } // not sent: no word of it, and nothing learned
     if (sugStopReason() !== '' && sugStopReason() !== 'modifier') { sugTracker.clear(); return; }
     // with a modifier other than Shift on, the key is a shortcut: the word ends without being learned
-    const other = padRows && padRows.flat().some((x) => x.kind === 'mod' && x.mod !== 'shift' && softMods.state(x.mod) !== 'off');
+    const other = padRows && [...padRows, barKeys || []].flat().some((x) => x.kind === 'mod' && x.mod !== 'shift' && softMods.state(x.mod) !== 'off');
     if (other) { sugTracker.clear(); return; }
     if (k.code === 'Backspace') { sugTracker.back(); return; }
     const ch = padChar(k);
@@ -3935,8 +3973,12 @@
     sugLearnWords(sugTracker.char(ch));
   }
 
-  // Draws the strip for the word now
+  // Draws the strip for the word now, and the touch bar where there is none
   function sugShow() {
+    sugDraw();
+    if (barRefresh) barRefresh();
+  }
+  function sugDraw() {
     if (jaHook && jaHook.show()) return; // the Japanese input draws the strip
     const why = sugStopReason();
     if (why !== '' && why !== 'modifier') sugTracker.clear(); // Shift for a capital letter keeps the word
@@ -4112,7 +4154,8 @@
     });
     let on = null;       // the pointer that went down on it
     let takenAt = -1e9;
-    b.addEventListener('pointerdown', (ev) => { on = ev.pointerId; });
+    // (a tap aimed at the item of the touch bar that was there before the words)
+    b.addEventListener('pointerdown', (ev) => { on = barDead() ? null : ev.pointerId; if (on === null) takenAt = performance.now(); });
     b.addEventListener('pointercancel', () => { on = null; });
     b.addEventListener('pointerup', (ev) => {
       if (on !== ev.pointerId) return;
@@ -4498,6 +4541,7 @@
     jaMore.hidden = list.length <= 3;
     sugShown = [];
     if (selftest) console.log(`SELFTEST ja shown=${list.length ? Math.min(3, list.length - jaPage * 3) : 0} reading_len=${[...r].length} sel=${jaSel}`);
+    if (barRefresh) barRefresh();
     return true;
   }
 
@@ -4889,8 +4933,9 @@
       scBar.append(el);
     }
     const was = scBar.hidden;
-    scBar.hidden = !mine.length;
+    scBar.hidden = !mine.length || (barOn && !!nbActive); // (they are in the touch bar then)
     if (was !== scBar.hidden || mine.length) queueLayout();
+    if (barRefresh) barRefresh();
 
     scList.textContent = '';
     mine.forEach((b, i) => {
@@ -4965,6 +5010,228 @@
   });
   $('sc-back').addEventListener('click', (ev) => { ev.stopPropagation(); showTab('settings', false); });
   I.onChange(() => showShortcuts());
+
+  // ---------------- Touch bar (2027-01-01; the rules are in web/touchbar.js) ----------------
+  // In the strip over the own keyboard, where the words are while there are some. Its keys are sent as the key row's are
+  const TB = window.Y2TouchBar;
+  const barEl = $('nb-bar'), escEl = $('nb-esc'), tbOn = $('tb-on'), tbAdd = $('tb-add'), tbList = $('tb-list');
+  // Drawn for this program (24 x 24, lines)
+  const SPEAKER = 'M4 10v4h3l5 4V6l-5 4z';
+  const MOUSE = 'M12 3a5 5 0 0 1 5 5v8a5 5 0 0 1-10 0V8a5 5 0 0 1 5-5zM7 10h10M12 3v7';
+  const ICONS = {
+    left: MOUSE,
+    right: MOUSE,
+    copy: 'M9 8h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM5 16V5a1 1 0 0 1 1-1h9',
+    cut: 'M8.5 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM20.5 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM7.5 16 17 4M16.5 16 7 4',
+    paste: 'M9 5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3M9 3.5h6v3H9zM12 10v6M9.5 13.5 12 16l2.5-2.5',
+    undo: 'M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-4',
+    redo: 'M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h4',
+    find: 'M16.5 10.5a6 6 0 1 1-12 0 6 6 0 0 1 12 0zM15 15l5 5',
+    switch: 'M4 5h11v8H4zM19 10v9H8M16.5 12.5 19 10l2.5 2.5',
+    overview: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z',
+    play: 'M5 6v12l8-6zM16 6v12M20 6v12',
+    volume: SPEAKER + 'M15 9.5a4 4 0 0 1 0 5M17.5 7a8 8 0 0 1 0 10',
+    mute: SPEAKER + 'M16 10l4 4M20 10l-4 4',
+  };
+  function barIcon(id) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', ICONS[id]);
+    svg.append(path);
+    return svg;
+  }
+
+  let barFlow = TB.createFlow({ now: () => performance.now() });
+  let barTimer = 0, barSig = '', barDrawn = '', barSelected = false, barDownAt = -Infinity;
+  const barPress = new Map(); // pointer id -> { b, item, slide, out }
+  const barMine = () => (hostPlatform && keyset ? shortcuts[gestOS()] : []);
+
+  function barButton(item, before) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.dataset.item = item.id;
+    b._item = item;
+    b.className = item.group + (before && before !== item.group ? ' first' : '');
+    if (item.key) { b.textContent = item.key.label; return b; }
+    if (item.button) { // a mouse, its button filled, and the word as below the keys
+      const mouse = barIcon(item.id), fill = mouse.firstChild.cloneNode();
+      fill.setAttribute('d', item.button === 1 ? 'M12 3a5 5 0 0 0-5 5v2h5z' : 'M12 3a5 5 0 0 1 5 5v2h-5z');
+      fill.setAttribute('fill', 'currentColor');
+      mouse.append(fill);
+      b.append(mouse, I.t(item.button === 1 ? 'Left' : 'Right'));
+      return b;
+    }
+    if (item.own !== undefined) { const s = barMine()[item.own]; b.textContent = s.name || scLabel(s); b.setAttribute('aria-label', `${b.textContent} (${scLabel(s)})`); return b; }
+    b.setAttribute('aria-label', I.text(TB.byId(item.id).name));
+    if (item.group === 'sound') { // it is the computer's sound, not this device's
+      const pc = document.createElement('small');
+      pc.textContent = 'PC';
+      if (item.id === 'volume') {
+        const mid = document.createElement('span');
+        mid.append(barIcon(item.id), pc);
+        b.append('\u2212', mid, '+');
+        b.classList.add('volume');
+        return b;
+      }
+      b.append(barIcon(item.id), pc);
+      return b;
+    }
+    b.append(barIcon(item.id));
+    return b;
+  }
+  // A finger that is down when other things come presses nothing (the F key whose page goes is kept until it is let go)
+  function barDrop() {
+    for (const [id, p] of barPress) if (p.b !== escEl) { p.b.classList.remove('down'); barPress.delete(id); }
+  }
+  barRefresh = () => {
+    const on = barOn && !!nbActive;
+    const own = barMine();
+    if (scBar.hidden !== (!own.length || on)) { scBar.hidden = !scBar.hidden; queueLayout(); }
+    if (!on) {
+      clearTimeout(barTimer);
+      barDrop();
+      barPress.clear();
+      barFlow = TB.createFlow({ now: () => performance.now() });
+      barSig = barDrawn = '';
+      barSelected = false;
+      barEl.hidden = escEl.hidden = true;
+      barEl.textContent = '';
+      sugEl.classList.remove('bar');
+      return;
+    }
+    escEl.hidden = !barKeys;
+    if (barKeys) {
+      const k = barKeys[0], st = k.kind === 'mod' && softMods ? softMods.state(k.mod) : 'off';
+      escEl.textContent = k.label;
+      escEl.dataset.state = st;
+      escEl._item = { id: 'esc', group: 'esc', key: k };
+    }
+    const reading = !jaRead.hidden;
+    const fHeld = [...barPress.values()].some((p) => p.item.group === 'fkey');
+    barFlow.set(TB.kindOf({ scene, fn: !!barKeys && (bigPage === 'fn' || fHeld), click: !nbClick.hidden, words: reading || sugShown.length > 0 }), reading ? 'ja' : sugShown.length ? 'en' : '');
+    barDraw();
+  };
+  function barDraw() {
+    clearTimeout(barTimer);
+    let s = barFlow.state();
+    const items = s.kind === 'fn' ? (barKeys || []).filter((k) => /^F\d+$/.test(k.code || '')).map((key) => ({ id: key.code, group: 'fkey', key }))
+      : s.kind === 'click' ? [{ id: 'left', group: 'click', button: 1 }, { id: 'right', group: 'click', button: 2 }]
+      : s.kind === 'idle' ? TB.idleItems({ chosen: barItems, selected: barSelected, apps: barApps, own: barMine() }) : [];
+    const words = s.kind === 'words' || s.kind === 'blank';
+    const sig = JSON.stringify([s.kind, I.lang(), items.map((i) => i.id), items.some((i) => i.own !== undefined) ? barMine() : 0, hostPlatform]);
+    if (sig !== barSig) {
+      if (barSig && barDrawn === s.kind) { barFlow.touch(); s = barFlow.state(); }
+      barSig = sig;
+      barDrawn = s.kind;
+      barDrop();
+      barEl.replaceChildren(...items.map((it, i) => barButton(it, i ? items[i - 1].group : '')));
+      barEl.scrollLeft = 0;
+      if (selftest) console.log(`SELFTEST bar ${s.kind} ${items.map((i) => i.id).join(',')}`);
+    }
+    barEl.hidden = words;
+    sugEl.classList.toggle('bar', !words);
+    barEl.classList.toggle('dead', s.dead);
+    if (s.next) barTimer = setTimeout(barDraw, Math.ceil(s.next) + 1);
+  }
+  barDead = () => barOn && !!nbActive && barFlow.state().dead;
+  barSelect = (on) => { if (on !== barSelected) { barSelected = on; if (barOn && nbActive) barDraw(); } };
+
+  function barSend(codes) {
+    sugTracker.clear();
+    sendSoft(softMods.combo(codes), 'softkey');
+    showModStates();
+  }
+  function barAct(item, x, b) {
+    if (!softMods) return;
+    if (item.key) { bigUsed = true; onKeyPad({ t: 'key', key: item.key }); return; } // as the key that it is
+    if (item.own !== undefined) { const s = barMine()[item.own]; if (s) barSend(s.codes); return; }
+    const it = TB.byId(item.id);
+    if (it.slide) { const r = b.getBoundingClientRect(); barSend([it.slide[x < r.left + r.width / 2 ? 0 : 1]]); return; }
+    barSend(it.keys[gestOS()]);
+    if (item.id === 'cut' || item.id === 'paste') barSelect(false);
+  }
+  const barOver = (b, ev) => {
+    const r = b.getBoundingClientRect(), d = TB.LEAVE_PX;
+    return ev.clientX >= r.left - d && ev.clientX <= r.right + d && ev.clientY >= r.top - d && ev.clientY <= r.bottom + d;
+  };
+  for (const el of [barEl, escEl]) {
+    el.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault(); // the focus stays where it is
+      barDownAt = performance.now();
+      const b = ev.target.closest('button');
+      if (!b || !b._item || ev.button > 0 || (el === barEl && barFlow.state().dead)) return;
+      if (b._item.button) { // down until the finger lifts, wherever that is: to drag with another one
+        attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
+        clickBarDown(ev, b._item.button);
+        return;
+      }
+      const slides = b._item.id === 'volume';
+      if (slides) b.setPointerCapture(ev.pointerId);
+      barPress.set(ev.pointerId, { b, item: b._item, slide: slides ? TB.createSlide(ev.clientX) : null, out: false });
+      b.classList.add('down');
+    });
+    el.addEventListener('pointermove', (ev) => {
+      const p = barPress.get(ev.pointerId);
+      if (!p) return;
+      if (p.slide) {
+        const n = p.slide.move(ev.clientX);
+        for (let i = 0; i < Math.min(10, Math.abs(n)); i++) barSend([TB.byId('volume').slide[n < 0 ? 0 : 1]]);
+        return;
+      }
+      p.b.classList.toggle('down', barOver(p.b, ev));
+    });
+    const end = (ev, ok) => {
+      const p = barPress.get(ev.pointerId);
+      if (!p) return;
+      barPress.delete(ev.pointerId);
+      barDownAt = performance.now();
+      p.b.classList.remove('down');
+      if (ok && !(p.slide && p.slide.moved()) && barOver(p.b, ev)) attempt('notebook', () => barAct(p.item, ev.clientX, p.b));
+      if (p.item.group === 'fkey') barRefresh(); // the page may have gone meanwhile
+    };
+    el.addEventListener('pointerup', (ev) => end(ev, true));
+    el.addEventListener('pointercancel', (ev) => end(ev, false)); // also when the bar begins to scroll
+    el.addEventListener('click', (ev) => { // without a finger: a screen reader
+      const b = ev.target.closest('button');
+      if (b && b._item && !b._item.button && performance.now() - barDownAt > 1000) attempt('notebook', () => barAct(b._item, ev.clientX, b));
+    });
+  }
+
+  // Its settings, in the panel of the buttons
+  function barSave() {
+    try { localStorage.setItem(NB_BAR_KEY, JSON.stringify({ on: barOn, items: barItems })); } catch (_) { /* private mode */ }
+    showBarSettings();
+    showShortcuts();
+    padWindow = '';
+    queueLayout();
+  }
+  function showBarSettings() {
+    tbOn.checked = barOn;
+    const name = (id) => I.text(TB.byId(id).name);
+    tbAdd.replaceChildren(...[['', I.t('Add…')], ...TB.IDS.filter((id) => !barItems.includes(id)).map((id) => [id, name(id)])].map(([v, text]) => {
+      const o = document.createElement('option'); o.value = v; o.textContent = text; return o;
+    }));
+    tbList.replaceChildren(...barItems.map((id, i) => {
+      const row = document.createElement('div'), text = document.createElement('span');
+      text.textContent = name(id);
+      const first = rowButton('\u2191'), del = rowButton('\u2715');
+      first.setAttribute('aria-label', I.t('Move forward'));
+      first.disabled = i === 0;
+      first.addEventListener('click', (ev) => { ev.stopPropagation(); barItems = TB.move(barItems, id); barSave(); });
+      del.setAttribute('aria-label', I.t('Remove'));
+      del.addEventListener('click', (ev) => { ev.stopPropagation(); barItems = TB.toggle(barItems, id); barSave(); });
+      row.append(text, first, del);
+      return row;
+    }));
+    tbAdd.hidden = tbList.hidden = !barOn;
+  }
+  tbOn.addEventListener('change', () => { barOn = tbOn.checked; barSave(); });
+  tbAdd.addEventListener('change', () => { if (tbAdd.value) { barItems = TB.toggle(barItems, tbAdd.value); barSave(); } });
+  I.onChange(() => showBarSettings());
+  showBarSettings();
   showShortcuts();
 
   // ---- fingers on the bottom part ----
@@ -5344,7 +5611,7 @@
     // and tells what is wrong with them, the keys and what they type, and the widths of the letters and of all keys.
     let bigWas = null;
     // kind: the keys to draw, 'big' or one of the Mac's
-    window.__y2SelftestKeysDefault = (v) => { keysDefault = v; queueLayout(); return 'ok'; };
+    window.__y2SelftestKeysDefault = (v) => { keysDefault = v; barOn = v !== 'full'; if (barRefresh) barRefresh(); queueLayout(); return 'ok'; };
     window.__y2SelftestBig = (platform, layout, page, ja, kind = 'big') => {
       const c = nbWidth();
       if (!bigWas) bigWas = [hostPlatform, window.Y2KeyInput.hostLayout(), I.lang(), nbKeys[c], c, jaOn];

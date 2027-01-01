@@ -14,6 +14,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - The own keyboard has its special keys where a Mac has them, also on a phone, where the letters are big. You can swap Control and Caps Lock
   with one press, and choose what each special key does ("Special keys…" in the Settings tab). The keyboard of earlier versions is still
   there: choose "Full keyboard" for "Keys" in the Settings tab. If you chose the full keyboard or the big keys before, nothing changes
+- A touch bar above the own keyboard: buttons with pictures for copy, paste, the previous app, all windows, play or pause and the volume of
+  the host, where the suggested words are while you type. You choose what is in it, or switch it off, under "Buttons…" in the Settings tab
+  ([Changing server settings](docs/SETTINGS.md))
 
 ## 0.2.0-rc.1
 
