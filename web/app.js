@@ -891,7 +891,7 @@
   }
 
   function sendInput(obj) {
-    if (interrupted || (pageZoomed && obj.t !== 'release_all')) {
+    if (interrupted || (obj.t !== 'release_all' && heldNow())) {
       countSent('input', obj.t, false);
       return false;
     }
@@ -920,6 +920,11 @@
   kf.form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (kfBusy) { kf.input.value = ''; return; }
+    if (heldNow()) {
+      kf.input.value = '';
+      setStatus(kf.status, msg('Not sent: the page is zoomed'), 'bad');
+      return;
+    }
     kfBusy = true;
     kf.send.disabled = true;
     releaseAll('keyfield'); // release keys still held down (Shift and so on) first
@@ -1326,25 +1331,37 @@
   // connection starts again. Nothing gentler helped in Safari: not limits in the viewport meta element, not the focus in a
   // field with large text. After a reload() the page is zoomed again
   const pageFit = $('page-fit');
+  const fitPlace = () => window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
   function showPageFit() {
-    const p = window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
+    const p = fitPlace();
+    holdForZoom(!!p);
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
-    holdForZoom(!!p);
   }
   // In Safari a tap in a zoomed page is not where the finger is: the pointer came out to the left and above it. So while the
   // button is there, neither the pointer nor the keys reach the computer (sendInput, sendMotionNow), and what is held down
-  // is released. At the start of the page nothing was sent yet, and there is nothing to release
+  // is released. At the start of the page nothing was sent yet, and there is nothing to release.
+  // heldHook (set below, once the parts that it uses are there): a paste that is under way leaves its key to the user, and
+  // a reading composed meanwhile is dropped, so that nothing of it arrives later
+  let heldHook = null;
   function holdForZoom(on) {
     if (on === pageZoomed) return;
     pageZoomed = on;
     if (inputDirty || !on) releaseAll('page zoom');
+    if (heldHook) heldHook(on);
     if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
   }
+  // heldNow looks at the zoom itself as well: the browser may tell about it only later (resize, scroll)
+  function heldNow() {
+    if (!pageZoomed && fitPlace()) showPageFit();
+    return pageZoomed;
+  }
   if (window.visualViewport) {
-    // In the next frame: while the device is turned, the two widths may change one after the other
+    // In the next frame: while the device is turned, the two widths may change one after the other. Only the input is
+    // held at once
     let queued = false;
     const later = () => {
+      if (fitPlace()) holdForZoom(true);
       if (queued) return;
       queued = true;
       requestAnimationFrame(() => { queued = false; showPageFit(); });
@@ -4196,6 +4213,7 @@
       return true;
     },
     commitNow: () => { if (jaStopReason() === '') jaCommitNow(); },
+    drop: () => { if (jaComposing()) { jaDrop(); jaShow(); } },
     beforeInput(obj) {
       if (jaSending || obj.src === 'ja' || !jaComposing()) return;
       if (obj.t === 'release_all') { jaDrop(); jaShow(); return; }
@@ -4713,6 +4731,11 @@
     noteError,
   });
   clipRender = clip.render;
+  heldHook = (on) => {
+    clip.held(on);
+    if (jaHook) jaHook.drop();
+  };
+  if (pageZoomed) heldHook(true);
   selftestSetup.push(() => {
     // The state the page started with (it was set up before the self-test was known to be on)
     console.log(`SELFTEST hud details=${hudDetails.hidden ? 'closed' : 'open'} (restored)`);
