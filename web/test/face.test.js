@@ -247,7 +247,7 @@ test('the time after a slide is what was chosen, and "stay" lasts until it is en
 test('beside a finger that moves the pointer, another one that taps clicks', () => {
   let t = 0, keys = true;
   const out = [];
-  const tp = T.createTrackpad({ now: () => t, aside: () => keys, emit: (a) => out.push(a.t === 'move' ? `move ${a.dx},${a.dy}` : a.t === 'button' ? `b${a.b}` : a.t) });
+  const tp = T.createTrackpad({ now: () => t, aside: (id) => keys && id === 2, emit: (a) => out.push(a.t === 'move' ? `move ${a.dx},${a.dy}` : a.t === 'button' ? `b${a.b}` : a.t) });
   const tap = (ms, dx) => { tp.down(2, 200, 0); tp.move(1, 21, 0); t += ms; if (dx) tp.move(2, 200 + dx, 0); tp.up(2); };
   tp.down(1, 0, 0, 'slid'); tp.move(1, 20, 0);
   out.length = 0;

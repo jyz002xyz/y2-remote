@@ -383,8 +383,8 @@
   const SWIPE_DIST = 40; // CSS px: four fingers moving this far is a swipe
   // The three-finger tap follows the setting (as above, a 'gesture' has no position here); what a swipe does is up to the
   // caller, which has the settings.
-  // opts.aside says whether a tap beside a finger that moves the pointer is a click: on the keys, where a finger rests after
-  // its slide. On the trackpad itself it may be the palm.
+  // opts.aside(id) says whether a tap of this finger, beside one that moves the pointer, is a click: on the keys. On the
+  // trackpad itself it may be the palm.
   function createTrackpad(opts) {
     const emit = opts.emit;
     const besides = opts.aside || (() => false);
@@ -427,7 +427,7 @@
         touches.set(id, { x, y });
         giveUp();
         return;
-      } else if (mode === 'one' && moved && besides()) {
+      } else if (mode === 'one' && moved && besides(id)) {
         mode = 'aside';
         aside = { id, t: now(), x, y, far: 0 };
       } else if (mode !== 'done') {

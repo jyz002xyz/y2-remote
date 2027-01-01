@@ -3219,7 +3219,10 @@
   const AFTER = window.Y2Touch.AFTER_SLIDE_MS;
   const cleanAfter = (v) => (typeof v === 'string' && Object.hasOwn(AFTER, v) ? v : 'normal');
   let nbAfter = 'normal';
-  const afterSlide = window.Y2Touch.createAfterSlide({ now: () => performance.now(), keep: () => AFTER[nbAfter] });
+  // "Until ⌨ is pressed" needs a ⌨ that can be pressed: where the trackpad is too low for the buttons, it is the usual time
+  const CLICK_BAR_MIN = 40; // CSS px
+  const afterNow = () => (nbAfter === 'stay' && nbPad.clientHeight < CLICK_BAR_MIN ? 'normal' : nbAfter);
+  const afterSlide = window.Y2Touch.createAfterSlide({ now: () => performance.now(), keep: () => AFTER[afterNow()] });
   try { nbAfter = cleanAfter(localStorage.getItem(NB_AFTER_KEY)); } catch (_) { /* private mode */ }
   nbAfterSel.value = nbAfter;
   nbAfterSel.addEventListener('change', () => {
@@ -3256,6 +3259,7 @@
   // does nothing more, and another one beside it types). What was held down for them is let go, and it stays so afterwards
   function endSlides() {
     afterSlide.end();
+    afterMore = 0;
     clickMore = -Infinity;
     clickBarReset();
     for (const id of [...slidIds]) {
@@ -3292,7 +3296,8 @@
   const nbClick = $('nb-click');
   const nbLeft = $('nb-left');
   const CLICK_GONE_MS = 400;
-  let clickHeld = 0;             // the button held there (bits as in sendButtons)
+  let clickHeld = 0;             // the button held there (bits as in sendButtons),
+  let clickBy = null;            // and the finger that holds it: once it was let go, that finger does nothing more
   let clickMore = -Infinity;     // the buttons stay until then
   let clickGone = -Infinity;     // when they went away,
   let clickBottom = 0;           // and how far down they were (they are as wide as the trackpad)
@@ -3323,6 +3328,7 @@
     }
     if (clickHeld) return; // one at a time
     clickHeld = b;
+    clickBy = ev.pointerId;
     padTouches.set(ev.pointerId, 'click');
     ev.target.classList.add('down');
     sendMotionNow();
@@ -3334,16 +3340,18 @@
     for (const b of nbClick.querySelectorAll('.down')) b.classList.remove('down');
     if (!clickHeld) return;
     clickHeld = 0;
+    clickBy = null;
     sendButtons(0);
   }
-  function clickBarUp() {
-    if (!clickHeld) return; // it was let go already (endSlides)
+  function clickBarUp(id) {
+    if (id !== clickBy) return;
     sendMotionNow();
     clickBarReset();
     // A click was made: what follows is typing, unless the person chose to switch back themselves
-    if (nbAfter !== 'stay') {
+    const after = afterNow();
+    if (after !== 'stay') {
       afterSlide.end();
-      clickMore = performance.now() + AFTER[nbAfter];
+      clickMore = performance.now() + AFTER[after];
     }
     showPale();
   }
@@ -3357,7 +3365,7 @@
     if (ms > 10000 || keysOnlyType() || afterMore <= 0) return;
     afterMore--;
     // keep, the time chosen, tells a touch just before the keys typed again from one just after (0: until ⌨)
-    afterNotes.push({ ms, what, keep: nbAfter === 'stay' ? 0 : AFTER[nbAfter] });
+    afterNotes.push({ ms, what, keep: afterNow() === 'stay' ? 0 : AFTER[afterNow()] });
     if (afterNotes.length > AFTER_NOTES) afterNotes = afterNotes.slice(-AFTER_NOTES);
   }
 
@@ -4312,6 +4320,8 @@
   function jaSetFlick(on) {
     jaCommitNow();
     jaFlick = on;
+    endSlides(); // on the 12 keys a slide is a flick
+    showPale();
     try { localStorage.setItem(JA_FLICK_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ }
     if (selftest) console.log(`SELFTEST ja layout=${on ? 'flick' : 'qwerty'}`);
     jaShow();
@@ -4439,7 +4449,7 @@
   let lifting = false;    // liftSlid is at it
   // A click made anywhere else, on the video or on the trackpad below the keys, is the click that the keys waited for
   clickedElsewhere = () => {
-    if (lifting || clickHeld || slidIds.size > 0 || nbAfter === 'stay' || afterSlide.left() === 0) return;
+    if (lifting || clickHeld || slidIds.size > 0 || afterNow() === 'stay' || afterSlide.left() === 0) return;
     afterSlide.end();
     showPale();
   };
@@ -4485,7 +4495,7 @@
     }
   }
   const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref,
-    aside: () => slidIds.size > 0 });
+    aside: (id) => slidIds.has(id) });
   for (const t of ['focus', 'blur']) kf.input.addEventListener(t, () => showPale()); // the keys only type into it
   padReset = () => { padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); clickMore = -Infinity; clickBarReset(); showPale(); };
   // liftSlid lifts a finger that touched the keys and is on the trackpad, and says what the next touch on them is
@@ -4497,7 +4507,7 @@
     lifting = true;
     trackpad.up(id);
     lifting = false;
-    if (padClicked && nbAfter !== 'stay') clickMore = performance.now() + AFTER[nbAfter];
+    if (padClicked && afterNow() !== 'stay') clickMore = performance.now() + AFTER[afterNow()];
     if (trackpad.size() === 0 && !clickHeld) {
       afterSlide.lifted(padClicked ? 'click' : moved ? 'slide' : '', x, y, far);
       if (!padClicked && moved && far >= window.Y2Touch.SLIDE_CLICK_PX) { afterFrom = performance.now(); afterMore = 3; }
@@ -4796,6 +4806,7 @@
     // with it, and shortly after a slide a tap clicks
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
+    if (afterSlide.left() === Infinity && afterNow() !== 'stay') afterSlide.end(); // the window got lower: no ⌨ any more
     const slid = onKeys && !mouse && !keysOnlyType() && (slidIds.size > 0 || clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY));
     if (onKeys && slidIds.size === 0) noteAfter(slid ? (afterSlide.again() ? 'again' : 'click') : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
     if (onKeys && !slid) {
@@ -4832,7 +4843,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       if (where === 'click') {
-        clickBarUp();
+        clickBarUp(ev.pointerId);
       } else if (where === 'kbd') {
         if (type === 'pointerup') keyPad.up(ev.pointerId, ev.clientX, ev.clientY);
         else keyPad.cancel(ev.pointerId);

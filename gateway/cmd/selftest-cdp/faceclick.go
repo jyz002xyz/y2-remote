@@ -314,6 +314,38 @@ func faceClicks(ctx context.Context, cdp *client, lines <-chan string, set func(
 	if err := typeT("kept on, after ⌨"); err != nil {
 		return err
 	}
+	// Where the trackpad is too low for ⌨, nothing could end it: then it ends by itself, after the usual time
+	low := func(on bool) error {
+		js := `document.getElementById('nb-pad').style.removeProperty('max-height')`
+		if on {
+			js = `document.getElementById('nb-pad').style.setProperty('max-height', '24px', 'important')`
+		}
+		_, err := evaluate(ctx, cdp, js+`, 'ok'`)
+		return err
+	}
+	if err := slide(); err != nil {
+		return err
+	}
+	for _, when := range []string{"which got low after the slide", "which was low before it"} {
+		if err := low(true); err != nil {
+			return err
+		}
+		if when == "which was low before it" {
+			time.Sleep(400 * time.Millisecond)
+			if err := slide(); err != nil {
+				return err
+			}
+			if err := expect(ctx, lines, []check{{"[face] kept on, without room for ⌨: the time is up", regexp.MustCompile(`^SELFTEST notebook keys-again`)}}); err != nil {
+				return err
+			}
+		}
+		if err := typeT("kept on, with a trackpad " + when); err != nil {
+			return err
+		}
+		if err := low(false); err != nil {
+			return err
+		}
+	}
 	if err := set("nb-after", "normal"); err != nil {
 		return err
 	}
@@ -389,14 +421,64 @@ func faceClicks(ctx context.Context, cdp *client, lines <-chan string, set func(
 		if err := expectBefore(ctx, lines, "[face] in a password field, "+what+": T of another finger is a key", keyEcho("KeyT", "down", ""), buttonEcho); err != nil {
 			return err
 		}
-		if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
-			return err
-		}
-		if err := expectNone(ctx, lines, "[face] and the first finger lifts without a click", buttonEcho, 200*time.Millisecond); err != nil {
-			return err
-		}
-		if err := scene("normal"); err != nil {
-			return err
+		if held {
+			// Back at the usual keys, that finger is still there. It must not let go what another one holds by then
+			if err := scene("normal"); err != nil {
+				return err
+			}
+			time.Sleep(600 * time.Millisecond)
+			if err := inTime("the start of a slide", holdLimit, func() (halfway time.Duration, err error) {
+				t0 := time.Now()
+				for i := 0; i <= 8; i++ {
+					typ := "touchMove"
+					if i == 0 {
+						typ = "touchStart"
+					}
+					if err := touches(ctx, cdp, typ, map[int][2]float64{1: still, 2: {tx + 8*float64(i), ty}}); err != nil {
+						return 0, err
+					}
+					if i == 4 {
+						halfway = time.Since(t0)
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				return halfway, touches(ctx, cdp, "touchEnd", map[int][2]float64{2: {tx + 64, ty}})
+			}); err != nil {
+				return err
+			}
+			right, err := wantClickBar(ctx, cdp, 2, "after a slide beside a finger that was there before", true)
+			if err != nil {
+				return err
+			}
+			drainLines(ctx, lines, 100*time.Millisecond)
+			if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: still, 2: right}); err != nil {
+				return err
+			}
+			if err := expect(ctx, lines, []check{{"[face] another finger holds the right button", rightEcho}}); err != nil {
+				return err
+			}
+			if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{1: still}); err != nil {
+				return err
+			}
+			if err := expectNone(ctx, lines, "[face] the finger from before lifts: the right button stays down", buttonEcho, 200*time.Millisecond); err != nil {
+				return err
+			}
+			if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+				return err
+			}
+			if err := expect(ctx, lines, []check{{"[face] the right button is let go", freeEcho}}); err != nil {
+				return err
+			}
+		} else {
+			if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+				return err
+			}
+			if err := expectNone(ctx, lines, "[face] and the first finger lifts without a click", buttonEcho, 200*time.Millisecond); err != nil {
+				return err
+			}
+			if err := scene("normal"); err != nil {
+				return err
+			}
 		}
 		if err := typeT("back from the password field, " + what); err != nil {
 			return err
