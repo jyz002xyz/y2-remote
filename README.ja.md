@@ -81,7 +81,7 @@ sudo apt install ./y2-remote_<version>_amd64.deb
 次のものがインストールされます。
 
 - `/usr/bin/y2-remote-gateway`（ゲートウェイ）と `/usr/libexec/y2-remote/`（helper-linux と y2-capture）
-- ユーザーユニット `/usr/lib/systemd/user/y2-remote-{gateway,helper}.service`。**自動では有効になりません**
+- ユーザーユニット `/usr/lib/systemd/user/y2-remote-{gateway,helper,shell}.service`。**自動では有効になりません**
 - 設定ファイルのサンプル `/etc/y2-remote/gateway.conf` と `helper.conf`。すべての行がコメントアウトされています
 - システムグループ `y2-remote-tls` と、証明書用のディレクトリ `/etc/y2-remote/tls/`（0750）
 - 準備中の apt リポジトリの公開鍵 `/usr/share/keyrings/y2-remote.asc`（自分でリポジトリを追加するまで**使用しません**）
