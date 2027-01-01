@@ -389,13 +389,20 @@ check("button presses", tot.get("buttons", 0), buttons)
 check("wheel", tot.get("wheels", 0), wheels)
 # The field that sends keystrokes: only the number of sends (keyfield_sends) is recorded, not the character and key
 # counts (2026-12-18). The number of sends must match the client's "SELFTEST keyfield ok" lines. Each send types
-# "aB@:_" and Enter (8 presses)
-sends_ok = sum(1 for l in open(sys.argv[3]) if "SELFTEST keyfield ok" in l)
-check("sends of the keystroke field", tot.get("keyfield_sends", 0), sends_ok)
+# "aB@:_" and Enter (8 presses). One more send is stopped on its way by a page zoom (selftest-cdp pagehold.go): it types
+# only 9s, and nothing else does, so the mock helper's record tells how many were pressed
+cdp = open(sys.argv[3]).read().splitlines()
+sends_ok = sum(1 for l in cdp if "SELFTEST keyfield ok" in l)
+sends_stopped = sum(1 for l in cdp if "✔ [page zoom] sending a password stops" in l)
+stopped_keys = sum(1 for l in mock if l.startswith("KEY Digit9 down"))
+if (sends_stopped > 0) != (stopped_keys > 0) or stopped_keys >= 128 * max(1, sends_stopped):
+    print("  ✘ [counts] %d sends of the keystroke field were stopped, with %d keys pressed" % (sends_stopped, stopped_keys), file=sys.stderr)
+    ok = False
+check("sends of the keystroke field", tot.get("keyfield_sends", 0), sends_ok + sends_stopped)
 if sends_ok < 1:
     print("  ✘ [counts] no sends of the keystroke field", file=sys.stderr)
     ok = False
-check("keys (presses, excluding the keystroke field)", tot.get("keys", 0), keys_down - 8 * sends_ok)
+check("keys (presses, excluding the keystroke field)", tot.get("keys", 0), keys_down - 8 * sends_ok - stopped_keys)
 bad_keys = sorted({k for r in recs for k in r.get("input", {}) if k.startswith("keyfield") and k != "keyfield_sends"})
 if bad_keys or "keyfield_keys" in raw or "keyfield_chars" in raw:
     print("  ✘ [counts] the audit log has key or character counts of the keystroke field: %s" % bad_keys, file=sys.stderr)

@@ -126,7 +126,7 @@ func (z zoomHold) unannounced() error {
 func (z zoomHold) password() error {
 	if _, err := evaluateAwait(z.ctx, z.cdp, `(async () => {
 	  const i = document.getElementById('kf-input'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
-	  i.value = 'o'.repeat(128);
+	  i.value = '9'.repeat(128); // no other check types a 9: selftest-chrome.sh counts these presses by it
 	  i.form.requestSubmit();
 	  await wait(200);
 	  Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 });
