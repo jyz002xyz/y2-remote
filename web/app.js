@@ -602,6 +602,7 @@
       $('nb-auto-row').hidden = !(m.connected && m.text_field === true);
       autoAsk(false);
       if (m.connected) {
+        const keysWere = padHost();
         hostPlatform = typeof m.platform === 'string' ? m.platform : '';
         showGestures(); // the settings of this OS
         if (window.Y2KeyInput) window.Y2KeyInput.setHostPlatform(hostPlatform);
@@ -615,6 +616,8 @@
         applyHostLayout(m.host_layout_info);
         if (keyrowReady) buildKeyrow(); // labels for the host's OS (also when no layout came)
         showShortcuts();
+        if (!$('tab-keymap').hidden) showKeyMap(); // those of this OS
+        if (nbActive && keysWere && padHost() !== keysWere) guard.moved('all'); // other keys under the fingers now
       } else {
         // The gateway runs permanently (decided 2026-12-15), so a missing helper usually means that no headless session
         // is running on the host (for example, someone is logged in locally)
@@ -2860,6 +2863,9 @@
     if (clipRender) clipRender(); // the clipboard row says when copies from the host are paused (locked, unknown)
     if (sugRefresh && scene !== prev) sugRefresh(); // no suggestions outside the normal scene
     if (padReset && scene !== prev) showPale(); // the keys only type there
+    if (padReset && scene !== 'normal' && scene !== prev && capsOdd) {
+      showToast(msg('Caps Lock may still be on at the host. In a password, capital and small letters can be swapped then'), TOAST_MS, 'caps');
+    }
     // The lock that ended screen sharing is reported after capture_closed: now the notice can say so
     if (captureClosed && scene === 'locked' && prev !== 'locked') {
       showCaptureClosed(K.captureClosedNotice(captureClosedReason, scene));
@@ -3189,10 +3195,14 @@
   const nbKeys = { narrow: null, wide: null };
   const NB_KEYS = ['auto', 'mac-jp', 'mac-us', 'big', 'full'];
   let keysDefault = 'auto'; // (the self-test has another one)
-  const beforeBig = { narrow: null, wide: null }; // what A− goes back to
+  const NB_BEFORE_KEY = 'y2-remote.notebook.before-big.'; // + narrow | wide
+  const beforeBig = { narrow: null, wide: null }; // what A− goes back to, kept like the choice
   let bigPage = 'abc';   // the page of the big and the Mac's keys: 'abc' | 'num' | 'sym' | 'fn'
   let bigFrom = null;    // a finger is on a page key: the page shown before it
-  let bigUsed = false;   // ... and another one has typed since
+  let bigUsed = false;   // ... and another one has touched a key since
+  let padRedrawn = null; // tells the key pad that the keys were drawn again
+  let padWindow = '';    // the window's size when the keys were laid out last; '': the keyboard has just been opened
+  let mapDrawnFor = '';  // the keys for which "Special keys" was drawn
   let padBig = false;    // the big keys are drawn
   let padMac = '';       // the Mac's keys are drawn: 'wide' or 'narrow'
   let padFlat = false;   // the rows are too low for arrows half as high
@@ -3201,6 +3211,8 @@
     for (const c of Object.keys(nbKeys)) {
       const v = localStorage.getItem(NB_KEYS_KEY + c);
       if (NB_KEYS.includes(v)) nbKeys[c] = v;
+      const b = localStorage.getItem(NB_BEFORE_KEY + c);
+      if (NB_KEYS.includes(b) && b !== 'big') beforeBig[c] = b;
     }
   } catch (_) { /* private mode */ }
   const nbWidth = () => window.Y2Layout.widthClass(window.innerWidth);
@@ -3218,12 +3230,18 @@
     I.setText(nbKeysStatus, nbWidth() === 'wide' ? msg('(wide window)') : msg('(narrow window)'));
     nbSize.textContent = big ? 'A\u2212' : 'A+';
     nbSize.setAttribute('aria-label', big ? I.t('Smaller keys') : I.t('Big keys'));
+    if (!$('tab-keymap').hidden && mapDrawnFor !== keysKind()) showKeyMap(); // (what these keys can have)
   }
+  // Nothing kept: the big keys were chosen in a version before the Mac's keys, when A− led to the full keyboard
+  const smallerKeys = () => beforeBig[nbWidth()] || beforeBig[nbWidth() === 'wide' ? 'narrow' : 'wide'] || 'full';
   function chooseKeys(v) {
     if (!NB_KEYS.includes(v)) return;
     if (v === 'big' && !keysAreBig()) beforeBig[nbWidth()] = keysKind();
     nbKeys[nbWidth()] = v;
-    try { localStorage.setItem(NB_KEYS_KEY + nbWidth(), v); } catch (_) { /* private mode */ }
+    try {
+      localStorage.setItem(NB_KEYS_KEY + nbWidth(), v);
+      if (v === 'big' && beforeBig[nbWidth()]) localStorage.setItem(NB_BEFORE_KEY + nbWidth(), beforeBig[nbWidth()]);
+    } catch (_) { /* private mode */ }
     bigPage = 'abc';
     showKeysChoice();
     queueLayout();
@@ -3231,7 +3249,7 @@
   }
   nbKeysSel.addEventListener('change', () => chooseKeys(nbKeysSel.value));
   nbSize.addEventListener('pointerdown', (ev) => ev.preventDefault());
-  nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(keysAreBig() ? beforeBig[nbWidth()] || keysDefault : 'big')));
+  nbSize.addEventListener('click', () => attempt('notebook', () => chooseKeys(keysAreBig() ? smallerKeys() : 'big')));
   showKeysChoice();
 
   // What the special keys do ("Special keys…" in the Settings tab; softkeys.js mapKeys), kept on the device for each OS
@@ -3244,6 +3262,8 @@
     keyMaps[os] = window.Y2SoftKeys.cleanKeyMap(v);
   }
   const keyMap = () => keyMaps[window.Y2SoftKeys.osOf(hostPlatform)];
+  // what of the host decides which keys are drawn ('' before the first connection: nobody aims at those keys yet)
+  const padHost = () => (hostPlatform ? window.Y2SoftKeys.osOf(hostPlatform) + ' ' + window.Y2KeyInput.hostLayout() : '');
 
   // What a slide on the keys does (2026-12-28), kept on the device: it moves the pointer ('pointer', the default), or
   // types a word ('words', swipe typing; the keys are the trackpad while Space is held then). nbGain: under the keys a
@@ -3442,6 +3462,7 @@
       padReset();
       bigPage = 'abc';
       bigFrom = null;
+      padWindow = '';
       if (!split && softMods && softMods.heldBits()) releaseAll('notebook layout left');
       if (selftest) console.log('SELFTEST notebook ' + (split ? 'on source=' + split.source : 'off'));
       if (sugRefresh) sugRefresh();
@@ -3485,7 +3506,16 @@
     sugEl.style.height = p.strip.height + 'px';
     nbKbd.style.height = p.keyboard.height + 'px';
     nbKbd.style.setProperty('--row-h', p.keyboard.rowH + 'px');
-    if (padFlat !== p.keyboard.rowH < FLAT_ROW) { padFlat = !padFlat; if (padMac === 'wide') renderPadKeys(); }
+    if (padFlat !== p.keyboard.rowH < FLAT_ROW) {
+      padFlat = !padFlat;
+      if (padMac === 'wide') {
+        renderPadKeys();
+        // the arrows and the end of Space moved, and not because the person opened the keyboard or turned the device: the
+        // host's picture can have another shape
+        if (padWindow === window.innerWidth + 'x' + window.innerHeight) guard.moved('all');
+      }
+    }
+    padWindow = window.innerWidth + 'x' + window.innerHeight;
     endWithoutBar();
     fitPadLabels();
     const state = `layout=notebook details=${open ? 'open' : 'closed'} stage=${p.stage.width}x${p.stage.height}+${p.stage.top} strip=${p.strip.height} keyboard=${p.keyboard.height} pad=${p.pad.height} source=${split.source}`;
@@ -3579,6 +3609,7 @@
       }
       nbKbd.appendChild(r);
     });
+    if (padRedrawn) padRedrawn();
     showPadMods();
     if (jaHook) jaHook.showKey();
     padFit = '';
@@ -3650,8 +3681,10 @@
     }
   }
 
+  let capsOdd = false; // this keyboard may have left Caps Lock on at the host
   function sendPadKey(k, src) {
     if (!softMods) return;
+    if (k.code === 'CapsLock') capsOdd = !capsOdd;
     if (k.combo) sendSoft(softMods.combo(k.combo), src);
     else sendSoft(softMods.press(k.code, !!k.shift), src);
     showModStates();
@@ -3660,8 +3693,8 @@
 
   // The pages of the big keys. A page key shows its page as soon as it is touched. Lifted there, the page stays;
   // lifted after sliding to a key, that key is typed and the page before it comes back (one digit or symbol without a
-  // second tap). Held while another finger types, the page before it comes back, too. Swipe typing starts on letters
-  // only, so the two do not meet. The modifiers stay as they are.
+  // second tap). Held while another finger touches a key, the page before it comes back, too, whichever of the two lifts
+  // first. Swipe typing starts on letters only, so the two do not meet. The modifiers stay as they are.
   const PAGE_SLIDE_PX = 24;
   let bigTouch = null; // where the finger touched the page key
   function showBigPage(p) {
@@ -3733,6 +3766,8 @@
           bigUsed = false;
           bigTouch = { x: a.x, y: a.y };
           showBigPage(a.key.page);
+        } else if (a.on && a.key.kind !== 'none') {
+          bigUsed = true;
         }
         if (a.key.flick) {
           if (a.on) showFlickGuide(a.key, 'c');
@@ -3747,7 +3782,6 @@
       case 'key':
         if (a.key.kind === 'page') { pageKeyUp(a); break; }
         if (a.key.kind === 'none') break; // switched off ("Special keys")
-        bigUsed = true;
         if (jaHook && jaHook.key(a.key, a.dir)) break; // the Japanese input took it (J1, J2)
         if (a.key.kind === 'mod') {
           sendSoft(softMods.tap(a.key.mod), 'notebook');
@@ -3764,7 +3798,6 @@
         }
         break;
       case 'repeat':
-        bigUsed = true;
         if (jaHook && jaHook.key(a.key)) break;
         sugBeforeKey(a.key);
         sendPadKey(a.key, 'notebook');
@@ -3815,6 +3848,12 @@
   const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
     dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key),
     face: () => { const f = keysFace(); return f === 'slide' && keysOnlyType() ? 'apart' : f; } });
+  padRedrawn = () => keyPad.redrawn((key) => {
+    const b = padButtons.get(key.id);
+    if (!b || b._key.code !== key.code) return false;
+    b.classList.add('down');
+    return true;
+  });
 
   // ---- Word suggestions (E1, 2026-12-22; web/suggest.js) ----
   // The strip between the HUD bar and the keyboard shows up to three words for the word typed on the own keyboard;
@@ -3959,6 +3998,7 @@
 
   // the size of a key when a swipe may start on this one now, else null
   function swipeKeySize(key) {
+    if (bigPage === 'fn') return null; // not every letter is there (Insert is at I)
     if (nbFace !== 'words' || !/^Key[A-Z]$/.test(key.code || '') || (jaHook && jaHook.padMode() !== 'qwerty') || sugStopReason() !== '') return null;
     const r = padButtons.get(key.id).getBoundingClientRect();
     return r.width > 0 && r.height > 0 ? { w: r.width, h: r.height } : null;
@@ -4758,6 +4798,10 @@
   };
   function showKeyMap() {
     const SK = window.Y2SoftKeys, os = SK.osOf(hostPlatform), map = keyMap();
+    mapDrawnFor = keysKind();
+    // what the keys drawn now cannot have of it: those without a Caps Lock key (any page and layout: all have the others)
+    const real = keysAreMac() ? map : SK.keyMapFor(SK.padKeys(hostPlatform, 'us', window.Y2KeyChars.SYMBOLS), map);
+    const not = SK.KEY_PLACES.filter((p) => p !== 'caps' && real[p] !== map[p]).map(mapName).join(', ');
     mapBox.replaceChildren(...SK.KEY_PLACES.map((place) => {
       const l = document.createElement('label'), s = document.createElement('span'), sel = document.createElement('select');
       s.textContent = mapName(place);
@@ -4773,7 +4817,8 @@
       b.setAttribute('aria-pressed', String(map[x] === y && map[y] === x));
     }
     I.setText($('map-state'), !hostPlatform ? msg('Available once the host is connected')
-      : keysAreMac() ? msg('For {os} hosts', { os: OS_NAMES[os] }) : msg('For {os} hosts. These keys have no Caps Lock', { os: OS_NAMES[os] }));
+      : keysAreMac() ? msg('For {os} hosts', { os: OS_NAMES[os] })
+        : not ? msg('For {os} hosts. The keys chosen now have no Caps Lock, so there {keys} stays as it is', { os: OS_NAMES[os], keys: not }) : msg('For {os} hosts. These keys have no Caps Lock', { os: OS_NAMES[os] }));
     $('map-form').hidden = !hostPlatform;
   }
   function setKeyMap(map) {

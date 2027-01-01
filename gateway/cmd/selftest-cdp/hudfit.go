@@ -107,6 +107,7 @@ const hudFitJS = `((visH) => {
   const tools = hud.querySelector('.tools');
   return JSON.stringify({tab: panel.dataset.tab, tabs, layout: hud.dataset.layout, float: hud.classList.contains('details-float'),
     hudScrolls: over(hud), panelScrolls: over(d), tabScrolls: over(panel), barScrolls: over(tools), shownHidden, cut, controls: ctrls.length,
+    rows: [...panel.children].filter((e) => e.getClientRects().length > 0).map((e) => Math.round(r(e).height)), needs: d.scrollHeight - d.clientHeight,
     hud: [hr.left, hr.top, hr.width, hr.height].map(Math.round), panel: [dr.left, dr.top, dr.width, dr.height].map(Math.round)});
 })(%d)`
 
@@ -124,6 +125,8 @@ type hudFit struct {
 	Controls     int       `json:"controls"`
 	Hud          []float64 `json:"hud"`
 	Panel        []float64 `json:"panel"`
+	Rows         []float64 `json:"rows"`  // the heights of the tab's rows, and
+	Needs        float64   `json:"needs"` // how much the panel is too low for them
 }
 
 // inSettingsTab: the panels that a button of the Settings tab opens in its place, and the button.

@@ -144,6 +144,8 @@
     'Swap {a} and {b}': '{a} と {b} を入れ替える',
     'For {os} hosts': '{os} のホスト用',
     'For {os} hosts. These keys have no Caps Lock': '{os} のホスト用。今の並びに Caps Lock はありません',
+    'For {os} hosts. The keys chosen now have no Caps Lock, so there {keys} stays as it is': '{os} のホスト用。今の並びには Caps Lock がないため、{keys} は元のままです',
+    'Caps Lock may still be on at the host. In a password, capital and small letters can be swapped then': 'ホストの Caps Lock がオンのままの可能性があります。その場合、パスワードの大文字と小文字が逆になることがあります',
     'Slide on the keys': 'キーをなぞる',
     'Moves the pointer': 'ポインターを動かす',
     'Types English words': '英単語を入力',

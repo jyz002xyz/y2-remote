@@ -393,6 +393,24 @@ test('a pad that is reset while it sends a repeat does not go on repeating', () 
   assert.equal(n, 1);
 });
 
+test('a held key does not go on when another key was drawn in its place; the others do', () => {
+  const { p, c, out } = pad();
+  p.down(1, bs);
+  c.advance(SK.REPEAT_DELAY_MS);
+  p.redrawn(() => true); // the same keys again
+  c.advance(SK.REPEAT_MS);
+  p.redrawn((k) => k.code !== 'Backspace');
+  c.advance(SK.REPEAT_MS * 20);
+  p.up(1);
+  assert.deepEqual(out, ['repeat k-Backspace', 'repeat k-Backspace']);
+  // before it repeats: the key that it showed when it was touched, once
+  p.down(2, bs);
+  p.redrawn(() => false);
+  c.advance(SK.REPEAT_DELAY_MS * 2);
+  p.up(2);
+  assert.deepEqual(out.slice(2), ['key k-Backspace']);
+});
+
 test('a modifier: a tap is a tap, a long press is "alone"; a cancelled finger sends nothing', () => {
   const { p, c, out } = pad();
   p.down(1, ctrl); p.up(1);

@@ -93,13 +93,24 @@ test('Fn: the arrows are Home, End, PgUp and PgDn; Delete, Insert, F1 to F12 and
       const abc = keys(p, l, { shape, page: 'abc', narrow }), fn = keys(p, l, { shape, page: 'fn', narrow });
       const codes = fn.flat().map((k) => k.code || (k.combo || []).join('+'));
       for (const c of ['Home', 'End', 'PageUp', 'PageDown', 'Delete', 'Insert', 'F1', 'F12', 'Escape', 'Tab', 'Enter', 'Space',
-        ...(p === 'macos' ? ['Lang1', 'Lang2'] : l === 'jp' ? ['NonConvert', 'Convert'] : [p === 'windows' ? 'AltLeft+Backquote' : 'MetaLeft+Space'])]) {
+        ...(p === 'macos' ? ['Lang1', 'Lang2'] : l === 'jp' ? ['Backquote', 'NonConvert', 'Convert', 'KanaMode'] : [p === 'windows' ? 'AltLeft+Backquote' : 'MetaLeft+Space'])]) {
         if (c === 'Delete' && narrow) { assert.ok(abc.flat().some((k) => k.code === c)); continue; }
         assert.ok(codes.includes(c), `${name}, narrow ${narrow}: ${c}`);
       }
       const a = places(abc), b = places(fn);
       for (const k of abc.flat()) if (k.kind === 'mod' || k.code === 'CapsLock' || /^Key[ASDFGHJKLZXCVBNM]$/.test(k.code || '')) assert.deepEqual(b[k.id], a[k.id], `${name}: ${k.id}`);
       assert.ok(fn.flat().some((k) => k.page === 'abc'), 'the way back');
+    }
+  });
+});
+
+test('every key of the full keyboard is on some page of the Mac one', () => {
+  each((p, l, shape, name) => {
+    const full = SK.padKeys(p, l, KC.SYMBOLS).flat().map((k) => k.code).filter(Boolean);
+    for (const narrow of [false, true]) {
+      const all = new Set((narrow ? ['abc', 'sym', 'fn'] : ['abc', 'fn']).flatMap((page) => keys(p, l, { shape, page, narrow }).flat().map((k) => k.code)));
+      // (the JIS keyboard of a real Mac has no key left of 1; drawn without one, there is no place for it)
+      assert.deepEqual(full.filter((c) => !all.has(c) && !(p === 'macos' && l === 'jp' && c === 'Backquote')), [], `${name}, narrow ${narrow}`);
     }
   });
 });
@@ -175,6 +186,34 @@ test('Caps Lock as Esc, or as nothing', () => {
   const caps = (act) => SK.mapKeys(rows, SK.setKeyPlace(null, 'caps', act), 'macos')[3][0];
   assert.deepEqual([caps('esc').code, caps('esc').label, caps('esc').repeat], ['Escape', 'Esc', false]);
   assert.deepEqual([caps('none').kind, caps('none').code, caps('none').label], ['none', undefined, '']);
+});
+
+test('a keyboard without a Caps Lock key has all of the map that it can have', () => {
+  const needed = ['ctrl', 'alt', 'meta', 'esc', 'tab'];
+  const plain = SK.plainKeyMap();
+  const seen = new Map([[JSON.stringify(plain), plain]]);
+  for (const map of seen.values()) for (const p of SK.KEY_PLACES) for (const a of SK.KEY_ACTS) {
+    const next = SK.setKeyPlace(map, p, a);
+    seen.set(JSON.stringify(next), next);
+  }
+  for (const os of OSES) for (const rows of [SK.padKeys(os, 'us', KC.SYMBOLS), SK.bigKeys(os, 'jp', KC.SYMBOLS, 'abc')]) {
+    for (const map of seen.values()) {
+      const real = SK.keyMapFor(rows, map);
+      const out = does(SK.mapKeys(rows, map, os));
+      assert.ok(needed.every((n) => out.includes(n)), JSON.stringify([os, map, out]));
+      // a place differs from the map only to get its own key back, and only if the map has that key at Caps Lock's place,
+      // or at a place that got its own back
+      for (const p of needed) if (real[p] !== map[p]) assert.equal(real[p], p);
+      if (needed.every((n) => needed.some((p) => map[p] === n))) assert.deepEqual(real, map);
+    }
+    const both = { ...plain, caps: 'ctrl', ctrl: 'caps', alt: 'meta', meta: 'alt', esc: 'tab', tab: 'esc' };
+    assert.deepEqual(SK.keyMapFor(rows, both), { ...both, ctrl: 'ctrl' }); // the others stay swapped
+    assert.deepEqual(SK.keyMapFor(rows, { ...plain, caps: 'ctrl', ctrl: 'alt', alt: 'none' }), { ...plain, caps: 'ctrl' });
+  }
+  for (const narrow of [false, true]) { // with the key, all of it
+    const both = { ...plain, caps: 'ctrl', ctrl: 'caps', alt: 'meta', meta: 'alt' };
+    assert.deepEqual(SK.keyMapFor(keys('windows', 'us', { page: 'fn', narrow }), both), both);
+  }
 });
 
 test('a keyboard without a Caps Lock key keeps a needed key that the map would take from it', () => {

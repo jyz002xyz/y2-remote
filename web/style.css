@@ -139,7 +139,7 @@ body.input-active #video {
 /* Gestures: two columns, each list under its name, so that all of them fit on a phone held either way */
 #hud .gest-head { margin-bottom: 4px; }
 #hud .gest-head button, #hud .gest-reset button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
-#hud .tab > #map-form { white-space: normal; }
+#hud #tab-keymap > div { white-space: normal; } /* (its first line is long where the keys have no Caps Lock) */
 #hud .map-swaps button { min-height: 30px; padding: 4px 10px; font-size: 13px; margin: 0 4px 4px 0; }
 #hud .map-swaps button[aria-pressed=true] { background: #2f5f8f; border-color: #6af; }
 #hud .tab > .gest:not([hidden]), #hud #map-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
@@ -440,10 +440,12 @@ body.input-active #video {
 #hud .nbface select { margin-bottom: 3px; }
 /* ... and in these the control at the end does not leave the row (the panel beside the bar of a phone held sideways, larger
    text): a list gets narrower, a button goes below, so that it always says what it does */
-#hud .tab > .set:is(.fit, .lang, .nb, .sug, .hudpos):not([hidden]), #hud .fit > label { display: flex; align-items: center; gap: 0 4px; }
+#hud .tab > .set:is(.fit, .lang, .nb, .nbkeys, .sug, .hudpos):not([hidden]), #hud .fit > label { display: flex; align-items: center; gap: 0 4px; }
 #hud .tab > .set:is(.nb, .sug, .hudpos) { flex-wrap: wrap; }
-#hud :where(.fit, .lang, .nb, .sug, .hudpos) > *, #hud .fit > label > span { flex: none; }
-#hud .fit > label, #hud .fit select, #hud .lang > select { flex: 0 1 auto; min-width: 0; }
+#hud :where(.fit, .lang, .nb, .nbkeys, .sug, .hudpos) > *, #hud .fit > label > span { flex: none; }
+#hud .fit > label, #hud .fit select, #hud .lang > select, #hud .nbkeys > select { flex: 0 1 auto; min-width: 0; }
+/* (which width the choice is for gives way first) */
+#hud .nbkeys > #st-nbkeys { flex: 0 99 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A row pressed to show its whole text (app.js; one at a time) */
 #hud .tab > div.open:not(.links):not(.clip) { white-space: normal; overflow-wrap: anywhere; }
 #hud .tab .acts { margin-bottom: 4px; }
@@ -464,6 +466,8 @@ body.input-active #video {
    rows are closer, and there is still room when one is pressed to show its whole text */
 @media (max-height: 400px) {
   #hud[data-layout=side] .tab .set + .set { margin-top: 2px; }
+  #hud[data-layout=side] .nbkeys button { padding-top: 0; padding-bottom: 0; } /* no higher than the list beside it */
+  #hud[data-layout=side] .nbface select { margin-bottom: 1px; }
 }
 #hud-details[hidden], #hud [hidden] { display: none; }
 /* "More below": the HUD or the floating Details scroll and there is more under the bottom edge (iOS shows no scroll

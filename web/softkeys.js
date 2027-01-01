@@ -379,9 +379,11 @@
       return k(code, w, { label });
     };
     const erase = (w) => (fn ? del(w) : back(w));
-    // The keys that switch the host's input source, on the Fn page
+    // The keys that switch the host's input source, on the Fn page: 2 * w units together
     const ime = (w) => (os === 'macos' ? [k('Lang2', w, { label: msg('Eisu') }), k('Lang1', w, { label: msg('Kana') })]
-      : jp ? [k('NonConvert', w, { label: msg('Muhenkan') }), k('Convert', w, { label: msg('Henkan') })]
+      : jp && o.narrow ? [k('Backquote', w / 2, { label: msg('Han/Zen') }), k('NonConvert', w / 2, { label: msg('Muhenkan') }),
+        k('Convert', w / 2, { label: msg('Henkan') }), k('KanaMode', w / 2, { label: msg('Kana') })]
+      : jp ? [k('NonConvert', w * 0.7, { label: msg('Muhenkan') }), k('Convert', w * 0.7, { label: msg('Henkan') }), k('KanaMode', w * 0.6, { label: msg('Kana') })]
         : [{ id: 'k-ime', combo: os === 'windows' ? ['AltLeft', 'Backquote'] : ['MetaLeft', 'Space'],
           label: os === 'windows' ? 'Alt+`' : msg('Input source'), w: 2 * w, kind: 'key' }]);
     if (o.narrow) {
@@ -397,7 +399,8 @@
         [beside(1.5), ...(sym ? s[1] : letters('ASDFGHJKL')), gap(sym ? s[1][8].id : 'k-KeyL')],
         [mod('shift', { w: 2 }), ...(sym ? s[2] : letters('ZXCVBNM')), enter(2)],
         [fn ? to('abc', 'ABC', 1) : to('fn', 'Fn', 1), below(1), mod('alt', { w: 1 }), mod('meta', { w: 1 }), { id: 'ja', label: '\u3042', w: 1, kind: 'ja' },
-          k('Space', 3, { label: '' }), ...(sym ? s[3] : [k('Comma'), k('Period'), { ...m.sym('-'), id: 'long' }])]];
+          // (the Yen key of a Mac's JIS keyboard: its other character, |, is above)
+          ...(sym && jp && os === 'macos' ? [k('Space', 2, { label: '' }), k('IntlYen')] : [k('Space', 3, { label: '' })]), ...(sym ? s[3] : [k('Comma'), k('Period'), { ...m.sym('-'), id: 'long' }])]];
     }
     const mac = os === 'macos';
     const yen = jp ? [k('IntlYen')] : [], ro = jp ? [k('IntlRo')] : [];
@@ -466,10 +469,20 @@
     return out;
   }
   const placeOf = (k) => (k.kind === 'mod' ? (k.mod === 'shift' ? null : k.mod) : { CapsLock: 'caps', Escape: 'esc', Tab: 'tab' }[k.code] || null);
-  // mapKeys changes the keys of rows as the map says. Rows without a Caps Lock key (padKeys, bigKeys) may miss a needed
-  // key then: they stay as they are
+  // keyMapFor is the part of the map that these rows can have. Rows without a Caps Lock key (padKeys, bigKeys) would miss
+  // a needed key that is at its place only: that key keeps its own place there. The rest of the map stays
+  function keyMapFor(rows, map) {
+    const m = { ...cleanKeyMap(map) };
+    const here = new Set(rows.flat().map(placeOf).filter(Boolean));
+    for (;;) { // (ends: a place gets its own key back once at most)
+      const lost = NEEDED.find((n) => here.has(n) && m[n] !== n && ![...here].some((p) => m[p] === n));
+      if (!lost) return m;
+      m[lost] = lost;
+    }
+  }
+  // mapKeys changes the keys of rows as the map says, as far as they can have it (keyMapFor)
   function mapKeys(rows, map, platform) {
-    const m = cleanKeyMap(map);
+    const m = keyMapFor(rows, map);
     if (KEY_PLACES.every((p) => m[p] === p)) return rows;
     const os = osOf(platform);
     const make = (act, k) => {
@@ -480,9 +493,7 @@
       const [code, label] = { caps: ['CapsLock', os === 'macos' ? '\u21EA' : 'Caps'], esc: ['Escape', 'Esc'], tab: ['Tab', 'Tab'] }[act];
       return { ...base, code, label, shiftLabel: undefined, kind: 'key', repeat: REPEAT_CODES.has(code) };
     };
-    const out = rows.map((row) => row.map((k) => { const p = placeOf(k); return p && m[p] !== p ? make(m[p], k) : k; }));
-    const does = new Set(out.flat().map(placeOf));
-    return NEEDED.every((n) => does.has(n)) ? out : rows;
+    return rows.map((row) => row.map((k) => { const p = placeOf(k); return p && m[p] !== p ? make(m[p], k) : k; }));
   }
 
   // tallKeyPath is the outline (an SVG path) of a key over two rows, a box of w x h px whose bottom left is cut out: the
@@ -673,7 +684,14 @@
       if (p.key && p.key.kind === 'page') emit({ t: 'cancel', key: p.key });
     }
     function reset() { for (const id of [...touches.keys()]) cancel(id); }
-    return { down, move, up, cancel, reset, size: () => touches.size };
+    // redrawn: the keys were drawn again, perhaps others. same(key) says whether this key is still there (and shows it
+    // pressed). One that is not does not repeat any more: what the finger is on now says something else
+    function redrawn(same) {
+      for (const p of touches.values()) {
+        if (p.key && !p.done && !p.swiping && !same(p.key) && p.key.repeat && !p.key.flick) stop(p);
+      }
+    }
+    return { down, move, up, cancel, reset, redrawn, size: () => touches.size };
   }
 
   // Four-finger swipes on the trackpad (G1): public shortcuts of each OS (no private mechanisms)
@@ -692,7 +710,7 @@
 
   const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
     SWIPE_START, SWIPE_MIN_PX, SWIPE_MIN_MS, osOf, keySet, createMods, charKey,
-    PAD_UNITS, padKeys, BIG_UNITS, bigKeys, MAC_NARROW_UNITS, macKeys, KEY_PLACES, KEY_ACTS, plainKeyMap, cleanKeyMap, setKeyPlace, mapKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
+    PAD_UNITS, padKeys, BIG_UNITS, bigKeys, MAC_NARROW_UNITS, macKeys, KEY_PLACES, KEY_ACTS, plainKeyMap, cleanKeyMap, setKeyPlace, keyMapFor, mapKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Y2SoftKeys = api;
 })(typeof window !== 'undefined' ? window : this);

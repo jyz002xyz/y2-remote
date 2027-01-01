@@ -41,6 +41,9 @@ func runMacKeys(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := macKeysInput(ctx, cdp, lines); err != nil {
 		return err
 	}
+	if err := macKeysGuards(ctx, cdp, lines); err != nil {
+		return err
+	}
 	if _, err := js(`window.__y2SelftestKeysDefault('full'), document.getElementById('nb-on').click(), 'ok'`); err != nil {
 		return err
 	}
@@ -53,6 +56,8 @@ func macKeysFit(ctx context.Context, cdp *client, lines <-chan string, w, h int,
 	if narrow {
 		pages = append(pages, "sym")
 	}
+	// (touched: compared with the code that the page has for the key; that a label names its code is in
+	// web/test/mackeys.test.js. Modifiers and keys that are combinations are not touched here)
 	letter, minW, rowH, font := math.Inf(1), math.Inf(1), math.Inf(1), math.Inf(1)
 	touched, halves := 0, false
 	for _, platform := range []string{"linux-wayland", "windows", "macos"} {
@@ -108,10 +113,10 @@ func macKeysFit(ctx context.Context, cdp *client, lines <-chan string, w, h int,
 	if _, err := evaluate(ctx, cdp, `window.__y2SelftestBig(null)`); err != nil {
 		return err
 	}
-	if narrow && letter < 28 {
+	if narrow && (letter < 28 || math.IsInf(letter, 1)) {
 		return fmt.Errorf("[mac] %dx%d: the letters are %.1f px wide", w, h, letter)
 	}
-	fmt.Printf("  ✔ [mac] %dx%d: 3 OSes, jp and us, both shapes, every page: nothing cut, outside, covered or scrolling; %d keys, touched, sent what they say once; letter %.1f px, narrowest key %.1f, rows %.1f, smallest label %.1f, half arrows %v\n",
+	fmt.Printf("  ✔ [mac] %dx%d: 3 OSes, jp and us, both shapes, every page: nothing cut, outside, covered or scrolling; %d keys, touched, sent their code once; letter %.1f px, narrowest key %.1f, rows %.1f, smallest label %.1f, half arrows %v\n",
 		w, h, touched, letter, minW, rowH, font, halves)
 	return nil
 }
