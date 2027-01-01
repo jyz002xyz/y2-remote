@@ -190,6 +190,9 @@ func (z zoomHold) across() error {
 		_, err := evaluate(z.ctx, z.cdp, fmt.Sprintf(`document.getElementById('sink').dispatchEvent(new CompositionEvent(%q, { data: %q })), 'ok'`, typ, text))
 		return err
 	}
+	where := func() (string, error) { // the pointer
+		return evaluate(z.ctx, z.cdp, `(() => { const s = JSON.parse(window.__y2SelftestNotebook('')); return [s.x, s.y].map((v) => v.toFixed(3)).join(' '); })()`)
+	}
 	none := regexp.MustCompile(`^SELFTEST (sent input (button|text)|echo (BUTTON|TEXT|MOTION))`)
 	for _, before := range []bool{true, false} {
 		name := "during the zoom"
@@ -205,6 +208,10 @@ func (z zoomHold) across() error {
 				return err
 			}
 		}
+		left, err := where()
+		if err != nil {
+			return err
+		}
 		if err := zoom(true); err != nil {
 			return err
 		}
@@ -219,7 +226,13 @@ func (z zoomHold) across() error {
 		if err := zoom(false); err != nil {
 			return err
 		}
+		if now, err := where(); err != nil || now != left {
+			return fmt.Errorf("[page zoom] a press %s: the pointer is at %s for the next click, it was left at %s (%v)", name, now, left, err)
+		}
 		if err := compose("compositionend", "late"); err != nil {
+			return err
+		}
+		if err := expect(z.ctx, z.lines, []check{{"[page zoom] a composed text from " + name + ": the person is told that it is not sent", regexp.MustCompile(`^SELFTEST composed text not sent: zoom$`)}}); err != nil {
 			return err
 		}
 		if err := z.mouse("mouseMoved", map[string]any{"buttons": 1}); err != nil {

@@ -44,17 +44,27 @@
     let used = null;  // the area that the size last asked for was made for (null: the usual size)
     let known = false; // the computer can do it, on this connection
     let timer = 0;
+    let last = null;  // the area when the page was not zoomed
+    let due = false;  // another size was chosen in a zoomed page
     o.select.value = mode;
 
-    const area = () => (mode === 'off' ? null : o.area());
+    const held = () => !!o.held && o.held();
+    const area = () => {
+      if (!held()) last = o.area();
+      return mode === 'off' ? null : last;
+    };
     const size = (a) => (a && sizeFor(a.w, a.h, mode)) || { w: 0, h: 0 };
 
     function update(force) {
-      if (!force && o.held && o.held()) return; // changed() comes again afterwards
+      if (held() && mode !== 'off') { // changed() comes again afterwards
+        due = due || force;
+        return;
+      }
       const a = area();
-      if (!known || (!force && !differs(used, a, o.typing()))) return;
+      if (!known || (!force && !due && !differs(used, a, o.typing()))) return;
       const s = size(a);
       if (o.send(s.w, s.h)) {
+        due = false;
         used = a;
         o.log(`${s.w}x${s.h}`);
       }
@@ -68,9 +78,10 @@
     });
 
     return {
-      // query is the part of the /ws address that asks for the size from the start ('' for the usual size)
+      // query is the part of the /ws address that asks for the size from the start ('' for the usual size; also in a page
+      // that was zoomed when it was loaded, until it is not)
       query() {
-        known = false;
+        known = due = false;
         used = area();
         const s = size(used);
         return s.w ? `screen=${s.w}x${s.h}` : '';

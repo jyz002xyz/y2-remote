@@ -129,6 +129,52 @@ test('a zoomed page does not change the size, but the choice does', (t) => {
   p.zoomed = true;
   p.choose('off');
   assert.deepEqual(p.sent, ['1248x576', '0x0']);
+  p.size = { w: 422, h: 195 };
+  p.choose('normal'); // what the zoomed page measures is not the device: asked for when it is not zoomed any more
+  p.fit.changed();
+  t.mock.timers.tick(400);
+  assert.deepEqual(p.sent, ['1248x576', '0x0']);
+  p.zoomed = false;
+  p.size = { w: 844, h: 390 };
+  p.fit.changed();
+  t.mock.timers.tick(400);
+  assert.deepEqual(p.sent, ['1248x576', '0x0', '1248x576']);
+  p.zoomed = true;
+  p.choose('large'); // the same area, another text size
+  p.zoomed = false;
+  for (let i = 0; i < 2; i++) {
+    p.fit.changed();
+    t.mock.timers.tick(400);
+  }
+  assert.deepEqual(p.sent, ['1248x576', '0x0', '1248x576', '992x458']);
+});
+
+test('a connection from a zoomed page asks for the size of the device, not of the page', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = page('normal');
+  p.fit.query();
+  p.fit.available(true);
+  p.zoomed = true;
+  p.size = { w: 217, h: 335 };
+  assert.equal(p.fit.query(), 'screen=640x986');
+  p.fit.available(true);
+  p.zoomed = false;
+  p.size = { w: 434, h: 669 };
+  p.fit.changed();
+  t.mock.timers.tick(400);
+  assert.deepEqual(p.sent, []);
+
+  const q = page('normal'); // zoomed from the start
+  q.zoomed = true;
+  q.size = { w: 217, h: 335 };
+  assert.equal(q.fit.query(), '');
+  q.fit.available(true);
+  assert.deepEqual(q.sent, []);
+  q.zoomed = false;
+  q.size = { w: 434, h: 669 };
+  q.fit.changed();
+  t.mock.timers.tick(400);
+  assert.deepEqual(q.sent, ['640x986']);
 });
 
 test('a computer that cannot do it is not asked, and what could not be sent is sent later', (t) => {

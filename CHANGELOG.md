@@ -19,6 +19,10 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   ([Changing server settings](docs/SETTINGS.md))
 - In a window of 720 px and wider, the status line and the buttons between the video and the own keyboard share one line
 - "Save diagnostics" has a field for a note. It is kept with the diagnostics on the host, and is not sent anywhere else
+- The marks of the status line (input blocked, a password field, the sound that is on) are no longer cut off by a long notice there, and "…" is
+  seen also where the buttons beside it do not fit
+- While the browser has zoomed the whole page: a screen in the shape of the device is not asked for in the size of the zoomed page, the
+  pointer stays where it was for the next click of the trackpad, and you are told when composed text is not sent
 
 ## 0.2.0-rc.1
 

@@ -1093,6 +1093,7 @@
   const MOTION_MIN_MS = 5;
   let lastMotionAt = -Infinity;
   let motionTimer = 0;
+  let sentAt = [ptr.x, ptr.y]; // where the host's pointer is; not where a touch in a zoomed page was (holdForZoom)
 
   function sendMotionNow() {
     if (motionTimer) { clearTimeout(motionTimer); motionTimer = 0; }
@@ -1102,6 +1103,7 @@
     const c = ch.motion;
     if (c && c.readyState === 'open' && !interrupted && !heldNow()) {
       c.send(JSON.stringify({ x: ptr.x, y: ptr.y }));
+      sentAt = [ptr.x, ptr.y];
       countSent('motion', 'motion', true);
     } else {
       countSent('motion', 'motion', false);
@@ -1145,6 +1147,7 @@
     else if (barSelect && pressedAt) { barSelect(!b && Math.hypot(ptr.x - pressedAt.x, ptr.y - pressedAt.y) > 0.01); pressedAt = null; } // a drag
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
+    if (!pageZoomed) sentAt = [ptr.x, ptr.y];
   }
 
   // Work out the buttons held down. PointerEvent.buttons varies between browsers and input devices (some
@@ -1405,6 +1408,7 @@
     const skipped = heldSkipped;
     heldSkipped = false;
     if (on === zoomHeld) {
+      if (!on && heldHook) heldHook(null); // it was no zoom
       if (!on && skipped) {
         zoomHolds++;
         releaseAll('page zoom');
@@ -1418,6 +1422,10 @@
     motionTimer = 0;
     ptr.moved = false;
     heldButtons |= ptr.b;
+    if (!on) { // the next click of the trackpad is where the pointer was left
+      [ptr.x, ptr.y] = sentAt;
+      attempt('hostCursor', () => hostCursor.local(ptr.x, ptr.y, lastPointerType));
+    }
     if (inputDirty || !on) releaseAll('page zoom');
     if (heldHook) heldHook(on);
     if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
@@ -2355,10 +2363,10 @@
   document.addEventListener('keyup', (ev) => onDocKey(ev, false));
 
   // ---- IMEs (Japanese and so on) ----
-  let heldText = false; // the page was zoomed while this text was composed: none of it is sent (heldHook)
+  let heldText = ''; // 'zoom': the page was zoomed while this text was composed, none of it is sent; 'maybe': the next frame says it (heldHook)
   sink.addEventListener('compositionstart', () => {
     composing = true;
-    heldText = heldNow();
+    heldText = zoomHeld ? 'zoom' : heldNow() ? 'maybe' : '';
     noteKeyEvent('compositionstart');
     // The key row's modifiers do not apply to text being composed (it is committed as text)
     if (softMods && softMods.active()) {
@@ -2375,6 +2383,10 @@
     attempt('preedit', () => showPreedit(''));
     noteKeyEvent('compositionend');
     if (ev.data && !heldText) sendText(ev.data, 'compositionend');
+    else if (ev.data) {
+      showToast(msg('Not sent: the page was zoomed'), TOAST_MS, 'zoom');
+      if (selftest) console.log('SELFTEST composed text not sent: zoom');
+    }
     // Safari sometimes fires input after compositionend, so restore the field in the next task
     setTimeout(resetSink, 0);
   });
@@ -5443,7 +5455,13 @@
     pasteFallback = 0;
     const kind = pasteArmed;
     pasteArmed = null;
-    return kind === 'terminal' ? () => sendPasteKey('terminal') : null;
+    return kind === 'terminal' ? () => pasteUnlessHeld('terminal') : null;
+  }
+  // (false: the page is zoomed, and the notice says that it was not pasted)
+  function pasteUnlessHeld(kind) {
+    if (heldNow()) return false;
+    sendPasteKey(kind);
+    return true;
   }
 
   // The paste key combination on the host, after the content was put on the host clipboard. Modifiers still held are
@@ -5485,9 +5503,8 @@
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),
     // not at the HUD's own fields
     isInputTarget: (t) => !t || t === sink || t === video || t === document.body || t === document.documentElement,
-    // (false: the page is zoomed, and the notice says that it was not pasted)
-    pasteKey: () => !heldNow() && (sendPasteKey('normal'), true),
-    pasteKeyTerminal: () => !heldNow() && (sendPasteKey('terminal'), true),
+    pasteKey: () => pasteUnlessHeld('normal'),
+    pasteKeyTerminal: () => pasteUnlessHeld('terminal'),
     onPaste: pasteSeen,
     scene: () => scene,
     typeText: (t) => sendText(t, 'paste.secure'),
@@ -5500,10 +5517,11 @@
     noteError,
   });
   clipRender = clip.render;
-  heldHook = (on) => {
+  heldHook = (on) => { // null: it was no zoom after all
+    if (on === null) { if (heldText === 'maybe') heldText = ''; return; }
     clip.held(on);
     pasteSeen(); // a paste key that still waits is not sent
-    heldText = true; // (what the next composition is, compositionstart says)
+    heldText = 'zoom'; // (what the next composition is, compositionstart says)
     if (!on) fit.changed(); // the device may have been turned meanwhile
     if (jaHook) jaHook.drop();
     if (sugOnInput) sugOnInput({}); // what was typed meanwhile is not on the computer: no suggestion may replace it there

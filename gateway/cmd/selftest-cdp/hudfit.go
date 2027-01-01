@@ -81,6 +81,38 @@ func checkLongNotices(ctx context.Context, cdp *client, s hudSize) error {
 	return nil
 }
 
+// statusMarksJS shows every mark of the status line, with the longest texts, and returns those that are not seen whole
+// where they begin and end (at the side of the video the line wraps instead).
+const statusMarksJS = `(() => {
+  const $ = (id) => document.getElementById(id), marks = { 'st-alert': 'The keyboard layout of the host is not the one that is set here: ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    'st-blocked': '', 'st-scene': 'Password field: send with "Key input", as the host does not take a text there', 'st-sound': '' };
+  if ($('hud').dataset.layout === 'side') return 'ok side';
+  const was = Object.keys(marks).map((id) => [$(id), $(id).hidden, $(id).textContent]), high = $('hud-status').offsetHeight, bad = [];
+  for (const [e] of was) { e.hidden = false; if (marks[e.id]) e.textContent = marks[e.id]; }
+  for (const id of [...Object.keys(marks), 'st-conn']) {
+    const r = $(id).getBoundingClientRect();
+    for (const x of [r.left + 3, id === 'st-conn' ? r.left + 20 : r.right - 3]) {
+      const hit = document.elementFromPoint(x, r.top + r.height / 2);
+      if (r.width < 28 || !hit || !$(id).contains(hit)) bad.push(id + ' at ' + Math.round(x) + ', ' + Math.round(r.width) + ' wide');
+    }
+  }
+  if ($('hud-status').offsetHeight !== high) bad.push('the line is ' + $('hud-status').offsetHeight + ' high, not ' + high);
+  for (const [e, hidden, text] of was) { e.hidden = hidden; e.textContent = text; }
+  return bad.join('; ') || 'ok ' + $('hud').dataset.layout; })()`
+
+// checkStatusMarks checks that no mark of the status line is cut off by the others.
+func checkStatusMarks(ctx context.Context, cdp *client, s hudSize) error {
+	v, err := evaluate(ctx, cdp, statusMarksJS)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(v, "ok ") {
+		return fmt.Errorf("[HUD tabs] %s: marks of the status line are not seen: %s", s.name, v)
+	}
+	fmt.Printf("  ✔ [HUD tabs] %s: every mark of the status line is seen (%s)\n", s.name, v)
+	return nil
+}
+
 // setHudLang chooses the display language on the device ("auto" is the one the checks run in).
 func setHudLang(ctx context.Context, cdp *client, lang string) error {
 	_, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const s = document.getElementById('lang-select');
@@ -321,6 +353,9 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 		fmt.Printf("  ✔ [HUD tabs] %s %dx%d%s: the bar and the tabs %s fit without scrolling, no control is cut off and no hidden one shows\n",
 			s.name, s.w, s.h, map[bool]string{true: fmt.Sprintf(" with a %d px keyboard", s.kbH), false: ""}[s.kbH > 0], strings.Join(tabs, ", "))
+		if err := checkStatusMarks(ctx, cdp, s); err != nil {
+			return err
+		}
 		if s.ja {
 			if err := checkLongNotices(ctx, cdp, s); err != nil {
 				return err
