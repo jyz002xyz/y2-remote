@@ -279,6 +279,11 @@ func runHudFit(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := openHudTab(ctx, cdp, t); err != nil {
 				return err
 			}
+			if t == "buttons" { // with the items of the touch bar, which is off in some of the tests (the choice is not kept)
+				if _, err := evaluate(ctx, cdp, `document.getElementById('tb-on').checked || document.getElementById('tb-on').click(), localStorage.removeItem('y2-remote.notebook.bar'), 'ok'`); err != nil {
+					return err
+				}
+			}
 			if s.kbH > 0 {
 				// The panel button blurs nothing, but re-apply the keyboard in case the layout was redone without it
 				if _, err := evaluate(ctx, cdp, fmt.Sprintf(`window.__y2SelftestKeyboard(%d)`, s.kbH)); err != nil {
