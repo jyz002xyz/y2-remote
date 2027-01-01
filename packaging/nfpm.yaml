@@ -61,6 +61,11 @@ contents:
   - src: dist/root/usr/share/doc/y2-remote/
     dst: /usr/share/doc/y2-remote/
     type: tree
+  # The public key of the apt repository (not published yet). An update can bring a new one before the old one expires
+  - src: packaging/y2-remote.asc
+    dst: /usr/share/keyrings/y2-remote.asc
+    packager: deb
+    file_info: { mode: 0644 }
   - src: packaging/gateway.conf
     dst: /etc/y2-remote/gateway.conf
     type: config|noreplace

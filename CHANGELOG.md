@@ -20,6 +20,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   there is room for one of them only, the warning)
 - While the sound is paused because the connection is too slow, the status line says "Sound paused". Before, nothing showed there that
   the computer goes on recording its sound
+- The .deb contains the public key for an apt repository that is being prepared (`/usr/share/keyrings/y2-remote.asc`). Nothing uses it until you
+  add that repository yourself
 - Corrected in the documents: the optional file system sandboxing has no effect with the default settings of Ubuntu 26.04, and nothing says
   so. If you use it, check it with the new command in [Configuration and usage](docs/CONFIGURATION.md)
 
