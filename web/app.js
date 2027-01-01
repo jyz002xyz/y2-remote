@@ -106,6 +106,7 @@
       const e = document.activeElement;
       return window.matchMedia('(pointer: coarse)').matches && !!e && (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT');
     },
+    held: () => pageZoomed, // a zoomed page may have another size
     log: (s) => { if (selftest) console.log('SELFTEST fit ' + s); },
     send: (width, height) => {
       const c = ch.control;
@@ -1143,12 +1144,16 @@
   // completed from button.
   const BUTTON_BITS = [1, 4, 2, 8, 16]; // PointerEvent.button (0 left, 1 middle, 2 right, 3 back, 4 forward) -> buttons bit
   let activePointer = null;             // pointer held down (only one pen is handled; touch is handled by touchRec)
+  let heldButtons = 0;                  // of the mouse, down in a zoomed page: no press for the computer, until they are lifted
 
   function buttonsOf(ev) {
     let b = ev.buttons & 0x1f;
     if (ev.pointerType === 'mouse') {
       if (ev.type === 'pointerdown' && b === 0) b = BUTTON_BITS[ev.button] || 1;
-      return b;
+      if (heldNow()) heldButtons = b & ~ptr.b; // (what was down before is released in holdForZoom, if it is a zoom)
+      else if (ev.type === 'pointerdown') heldButtons = 0; // the first button: none was down before
+      else heldButtons &= b;
+      return b & ~heldButtons;
     }
     if (ev.type === 'pointerup' || ev.type === 'pointercancel') return 0;
     return ev.pointerId === activePointer ? (b || 1) : 0;
@@ -1400,6 +1405,10 @@
     }
     zoomHeld = on;
     zoomHolds++;
+    clearTimeout(motionTimer); // a position from the zoomed page is the wrong one
+    motionTimer = 0;
+    ptr.moved = false;
+    heldButtons |= ptr.b;
     if (inputDirty || !on) releaseAll('page zoom');
     if (heldHook) heldHook(on);
     if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
@@ -2300,8 +2309,10 @@
   document.addEventListener('keyup', (ev) => onDocKey(ev, false));
 
   // ---- IMEs (Japanese and so on) ----
+  let heldText = false; // the page was zoomed while this text was composed: none of it is sent (heldHook)
   sink.addEventListener('compositionstart', () => {
     composing = true;
+    heldText = heldNow();
     noteKeyEvent('compositionstart');
     // The key row's modifiers do not apply to text being composed (it is committed as text)
     if (softMods && softMods.active()) {
@@ -2317,7 +2328,7 @@
     composing = false;
     attempt('preedit', () => showPreedit(''));
     noteKeyEvent('compositionend');
-    if (ev.data) sendText(ev.data, 'compositionend');
+    if (ev.data && !heldText) sendText(ev.data, 'compositionend');
     // Safari sometimes fires input after compositionend, so restore the field in the next task
     setTimeout(resetSink, 0);
   });
@@ -4429,6 +4440,7 @@
     if (a.t === 'button' && a.b === 1) padClicked = true;
     switch (a.t) {
       case 'move': {
+        if (heldNow()) break; // the next click would be where the pointer went meanwhile
         // the pointer moves by the finger movement (with acceleration) in host pixels, then is sent as a position
         const dist = Math.hypot(a.dx, a.dy);
         const gain = PAD_GAIN * Math.min(PAD_ACCEL_MAX, 1 + dist * PAD_ACCEL) * gestureSpeed('pointer');
@@ -4915,8 +4927,9 @@
     // A paste goes to the host when it is aimed at the remote screen (the input field, the video or the page itself),
     // not at the HUD's own fields
     isInputTarget: (t) => !t || t === sink || t === video || t === document.body || t === document.documentElement,
-    pasteKey: () => sendPasteKey('normal'),
-    pasteKeyTerminal: () => sendPasteKey('terminal'),
+    // (false: the page is zoomed, and the notice says that it was not pasted)
+    pasteKey: () => !heldNow() && (sendPasteKey('normal'), true),
+    pasteKeyTerminal: () => !heldNow() && (sendPasteKey('terminal'), true),
     onPaste: pasteSeen,
     scene: () => scene,
     typeText: (t) => sendText(t, 'paste.secure'),
@@ -4932,6 +4945,8 @@
   heldHook = (on) => {
     clip.held(on);
     pasteSeen(); // a paste key that still waits is not sent
+    heldText = true; // (what the next composition is, compositionstart says)
+    if (!on) fit.changed(); // the device may have been turned meanwhile
     if (jaHook) jaHook.drop();
     if (sugOnInput) sugOnInput({}); // what was typed meanwhile is not on the computer: no suggestion may replace it there
     if (terminal) terminal.drop();
@@ -5470,10 +5485,10 @@
         channel: terminalChannel,
         canConvert: () => termConv,
         held: heldNow,
-        onState: showPageFit,
+        onState: showPageFitSoon, // (not at once: see heldNow)
         onClose: () => {
           terminal = null;
-          showPageFit();
+          showPageFitSoon();
           if (fieldBelow !== null) { autoKbd.field(fieldBelow); fieldBelow = null; }
           termOpen.focus({ preventScroll: true });
           termOpen.blur();

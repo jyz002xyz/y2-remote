@@ -182,6 +182,13 @@ test('a tap right after the page moved by itself is dropped, with its click', ()
   for (const type of ['pointermove', 'pointerup', 'click']) assert.equal(g.drops(type, 2, t, false), true, type);
   assert.equal(g.drops('pointerdown', 2, t, false), false, 'the number is used again');
 
+  g.moved('all'); // the keyboard goes again: the same as the first time, in the bar too
+  for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 7, t, inBar), true, `not drawn, bar ${inBar}`);
+  drawn.shift()();
+  for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 7, t + A.SETTLE_MS - 1, inBar), true, `just drawn, bar ${inBar}`);
+  t += A.SETTLE_MS;
+  for (const inBar of [false, true]) assert.equal(g.drops('pointerdown', 7, t, inBar), false, `long drawn, bar ${inBar}`);
+
   g.moved('bar');
   assert.equal(g.drops('pointerdown', 4, t, false), false, 'only the bar moved');
   assert.equal(g.drops('pointerdown', 5, t, true), true);

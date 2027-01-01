@@ -173,9 +173,82 @@ func (z zoomHold) turned() error {
 	})
 }
 
+// across checks what begins in the zoomed page and goes on after it: a mouse button that is still down is no press then,
+// neither one from before the zoom nor one from during it, and a text composed meanwhile is not sent. The next ones are.
+func (z zoomHold) across() error {
+	zoom := func(on bool) error {
+		js, want := `delete visualViewport.width`, `goes on`
+		if on {
+			js, want = `Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 })`, `held`
+		}
+		if _, err := evaluate(z.ctx, z.cdp, js+`, window.dispatchEvent(new Event('resize')), 'ok'`); err != nil {
+			return err
+		}
+		return expect(z.ctx, z.lines, []check{{"[page zoom] the input " + want, regexp.MustCompile(`^SELFTEST page zoom input ` + want + `$`)}})
+	}
+	compose := func(typ, text string) error {
+		_, err := evaluate(z.ctx, z.cdp, fmt.Sprintf(`document.getElementById('sink').dispatchEvent(new CompositionEvent(%q, { data: %q })), 'ok'`, typ, text))
+		return err
+	}
+	none := regexp.MustCompile(`^SELFTEST (sent input (button|text)|echo (BUTTON|TEXT|MOTION))`)
+	for _, before := range []bool{true, false} {
+		name := "during the zoom"
+		if before {
+			name = "before the zoom"
+			if err := z.mouse("mousePressed", map[string]any{"buttons": 1}); err != nil {
+				return err
+			}
+			if err := expect(z.ctx, z.lines, []check{{"[page zoom] a button is down " + name, regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ .* buttons=\[left\]$`)}}); err != nil {
+				return err
+			}
+			if err := compose("compositionstart", ""); err != nil {
+				return err
+			}
+		}
+		if err := zoom(true); err != nil {
+			return err
+		}
+		if !before {
+			if err := z.mouse("mousePressed", map[string]any{"buttons": 1}); err != nil {
+				return err
+			}
+			if err := compose("compositionstart", ""); err != nil {
+				return err
+			}
+		}
+		if err := zoom(false); err != nil {
+			return err
+		}
+		if err := compose("compositionend", "late"); err != nil {
+			return err
+		}
+		if err := z.mouse("mouseMoved", map[string]any{"buttons": 1}); err != nil {
+			return err
+		}
+		if err := expectNone(z.ctx, z.lines, "[page zoom] a button and a composed text from "+name+" are not sent after it", regexp.MustCompile(`^SELFTEST (sent input (button|text)|echo (BUTTON|TEXT))`), 300*time.Millisecond); err != nil {
+			return err
+		}
+		if err := z.mouse("mouseReleased", map[string]any{"buttons": 0}); err != nil {
+			return err
+		}
+		if err := expectNone(z.ctx, z.lines, "[page zoom] nor is the end of that press", none, 300*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	for _, e := range [][2]string{{"compositionstart", ""}, {"compositionend", "next"}} {
+		if err := compose(e[0], e[1]); err != nil {
+			return err
+		}
+	}
+	return expect(z.ctx, z.lines, []check{{"[page zoom] the next composed text is sent", regexp.MustCompile(`^SELFTEST echo TEXT `)}})
+}
+
 // after checks that all goes on at the usual size.
 func (z zoomHold) after() error {
 	if err := z.unannounced(); err != nil {
+		return err
+	}
+	if err := z.across(); err != nil {
 		return err
 	}
 	if err := z.turned(); err != nil {

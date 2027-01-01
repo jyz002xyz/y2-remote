@@ -9,6 +9,57 @@ import (
 
 var checkAutoKbd bool // -auto-keyboard
 
+// lateTaps makes the page tap by itself whenever the own keyboard has come or gone, because a tap from here can come
+// seconds later on a busy machine, and then the page is right to take it. The page is also kept busy for longer than
+// SETTLE_MS, twice, as when it reads the dictionary. So a guard that counts from the change and not from when it could be
+// seen, or to when the page got to the tap and not to when the finger came down, lets a tap through on any machine.
+//   - "before it is drawn": right after the code that made the change. Then the page is busy
+//   - "as soon as it is drawn": in the frame in which the guard starts to count
+//   - "before the page had time for it" (a pen), "on the bar": made in that frame, but handled after the page was busy
+//
+// A tap is a pointerdown, a pointerup and a click. end() stops this, and then tries one change of the clipboard row
+const lateTaps = `(() => {
+  const log = console.log, ms = window.Y2AutoKbd.SETTLE_MS + 100;
+  const video = document.getElementById('video'), clip = document.getElementById('clip-bar');
+  const [bar, beside] = [document.getElementById('hud-bar'), document.body].map((parent) => {
+    const el = document.createElement('i'); el.hidden = true; parent.append(el); return el; });
+  let dropped = false, reached = [], id = 77;
+  for (const el of [video, bar, beside]) for (const t of ['pointerdown', 'pointerup', 'click']) el.addEventListener(t, (ev) => {
+    if (ev.pointerId >= 77) reached.push(t); });
+  const make = (pointerType = 'touch') => { const r = video.getBoundingClientRect(); id++;
+    return ['pointerdown', 'pointerup', 'click'].map((t) => new PointerEvent(t, { pointerType, pointerId: id, isPrimary: true,
+      bubbles: true, cancelable: true, buttons: t === 'pointerdown' ? 1 : 0, clientX: r.left + r.width * 0.8, clientY: r.top + r.height * 0.5 })); };
+  const send = (el, tap) => { dropped = false; reached = [];
+    for (const ev of tap) el.dispatchEvent(ev);
+    return dropped && !reached.length ? 'dropped' : 'taken'; };
+  const late = (name, el, tap) => { const r = send(el, tap); log('SELFTEST late tap ' + name + ': ' + r); };
+  const busy = () => { const t = performance.now(); while (performance.now() - t < ms); };
+  const spy = (on) => { console.log = (...a) => { log(...a);
+    if (String(a[0]).startsWith('SELFTEST tap dropped')) dropped = true;
+    if (!on || !/^SELFTEST notebook switch=(true|false) auto$/.test(a[0])) return;
+    queueMicrotask(() => {
+      late('before it is drawn', video, make());
+      busy();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        late('as soon as it is drawn', video, make());
+        const pen = make('pen'), button = make();
+        busy();
+        late('before the page had time for it', video, pen);
+        late('on the bar', bar, button);
+      }));
+    }); }; };
+  spy(true);
+  window.y2LateTaps = { end: async () => {
+    spy(false);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, ms))));
+    clip.hidden = !clip.hidden;
+    await null; // the observer of the page comes first
+    const r = 'bar: ' + send(bar, make()) + ', beside it: ' + send(beside, make());
+    clip.hidden = !clip.hidden;
+    console.log = log; bar.remove(); beside.remove();
+    return r; } };
+  return 'ok'; })()`
+
 // runAutoKbd checks the own keyboard that comes and goes by itself, on a phone, with a mock helper where a click in the
 // left half of the screen goes to a text field and one in the right half leaves it (-text-fields).
 func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
@@ -86,22 +137,20 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	time.Sleep(300 * time.Millisecond)
 
-	// The taps right after the keyboard opened come from the page itself: one as soon as the code that opened it is done,
-	// before anything is drawn, and one in the frame in which the guard starts to count its SETTLE_MS (right after it, so
-	// the time is not over yet on any machine). One from here can come seconds later on a busy machine, and then the page
-	// is right to take it. The taps below are real
-	if _, err := evaluate(ctx, cdp, `(() => { const log = console.log, v = document.getElementById('video');
-	  const tap = (id) => { const r = v.getBoundingClientRect();
-	    for (const t of ['pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(t, { pointerType: 'touch', pointerId: id,
-	      isPrimary: true, bubbles: true, cancelable: true, buttons: t === 'pointerdown' ? 1 : 0,
-	      clientX: r.left + r.width * 0.8, clientY: r.top + r.height * 0.5 })); };
-	  console.log = (...a) => { log(...a);
-	    if (a[0] !== 'SELFTEST notebook switch=true auto') return;
-	    console.log = log;
-	    queueMicrotask(() => { tap(77);
-	      requestAnimationFrame(() => requestAnimationFrame(() => { log('SELFTEST the keyboard is drawn'); tap(78); })); }); };
-	  return 'ok'; })()`); err != nil {
+	if _, err := evaluate(ctx, cdp, lateTaps); err != nil {
 		return err
+	}
+	// late: all the taps of lateTaps after one change were dropped, and nothing was sent to the host from the change on
+	late := func(change, line string) error {
+		cs := []check{{"[auto keyboard] " + change, regexp.MustCompile(`^SELFTEST ` + line + `$`)}}
+		for _, name := range []string{"before it is drawn", "as soon as it is drawn", "before the page had time for it", "on the bar"} {
+			cs = append(cs, check{"[auto keyboard] " + change + ": dropped a tap " + name, regexp.MustCompile(`^SELFTEST late tap ` + name + `: dropped$`)})
+		}
+		const bad = `^SELFTEST (late tap .*: taken|sent input button|text_field)`
+		if err := expectWithout(ctx, lines, cs, regexp.MustCompile(bad), "[auto keyboard] "+change+": a tap that was aimed at something else"); err != nil {
+			return err
+		}
+		return quiet("neither of them was sent to the host", `(sent input button|text_field)`, 500*time.Millisecond)
 	}
 	if err := tap(0.2); err != nil {
 		return err
@@ -109,19 +158,7 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := see("a tap into a text field", field); err != nil {
 		return err
 	}
-	if err := see("the keyboard opened", opened); err != nil {
-		return err
-	}
-	if err := see("a tap right after that was aimed at something else", `tap dropped: .*`); err != nil {
-		return err
-	}
-	if err := see("the keyboard is drawn", `the keyboard is drawn`); err != nil {
-		return err
-	}
-	if err := see("so was one as soon as it could be seen", `tap dropped: .*`); err != nil {
-		return err
-	}
-	if err := quiet("neither was sent to the host", `(sent input button|text_field)`, 500*time.Millisecond); err != nil {
+	if err := late("the keyboard opened", opened); err != nil {
 		return err
 	}
 	if v, err := evaluate(ctx, cdp, `String(localStorage.getItem('y2-remote.notebook'))`); err != nil || v == "1" {
@@ -136,9 +173,13 @@ func runAutoKbd(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := see("a tap beside the field", away); err != nil {
 		return err
 	}
-	if err := see("the keyboard closed", closed); err != nil {
+	if err := late("the keyboard closed", closed); err != nil { // the video is where the keys were
 		return err
 	}
+	if v, err := evaluateAwait(ctx, cdp, `window.y2LateTaps.end()`); err != nil || v != "bar: dropped, beside it: taken" {
+		return fmt.Errorf("[auto keyboard] after the clipboard row of the bar came or went, a tap on the bar should be dropped, and only that (%q, %v)", v, err)
+	}
+	fmt.Println("  ✔ [auto keyboard] after the clipboard row came or went, a tap on the bar is dropped, one beside it is not")
 
 	if err := settled(); err != nil {
 		return err

@@ -432,10 +432,10 @@
       clearTimer(t.timer);
       if (ok) {
         const shown = t.kind === 'file' && names && names.length === t.items.length ? names : t.names;
-        const noKey = (t.interrupted || t.zoomed) && !!t.opts.after;
+        // after() says false if the page turns out to be zoomed only now
+        const noKey = !!t.opts.after && (t.interrupted || t.zoomed || t.opts.after() === false);
         env.notify(noKey ? notices[t.interrupted ? 'sentNoKey' : 'sentZoomed'](t.kind) : notices.sent(t.kind, shown), noKey ? 'warn' : 'ok');
         log(`clip sent kind=${t.kind}${noKey ? ' without the paste key' : ''}`);
-        if (t.opts.after && !noKey) t.opts.after();
       } else {
         env.notify(notices.notSent(t.kind, t.names, reason), 'bad');
         log(`clip not sent kind=${t.kind} reason=${reason}`);
