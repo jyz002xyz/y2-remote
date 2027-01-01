@@ -151,6 +151,7 @@ body.input-active #video {
 #hud .gest input[type=text] { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; /* prevents iOS auto-zoom */ }
 #hud .sc-state { color: #9ab; font-size: 12px; }
 #hud .sc-list { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-bottom: 4px; }
+@media (min-width: 600px) { #hud #tb-list { grid-template-columns: 1fr 1fr 1fr; } } /* (short names; half a folded screen is low) */
 #hud .sc-list > div { display: flex; align-items: center; gap: 4px; min-width: 0; }
 #hud .sc-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #hud .sc-list button { min-width: 32px; min-height: 30px; margin: 0; }
@@ -183,6 +184,16 @@ body.input-active #video {
 }
 #hud[data-layout=notebook] .status { margin-bottom: 2px; }
 #hud[data-layout=notebook].details-float #hud-details { left: 0; right: 0; bottom: 100%; }
+/* Where there is room, the status line and the buttons share one line: the height goes to the keys and the picture */
+@media (min-width: 600px) {
+  #hud[data-layout=notebook] #hud-bar { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+  #hud[data-layout=notebook] #hud-warn { flex: 0 0 100%; }
+  #hud[data-layout=notebook] #hud-status { flex: 1 1 160px; min-width: 0; }
+  #hud[data-layout=notebook] #hud-status .status { margin-bottom: 0; }
+  #hud[data-layout=notebook] .clip-bar { flex: 0 0 100%; order: -1; }
+  #hud[data-layout=notebook] .tools { flex: 0 1 auto; min-width: 0; }
+  #hud[data-layout=notebook] .tools button:last-child { margin-right: 0; }
+}
 /* The own keyboard and the trackpad under the bar. Fingers here never reach the page's gestures */
 #nb {
   position: fixed; left: 0; right: 0; z-index: 2; box-sizing: border-box;
