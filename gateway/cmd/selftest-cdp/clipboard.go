@@ -616,7 +616,7 @@ func onePaste(text string) string {
 	  window.addEventListener('paste', seen, true);
 	  window.addEventListener('keydown', key, true);
 	  window.__y2PasteOver = () => { window.removeEventListener('paste', seen, true);
-	    return 'pasted by ' + by + ', left in the field: ' + JSON.stringify(document.getElementById('sink').value.trim()); };
+	    return 'pasted by ' + by + ', left in the field: ' + JSON.stringify(document.getElementById('sink').value.replace('\u200b', '')); }; // (app.js SENTINEL)
 	  return 'ok'; })()`, text, pasteTextJS(text))
 }
 
@@ -667,6 +667,7 @@ func checkTerminalPaste(ctx context.Context, cdp *client, lines <-chan string) e
 	defer func() { allowShiftUp = false }()
 	other := regexp.MustCompile(`^SELFTEST (clip (paste key sent$|paste fallback|not sent)|echo KEY KeyV down mods=\[ctrl\]|sent input text)`)
 	const settled = 600 * time.Millisecond // longer than the page's fallback
+	drainLines(ctx, lines, 200*time.Millisecond)
 	if _, err := evaluate(ctx, cdp, `(document.getElementById('sink').focus(), 'ok')`); err != nil {
 		return err
 	}
