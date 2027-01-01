@@ -163,6 +163,8 @@ test('connected again, an old text field is forgotten', () => {
 });
 
 test('a tap right after the page moved by itself is dropped, with its click', () => {
+  // The host can choose when the page moves: long enough for a person to see it and aim again. The rest uses the name only
+  assert.ok(A.SETTLE_MS >= 400, `SETTLE_MS is ${A.SETTLE_MS}`);
   let t = 1000;
   const drawn = [];
   const g = A.createGuard({ now: () => t, drawn: (fn) => drawn.push(fn) });
