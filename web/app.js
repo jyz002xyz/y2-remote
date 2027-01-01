@@ -47,7 +47,7 @@
   let autoAsk = () => {};
   let padReset = null; // forgets the fingers on the own keyboard and its trackpad (set below)
   let interrupted = false; // WebRTC lost the gateway for now ('disconnected'): the picture is old and input is not sent
-  let pageZoomed = false; // the browser has zoomed the whole page: input is not sent (holdForZoom below)
+  let pageZoomed = false; // the browser has zoomed the whole page: input is not sent (heldNow below)
   const lowlatBox = $('lowlat');
   const curRow = $('cur-row');
   const curBox = $('cur-local');
@@ -891,7 +891,9 @@
   }
 
   function sendInput(obj) {
-    if (interrupted || (obj.t !== 'release_all' && heldNow())) {
+    const zoomed = obj.t !== 'release_all' && heldNow();
+    if (interrupted || zoomed) {
+      if (zoomed) heldSkipped = true;
       countSent('input', obj.t, false);
       return false;
     }
@@ -1074,7 +1076,7 @@
     ptr.moved = false;
     lastMotionAt = performance.now();
     const c = ch.motion;
-    if (c && c.readyState === 'open' && !interrupted && !pageZoomed) {
+    if (c && c.readyState === 'open' && !interrupted && !heldNow()) {
       c.send(JSON.stringify({ x: ptr.x, y: ptr.y }));
       countSent('motion', 'motion', true);
     } else {
@@ -1334,38 +1336,48 @@
   const fitPlace = () => window.Y2Layout.pageFitPlace(window.visualViewport, document.documentElement.clientWidth, pageFit.hidden);
   function showPageFit() {
     const p = fitPlace();
-    holdForZoom(!!p);
     pageFit.hidden = !p;
     if (p) pageFit.style.transform = `translate(${p.left}px, ${p.top}px) scale(${p.scale})`;
+    holdForZoom(!!p);
+  }
+  let fitQueued = false;
+  function showPageFitSoon() {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(() => { fitQueued = false; showPageFit(); });
   }
   // In Safari a tap in a zoomed page is not where the finger is: the pointer came out to the left and above it. So while the
-  // button is there, neither the pointer nor the keys reach the computer (sendInput, sendMotionNow), and what is held down
-  // is released. At the start of the page nothing was sent yet, and there is nothing to release.
+  // page is zoomed, neither the pointer nor the keys reach the computer (sendInput, sendMotionNow).
+  // heldNow looks at the zoom itself: the browser may tell about it only later (resize, scroll). It only stops the input.
+  // The rest is for the next frame (holdForZoom), not for the middle of whatever sends the input; and while the device is
+  // turned, the two widths may change one after the other, which is no zoom
+  let heldSkipped = false; // something was not sent, maybe the end of a press
+  function heldNow() {
+    if (!pageZoomed && fitPlace()) {
+      pageZoomed = true;
+      showPageFitSoon();
+    }
+    return pageZoomed;
+  }
+  // holdForZoom: what is held down is released. At the start of the page nothing was sent yet, and there is nothing to release.
   // heldHook (set below, once the parts that it uses are there): a paste that is under way leaves its key to the user, and
   // a reading composed meanwhile is dropped, so that nothing of it arrives later
-  let heldHook = null;
+  let zoomHeld = false, heldHook = null;
   function holdForZoom(on) {
-    if (on === pageZoomed) return;
     pageZoomed = on;
+    const skipped = heldSkipped;
+    heldSkipped = false;
+    if (on === zoomHeld) {
+      if (!on && skipped) releaseAll('page zoom');
+      return;
+    }
+    zoomHeld = on;
     if (inputDirty || !on) releaseAll('page zoom');
     if (heldHook) heldHook(on);
     if (selftest) console.log('SELFTEST page zoom input ' + (on ? 'held' : 'goes on'));
   }
-  // heldNow looks at the zoom itself as well: the browser may tell about it only later (resize, scroll)
-  function heldNow() {
-    if (!pageZoomed && fitPlace()) showPageFit();
-    return pageZoomed;
-  }
   if (window.visualViewport) {
-    // In the next frame: while the device is turned, the two widths may change one after the other. Only the input is
-    // held at once
-    let queued = false;
-    const later = () => {
-      if (fitPlace()) holdForZoom(true);
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(() => { queued = false; showPageFit(); });
-    };
+    const later = () => { heldNow(); showPageFitSoon(); };
     for (const t of ['resize', 'scroll']) window.visualViewport.addEventListener(t, later);
     for (const t of ['resize', 'pageshow']) window.addEventListener(t, later);
     showPageFit(); // after a reload() the page is zoomed from the start
@@ -4733,9 +4745,10 @@
   clipRender = clip.render;
   heldHook = (on) => {
     clip.held(on);
+    pasteSeen(); // a paste key that still waits is not sent
     if (jaHook) jaHook.drop();
   };
-  if (pageZoomed) heldHook(true);
+  if (zoomHeld) heldHook(true);
   selftestSetup.push(() => {
     // The state the page started with (it was set up before the self-test was known to be on)
     console.log(`SELFTEST hud details=${hudDetails.hidden ? 'closed' : 'open'} (restored)`);
