@@ -466,6 +466,39 @@ func runTerminalTouch(p terminalPage, steps func(...func() error) error) error {
 		func() error {
 			return p.wait("Ctrl held while a key is typed counts for that key, and not for the next one", row(`^hi`))
 		},
+		// A busy page, as on a slow phone: the page gets to the touches late, or to a timer before it hears of the lift
+		func() error { return p.pad("e", "c", "h", "o") },
+		func() error {
+			_, err := evaluate(p.ctx, p.cdp, `(() => {
+  const keys = document.querySelector('#term .kbd'), layer = document.querySelector('#term .touch');
+  const key = (code) => [...keys.querySelectorAll('button')].find((b) => (b._key.mod || b._key.code) === code);
+  const busy = (ms) => { const t = performance.now(); while (performance.now() - t < ms); };
+  const ev = (type, e) => {
+    const r = e.getBoundingClientRect();
+    return new PointerEvent(type, { pointerId: 77, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+  };
+  const got = window.__y2BusyTerm = {};
+  const ctrl = key('ctrl'), four = ['pointerdown', 'pointerup', 'pointerdown', 'pointerup'].map((type) => ev(type, ctrl));
+  four.forEach((e, i) => { if (i === 2) busy(450); keys.dispatchEvent(e); });
+  got.ctrl = ctrl.dataset.state;
+  const tap = (to, e, then) => { // short, but the page is busy until long after its timer was due
+    to.dispatchEvent(ev('pointerdown', e));
+    const up = ev('pointerup', e);
+    busy(600);
+    setTimeout(() => { got.track = got.track || keys.classList.contains('track'); to.dispatchEvent(up); setTimeout(then, 250); }, 0);
+  };
+  for (const type of ['pointerdown', 'pointerup']) keys.dispatchEvent(ev(type, ctrl)); // lets go of it
+  got.off = ctrl.dataset.state;
+  tap(keys, key('Space'), () => tap(layer, layer, () => { got.selected = !document.querySelector('#term .selmenu').hidden; got.done = true; }));
+})()`)
+			return err
+		},
+		func() error {
+			return p.wait("on a busy page: two quick taps lock Ctrl, and a short tap is not a long press",
+				`(({ ctrl, off, track, selected, done }) => done && ctrl === 'locked' && off === 'off' && !track && !selected)(window.__y2BusyTerm)`)
+		},
+		func() error { return p.pad("z", "q", "Enter") },
+		func() error { return p.wait("and the space is typed", row(`^zq\s*$`)) },
 		func() error { return p.pad("e", "c", "h", "o", "Space", "b", "c") },
 		func() error { // from the G key two steps to the left
 			x, y, err := at(`[...document.querySelectorAll('#term .kbd button')].find((b) => b._key.label === 'g').getBoundingClientRect()`)

@@ -221,8 +221,11 @@ body.input-active #video {
 #hud[data-layout=notebook].nb-full { padding-left: 10px; padding-right: 10px; }
 #nb.nb-full { padding: 0; }
 #nb.nb-full #nb-pad { margin-bottom: calc(6px + max(0px, env(safe-area-inset-bottom, 0px) - 22px)); }
+/* Nothing under the keys (app.js padGone): the gap there is part of the height that app.js sets */
+#nb.no-pad #nb-pad { display: none; }
+#nb.no-pad { padding-bottom: 0; }
 /* Word suggestions (web/suggest.js): EN and three words, between the HUD bar and the keyboard (app.js sets the height) */
-#nb-sug { display: flex; flex: none; height: 30px; gap: 3px; padding: 2px 3px; box-sizing: border-box; overflow: hidden; }
+#nb-sug { position: relative; display: flex; flex: none; height: 30px; gap: 3px; padding: 2px 3px; box-sizing: border-box; overflow: hidden; }
 #nb-sug button {
   flex: 1 1 0; min-width: 0; margin: 0; padding: 0 4px; box-sizing: border-box; border: 0; border-radius: 5px;
   background: #1c1c1c; color: #eee; font: 15px/1 system-ui, sans-serif; white-space: nowrap; overflow: hidden;
@@ -268,6 +271,11 @@ body.input-active #video {
 #nb-sug #nb-bar button span { display: flex; align-items: center; gap: 3px; }
 #nb-sug #nb-bar button.fkey { flex: 1 0 34px; min-width: 34px; font-size: 13px; }
 #nb-sug #nb-bar button.click { flex: 1 1 0; touch-action: none; background: #24486b; border-color: #6af; }
+#nb-sug #nb-bar button.click.back { flex: 0 0 52px; font-size: 20px; background: #333; border-color: #666; }
+/* (the trackpad there, where none is below the keys: as wide as the two buttons beside it together, or wider) */
+#nb-sug #nb-bar button.pad { flex: 3 1 0; touch-action: none; background: #1d1d1d; border-color: #6af; color: #9ab; font-size: 13px; }
+#nb-sug #nb-bar button.pad ~ button.click { min-width: 42px; }
+#nb-sug #nb-bar button.pad ~ button.click svg { display: none; }
 #nb-sug #nb-bar button.own b { font-weight: normal; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #nb-sug #nb-bar button.own small { white-space: nowrap; }
 #nb-sug #nb-bar button.own { background: #3a3325; border-color: #6d5d33; font-size: 13px; }

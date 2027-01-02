@@ -349,6 +349,92 @@ const keyC = { id: 'k-KeyC', code: 'KeyC', kind: 'key', repeat: false };
 const bs = { id: 'k-Backspace', code: 'Backspace', kind: 'key', repeat: true };
 const ctrl = { id: 'm-ctrl', mod: 'ctrl', kind: 'mod' };
 
+test('a modifier that was held long enough is pressed alone, also when the page hears of the lift first', () => {
+  for (const [held, want] of [[SK.LONG_MS - 1, 'key'], [SK.LONG_MS, 'alone']]) {
+    let t = 0;
+    const out = [];
+    const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => t, setTimer: () => 1, clearTimer: () => {} });
+    p.down(1, ctrl, 0, 0);
+    t = held;
+    p.up(1, 0, 0);
+    assert.deepEqual(out, [want]);
+  }
+});
+
+test('a slide that began early is no drag, also when the page hears of it after the timer of the long press', () => {
+  for (const [moved, drag] of [[120, undefined], [SK.LONG_MS, true]]) {
+    let t = 0, due = null;
+    const out = [];
+    const p = SK.createKeyPad({ emit: (a) => { if (a.t === 'gesture') out.push(a.drag); }, now: () => t, face: () => 'slide',
+      setTimer: (fn) => { due = fn; return 1; }, clearTimer: () => { due = null; } });
+    p.down(1, keyA, 0, 0);
+    t = SK.LONG_MS;
+    due();
+    t = moved;
+    p.move(1, 40, 0);
+    assert.deepEqual(out, [drag]);
+  }
+});
+
+test('a busy page does not make a long press of a short one', () => {
+  // busy: the timers of that time run late, before the page is told that the finger lifted
+  for (const key of [ctrl, bs, { ...bs, id: 'k-Space', code: 'Space' }]) {
+    for (const [busy, lifts, want] of [[0, false, true], [20, true, false], [900, true, false], [900, false, true]]) {
+      let t = 0, due = null;
+      const out = [];
+      const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => t, face: () => 'space',
+        setTimer: (fn, ms) => { due = { fn, ms }; return 1; }, clearTimer: () => { due = null; } });
+      p.down(1, key, 0, 0);
+      const first = due;
+      t = first.ms + busy;
+      due = null;
+      first.fn();
+      if (lifts) { t = 100; p.up(1, 0, 0); } // (for a touch the clock says when it was made: web/app.js, timed)
+      else if (due && busy) { const next = due; t += next.ms; next.fn(); }
+      assert.equal(out.some((a) => ['alone', 'repeat', 'pad'].includes(a)), want, `${key.id} busy=${busy} lifts=${lifts}: ${out}`);
+      assert.equal(out.includes('key'), !want, `${key.id} busy=${busy} lifts=${lifts}: ${out}`);
+    }
+  }
+});
+
+test('a page that is always late gets the long press all the same, after a few waits', () => {
+  for (const [late, timers] of [[19, 1], [20, 2], [99, 2], [300, 6]]) {
+    let t = 0, due = null, n = 0;
+    const out = [];
+    const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => t,
+      setTimer: (fn, ms) => { due = { fn, ms }; return 1; }, clearTimer: () => { due = null; } });
+    p.down(1, ctrl, 0, 0);
+    while (!out.length && n < 20) { const d = due; t += d.ms + late; n++; d.fn(); }
+    assert.deepEqual([late, out, n], [late, ['alone'], timers]);
+  }
+});
+
+test('Space is a space when a password field comes before it has rested', () => {
+  let t = 0, due = null, face = 'space';
+  const out = [];
+  const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => t, face: () => face,
+    setTimer: (fn, ms) => { due = { fn, ms }; return 1; }, clearTimer: () => { due = null; } });
+  p.down(1, { ...bs, id: 'k-Space', code: 'Space' }, 0, 0);
+  face = 'apart';
+  t = due.ms;
+  due.fn();
+  p.up(1, 0, 0);
+  assert.deepEqual(out, ['key']);
+});
+
+test('a touch the page hears of late does not put off the long press: only a late timer does', () => {
+  let touch = 0, due = null;
+  const out = [];
+  const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => touch ?? 1000, clock: () => page,
+    setTimer: (fn, ms) => { due = { fn, ms }; return 1; }, clearTimer: () => { due = null; } });
+  let page = 300; // the finger touched at 0
+  p.down(1, ctrl, 0, 0);
+  touch = null;
+  page += due.ms;
+  due.fn();
+  assert.deepEqual(out, ['alone']);
+});
+
 test('a key is sent when its finger lifts; two fingers are two keys', () => {
   const { p, out } = pad();
   p.down(1, keyA);

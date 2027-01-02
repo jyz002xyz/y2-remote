@@ -22,6 +22,26 @@ test('password fields, the lock screen and an unknown screen: nothing to press, 
   assert.equal(TB.kindOf({ scene: 'normal', fn: false, words: false }), 'idle');
 });
 
+test('no trackpad below the keys: wherever a slide on them does nothing, the bar is one, also when it is switched off', () => {
+  const kind = (s) => TB.kindOf({ scene: 'normal', fn: false, click: false, words: false, pad: true, field: false, off: false, ...s });
+  for (const off of [false, true]) {
+    for (const scene of ['password', 'locked', 'unknown', undefined]) for (const words of [false, true]) assert.equal(kind({ scene, words, off }), 'pad');
+    assert.equal(kind({ field: true, off }), 'pad');
+    assert.equal(kind({ field: true, words: true, off }), off ? 'off' : 'words'); // (a reading goes on; Space held is the way then)
+    // the buttons after a slide, and while Space is held (also over the words, and on a screen of which nothing is known)
+    for (const scene of ['normal', 'password', undefined]) assert.equal(kind({ scene, click: true, words: true, field: true, off }), 'click');
+    assert.equal(kind({ words: true, off }), off ? 'off' : 'words');
+  }
+  assert.equal(kind({}), 'idle');
+  assert.equal(kind({ off: true }), 'off'); // the strip as it is without the bar
+  assert.equal(kind({ fn: true, scene: 'password' }), 'fn'); // while the person has the F keys there
+  assert.equal(kind({ fn: true, click: true }), 'click'); // (the way back to typing is there on the Fn page as well)
+  assert.equal(kind({ fn: true, click: true, fkey: true }), 'fn'); // (an F key that is down stays under its finger)
+  // with a trackpad below the keys nothing of this is there
+  for (const field of [false, true]) assert.equal(kind({ pad: false, field }), 'idle');
+  assert.equal(kind({ pad: false, scene: 'password', field: true }), 'rest');
+});
+
 test('after the words: empty for a moment, then the items, which take no finger at first', () => {
   for (const [lang, blank] of [['ja', TB.BLANK_JA_MS], ['en', TB.BLANK_EN_MS]]) {
     const { c, f } = flow();
@@ -40,6 +60,51 @@ test('after the words: empty for a moment, then the items, which take no finger 
     assert.equal(at(f), 'idle');
     assert.equal(f.state().next, 0);
   }
+});
+
+test('a busy page: no finger that came down before the new items could be seen, and for the time after it, is taken', () => {
+  const c = { t: 1000 }, frames = [];
+  let told = 0;
+  const f = TB.createFlow({ now: () => c.t, drawn: (fn) => frames.push(fn), changed: () => { told++; } });
+  f.set('idle');
+  f.set('pad'); // the host went to a password field at 1000, and the page is busy until 1900
+  c.t = 1900;
+  assert.deepEqual(f.state(1100), { kind: 'pad', dead: true, next: 0 });
+  assert.equal(f.state(1890).dead, true);
+  frames.shift()();
+  assert.equal(told, 1);
+  c.t = 1900 + TB.DEAD_MS + 500; // busy again
+  assert.equal(f.state(1900 + TB.DEAD_MS - 1).dead, true);
+  assert.equal(f.state(1900 + TB.DEAD_MS).dead, false);
+  // other items before the last ones were drawn: these do not open the bar
+  f.set('click');
+  f.touch();
+  frames.shift()();
+  assert.equal(f.state(c.t + 9999).dead, true);
+  frames.shift()();
+  c.t += TB.DEAD_MS;
+  assert.equal(f.state(c.t).dead, false);
+  // after words: the finger is not taken before the items are there, however late they come
+  f.set('words', 'ja');
+  frames.shift()();
+  f.set('idle');
+  c.t += TB.BLANK_JA_MS + 2000;
+  assert.equal(f.state(c.t).dead, true);
+  assert.equal(f.state().kind, 'idle'); // now they are drawn
+  assert.equal(f.state(c.t).dead, true);
+  frames.shift()();
+  c.t += TB.DEAD_MS;
+  assert.equal(f.state(c.t).dead, false);
+  assert.equal(frames.length, 0);
+});
+
+test('switched on again: the items are there at once, not after the moment that follows words', () => {
+  const { c, f } = flow();
+  f.set('off'); c.t += 5000;
+  f.set('idle');
+  assert.equal(at(f), 'idle dead');
+  c.t += TB.DEAD_MS;
+  assert.equal(at(f), 'idle');
 });
 
 test('the words come back within that moment: at once, and they take the finger', () => {

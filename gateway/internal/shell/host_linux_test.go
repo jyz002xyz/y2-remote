@@ -331,6 +331,35 @@ func TestFrameLimit(t *testing.T) {
 	}
 }
 
+// The owner's own tmux works in the terminal as anywhere else: with its usual socket, its keys and its bar
+func TestOwnersTmux(t *testing.T) {
+	h := testHost(t, true)
+	sock := filepath.Join(filepath.Dir(h.Dir), "mine")
+	mine := func(args ...string) string {
+		out, _ := exec.Command(h.Tmux, append([]string{"-S", sock, "-f", "/dev/null"}, args...)...).CombinedOutput()
+		return strings.TrimSpace(string(out))
+	}
+	t.Cleanup(func() { mine("kill-server") })
+	term := start(t, h, false)
+	expect(t, term, "echo \"<$TMUX$TMUX_PANE>\"\r", "<>")
+	expect(t, term, h.Tmux+" -S "+sock+" -f /dev/null new-session -s own\r", "[own]")
+	expect(t, term, "\x02\"", "") // the key that the outer tmux must leave alone
+	for range 100 {
+		if mine("display-message", "-p", "-t", "own", "#{window_panes}") == "2" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := mine("display-message", "-p", "-t", "own", "#{window_panes}"); n != "2" {
+		t.Errorf("the prefix key did not reach the owner's tmux: %s", n)
+	}
+	// It is not part of the terminal: it goes on when that ends
+	_ = run(h.tmux("kill-server"))
+	if s := mine("list-sessions", "-F", "#{session_name}"); s != "own" {
+		t.Errorf("the owner's session is gone: %s", s)
+	}
+}
+
 // The terminal is not taken for one inside the tmux of whoever started the service, and nobody else gets at its socket
 func TestOwnTmux(t *testing.T) {
 	h := testHost(t, true)

@@ -269,8 +269,11 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       password field or the lock screen comes, or when you press it there. The page only counts the presses of this keyboard: the notice can
       be missing or wrong. Press Caps Lock again before you choose keys without it
     - The touch bar: the strip above the keys shows buttons with pictures while it has no words to suggest. It shows the first of these that
-      applies: F1 to F12 on the Fn page (in a wide window with the keys of a Mac); nothing in a password field and the like (below); "Left"
-      and "Right" after a slide on the keys; the candidates of the Japanese input or the suggested words; otherwise the buttons that
+      applies: F1 to F12 on the Fn page (in a wide window with the keys of a Mac); in a password field and the like (below) a trackpad with "Left"
+      and "Right", or nothing if there is a trackpad under the keys; "Left"
+      and "Right" after a slide on the keys (without a trackpad under the keys with ⌨, and on the Fn page as well); the candidates of the
+      Japanese input or the suggested words; while the key input field has the cursor the trackpad again, if there is none under the keys;
+      otherwise the buttons that
       you chose (at first copy, paste, previous app, all windows, play or pause, and the volume) and your own buttons, which then are not
       under the bar. After something was probably selected with this keyboard, and after dragging, copy, paste and cut come first. In a wide
       window with the keys of a Mac, Esc is at its left end; the keys then have no row for Esc, F1 to F12, mute, the volume and play.
@@ -281,14 +284,15 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       - A modifier tapped once goes with Esc, F1 to F12 and your own buttons (Alt, then F4), but not with the buttons with pictures. One
         that is locked (tapped twice) goes with all of them
       - In a password field, on a lock screen, and while the page does not know what the host shows, it has no buttons but Esc and F1 to
-        F12: none for the sound and none of your own. On Windows the page may not know for long. To use your own buttons then, close the
+        F12: none for the sound and none of your own. Without a trackpad below the keys, there is one for the pointer, with "Left" and "Right". On Windows the page may not know for long. To use your own buttons then, close the
         keyboard or switch the touch bar off. With `helper-trust = low`, the buttons for the previous app and all windows are not there
       - The buttons press shortcuts of the host: copy is Ctrl+Insert on Linux and Windows, because Ctrl+C ends the program in a
         terminal window. In most terminals on Linux, paste (Ctrl+V) and cut (Ctrl+X) do not work, and undo (Ctrl+Z) and redo stop the
         program for the time being. With a macOS host there is no button for play or pause. "Previous app" and "All windows"
         open the host's own views; the page does not learn what is open
       - "Buttons…" in the Settings tab: what is in it, in which order, and whether it is there. Without it, the strip is as in earlier
-        versions, and Esc and F1 to F12 have their row. Kept on the device
+        versions, and Esc and F1 to F12 have their row. Without a trackpad below the keys, the one for the pointer and the buttons after a
+        slide on the keys still come there. Kept on the device
     - Big keys: "Big keys" there, or A+ / A− at the right of the suggestion strip (A− goes back to the
       keys before): ten to a row, in five rows, on four pages (letters; 123: digits and symbols; #+=: the other symbols
       and Home, End and the like; Fn: F1 to F12, the input source and the volume). Esc, Tab, the modifiers,
@@ -310,16 +314,21 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       them then clicks, and another one at the same place within 0.35 seconds makes it a double click. After the click the keys type again, so
       that you can click into a field and type. When the time runs out, a frame around the keys lights up for a moment. "Then taps click for" says how long the keys wait for that tap: 1.2, 2.5 (the default) or 5 seconds, or until you
       press ⌨, also after clicks. (Where the window is too low for the button ⌨, it is 2.5 seconds then; if it gets too low while the keys wait, they type again at once.) With the other choices, a click
-      somewhere else, on the video for example, ends the time, too. Meanwhile the trackpad below the keys shows the buttons "Left" and "Right", ⌨ (back to typing at once) and a
+      somewhere else, on the video for example, ends the time, too. Meanwhile the strip above the keys (or the trackpad below them, if you have one) shows the buttons "Left" and "Right", ⌨ (back to typing at once) and a
       line for the time left. "Left" and "Right" stay a moment longer after a click, until you type; hold "Left" and slide with another finger
       to drag. While a finger rests on the keys after its slide, a tap of another finger on the keys clicks, too. Two fingers scroll. Hold a key for half a second and then slide 28 px or more to drag. On the 12 keys a slide is a flick; hold Space there,
       and the keys are the trackpad while you hold it. Page keys (123 and so on), a key that is repeating, and a mouse do not move the pointer.
       The keys only type, and a slip does nothing, in a password field, on a lock screen, in the key-input field, and while a modifier
-      (Shift, Ctrl …) is on. When one of these begins, the time for a click ends, and "Left" and "Right" are let go and go away. Use the trackpad below the keys then, for a click with Ctrl for example
+      (Shift, Ctrl …) is on. When one of these begins, the time for a click ends, and "Left" and "Right" are let go and go away. To move the pointer then: in a password field, on a lock screen and in the key-input
+      field, the strip above the keys is a trackpad with "Left" and "Right" at its right end. Slide on it; a tap there does not click, as it may be
+      a finger that slipped off the keys. For the same reason "Left" and "Right" do nothing for 1.5 seconds after a key, unless you slid 40 px or more on the strip since; with a modifier on (for a click with Ctrl, for example) and
+      in the key-input field, hold Space, and the keys are the trackpad. If you chose a trackpad below the keys, use that one
     - "Types English words": swipe typing, below. While Space is held, the keys are the trackpad: the finger on Space moves the pointer,
       and other fingers tap, slide and scroll as above, in a password field and with a modifier on, too. Space does not repeat then
-  - "Trackpad" in the Settings tab says how high the trackpad under the keys is. "Low bar" leaves a bar on which a tap always clicks, and makes
-    the keys taller (the default) or the video larger. "Full height" is as in older versions
+  - "Trackpad" in the Settings tab says what is under the keys. "None, taller keys" (the default): nothing, and the keys are taller; you move the
+    pointer on the keys, and where they only type, as above. Where the keys have their full height already and there is room for a whole trackpad
+    (a folding phone that stands half open), it stays. "Low bar" leaves a bar on which a tap always clicks, and makes
+    the keys taller or the video larger. "Full height" is as in older versions. What you chose in an earlier version stays
   - Word suggestions: the strip between the HUD bar and the keyboard shows up to three English words for the word typed
     on the own keyboard (corrections of typing mistakes and completions). Tapping one sends Backspace for each character
     of the typed word, then the word and a space; nothing is corrected by itself. EN at the left of the strip turns

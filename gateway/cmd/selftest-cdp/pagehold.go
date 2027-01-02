@@ -315,6 +315,38 @@ func (z zoomHold) scrolled(zoom func(bool) error, where func() (string, error)) 
 		return fmt.Errorf("[page zoom] after scrolling, the pointer is at %s for the next click, it was left at %s (%v)", now, left, err)
 	}
 	fmt.Printf("  ✔ [page zoom] after scrolling, the next click is where it was scrolled (%s)\n", left)
+
+	// A wheel that could not be sent did not move the host's pointer
+	channel := func(js string) error {
+		_, err := evaluate(z.ctx, z.cdp, `(() => { const p = RTCDataChannel.prototype; `+js+` return 'ok'; })()`)
+		return err
+	}
+	if err := channel(`window.y2State = Object.getOwnPropertyDescriptor(p, 'readyState'); Object.defineProperty(p, 'readyState', { configurable: true, get: () => 'closing' });`); err != nil {
+		return err
+	}
+	err = gesture(z.ctx, z.cdp, [][2]float64{{x + 40, y - 60}, {x + 100, y - 60}}, 0, -80, 1, 8)
+	if err == nil {
+		err = expectNone(z.ctx, z.lines, "[page zoom] nothing is sent while the channel is closed", wheelEcho, 300*time.Millisecond)
+	}
+	moved, werr := where()
+	if rerr := channel(`Object.defineProperty(p, 'readyState', window.y2State); delete window.y2State;`); rerr != nil {
+		return rerr
+	}
+	if err != nil {
+		return err
+	}
+	if werr != nil || moved == left {
+		return fmt.Errorf("[page zoom] scrolling elsewhere should have moved the page's own pointer from %s (%v)", left, werr)
+	}
+	for _, on := range []bool{true, false} {
+		if err := zoom(on); err != nil {
+			return err
+		}
+	}
+	if now, err := where(); err != nil || now != left {
+		return fmt.Errorf("[page zoom] after scrolling that was not sent, the pointer is at %s for the next click, the host's is at %s (%v)", now, left, err)
+	}
+	fmt.Println("  ✔ [page zoom] and where the host's pointer is when the last scrolling was not sent")
 	return nil
 }
 

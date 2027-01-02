@@ -159,6 +159,7 @@
     'Left': '左',
     'Right': '右',
     'Back to typing': '文字入力に戻す',
+    'None, taller keys': 'なし（キーを高く）',
     'Low bar, taller keys': '細い帯（キーを高く）',
     'Low bar, larger video': '細い帯（映像を広く）',
     'Full height': '高さを最大にする',

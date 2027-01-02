@@ -5,6 +5,8 @@
 //   'fn'     F1 to F12, while the Fn page of the keys is shown (the keys themselves have no row for them then)
 //   'rest'   nothing to press: a password field, the lock screen, or a screen of which nothing is known
 //   'click'  the two mouse buttons, from a slide on the keys until they are no longer needed (as below the keys)
+//   'pad'    a trackpad with the two mouse buttons, where there is none below the keys and a slide on them does nothing:
+//            in place of 'rest', and while the key input field has the focus
 //   'words'  the candidates of the Japanese input or the suggested words (drawn by app.js)
 //   'blank'  nothing for a moment after the words have gone: the next finger may still be meant for them
 //   'idle'   the items that the person chose; after something was selected, copy, paste and cut first
@@ -64,12 +66,19 @@
     return [...list.slice(0, i - 1), id, list[i - 1], ...list.slice(i + 1)];
   }
 
-  // kindOf: what the bar is for now. s: { scene, fn, words }
+  // kindOf: what the bar is for now. s: { scene, fn, click, words, pad (there is no trackpad below the keys), field (the key
+  // input field has the focus), off (the person switched the bar off: it is there for the pointer only, and the strip is
+  // that of the words otherwise) }
+  // (the buttons after a slide are also the way back to typing: before the F keys, but for one that is held down, fkey)
   function kindOf(s) {
+    if (s.pad && s.click && s.scene === 'normal' && !s.fkey) return 'click';
     if (s.fn) return 'fn';
-    if (s.scene !== 'normal') return 'rest';
+    if (s.pad && s.click) return 'click';
+    if (s.scene !== 'normal') return s.pad ? 'pad' : 'rest';
     if (s.click) return 'click';
-    return s.words ? 'words' : 'idle';
+    if (s.words) return s.off ? 'off' : 'words';
+    if (s.pad && s.field) return 'pad';
+    return s.off ? 'off' : 'idle';
   }
 
   // idleItems: s: { chosen, selected (something was probably just selected), apps (the host lets this page switch apps),
@@ -83,33 +92,51 @@
 
   // createFlow follows the kinds over time. set(kind, lang) is told what the bar is for now (kindOf; lang 'ja' | 'en': of
   // the words); state() says what to show: { kind, dead, next }: dead: it takes no finger; next: in how many ms to ask
-  // again (0: nothing will change by itself). touch(): other items came under the finger although the kind is the same
+  // again (0: nothing will change by itself). touch(): other items came under the finger although the kind is the same.
+  // The page can be busy just when the host changes its screen: the time in which no finger is taken counts from when the
+  // new items could be seen, opts.drawn(fn) (then opts.changed() is called), and to when the finger came down: a handler
+  // asks state(at) with the time of its touch, state() is for the drawing of the bar
   function createFlow(opts) {
-    const now = opts.now;
-    let kind = null, blankTill = -Infinity, deadTill = -Infinity, lang = 'en';
+    const now = opts.now, drawn = opts.drawn || ((fn) => fn());
+    let kind = null, blankTill = null, deadTill = -Infinity, lang = 'en', last = 0;
+    const fresh = () => {
+      const n = ++last;
+      deadTill = Infinity;
+      drawn(() => {
+        if (n !== last) return; // others came meanwhile
+        deadTill = now() + DEAD_MS;
+        if (opts.changed) opts.changed();
+      });
+    };
     return {
       set(k, l) {
         if (k === kind) { if (k === 'words' && l) lang = l; return; }
-        const t = now(), was = kind;
-        const blank = t < blankTill;
+        const was = kind, blank = blankTill !== null;
         kind = k;
-        blankTill = -Infinity;
+        blankTill = null;
         if (was === null) { if (l) lang = l; return; }
         if (was === 'words' && k === 'idle') {
-          blankTill = t + (lang === 'ja' ? BLANK_JA_MS : BLANK_EN_MS);
-          deadTill = blankTill + DEAD_MS;
+          blankTill = now() + (lang === 'ja' ? BLANK_JA_MS : BLANK_EN_MS);
+          last++;
         } else if (blank && k === 'words') {
+          last++;
           deadTill = -Infinity; // the words again, where the finger expects them
         } else {
-          deadTill = t + DEAD_MS;
+          fresh();
         }
         if (l) lang = l;
       },
-      touch() { deadTill = Math.max(deadTill, now() + DEAD_MS); },
-      state() {
+      touch() { fresh(); },
+      state(at) {
         const t = now();
-        if (t < blankTill) return { kind: 'blank', dead: true, next: blankTill - t };
-        return { kind, dead: t < deadTill, next: t < deadTill ? deadTill - t : 0 };
+        if (blankTill !== null) {
+          // (a finger before the items were drawn: there is nothing yet)
+          if (t < blankTill || at !== undefined) return { kind: 'blank', dead: true, next: Math.max(0, blankTill - t) };
+          blankTill = null;
+          fresh();
+        }
+        const dead = (at === undefined ? t : at) < deadTill;
+        return { kind, dead, next: dead && deadTill < Infinity ? Math.max(0, deadTill - t) : 0 };
       },
     };
   }

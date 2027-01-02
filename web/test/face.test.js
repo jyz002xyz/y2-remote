@@ -190,6 +190,30 @@ test('a finger that slid off a key: lifting it is no click, and a held one drags
   assert.ok(out.length && out.every((l) => l === 'scroll'), out.join('; '));
 });
 
+test('a finger that may have slipped there (quiet): no tap clicks, and every slide is as usual', () => {
+  let t = 0;
+  const out = [];
+  const tp = T.createTrackpad({ now: () => t, emit: (a) => out.push(a.t === 'move' ? `move ${a.dx},${a.dy}` : a.t === 'button' ? `b${a.b}` : a.t) });
+  const is = (want, name) => { assert.deepEqual(out, want, name); out.length = 0; };
+  const fingers = (n, dx, how) => {
+    const ids = [...Array(n).keys()];
+    for (const i of ids) tp.down(i, 50 * i, 0, how);
+    for (let x = 4; x <= dx; x += 4) for (const i of ids) tp.move(i, 50 * i + x, 0);
+    for (const i of ids) tp.up(i);
+  };
+  for (const n of [1, 2, 3]) { fingers(n, 0, 'quiet'); is([], n + ' tap'); t += 100; }
+  fingers(2, 8, 'quiet'); is([], 'two fingers that hardly move');
+  fingers(1, 0); is(['b1', 'b0'], 'a tap elsewhere'); t += 100;
+  fingers(1, 0, 'quiet'); is([], 'not the second one of a double click'); t += 100;
+  tp.down(1, 0, 0); tp.down(2, 50, 0, 'quiet'); tp.up(2); tp.up(1); is([], 'one of two');
+  fingers(1, 0); is(['b1', 'b0'], 'over when every finger has lifted'); t += 1000;
+  for (const n of [1, 2, 3, 4]) { // (two and three fingers: the pointer does not move first)
+    fingers(n, 60); const usual = out.splice(0); t += 1000;
+    assert.ok(usual.length);
+    fingers(n, 60, 'quiet'); is(usual, n + ' slide'); t += 1000;
+  }
+});
+
 test('after a slide a tap clicks for a moment; after a click only one at the same place; then the keys are keys', () => {
   let t = 0;
   const a = T.createAfterSlide({ now: () => t });
@@ -222,6 +246,31 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
     end();
     assert.equal(a.takes(0, 0), false);
   }
+});
+
+test('a page that hears of the lift late: what is left is counted from now, and a tap by the time of its finger', () => {
+  let touch = 0, page = 760; // the finger lifted at 0
+  const a = T.createAfterSlide({ now: () => touch, clock: () => page });
+  a.lifted('slide', 0, 0, T.SLIDE_CLICK_PX);
+  assert.equal(a.left(), T.AFTER_SLIDE_MS.normal - 760);
+  touch = T.AFTER_SLIDE_MS.normal;
+  page = touch + 760;
+  assert.equal(a.left(), 0);
+  assert.equal(a.takes(0, 0), true);
+});
+
+test('the long press on the video: a page that was busy hears of the finger that moved before it takes it for one', () => {
+  const SK = require('../softkeys.js');
+  let page = 0, due = null;
+  const out = [];
+  const r = T.createRecognizer({ emit: (a) => out.push(a), now: () => page,
+    rest: (set, fn, ms) => SK.pressTimer(set, fn, () => page, ms, (f, d) => { due = { f, d }; return 1; }), clearTimer: () => { due = null; } });
+  r.down(1, 100, 100, true, 0);
+  page = due.d + 20;
+  due.f();
+  assert.deepEqual(out, []);
+  r.move(1, 100, 160);
+  assert.deepEqual([r.mode, out[0].b, due], ['drag', 1, null]); // a drag with the left button, no right click
 });
 
 test('the time after a slide is what was chosen, and "stay" lasts until it is ended', () => {
@@ -322,6 +371,16 @@ test('the placement: a low bar under the keys, the rest to the keys or to the vi
     assert.ok(keys.keyboard.rowH > now.keyboard.rowH, `${w}x${h}: ${keys.keyboard.rowH}`);
     assert.ok(video.stage.height > now.stage.height && video.stage.height >= keys.stage.height, `${w}x${h}`);
     assert.equal(video.pad.height, L.PAD_SLIM);
+    // nothing under the keys: they are at least as high as over the low bar, and only the gap is left
+    for (const lost of [4, 34]) {
+      const none = L.notebookLayout(s, w, 40, L.STRIP_H, big, 'none', lost);
+      assert.ok(none.padGone && !keys.padGone && !video.padGone && !now.padGone);
+      assert.equal(none.pad.height, lost);
+      assert.equal(none.pad.top + none.pad.height, h);
+      assert.equal(none.stage.top + none.stage.height, none.bar.top);
+      assert.ok(none.keyboard.rowH >= keys.keyboard.rowH && none.stage.height >= keys.stage.height, `${w}x${h}`);
+      assert.ok(none.keyboard.height + none.stage.height > keys.keyboard.height + keys.stage.height, `${w}x${h}`);
+    }
     // the home indicator takes nothing from the low bar
     for (const s2 of ['keys', 'video']) {
       const p = L.notebookLayout(s, w, 40, L.STRIP_H, big, s2, 12);
@@ -330,6 +389,14 @@ test('the placement: a low bar under the keys, the rest to the keys or to the vi
     assert.deepEqual(L.notebookLayout(s, w, 40, L.STRIP_H, big, null, 12), now);
   }
   // the bottom part cannot cross a fold
+  const seg0 = L.splitOf([{ left: 0, top: 0, width: 390, height: 400 }, { left: 0, top: 420, width: 390, height: 500 }], false, 0, 390, 920);
+  const q = L.notebookLayout(seg0, 390, 40, L.STRIP_H, false, 'none', 20);
+  assert.equal(q.stage.height, 400);
+  assert.ok(q.padGone && q.keyboard.rowH === L.KEY_ROW_TALL && q.pad.height >= 20, 'the keys take what they can');
+  // ... and where they leave room for a whole trackpad below it, that is one
+  const tall = L.splitOf([{ left: 0, top: 0, width: 390, height: 400 }, { left: 0, top: 420, width: 390, height: 620 }], false, 0, 390, 1040);
+  const r = L.notebookLayout(tall, 390, 40, L.STRIP_H, false, 'none', 20);
+  assert.ok(!r.padGone && r.pad.height >= L.PAD_MIN + 20, JSON.stringify(r.pad));
   const seg = L.splitOf([{ left: 0, top: 0, width: 390, height: 400 }, { left: 0, top: 420, width: 390, height: 500 }], false, 0, 390, 920);
   const p = L.notebookLayout(seg, 390, 40, L.STRIP_H, false, 'video');
   assert.equal(p.stage.height, 400);

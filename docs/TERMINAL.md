@@ -58,6 +58,10 @@ With a mouse and a keyboard, the terminal works like others: drag to select, Ctr
 
 Text of several lines, with invisible characters, or with letters that are written from right to left is shown before it is pasted, in the order in which the shell gets it. Invisible characters are taken out: control characters, and those that change the direction of the text or have no width. Special spaces become normal ones. This also changes a few flags, variants of kanji, and words of languages that need such characters (Persian, for example).
 
+### Your own tmux
+
+`tmux new -A -s work` opens the session `work`, or creates it, as in any other terminal. It is the same session over SSH: you can begin in one place and go on in the other. Your `~/.tmux.conf` and your keys apply in it. A session of your own does not end with the terminal. On Ubuntu 26.04 it also goes on after `systemctl --user stop y2-remote-terminal.service`; end it with `tmux kill-session -t work`. If tmux says "sessions should be nested with care", the terminal was started by an earlier version: leave it with `exit` and open a new one.
+
 ## How it works
 
 - **A process of its own.** `y2-remote-shell.service` opens the terminals. It does not listen on the network; the gateway talks to it through a socket that only your user can open.
