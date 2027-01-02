@@ -291,14 +291,8 @@ func (z zoomHold) scrolled(zoom func(bool) error, where func() (string, error)) 
 	if err := json.Unmarshal([]byte(v), &size); err != nil {
 		return err
 	}
-	if _, err := z.cdp.call(z.ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5}); err != nil {
-		return err
-	}
 	x, y := size[0]*0.3, size[1]*0.6
 	if err := gesture(z.ctx, z.cdp, [][2]float64{{x, y}, {x + 60, y}}, 0, -80, 1, 8); err != nil {
-		return err
-	}
-	if _, err := z.cdp.call(z.ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": false}); err != nil {
 		return err
 	}
 	if err := expect(z.ctx, z.lines, []check{{"[page zoom] two fingers scroll on the video", wheelEcho}}); err != nil {
