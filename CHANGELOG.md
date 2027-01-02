@@ -7,7 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 ## Unreleased
 
 - The big keyboard: after a slide on the keys there is more time for the tap that clicks (2.5 seconds instead of 0.7; you choose it in the
-  Settings tab), and the trackpad below shows large buttons for a left and a right click, one to go back to typing at once, and the time
+  Settings tab), and the strip above the keys shows large buttons for a left and a right click, one to go back to typing at once, and the time
   left. After a click the keys type at once. The second tap of a double click may come within 0.35 seconds, at the same place. While the
   finger that slid rests on the keys, a tap of another one on the keys clicks. "Save diagnostics" keeps the kinds of the first touches after a slide
   ([Changing server settings](docs/SETTINGS.md))
@@ -17,6 +17,11 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
 - A touch bar above the own keyboard: buttons with pictures for copy, paste, the previous app, all windows, play or pause and the volume of
   the host, where the suggested words are while you type. You choose what is in it, or switch it off, under "Buttons…" in the Settings tab
   ([Changing server settings](docs/SETTINGS.md))
+- The low trackpad bar under the own keyboard is gone, and the keys are taller. Where a slide on the keys does not move the pointer, the strip above
+  them is a trackpad (a password field, a lock screen), or you hold Space (a modifier is on). To have the bar back, choose "Low bar" for
+  "Trackpad" in the Settings tab. If you chose something there before, nothing changes ([Changing server settings](docs/SETTINGS.md))
+- On a slow or busy phone, two quick taps on a modifier (Ctrl, Shift …) lock it, a short tap is not taken for a long press, and a slide on the keys is not taken for a drag: what counts is when the
+  finger touched, not when the page got to it. The same goes for taps on the trackpad of the own keyboard
 - In a window of 720 px and wider, the status line and the buttons between the video and the own keyboard share one line
 - Your own tmux works in the terminal: `tmux new -s name` is no longer refused with "sessions should be nested with care", and the
   sessions are the same as over SSH. A terminal that is open during the update has this only after you end it with `exit`

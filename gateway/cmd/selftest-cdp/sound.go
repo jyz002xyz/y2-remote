@@ -53,6 +53,29 @@ func runSound(ctx context.Context, cdp *client, lines <-chan string) error {
 			}
 		}
 	}
+	// steady checks how fast the sound and the picture arrive once they do (50 packets and up to 30 frames a second). The
+	// totals alone would also be reached with most of the sound missing, given time
+	steady := func() error {
+		a, err := stats()
+		if err != nil {
+			return err
+		}
+		begin := time.Now()
+		if err := wait(2 * time.Second); err != nil {
+			return err
+		}
+		b, err := stats()
+		if err != nil {
+			return err
+		}
+		secs := time.Since(begin).Seconds()
+		packets, frames, lost := (b.Packets-a.Packets)/secs, (b.Frames-a.Frames)/secs, b.Lost-a.Lost
+		if packets < 33 || frames < 10 || lost > 5 || !b.Mark || !b.Playing {
+			return fmt.Errorf("[sound] %.0f packets and %.0f frames a second, %.0f lost; want at least 33 and 10, and at most 5: %+v, then %+v", packets, frames, lost, a, b)
+		}
+		fmt.Printf("  ✔ [sound] it arrives without gaps, and so does the picture (%.0f packets, %.0f frames a second)\n", packets, frames)
+		return nil
+	}
 	click := func(id string) error { // as a person does: without a gesture the browser refuses to play
 		_, err := cdp.call(ctx, "Runtime.evaluate", map[string]any{"expression": `document.getElementById('` + id + `').click()`, "userGesture": true})
 		return err
@@ -88,6 +111,9 @@ func runSound(ctx context.Context, cdp *client, lines <-chan string) error {
 		return fmt.Errorf("[sound] the tone should be heard, with its mark and a moving picture: %+v (before: %+v)", a, s)
 	}
 	fmt.Printf("  ✔ [sound] a tone of %.0f Hz (%.0f packets, %.0f lost), and the picture goes on\n", a.Hz, a.Packets, a.Lost)
+	if err := steady(); err != nil {
+		return err
+	}
 
 	if err := click("st-sound"); err != nil {
 		return err
@@ -134,5 +160,5 @@ func runSound(ctx context.Context, cdp *client, lines <-chan string) error {
 		return fmt.Errorf("[sound] it should go on after connecting again: %+v", s)
 	}
 	fmt.Println("  ✔ [sound] it goes on after connecting again")
-	return nil
+	return steady()
 }

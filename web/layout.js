@@ -113,17 +113,19 @@
   // slim (2026-12-28): the keys are the trackpad too (softkeys.js createKeyPad, face), and under them only a low bar is
   // left to tap on. The height gained goes to the keys first ('keys') or to the video ('video'). What the keys do not
   // take goes to the video in both, except when the fold is in between. lost: what the low bar loses at its bottom (the
-  // home indicator).
+  // home indicator). 'none' (2027-01-02): nothing is left under the keys but what the home indicator takes (lost); the
+  // height goes to the keys first. padGone: so it is. Where the fold is in between and the keys leave room for a whole
+  // trackpad, that is one
   const PAD_SLIM = 56, KEY_ROW_TALL = 56, BIG_ROW_TALL = 66;
   function notebookLayout(split, width, barH, stripH, big, slim, lost, five) {
-    const low = PAD_SLIM + Math.max(0, Math.round(lost || 0));
+    const low = (slim === 'none' ? 0 : PAD_SLIM) + Math.max(0, Math.round(lost || 0));
     width = Math.max(0, Math.round(width));
     barH = Math.max(0, Math.round(barH || 0));
     const b = split.bottom;
     stripH = Math.max(0, Math.min(Math.round(stripH || 0), b.height - barH));
     const room = Math.max(0, b.height - barH - stripH);
     const rows = big || five ? 5 : 6;
-    const rowMax = slim === 'keys' ? (big ? BIG_ROW_TALL : KEY_ROW_TALL) : (big ? BIG_ROW_MAX : KEY_ROW_MAX);
+    const rowMax = slim === 'keys' || slim === 'none' ? (big ? BIG_ROW_TALL : KEY_ROW_TALL) : (big ? BIG_ROW_MAX : KEY_ROW_MAX);
     const rowH = Math.max(KEY_ROW_MIN, Math.min(rowMax, Math.floor((room - (slim ? low : PAD_MIN)) / rows)));
     const kbH = Math.min(room, rowH * rows);
     const gain = slim && split.source === 'manual' ? Math.max(0, room - kbH - low) : 0;
@@ -135,6 +137,7 @@
       strip: { left: 0, top: top + barH, width, height: stripH },
       keyboard: { left: 0, top: kbTop, width, height: kbH, rowH },
       pad: { left: 0, top: kbTop + kbH, width, height: Math.max(0, room - kbH - gain) },
+      padGone: slim === 'none' && room - kbH - gain - low < PAD_MIN,
     };
   }
 

@@ -18,6 +18,19 @@
   const DOUBLE_MS = 300; // two taps within this time lock a modifier
   const LONG_MS = 500;   // a press this long sends the modifier alone
 
+  // pressTimer calls fn when a finger that touches now has rested for ms; set gets the timer, to stop it when the finger
+  // lifts. When the page was busy and is late by LATE_MS or more, the finger may have lifted long ago, with the page not
+  // told yet: it waits that long again for it, or a short tap would be a long press. It does so until the page is in time
+  // again, at most LATE_TIMES times
+  const LATE_MS = 100, LATE_TIMES = 5;
+  function pressTimer(set, fn, now, ms = LONG_MS, setTimer = (f, d) => setTimeout(f, d), times = LATE_TIMES) {
+    const t = now();
+    set(setTimer(() => {
+      if (times > 0 && now() - t >= ms + LATE_MS) pressTimer(set, fn, now, LATE_MS, setTimer, times - 1);
+      else fn();
+    }, ms));
+  }
+
   // KEY mods bits (as in app.js mods(): Shift 1, Ctrl 2, Alt 4, Meta 8)
   const MOD_BITS = { ShiftLeft: 1, ControlLeft: 2, AltLeft: 4, MetaLeft: 8 };
 
@@ -561,6 +574,7 @@
     const clearTimer = opts.clearTimer || ((id) => clearTimeout(id));
     const touches = new Map(); // id -> { key, t, timer, done }
     function stop(p) { if (p.timer !== null) { clearTimer(p.timer); p.timer = null; } }
+    const rested = (p, fn, ms) => pressTimer((timer) => { p.timer = timer; }, fn, now, ms, setTimer);
     const dirOf = opts.dirOf || (() => 'c');
     const face = opts.face || (() => 'apart');
     let typed = -Infinity; // when the last key was sent
@@ -591,7 +605,7 @@
       }
       if (!key) return;
       if (key.code === 'Space' && !key.flick && face() === 'space') {
-        p.timer = setTimer(() => {
+        rested(p, () => {
           p.timer = null; p.done = true; p.holding = true; p.x0 = p.x; p.y0 = p.y;
           emit({ t: 'press', key, on: false });
           emit({ t: 'pad', on: true });
@@ -599,11 +613,11 @@
       } else if (key.repeat) {
         // (the timer first: what emit calls may reset the pad)
         const again = () => { typed = now(); p.timer = setTimer(again, REPEAT_MS); emit({ t: 'repeat', key }); };
-        p.timer = setTimer(() => { p.repeated = true; again(); }, REPEAT_DELAY_MS);
+        rested(p, () => { p.repeated = true; again(); }, REPEAT_DELAY_MS);
       } else if (key.kind === 'mod') {
-        p.timer = setTimer(() => { p.timer = null; p.done = true; emit({ t: 'alone', key }); }, LONG_MS);
+        rested(p, () => { p.timer = null; p.done = true; emit({ t: 'alone', key }); }, LONG_MS);
       } else if (slides(p)) {
-        p.timer = setTimer(() => { p.timer = null; p.held = true; emit({ t: 'hold', key }); }, LONG_MS);
+        rested(p, () => { p.timer = null; p.held = true; emit({ t: 'hold', key }); }, LONG_MS);
       }
     }
     // another finger came: q does not swipe any more
@@ -630,6 +644,7 @@
       }
       if (p.key) emit({ t: 'press', key: p.key, on: false });
       if (p.done || p.repeated || !p.key) return;
+      if (p.key.kind === 'mod' && now() - p.t >= LONG_MS) { emit({ t: 'alone', key: p.key }); return; } // the page was busy
       typed = now();
       if (p.key.kind === 'page') { emit({ t: 'key', key: p.key, x, y }); return; } // where it lifted: a slide (app.js)
       emit(p.key.flick ? { t: 'key', key: p.key, dir: p.dir } : { t: 'key', key: p.key });
@@ -647,12 +662,13 @@
       if (p && !p.done && !p.repeated && slides(p)) {
         const far = Math.hypot(x - p.x0, y - p.y0);
         const typing = p.t - typed < TYPING_MS || now() - p.t < SLIDE_MIN_MS;
-        if (far < (typing || p.held ? TYPING_SLIDE_PX : SLIDE_PX)) return;
+        const held = p.held && now() - p.t >= LONG_MS; // (a busy page can hear of an early slide after its timer)
+        if (far < (typing || held ? TYPING_SLIDE_PX : SLIDE_PX)) return;
         stop(p);
         touches.delete(id);
         for (const q of touches.values()) if (q.key && q.key.kind === 'mod') { stop(q); q.done = true; }
         if (p.key) emit({ t: 'press', key: p.key, on: false });
-        emit(p.held ? { t: 'gesture', ids: [id], slid: true, drag: true } : { t: 'gesture', ids: [id], slid: true });
+        emit(held ? { t: 'gesture', ids: [id], slid: true, drag: true } : { t: 'gesture', ids: [id], slid: true });
         return;
       }
       if (p && p.path && !p.done) {
@@ -708,7 +724,7 @@
     composing: () => msg('Use modifier keys with the English keyboard'),
   };
 
-  const api = { DOUBLE_MS, LONG_MS, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
+  const api = { DOUBLE_MS, LONG_MS, LATE_MS, pressTimer, MOD_BITS, GESTURE_MS, REPEAT_DELAY_MS, REPEAT_MS,
     SWIPE_START, SWIPE_MIN_PX, SWIPE_MIN_MS, osOf, keySet, createMods, charKey,
     PAD_UNITS, padKeys, BIG_UNITS, bigKeys, MAC_NARROW_UNITS, macKeys, KEY_PLACES, KEY_ACTS, plainKeyMap, cleanKeyMap, setKeyPlace, keyMapFor, mapKeys, tallKeyPath, createKeyPad, swipeKeys, notices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

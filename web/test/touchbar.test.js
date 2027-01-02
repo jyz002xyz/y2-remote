@@ -22,6 +22,24 @@ test('password fields, the lock screen and an unknown screen: nothing to press, 
   assert.equal(TB.kindOf({ scene: 'normal', fn: false, words: false }), 'idle');
 });
 
+test('no trackpad below the keys: wherever a slide on them does nothing, the bar is one, also when it is switched off', () => {
+  const kind = (s) => TB.kindOf({ scene: 'normal', fn: false, click: false, words: false, pad: true, field: false, off: false, ...s });
+  for (const off of [false, true]) {
+    for (const scene of ['password', 'locked', 'unknown', undefined]) for (const words of [false, true]) assert.equal(kind({ scene, words, off }), 'pad');
+    assert.equal(kind({ field: true, off }), 'pad');
+    assert.equal(kind({ field: true, words: true, off }), 'words'); // (a reading goes on; Space held is the way then)
+    // the buttons after a slide, and while Space is held (also over the words, and on a screen of which nothing is known)
+    for (const scene of ['normal', 'password', undefined]) assert.equal(kind({ scene, click: true, words: true, field: true, off }), 'click');
+    assert.equal(kind({ words: true, off }), 'words');
+  }
+  assert.equal(kind({}), 'idle');
+  assert.equal(kind({ off: true }), 'words'); // the strip as it is without the bar
+  assert.equal(kind({ fn: true, scene: 'password' }), 'fn'); // while the person has the F keys there
+  // with a trackpad below the keys nothing of this is there
+  for (const field of [false, true]) assert.equal(kind({ pad: false, field }), 'idle');
+  assert.equal(kind({ pad: false, scene: 'password', field: true }), 'rest');
+});
+
 test('after the words: empty for a moment, then the items, which take no finger at first', () => {
   for (const [lang, blank] of [['ja', TB.BLANK_JA_MS], ['en', TB.BLANK_EN_MS]]) {
     const { c, f } = flow();

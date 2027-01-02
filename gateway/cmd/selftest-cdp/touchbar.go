@@ -247,7 +247,7 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := scene(s); err != nil {
 			return err
 		}
-		if err := is(s+": nothing in it", `document.querySelectorAll('#nb-bar button').length + ' ' + [...document.querySelectorAll('#nb-sug .sug')].map((b) => b.textContent).join('')`, "0 "); err != nil {
+		if err := is(s+": nothing in it but the trackpad", `[...document.querySelectorAll('#nb-bar button')].map((b) => b.dataset.item).join(' ') + '|' + [...document.querySelectorAll('#nb-sug .sug')].map((b) => b.textContent).join('')`, "pad left right|"); err != nil {
 			return err
 		}
 	}
@@ -299,6 +299,11 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 	time.Sleep(600 * time.Millisecond)
 	if err := is("and back", shown, normal); err != nil {
+		return err
+	}
+
+	// The pointer, with nothing below the keys
+	if err := runBarPad(ctx, cdp, lines); err != nil {
 		return err
 	}
 
@@ -384,7 +389,7 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := padSlide(ctx, cdp, 1, x, y, 80, 20); err != nil {
 		return err
 	}
-	if err := is("after a slide on the keys: the mouse buttons", shown, "left right"); err != nil {
+	if err := is("after a slide on the keys: the mouse buttons", shown, "left right keys"); err != nil {
 		return err
 	}
 	if err := shot("click"); err != nil {
@@ -439,9 +444,10 @@ func runTouchBar(ctx context.Context, cdp *client, lines <-chan string) error {
 		}
 		time.Sleep(1200 * time.Millisecond)
 	}
-	if _, err := js(`localStorage.removeItem('y2-remote.notebook.gain'), 'ok'`); err != nil {
+	if _, err := js(gain + `.value = 'none', ` + gain + `.dispatchEvent(new Event('change')), localStorage.removeItem('y2-remote.notebook.gain'), 'ok'`); err != nil {
 		return err
 	}
+	time.Sleep(600 * time.Millisecond)
 
 	// Its settings
 	if err := is("an item is taken out and another added", `(() => { document.querySelector('#tb-list button:last-child').click();

@@ -2955,6 +2955,17 @@
   const modButtons = new Map(); // modifier id -> button
   const padButtons = new Map(); // of the own keyboard: key id -> button element. Up here: showModStates runs while the page is loading
 
+  // A touch on the keys was made when the browser says, not when the page got to it: a busy page (a slow phone) gets to two
+  // quick taps long after each other, and they would be no double tap any more. padNow is the time for all that is decided
+  // by the time between touches: that of the touch that is being handled (timed), else now
+  let touchAt = null;
+  const padNow = () => touchAt ?? performance.now();
+  const timed = (fn) => (ev) => {
+    const now = performance.now(), before = touchAt;
+    touchAt = ev.timeStamp > now - 10000 && ev.timeStamp < now ? ev.timeStamp : now; // (not from another clock)
+    try { fn(ev); } finally { touchAt = before; }
+  };
+
   let capsOdd = false; // this keyboard may have left Caps Lock on at the host
   function capsNotice() {
     if (!capsOdd || scene !== 'password' && scene !== 'locked') return;
@@ -2986,7 +2997,7 @@
     keyrowSig = sig;
     if (softMods && softMods.heldBits()) releaseAll('key row rebuilt');
     keyset = window.Y2SoftKeys.keySet(hostPlatform, layout);
-    softMods = window.Y2SoftKeys.createMods(keyset.mods, () => performance.now());
+    softMods = window.Y2SoftKeys.createMods(keyset.mods, padNow);
     renderKeyrow();
     queueLayout();
     if (selftest) console.log(`SELFTEST keyrow built os=${keyset.os} layout=${layout} mods=${keyset.mods.map((m) => m.code).join(',')}`);
@@ -3018,29 +3029,31 @@
     b.dataset.id = m.id;
     let press = null; // { id, timer, long }
     const endPress = () => { if (press) clearTimeout(press.timer); press = null; };
-    b.addEventListener('pointerdown', (ev) => {
+    b.addEventListener('pointerdown', timed((ev) => {
       ev.preventDefault();
       ev.stopPropagation();
       if (press) return;
-      const p = { id: ev.pointerId, long: false, timer: 0 };
-      p.timer = setTimeout(() => {
+      const p = { id: ev.pointerId, long: false, timer: 0, t: padNow() };
+      p.alone = () => {
         p.long = true;
         sendSoft(softMods.alone(m.id), 'softkey');
         showModStates();
         if (selftest) console.log(`SELFTEST keyrow ${m.id} alone`);
-      }, window.Y2SoftKeys.LONG_MS);
+      };
+      window.Y2SoftKeys.pressTimer((timer) => { p.timer = timer; }, p.alone, padNow);
       press = p;
-    });
-    b.addEventListener('pointerup', (ev) => {
+    }));
+    b.addEventListener('pointerup', timed((ev) => {
       if (!press || ev.pointerId !== press.id) return;
-      const long = press.long;
+      const p = press;
       endPress();
-      if (long) return;
+      if (!p.long && padNow() - p.t >= window.Y2SoftKeys.LONG_MS) p.alone(); // the page was busy
+      if (p.long) return;
       sendSoft(softMods.tap(m.id), 'softkey');
       showModStates();
       if (selftest) console.log(`SELFTEST keyrow ${m.id} ${softMods.state(m.id)}`);
       modDuringComposition();
-    });
+    }));
     b.addEventListener('pointercancel', endPress);
     b.addEventListener('contextmenu', (ev) => ev.preventDefault()); // a long press must not open a menu
     // From a keyboard (Enter or Space on the focused button; pointer taps are handled above)
@@ -3356,16 +3369,18 @@
   const padHost = () => (hostPlatform ? window.Y2SoftKeys.osOf(hostPlatform) + ' ' + window.Y2KeyInput.hostLayout() : '');
 
   // What a slide on the keys does (2026-12-28), kept on the device: it moves the pointer ('pointer', the default), or
-  // types a word ('words', swipe typing; the keys are the trackpad while Space is held then). nbGain: under the keys a
-  // low bar is left, with taller keys ('keys', the default) or a larger video ('video'), or the trackpad as high as
-  // before ('pad')
+  // types a word ('words', swipe typing; the keys are the trackpad while Space is held then). nbGain: under the keys is
+  // nothing ('none', the default: the keys are taller), a low bar, with taller keys ('keys') or a larger video ('video'),
+  // or the trackpad as high as before ('pad'). padGone: nothing is there now. Where a slide on the keys does nothing, the
+  // strip over them is the trackpad then (web/touchbar.js 'pad'), or Space held (keysFaceNow)
   const nbFaceSel = $('nb-face');
   const nbGainSel = $('nb-gain');
   const NB_FACE_KEY = 'y2-remote.notebook.face';
   const NB_GAIN_KEY = 'y2-remote.notebook.gain';
   let nbFace = 'pointer';
-  let nbGain = 'keys';
-  const cleanGain = (v) => (v === 'video' || v === 'pad' ? v : 'keys');
+  let nbGain = 'none';
+  let padGone = false;
+  const cleanGain = (v) => (['keys', 'video', 'pad'].includes(v) ? v : 'none');
   const slidIds = new Set(); // the fingers that touched the keys and are on the trackpad now
   // How long taps click after a slide (AFTER_SLIDE_MS in web/touch.js), on this device
   const nbAfterSel = $('nb-after');
@@ -3373,10 +3388,12 @@
   const AFTER = window.Y2Touch.AFTER_SLIDE_MS;
   const cleanAfter = (v) => (typeof v === 'string' && Object.hasOwn(AFTER, v) ? v : 'normal');
   let nbAfter = 'normal';
-  // "Until ⌨ is pressed" needs a ⌨ that can be pressed: where the trackpad is too low for the buttons, it is the usual time
-  const CLICK_BAR_MIN = 40; // CSS px
-  const afterNow = () => (nbAfter === 'stay' && nbPad.clientHeight < CLICK_BAR_MIN ? 'normal' : nbAfter);
-  const afterSlide = window.Y2Touch.createAfterSlide({ now: () => performance.now(), keep: () => AFTER[afterNow()] });
+  // "Until ⌨ is pressed" needs a ⌨ that can be pressed: where the trackpad (or the strip) is too low for the buttons, it is
+  // the usual time
+  const CLICK_BAR_MIN = 40, CLICK_STRIP_MIN = 26; // CSS px
+  const clickBarLow = () => (padGone ? sugEl.clientHeight < CLICK_STRIP_MIN : nbPad.clientHeight < CLICK_BAR_MIN);
+  const afterNow = () => (nbAfter === 'stay' && clickBarLow() ? 'normal' : nbAfter);
+  const afterSlide = window.Y2Touch.createAfterSlide({ now: padNow, keep: () => AFTER[afterNow()] });
   try { nbAfter = cleanAfter(localStorage.getItem(NB_AFTER_KEY)); } catch (_) { /* private mode */ }
   nbAfterSel.value = nbAfter;
   nbAfterSel.addEventListener('change', () => {
@@ -3407,8 +3424,14 @@
   function keysFace() { return nbFace === 'words' || (jaHook && jaHook.padMode() === 'flick') ? 'space' : 'slide'; }
   // The keys only type where a finger that slips would do harm: in a password field and on a lock screen (a key missing),
   // in the key input field, and with a modifier on (a click with Shift or Ctrl). The trackpad below them stays
+  const secretScene = () => typeof scene === 'string' && scene !== 'normal';
   function keysOnlyType() {
-    return typeof scene === 'string' && scene !== 'normal' || document.activeElement === kf.input || !!softMods && softMods.active();
+    return secretScene() || document.activeElement === kf.input || !!softMods && softMods.active();
+  }
+  // ... and where there is none below them, Space held is the way then, except where a space could be missing in a password
+  function keysFaceNow() {
+    const f = keysFace();
+    return f === 'slide' && keysOnlyType() ? (padGone && !secretScene() ? 'space' : 'apart') : f;
   }
   // endSlides: from now on the keys only type, for the fingers that are on them as well (one that rests there after its slide
   // does nothing more, and another one beside it types). What was held down for them is let go, and it stays so afterwards
@@ -3416,7 +3439,7 @@
     afterSlide.end();
     afterMore = 0;
     clickMore = -Infinity;
-    clickBarReset();
+    if (!clickApart) clickBarReset();
     for (const id of [...slidIds]) {
       slidIds.delete(id);
       padTouches.delete(id);
@@ -3438,7 +3461,7 @@
     if (keysOnlyType()) endSlides();
     const left = afterSlide.left();
     const points = slidIds.size > 0 || left > 0;
-    nbKbd.classList.toggle('as-pad', spaceHeld || points || clickHeld !== 0);
+    nbKbd.classList.toggle('as-pad', spaceHeld || points || (clickHeld !== 0 && !keysOnlyType()));
     showClickBar(points, left);
     const next = Math.min(left > 0 ? left : Infinity, clickMore > performance.now() ? clickMore - performance.now() : Infinity);
     if (next < Infinity) paleTimer = setTimeout(paleOver, next + 1);
@@ -3459,13 +3482,14 @@
   const CLICK_GONE_MS = 400;
   let clickHeld = 0;             // the button held there (bits as in sendButtons),
   let clickBy = null;            // and the finger that holds it: once it was let go, that finger does nothing more
+  let clickApart = false;        // it was pressed while the keys only typed (in the strip, where no trackpad is below them)
   let clickMore = -Infinity;     // the buttons stay until then
   let clickGone = -Infinity;     // when they went away,
   let clickBottom = 0;           // and how far down they were (they are as wide as the trackpad)
   let clickLine = null, clickEnds = 0; // the line of the time left, and when it ends
   function showClickBar(points, left) {
     const now = performance.now();
-    const on = !keysOnlyType() && (points || clickHeld !== 0 || clickMore > now);
+    const on = (!keysOnlyType() && (points || clickHeld !== 0 || clickMore > now)) || (padGone && spaceHeld);
     if (nbClick.hidden === on) {
       if (!on) { clickGone = now; clickBottom = nbClick.getBoundingClientRect().bottom; }
       nbClick.hidden = !on;
@@ -3491,6 +3515,7 @@
     if (clickHeld) return; // one at a time
     clickHeld = b;
     clickBy = ev.pointerId;
+    clickApart = keysOnlyType();
     padTouches.set(ev.pointerId, 'click');
     ev.target.closest('button').classList.add('down');
     sendMotionNow();
@@ -3503,15 +3528,17 @@
     if (!clickHeld) return;
     clickHeld = 0;
     clickBy = null;
+    clickApart = false;
     sendButtons(0);
   }
   function clickBarUp(id) {
     if (id !== clickBy) return;
+    const apart = clickApart;
     sendMotionNow();
     clickBarReset();
     // A click was made: what follows is typing, unless the person chose to switch back themselves
     const after = afterNow();
-    if (after !== 'stay') {
+    if (after !== 'stay' && !apart) {
       afterSlide.end();
       clickMore = performance.now() + AFTER[after];
     }
@@ -3562,6 +3589,7 @@
     }
   }
 
+  const PAD_GONE_GAP = 4; // CSS px under the keys, where nothing else is there
   const FLAT_ROW = 44; // CSS px: in lower rows, up and down are beside each other instead of half as high
   function layoutNotebook(split) {
     showKeysChoice();
@@ -3583,8 +3611,18 @@
     sugEl.classList.toggle('high', stripH === window.Y2Layout.BAR_H);
     const p = window.Y2Layout.notebookLayout(split, window.innerWidth, hud.offsetHeight, stripH, padBig,
       nbGain === 'pad' ? null : nbGain,
-      parseFloat(getComputedStyle(nbEl).paddingBottom) + parseFloat(getComputedStyle(nbPad).marginBottom) - 6, // (style.css: 6px without a safe area)
+      // (no key is where the home indicator takes the finger; a low bar may be: style.css, 6px without a safe area)
+      nbGain === 'none' ? Math.max(PAD_GONE_GAP, parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--y2-sa-bottom')) || 0)
+        : parseFloat(getComputedStyle(nbEl).paddingBottom) + parseFloat(getComputedStyle(nbPad).marginBottom) - 6,
       !!barKeys);
+    if (padGone !== p.padGone) {
+      padGone = p.padGone;
+      nbEl.classList.toggle('no-pad', padGone);
+      (padGone ? sugEl : nbClick).prepend(nbLeft); // the line of the time left is where the buttons are
+      if (padReset) padReset();
+      nbLeft.hidden = !clickEnds;
+      if (barRefresh) barRefresh();
+    }
     for (const [el, r] of [[stage, p.stage]]) {
       el.style.left = r.left + 'px';
       el.style.top = r.top + 'px';
@@ -3951,9 +3989,9 @@
       default:
     }
   }
-  const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: () => performance.now(),
+  const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: padNow,
     dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key),
-    face: () => { const f = keysFace(); return f === 'slide' && keysOnlyType() ? 'apart' : f; } });
+    face: keysFaceNow });
   padRedrawn = () => keyPad.redrawn((key, id) => {
     const b = padButtons.get(key.id);
     if (!b || b._key.code !== key.code) return false;
@@ -4732,9 +4770,9 @@
       default:
     }
   }
-  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: () => performance.now(), pref: gesturePref,
+  const trackpad = window.Y2Touch.createTrackpad({ emit: (a) => attempt('notebook', () => onTrackpad(a)), now: padNow, pref: gesturePref,
     aside: (id) => slidIds.has(id) });
-  for (const t of ['focus', 'blur']) kf.input.addEventListener(t, () => showPale()); // the keys only type into it
+  for (const t of ['focus', 'blur']) kf.input.addEventListener(t, () => { showPale(); if (barRefresh) barRefresh(); }); // the keys only type into it
   padReset = () => { if (barRefresh) barDrop(true); padTouches.clear(); slidIds.clear(); keyPad.reset(); trackpad.reset(); spaceHeld = false; afterSlide.end(); clickMore = -Infinity; clickBarReset(); showPale(); };
   // liftSlid lifts a finger that touched the keys and is on the trackpad, and says what the next touch on them is
   // (far: how far it got from where it touched)
@@ -5127,6 +5165,13 @@
     b._item = item;
     b.className = item.group + (before && before !== item.group ? ' first' : '');
     if (item.key) { b.textContent = item.key.label; return b; }
+    if (item.id === 'pad') { b.textContent = I.t('Trackpad'); return b; }
+    if (item.button === 0) { // back to typing, as below the keys
+      b.textContent = '\u2328';
+      b.classList.add('back');
+      b.setAttribute('aria-label', I.t('Back to typing'));
+      return b;
+    }
     if (item.button) { // a mouse, its button filled, and the word as below the keys
       const mouse = barIcon(item.id), fill = mouse.firstChild.cloneNode();
       fill.setAttribute('d', item.button === 1 ? 'M12 3a5 5 0 0 0-5 5v2h5z' : 'M12 3a5 5 0 0 1 5 5v2h-5z');
@@ -5167,11 +5212,12 @@
   function barDrop(all) {
     for (const [id, p] of barPress) if (all || p.b !== escEl) { p.b.classList.remove('down'); barPress.delete(id); }
   }
+  // Without a trackpad below the keys it is there for the pointer also when the person switched it off
+  const barLive = () => (barOn || padGone) && !!nbActive;
   barRefresh = () => {
-    const on = barOn && !!nbActive;
     const own = barMine();
-    if (scBar.hidden !== (!own.length || on)) { scBar.hidden = !scBar.hidden; queueLayout(); }
-    if (!on) {
+    if (scBar.hidden !== (!own.length || (barOn && !!nbActive))) { scBar.hidden = !scBar.hidden; queueLayout(); }
+    if (!barLive()) {
       clearTimeout(barTimer);
       barDrop(true);
       barFlow = TB.createFlow({ now: () => performance.now() });
@@ -5192,14 +5238,17 @@
     }
     const reading = !jaRead.hidden;
     const fHeld = [...barPress.values()].some((p) => p.item.group === 'fkey');
-    barFlow.set(TB.kindOf({ scene, fn: !!barKeys && (bigPage === 'fn' || fHeld), click: !nbClick.hidden, words: reading || sugShown.length > 0 }), reading ? 'ja' : sugShown.length ? 'en' : '');
+    barFlow.set(TB.kindOf({ scene, fn: !!barKeys && (bigPage === 'fn' || fHeld), click: !nbClick.hidden, words: reading || sugShown.length > 0,
+      pad: padGone, field: document.activeElement === kf.input, off: !barOn }), reading ? 'ja' : sugShown.length ? 'en' : '');
     barDraw();
   };
   function barDraw() {
     clearTimeout(barTimer);
     let s = barFlow.state();
+    const mouse = [{ id: 'left', group: 'click', button: 1 }, { id: 'right', group: 'click', button: 2 }];
     const items = s.kind === 'fn' ? (barKeys || []).filter((k) => /^F\d+$/.test(k.code || '')).map((key) => ({ id: key.code, group: 'fkey', key }))
-      : s.kind === 'click' ? [{ id: 'left', group: 'click', button: 1 }, { id: 'right', group: 'click', button: 2 }]
+      : s.kind === 'click' ? (padGone ? [...mouse, { id: 'keys', group: 'click', button: 0 }] : mouse)
+      : s.kind === 'pad' ? [{ id: 'pad', group: 'pad' }, ...mouse]
       : s.kind === 'idle' ? TB.idleItems({ chosen: barItems, selected: barSelected, apps: barApps, own: barMine(), os: gestOS() }) : [];
     const words = s.kind === 'words' || s.kind === 'blank';
     const sig = JSON.stringify([s.kind, I.lang(), items.map((i) => i.id), items.some((i) => i.own !== undefined) ? barMine() : 0, hostPlatform]);
@@ -5222,12 +5271,12 @@
   if (window.ResizeObserver) {
     new ResizeObserver(() => {
       const w = barEl.offsetWidth;
-      if (w && barWide && w !== barWide && barOn && nbActive) { barFlow.touch(); barDraw(); }
+      if (w && barWide && w !== barWide && barLive()) { barFlow.touch(); barDraw(); }
       if (w) barWide = w;
     }).observe(barEl);
   }
-  barDead = () => barOn && !!nbActive && barFlow.state().dead;
-  barSelect = (on) => { if (on !== barSelected) { barSelected = on; if (barOn && nbActive) barDraw(); } };
+  barDead = () => barLive() && barFlow.state().dead;
+  barSelect = (on) => { if (on !== barSelected) { barSelected = on; if (barLive()) barDraw(); } };
 
   function barSend(codes) {
     sugTracker.clear();
@@ -5253,7 +5302,8 @@
       ev.preventDefault(); // the focus stays where it is
       const b = ev.target.closest('button');
       if (!b || !b._item || ev.button > 0 || (el === barEl && barFlow.state().dead)) return;
-      if (b._item.button) { // down until the finger lifts, wherever that is: to drag with another one
+      if (b._item.group === 'pad') return; // the trackpad's ("fingers on the bottom part" below)
+      if (b._item.button !== undefined) { // down until the finger lifts, wherever that is: to drag with another one
         attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
         clickBarDown(ev, b._item.button);
         return;
@@ -5287,7 +5337,7 @@
     el.addEventListener('pointercancel', (ev) => end(ev, false)); // also when the bar begins to scroll
     el.addEventListener('click', (ev) => { // without a finger: a screen reader
       const b = ev.target.closest('button');
-      if (b && b._item && !b._item.button && !byPointer(ev) && !(el === barEl && barFlow.state().dead)) attempt('notebook', () => barAct(b._item, ev.clientX, b));
+      if (b && b._item && !['click', 'pad'].includes(b._item.group) && !byPointer(ev) && !(el === barEl && barFlow.state().dead)) attempt('notebook', () => barAct(b._item, ev.clientX, b));
     });
   }
 
@@ -5338,10 +5388,12 @@
     const b = gap ? padButtons.get(gap.dataset.near) : t && t.closest('#nb-kbd button');
     return b ? b._key : null;
   }
-  nbEl.addEventListener('pointerdown', (ev) => {
+  nbEl.addEventListener('pointerdown', timed((ev) => {
     ev.preventDefault(); // keep the focus where it is, no selection, no page gestures
     ev.stopPropagation();
-    if (sugEl.contains(ev.target)) return; // the suggestion strip: its buttons take the tap (click), not the trackpad
+    // The suggestion strip: its buttons take the tap (click), not the trackpad, unless the trackpad is there
+    const inStrip = sugEl.contains(ev.target);
+    if (inStrip && (!ev.target.closest('#nb-bar .pad') || barDead())) return;
     const barButton = nbClick.contains(ev.target) ? ev.target.closest('button') : null;
     if (barButton) {
       attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
@@ -5349,6 +5401,7 @@
       return;
     }
     if (nbPad.contains(ev.target) && ev.clientY <= clickBottom && performance.now() - clickGone < CLICK_GONE_MS) return;
+    if (padGone && !inStrip && !nbKbd.contains(ev.target)) return; // the gap under the keys
     const point = { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, far: 0 };
     padPoints.set(ev.pointerId, point);
     attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
@@ -5371,8 +5424,8 @@
       padTouches.set(ev.pointerId, 'pad');
       trackpad.down(ev.pointerId, ev.clientX, ev.clientY);
     }
-  });
-  nbEl.addEventListener('pointermove', (ev) => {
+  }));
+  nbEl.addEventListener('pointermove', timed((ev) => {
     const p = padPoints.get(ev.pointerId);
     if (!p) return;
     ev.preventDefault();
@@ -5381,9 +5434,9 @@
     p.far = Math.max(p.far, Math.hypot(p.x - p.x0, p.y - p.y0));
     if (padTouches.get(ev.pointerId) === 'pad') trackpad.move(ev.pointerId, ev.clientX, ev.clientY);
     else keyPad.move(ev.pointerId, ev.clientX, ev.clientY); // a flick key's direction (J2)
-  });
+  }));
   for (const type of ['pointerup', 'pointercancel']) {
-    nbEl.addEventListener(type, (ev) => {
+    nbEl.addEventListener(type, timed((ev) => {
       const where = padTouches.get(ev.pointerId);
       const p = padPoints.get(ev.pointerId);
       padTouches.delete(ev.pointerId);
@@ -5406,7 +5459,7 @@
       } else {
         trackpad.up(ev.pointerId);
       }
-    });
+    }));
   }
   nbEl.addEventListener('contextmenu', (ev) => ev.preventDefault());
   // The window's touch handlers (the video's recognizer) must not see these fingers
@@ -5708,7 +5761,7 @@
     // and tells what is wrong with them, the keys and what they type, and the widths of the letters and of all keys.
     let bigWas = null;
     // kind: the keys to draw, 'big' or one of the Mac's
-    window.__y2SelftestKeysDefault = (v) => { keysDefault = v; barOn = v !== 'full'; if (barRefresh) barRefresh(); queueLayout(); return 'ok'; };
+    window.__y2SelftestKeysDefault = (v) => { keysDefault = v; barOn = v !== 'full'; nbGain = nbGainSel.value = barOn ? 'none' : 'keys'; if (barRefresh) barRefresh(); queueLayout(); return 'ok'; };
     window.__y2SelftestBig = (platform, layout, page, ja, kind = 'big') => {
       const c = nbWidth();
       if (!bigWas) bigWas = [hostPlatform, window.Y2KeyInput.hostLayout(), I.lang(), nbKeys[c], c, jaOn];

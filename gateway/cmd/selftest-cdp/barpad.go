@@ -1,0 +1,322 @@
+package main
+
+// The own keyboard without a trackpad below the keys (web/app.js padGone): the pointer can be moved and clicked with in
+// every state, also where a slide on the keys does nothing, and the keys stay where they are meanwhile.
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+const (
+	barItemsJS = `document.getElementById('nb-bar').hidden ? 'hidden' : [...document.querySelectorAll('#nb-bar button')].map((b) => b.dataset.item).join(' ')`
+	barWhereJS = `(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.top, b.bottom].map(Math.round).join('-'); };
+	  return r('#stage') + ' ' + r('#nb-sug') + ' ' + r('#nb-kbd'); })()`
+)
+
+// runBarPad expects the own keyboard with the Mac's keys, in a wide window, with nothing below it and the touch bar idle.
+func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
+	js := func(expr string) (string, error) { return evaluateAwait(ctx, cdp, expr) }
+	wait := func(name, expr, want string) error {
+		got, err := waitJS(ctx, cdp, expr, want, 4*time.Second)
+		if err != nil {
+			return fmt.Errorf("[bar pad] %s: %q, want %q (%w)", name, got, want, err)
+		}
+		fmt.Printf("  ✔ [bar pad] %s\n", name)
+		return nil
+	}
+	// shows waits for these items, and until they take a finger
+	shows := func(name, items string) error {
+		return wait(name, `(`+barItemsJS+`) + (document.getElementById('nb-bar').classList.contains('dead') ? ' dead' : '')`, items)
+	}
+	middle := func(sel string) (x, y float64, err error) {
+		v, err := js(fmt.Sprintf(`(() => { const r = document.querySelector(%q).getBoundingClientRect(); return (r.left + r.width / 2) + ' ' + (r.top + r.height / 2); })()`, sel))
+		if err != nil {
+			return 0, 0, err
+		}
+		_, err = fmt.Sscan(v, &x, &y)
+		return x, y, err
+	}
+	item := func(id string) string { return "#nb-bar button[data-item=" + id + "]" }
+	tap := func(sel string) error {
+		x, y, err := middle(sel)
+		if err != nil {
+			return err
+		}
+		return quickTap(ctx, cdp, x, y)
+	}
+	scene := func(s string) error {
+		_, err := js(fmt.Sprintf(`window.__y2SelftestControl({type: 'input_scene', scene: %q}), 'ok'`, s))
+		return err
+	}
+	// pointer: the trackpad in the bar moves, clicks and drags, and both buttons click
+	pointer := func(where string) error {
+		drainLines(ctx, lines, 250*time.Millisecond)
+		x, y, err := middle(item("pad"))
+		if err != nil {
+			return err
+		}
+		// (from the bar down over the keys: it goes on there)
+		if err := padSlide(ctx, cdp, 1, x, y, 40, 90); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{"[bar pad] " + where + ": a slide from the bar moves the pointer", motionEcho}}); err != nil {
+			return err
+		}
+		if err := noKeys(lines, where+", a slide from the bar over the keys", 400*time.Millisecond); err != nil {
+			return err
+		}
+		if err := quickTap(ctx, cdp, x, y); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{"[bar pad] " + where + ": a tap there clicks", leftEcho}, {"[bar pad] and it is up again", freeEcho}}); err != nil {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond) // (or the next one is the second tap of a double one)
+		if err := tap(item("right")); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{"[bar pad] " + where + ": the right button", rightEcho}, {"[bar pad] and it is up again", freeEcho}}); err != nil {
+			return err
+		}
+		lx, ly, err := middle(item("left"))
+		if err != nil {
+			return err
+		}
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {lx, ly}}); err != nil {
+			return err
+		}
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {lx, ly}, 2: {x, y}}); err != nil {
+			return err
+		}
+		for i := 1; i <= 5; i++ {
+			if err := touches(ctx, cdp, "touchMove", map[int][2]float64{1: {lx, ly}, 2: {x - 8*float64(i), y}}); err != nil {
+				return err
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err := expect(ctx, lines, []check{{"[bar pad] " + where + ": the left button is held", leftEcho}, {"[bar pad] and another finger moves the pointer with it", motionEcho}}); err != nil {
+			return err
+		}
+		if err := expectNone(ctx, lines, "[bar pad] the button stays down", freeEcho, 200*time.Millisecond); err != nil {
+			return err
+		}
+		if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{"[bar pad] let go", freeEcho}}); err != nil {
+			return err
+		}
+		if err := tap(item("left")); err != nil { // (after the drag something could be selected; after a click not)
+			return err
+		}
+		return expect(ctx, lines, []check{{"[bar pad] " + where + ": the left button", leftEcho}, {"[bar pad] and it is up again", freeEcho}})
+	}
+
+	before, err := js(barItemsJS)
+	if err != nil {
+		return err
+	}
+	where, err := js(barWhereJS)
+	if err != nil {
+		return err
+	}
+	stays := func(name string) error { return wait(name+": the keys are where they were", barWhereJS, where) }
+	if err := wait("nothing is below the keys but a small gap", `(() => { const k = document.getElementById('nb-kbd').getBoundingClientRect().bottom;
+	  return String(document.getElementById('nb-pad').getClientRects().length === 0 && innerHeight - k >= 4 && innerHeight - k < 40); })()`, "true"); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 250*time.Millisecond)
+	v, err := js(`String((document.getElementById('nb-kbd').getBoundingClientRect().bottom + innerHeight) / 2)`)
+	if err != nil {
+		return err
+	}
+	var gap float64
+	if _, err := fmt.Sscan(v, &gap); err != nil {
+		return err
+	}
+	if err := quickTap(ctx, cdp, 300, gap); err != nil {
+		return err
+	}
+	if err := expectNone(ctx, lines, "[bar pad] a tap in the gap does not click", leftEcho, 300*time.Millisecond); err != nil {
+		return err
+	}
+
+	for _, on := range []bool{true, false} {
+		name, rest := "with the bar", before
+		if !on {
+			name, rest = "with the bar switched off", "hidden"
+			if _, err := js(`document.getElementById('tb-on').click(), 'ok'`); err != nil {
+				return err
+			}
+			time.Sleep(600 * time.Millisecond)
+			if where, err = js(barWhereJS); err != nil {
+				return err
+			}
+		}
+		for _, s := range []string{"password", "locked"} {
+			if err := scene(s); err != nil {
+				return err
+			}
+			if err := shows(name+", "+s+": a trackpad is over the keys", "pad left right"); err != nil {
+				return err
+			}
+			if err := stays(s); err != nil {
+				return err
+			}
+			if err := pointer(s); err != nil {
+				return err
+			}
+		}
+		if on && hudShots != "" {
+			if err := saveShot(ctx, cdp, hudShots+"/bar-pad.png"); err != nil {
+				return err
+			}
+		}
+		if err := scene("normal"); err != nil {
+			return err
+		}
+		if err := shows(name+": and it goes with them", rest); err != nil {
+			return err
+		}
+
+		// A slide on the keys: the buttons, the line of the time left, and the way back to typing
+		time.Sleep(700 * time.Millisecond)
+		x, y, err := padKeyPoint(ctx, cdp, "k-KeyG")
+		if err != nil {
+			return err
+		}
+		if err := padSlide(ctx, cdp, 1, x, y, 80, 20); err != nil {
+			return err
+		}
+		if err := shows(name+", after a slide on the keys: the mouse buttons", "left right keys"); err != nil {
+			return err
+		}
+		if err := stays("after a slide"); err != nil {
+			return err
+		}
+		if err := wait("the line of the time left is seen over them", `(() => { const l = document.getElementById('nb-left'), r = l.getBoundingClientRect(), s = document.getElementById('nb-sug').getBoundingClientRect();
+		  return String(!l.hidden && r.height > 0 && r.top >= s.top && r.bottom <= s.bottom && r.width > 0); })()`, "true"); err != nil {
+			return err
+		}
+		if err := tap(item("keys")); err != nil {
+			return err
+		}
+		if err := shows(name+": back to typing", rest); err != nil {
+			return err
+		}
+		if err := wait("the line is gone, and the keys are not pale", `String(document.getElementById('nb-left').hidden && !document.getElementById('nb-kbd').classList.contains('as-pad'))`, "true"); err != nil {
+			return err
+		}
+	}
+	if _, err := js(`document.getElementById('tb-on').click(), 'ok'`); err != nil {
+		return err
+	}
+	if err := shows("the bar is back", before); err != nil {
+		return err
+	}
+	if where, err = js(barWhereJS); err != nil { // (the strip is higher with the bar)
+		return err
+	}
+
+	// The key input field
+	if _, err := js(`(() => { const b = document.getElementById('kf-input'); b.closest('[hidden]') && (b.closest('[hidden]').hidden = false); b.focus(); return String(document.activeElement === b); })()`); err != nil {
+		return err
+	}
+	if err := shows("in the key input field: a trackpad is over the keys", "pad left right"); err != nil {
+		return err
+	}
+	if err := pointer("the key input field"); err != nil {
+		return err
+	}
+	if _, err := js(`document.activeElement.blur(), 'ok'`); err != nil {
+		return err
+	}
+	if err := shows("and not without it", before); err != nil {
+		return err
+	}
+
+	// With a modifier locked: Space held moves the pointer, a tap beside it and the buttons click with the modifier
+	sx, sy, err := padKeyPoint(ctx, cdp, "k-Space")
+	if err != nil {
+		return err
+	}
+	tx, ty, err := padKeyPoint(ctx, cdp, "k-KeyT")
+	if err != nil {
+		return err
+	}
+	cx, cy, err := padKeyPoint(ctx, cdp, "m-ctrl")
+	if err != nil {
+		return err
+	}
+	// (the page is busy between the two taps, as on a slow phone: what counts is when the finger touched)
+	if _, err := js(`window.addEventListener('pointerup', () => setTimeout(() => { const end = performance.now() + 450; while (performance.now() < end); }, 0), { capture: true, once: true }), 'ok'`); err != nil {
+		return err
+	}
+	for range 2 {
+		if err := quickTap(ctx, cdp, cx, cy); err != nil {
+			return err
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	if err := expect(ctx, lines, []check{{"[bar pad] two taps on Control hold it, also when the page is busy between them", keyEcho("ControlLeft", "down", "ctrl")}}); err != nil {
+		return err
+	}
+	if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {sx, sy}}); err != nil {
+		return err
+	}
+	if err := shows("with Control, Space held: the mouse buttons", "left right keys"); err != nil {
+		return err
+	}
+	for i := 1; i <= 6; i++ {
+		if err := touches(ctx, cdp, "touchMove", map[int][2]float64{1: {sx + 8*float64(i), sy - 4*float64(i)}}); err != nil {
+			return err
+		}
+		time.Sleep(16 * time.Millisecond)
+	}
+	hold := [2]float64{sx + 48, sy - 24}
+	if err := expect(ctx, lines, []check{{"[bar pad] the finger on Space moves the pointer", motionEcho}}); err != nil {
+		return err
+	}
+	rx, ry, err := middle(item("right"))
+	if err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		name string
+		x, y float64
+		echo check
+	}{
+		{"a tap on T", tx, ty, check{"[bar pad] a tap beside it clicks", leftEcho}},
+		{"the right button", rx, ry, check{"[bar pad] the right button there", rightEcho}},
+	} {
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: hold, 2: {c.x, c.y}}); err != nil {
+			return err
+		}
+		time.Sleep(60 * time.Millisecond)
+		if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{2: {c.x, c.y}}); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{c.echo, {"[bar pad] and it is up again", freeEcho}}); err != nil {
+			return err
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+		return err
+	}
+	if err := noKeys(lines, "Space held with Control", 400*time.Millisecond); err != nil {
+		return err
+	}
+	if err := quickTap(ctx, cdp, cx, cy); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{{"[bar pad] Control is let go", keyEcho("ControlLeft", "up", "")}}); err != nil {
+		return err
+	}
+	if err := shows("the items again", before); err != nil {
+		return err
+	}
+	return stays("at the end")
+}

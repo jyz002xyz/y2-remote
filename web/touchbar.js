@@ -5,6 +5,8 @@
 //   'fn'     F1 to F12, while the Fn page of the keys is shown (the keys themselves have no row for them then)
 //   'rest'   nothing to press: a password field, the lock screen, or a screen of which nothing is known
 //   'click'  the two mouse buttons, from a slide on the keys until they are no longer needed (as below the keys)
+//   'pad'    a trackpad with the two mouse buttons, where there is none below the keys and a slide on them does nothing:
+//            in place of 'rest', and while the key input field has the focus
 //   'words'  the candidates of the Japanese input or the suggested words (drawn by app.js)
 //   'blank'  nothing for a moment after the words have gone: the next finger may still be meant for them
 //   'idle'   the items that the person chose; after something was selected, copy, paste and cut first
@@ -64,12 +66,17 @@
     return [...list.slice(0, i - 1), id, list[i - 1], ...list.slice(i + 1)];
   }
 
-  // kindOf: what the bar is for now. s: { scene, fn, words }
+  // kindOf: what the bar is for now. s: { scene, fn, click, words, pad (there is no trackpad below the keys), field (the key
+  // input field has the focus), off (the person switched the bar off: it is there for the pointer only, and the strip is
+  // that of the words otherwise) }
   function kindOf(s) {
     if (s.fn) return 'fn';
-    if (s.scene !== 'normal') return 'rest';
+    if (s.pad && s.click) return 'click';
+    if (s.scene !== 'normal') return s.pad ? 'pad' : 'rest';
     if (s.click) return 'click';
-    return s.words ? 'words' : 'idle';
+    if (s.words) return 'words';
+    if (s.pad && s.field) return 'pad';
+    return s.off ? 'words' : 'idle';
   }
 
   // idleItems: s: { chosen, selected (something was probably just selected), apps (the host lets this page switch apps),

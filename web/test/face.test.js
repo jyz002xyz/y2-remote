@@ -322,6 +322,16 @@ test('the placement: a low bar under the keys, the rest to the keys or to the vi
     assert.ok(keys.keyboard.rowH > now.keyboard.rowH, `${w}x${h}: ${keys.keyboard.rowH}`);
     assert.ok(video.stage.height > now.stage.height && video.stage.height >= keys.stage.height, `${w}x${h}`);
     assert.equal(video.pad.height, L.PAD_SLIM);
+    // nothing under the keys: they are at least as high as over the low bar, and only the gap is left
+    for (const lost of [4, 34]) {
+      const none = L.notebookLayout(s, w, 40, L.STRIP_H, big, 'none', lost);
+      assert.ok(none.padGone && !keys.padGone && !video.padGone && !now.padGone);
+      assert.equal(none.pad.height, lost);
+      assert.equal(none.pad.top + none.pad.height, h);
+      assert.equal(none.stage.top + none.stage.height, none.bar.top);
+      assert.ok(none.keyboard.rowH >= keys.keyboard.rowH && none.stage.height >= keys.stage.height, `${w}x${h}`);
+      assert.ok(none.keyboard.height + none.stage.height > keys.keyboard.height + keys.stage.height, `${w}x${h}`);
+    }
     // the home indicator takes nothing from the low bar
     for (const s2 of ['keys', 'video']) {
       const p = L.notebookLayout(s, w, 40, L.STRIP_H, big, s2, 12);
@@ -330,6 +340,14 @@ test('the placement: a low bar under the keys, the rest to the keys or to the vi
     assert.deepEqual(L.notebookLayout(s, w, 40, L.STRIP_H, big, null, 12), now);
   }
   // the bottom part cannot cross a fold
+  const seg0 = L.splitOf([{ left: 0, top: 0, width: 390, height: 400 }, { left: 0, top: 420, width: 390, height: 500 }], false, 0, 390, 920);
+  const q = L.notebookLayout(seg0, 390, 40, L.STRIP_H, false, 'none', 20);
+  assert.equal(q.stage.height, 400);
+  assert.ok(q.padGone && q.keyboard.rowH === L.KEY_ROW_TALL && q.pad.height >= 20, 'the keys take what they can');
+  // ... and where they leave room for a whole trackpad below it, that is one
+  const tall = L.splitOf([{ left: 0, top: 0, width: 390, height: 400 }, { left: 0, top: 420, width: 390, height: 620 }], false, 0, 390, 1040);
+  const r = L.notebookLayout(tall, 390, 40, L.STRIP_H, false, 'none', 20);
+  assert.ok(!r.padGone && r.pad.height >= L.PAD_MIN + 20, JSON.stringify(r.pad));
   const seg = L.splitOf([{ left: 0, top: 0, width: 390, height: 400 }, { left: 0, top: 420, width: 390, height: 500 }], false, 0, 390, 920);
   const p = L.notebookLayout(seg, 390, 40, L.STRIP_H, false, 'video');
   assert.equal(p.stage.height, 400);
