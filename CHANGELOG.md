@@ -18,6 +18,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   the host, where the suggested words are while you type. You choose what is in it, or switch it off, under "Buttons…" in the Settings tab
   ([Changing server settings](docs/SETTINGS.md))
 - In a window of 720 px and wider, the status line and the buttons between the video and the own keyboard share one line
+- Your own tmux works in the terminal: `tmux new -s name` is no longer refused with "sessions should be nested with care", and the
+  sessions are the same as over SSH. A terminal that is open during the update has this only after you end it with `exit`
+  ([Terminals](docs/TERMINAL.md#your-own-tmux))
 - "Save diagnostics" has a field for a note. It is kept with the diagnostics on the host, and is not sent anywhere else
 - The marks of the status line (input blocked, a password field, the sound that is on) are no longer cut off by a long notice there, and "…" is
   seen also where the buttons beside it do not fit
