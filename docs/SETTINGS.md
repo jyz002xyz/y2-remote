@@ -321,7 +321,7 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       The keys only type, and a slip does nothing, in a password field, on a lock screen, in the key-input field, and while a modifier
       (Shift, Ctrl …) is on. When one of these begins, the time for a click ends, and "Left" and "Right" are let go and go away. To move the pointer then: in a password field, on a lock screen and in the key-input
       field, the strip above the keys is a trackpad with "Left" and "Right" at its right end. Slide on it; a tap there does not click, as it may be
-      a finger that slipped off the keys. For the same reason "Left" and "Right" do nothing for 1.5 seconds after a key, unless you moved the pointer since; with a modifier on (for a click with Ctrl, for example) and
+      a finger that slipped off the keys. For the same reason "Left" and "Right" do nothing for 1.5 seconds after a key, unless you slid 40 px or more on the strip since; with a modifier on (for a click with Ctrl, for example) and
       in the key-input field, hold Space, and the keys are the trackpad. If you chose a trackpad below the keys, use that one
     - "Types English words": swipe typing, below. While Space is held, the keys are the trackpad: the finger on Space moves the pointer,
       and other fingers tap, slide and scroll as above, in a password field and with a modifier on, too. Space does not repeat then

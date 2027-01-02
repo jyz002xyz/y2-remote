@@ -400,6 +400,7 @@
     let last = null; // the previous centre
     let start = null; // the centre when the finger count was set
     let aside = null; // mode 'aside': the finger that came beside one that moves the pointer, { id, t, x, y, far }
+    let quiet = false; // see down
 
     function centre() {
       let x = 0, y = 0;
@@ -411,8 +412,10 @@
     function giveUp() { if (held) setButtons(0); mode = 'done'; }
 
     // how: the finger moved already (it slid off a key of the own keyboard, softkeys.js createKeyPad): 'slid', so that
-    // lifting it now is no click, or 'drag' to hold the left button
+    // lifting it now is no click, or 'drag' to hold the left button. 'quiet': it may have come here by mistake, and no tap
+    // is a click, with any number of fingers, until every finger lifts
     function down(id, x, y, how) {
+      quiet = how === 'quiet' || (quiet && touches.size > 0);
       if (touches.size === 0 && (how === 'slid' || how === 'drag')) {
         touches.set(id, { x, y });
         t0 = now(); maxTouches = 1; moved = true; lastTap = null;
@@ -423,7 +426,7 @@
       }
       if (touches.size === 0) {
         t0 = now(); maxTouches = 0; moved = false;
-        const again = lastTap && t0 - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP * 2;
+        const again = !quiet && lastTap && t0 - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(x - lastTap.x, y - lastTap.y) <= DOUBLE_TAP_SLOP * 2;
         mode = again ? 'tapdrag' : 'one';
       } else if (mode === 'drag3' || mode === 'scroll' || mode === 'swipe' || mode === 'tapdrag' && held) {
         touches.set(id, { x, y });
@@ -500,7 +503,9 @@
       }
       const quick = now() - t0 <= MULTI_TAP_MS;
       const c = last || { x: 0, y: 0 };
-      if (mode === 'one' && !moved) {
+      if (quiet) {
+        lastTap = null;
+      } else if (mode === 'one' && !moved) {
         click(LEFT);
         lastTap = { t: now(), x: c.x, y: c.y };
       } else if (mode === 'tapdrag' && !moved) {

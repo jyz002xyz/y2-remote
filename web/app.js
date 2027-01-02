@@ -5300,9 +5300,9 @@
     if (item.id === 'cut' || item.id === 'paste') barSelect(false);
   }
   // The trackpad in the bar stands right above the keys, where a password is typed: a finger that slips there must not
-  // click on the host. So a tap on it does nothing (nbEl's pointerdown below), and the buttons beside it take no finger
-  // shortly after a key or while one is held, unless the pointer was moved since
-  const BAR_SLIDE_PX = 10, BAR_TYPED_MS = 1500;
+  // click on the host. So a tap on it does nothing ('quiet' in nbEl's pointerdown below), and the buttons beside it take
+  // no finger shortly after a key or while one is held, unless a finger slid on it since (farther than one that slipped)
+  const BAR_TYPED_MS = 1500;
   let barTyped = -Infinity; // when a finger last touched or left a key
   const barSlip = () => barFlow.state(padNow()).kind === 'pad' && barTyped > -Infinity &&
     (padNow() - barTyped < BAR_TYPED_MS || [...padTouches.values()].includes('kbd'));
@@ -5423,8 +5423,13 @@
     // with it, and shortly after a slide a tap clicks
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
-    if (inStrip) { padTouches.set(ev.pointerId, 'bar'); return; } // the trackpad's once it slides
     endWithoutBar();
+    if (inStrip) {
+      point.bar = true;
+      padTouches.set(ev.pointerId, 'pad');
+      trackpad.down(ev.pointerId, ev.clientX, ev.clientY, 'quiet');
+      return;
+    }
     const slid = onKeys && !mouse && !keysOnlyType() && (slidIds.size > 0 || clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY));
     if (onKeys && slidIds.size === 0) noteAfter(slid ? (afterSlide.again() ? 'again' : 'click') : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
     if (onKeys && !slid) {
@@ -5448,13 +5453,7 @@
     p.x = ev.clientX;
     p.y = ev.clientY;
     p.far = Math.max(p.far, Math.hypot(p.x - p.x0, p.y - p.y0));
-    if (padTouches.get(ev.pointerId) === 'bar') {
-      if (p.far <= BAR_SLIDE_PX) return;
-      barTyped = -Infinity;
-      endWithoutBar();
-      padTouches.set(ev.pointerId, 'pad');
-      trackpad.down(ev.pointerId, p.x0, p.y0);
-    }
+    if (p.bar && p.far >= window.Y2Touch.SLIDE_CLICK_PX) barTyped = -Infinity;
     if (padTouches.get(ev.pointerId) === 'pad') trackpad.move(ev.pointerId, ev.clientX, ev.clientY);
     else keyPad.move(ev.pointerId, ev.clientX, ev.clientY); // a flick key's direction (J2)
   }));
@@ -5468,7 +5467,6 @@
       if (!where) return;
       ev.preventDefault();
       ev.stopPropagation();
-      if (where === 'bar') return;
       if (where === 'click') {
         clickBarUp(ev.pointerId);
       } else if (where === 'kbd') {

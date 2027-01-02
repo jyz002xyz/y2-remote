@@ -190,6 +190,30 @@ test('a finger that slid off a key: lifting it is no click, and a held one drags
   assert.ok(out.length && out.every((l) => l === 'scroll'), out.join('; '));
 });
 
+test('a finger that may have slipped there (quiet): no tap clicks, and every slide is as usual', () => {
+  let t = 0;
+  const out = [];
+  const tp = T.createTrackpad({ now: () => t, emit: (a) => out.push(a.t === 'move' ? `move ${a.dx},${a.dy}` : a.t === 'button' ? `b${a.b}` : a.t) });
+  const is = (want, name) => { assert.deepEqual(out, want, name); out.length = 0; };
+  const fingers = (n, dx, how) => {
+    const ids = [...Array(n).keys()];
+    for (const i of ids) tp.down(i, 50 * i, 0, how);
+    for (let x = 4; x <= dx; x += 4) for (const i of ids) tp.move(i, 50 * i + x, 0);
+    for (const i of ids) tp.up(i);
+  };
+  for (const n of [1, 2, 3]) { fingers(n, 0, 'quiet'); is([], n + ' tap'); t += 100; }
+  fingers(2, 8, 'quiet'); is([], 'two fingers that hardly move');
+  fingers(1, 0); is(['b1', 'b0'], 'a tap elsewhere'); t += 100;
+  fingers(1, 0, 'quiet'); is([], 'not the second one of a double click'); t += 100;
+  tp.down(1, 0, 0); tp.down(2, 50, 0, 'quiet'); tp.up(2); tp.up(1); is([], 'one of two');
+  fingers(1, 0); is(['b1', 'b0'], 'over when every finger has lifted'); t += 1000;
+  for (const n of [1, 2, 3, 4]) { // (two and three fingers: the pointer does not move first)
+    fingers(n, 60); const usual = out.splice(0); t += 1000;
+    assert.ok(usual.length);
+    fingers(n, 60, 'quiet'); is(usual, n + ' slide'); t += 1000;
+  }
+});
+
 test('after a slide a tap clicks for a moment; after a click only one at the same place; then the keys are keys', () => {
   let t = 0;
   const a = T.createAfterSlide({ now: () => t });

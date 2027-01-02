@@ -84,6 +84,25 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := expectNone(ctx, lines, "[bar pad] "+where+": a tap there does not click", anyButtonEcho, 400*time.Millisecond); err != nil {
 			return err
 		}
+		drainLines(ctx, lines, 100*time.Millisecond)
+		if err := padSlide(ctx, cdp, 2, x-15, y, 0, 60); err != nil {
+			return err
+		}
+		scrolled := false
+		for end := time.After(3 * time.Second); !scrolled; {
+			select {
+			case l := <-lines:
+				if motionEcho.MatchString(l) || anyButtonEcho.MatchString(l) {
+					return fmt.Errorf("[bar pad] %s: two fingers on the bar: %s before the scroll", where, l)
+				}
+				scrolled = wheelEcho.MatchString(l)
+			case <-end:
+				return fmt.Errorf("[bar pad] %s: two fingers on the bar did not scroll", where)
+			}
+		}
+		if err := expectNone(ctx, lines, "[bar pad] "+where+": two fingers scroll, and the pointer stays where it is", motionEcho, 300*time.Millisecond); err != nil {
+			return err
+		}
 		if err := tap(item("right")); err != nil {
 			return err
 		}
@@ -199,9 +218,24 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := expectNone(ctx, lines, "[bar pad] "+s+": right after a key, the bar does not click", anyButtonEcho, 200*time.Millisecond); err != nil {
 				return err
 			}
-			if x, y, err := middle(item("pad")); err != nil {
+			x, y, err := middle(item("pad"))
+			if err != nil {
 				return err
-			} else if err := padSlide(ctx, cdp, 1, x, y, -60, 0); err != nil {
+			}
+			// Also not when the finger that slipped moved a little there
+			if err := tapPadKey(ctx, cdp, "k-KeyT"); err != nil {
+				return err
+			}
+			if err := padSlide(ctx, cdp, 1, x, y, 20, 0); err != nil {
+				return err
+			}
+			if err := tap(item("left")); err != nil {
+				return err
+			}
+			if err := expectNone(ctx, lines, "[bar pad] "+s+": nor after a finger that slipped and moved a little", anyButtonEcho, 200*time.Millisecond); err != nil {
+				return err
+			}
+			if err := padSlide(ctx, cdp, 1, x, y, -60, 0); err != nil {
 				return err
 			}
 			if err := tap(item("left")); err != nil {
