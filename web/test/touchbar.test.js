@@ -62,6 +62,42 @@ test('after the words: empty for a moment, then the items, which take no finger 
   }
 });
 
+test('a busy page: no finger that came down before the new items could be seen, and for the time after it, is taken', () => {
+  const c = { t: 1000 }, frames = [];
+  let told = 0;
+  const f = TB.createFlow({ now: () => c.t, drawn: (fn) => frames.push(fn), changed: () => { told++; } });
+  f.set('idle');
+  f.set('pad'); // the host went to a password field at 1000, and the page is busy until 1900
+  c.t = 1900;
+  assert.deepEqual(f.state(1100), { kind: 'pad', dead: true, next: 0 });
+  assert.equal(f.state(1890).dead, true);
+  frames.shift()();
+  assert.equal(told, 1);
+  c.t = 1900 + TB.DEAD_MS + 500; // busy again
+  assert.equal(f.state(1900 + TB.DEAD_MS - 1).dead, true);
+  assert.equal(f.state(1900 + TB.DEAD_MS).dead, false);
+  // other items before the last ones were drawn: these do not open the bar
+  f.set('click');
+  f.touch();
+  frames.shift()();
+  assert.equal(f.state(c.t + 9999).dead, true);
+  frames.shift()();
+  c.t += TB.DEAD_MS;
+  assert.equal(f.state(c.t).dead, false);
+  // after words: the finger is not taken before the items are there, however late they come
+  f.set('words', 'ja');
+  frames.shift()();
+  f.set('idle');
+  c.t += TB.BLANK_JA_MS + 2000;
+  assert.equal(f.state(c.t).dead, true);
+  assert.equal(f.state().kind, 'idle'); // now they are drawn
+  assert.equal(f.state(c.t).dead, true);
+  frames.shift()();
+  c.t += TB.DEAD_MS;
+  assert.equal(f.state(c.t).dead, false);
+  assert.equal(frames.length, 0);
+});
+
 test('switched on again: the items are there at once, not after the moment that follows words', () => {
   const { c, f } = flow();
   f.set('off'); c.t += 5000;

@@ -4264,7 +4264,7 @@
     });
     let on = null;       // the pointer that went down on it
     // (a tap aimed at the item of the touch bar that was there before the words)
-    b.addEventListener('pointerdown', (ev) => { on = barDead() ? null : ev.pointerId; });
+    b.addEventListener('pointerdown', timed((ev) => { on = barDead() ? null : ev.pointerId; }));
     b.addEventListener('pointercancel', () => { on = null; });
     b.addEventListener('pointerup', (ev) => {
       if (on !== ev.pointerId) return;
@@ -5153,7 +5153,12 @@
     return svg;
   }
 
-  let barFlow = TB.createFlow({ now: () => performance.now() });
+  const newBarFlow = () => {
+    const flow = TB.createFlow({ now: () => performance.now(), drawn: (fn) => requestAnimationFrame(() => requestAnimationFrame(fn)),
+      changed: () => { if (flow === barFlow && barLive()) barDraw(); } });
+    return flow;
+  };
+  let barFlow = newBarFlow();
   let barTimer = 0, barSig = '', barDrawn = '', barSelected = false;
   const barPress = new Map(); // pointer id -> { b, item, slide, out }
   const barMine = () => (hostPlatform && keyset ? shortcuts[gestOS()] : []);
@@ -5221,7 +5226,7 @@
     if (!barLive()) {
       clearTimeout(barTimer);
       barDrop(true);
-      barFlow = TB.createFlow({ now: () => performance.now() });
+      barFlow = newBarFlow();
       barSig = barDrawn = '';
       barSelected = false;
       barEl.hidden = escEl.hidden = true;
@@ -5276,7 +5281,7 @@
       if (w) barWide = w;
     }).observe(barEl);
   }
-  barDead = () => barLive() && barFlow.state().dead;
+  barDead = () => barLive() && barFlow.state(padNow()).dead; // for the touch that is being handled (timed)
   barSelect = (on) => { if (on !== barSelected) { barSelected = on; if (barLive()) barDraw(); } };
 
   function barSend(codes) {
@@ -5294,16 +5299,24 @@
     barSend(it.keys[gestOS()]);
     if (item.id === 'cut' || item.id === 'paste') barSelect(false);
   }
+  // The trackpad in the bar stands right above the keys, where a password is typed: a finger that slips there must not
+  // click on the host. So a tap on it does nothing (nbEl's pointerdown below), and the buttons beside it take no finger
+  // shortly after a key or while one is held, unless the pointer was moved since
+  const BAR_SLIDE_PX = 10, BAR_TYPED_MS = 1500;
+  let barTyped = -Infinity; // when a finger last touched or left a key
+  const barSlip = () => barFlow.state(padNow()).kind === 'pad' && barTyped > -Infinity &&
+    (padNow() - barTyped < BAR_TYPED_MS || [...padTouches.values()].includes('kbd'));
   const barOver = (b, ev) => {
     const r = b.getBoundingClientRect(), d = TB.LEAVE_PX;
     return ev.clientX >= r.left - d && ev.clientX <= r.right + d && ev.clientY >= r.top - d && ev.clientY <= r.bottom + d;
   };
   for (const el of [barEl, escEl]) {
-    el.addEventListener('pointerdown', (ev) => {
+    el.addEventListener('pointerdown', timed((ev) => {
       ev.preventDefault(); // the focus stays where it is
       const b = ev.target.closest('button');
-      if (!b || !b._item || ev.button > 0 || (el === barEl && barFlow.state().dead)) return;
+      if (!b || !b._item || ev.button > 0 || (el === barEl && barDead())) return;
       if (b._item.group === 'pad') return; // the trackpad's ("fingers on the bottom part" below)
+      if (b._item.button !== undefined && barSlip()) return;
       if (b._item.button !== undefined) { // down until the finger lifts, wherever that is: to drag with another one
         attempt('setPointerCapture', () => nbEl.setPointerCapture(ev.pointerId));
         clickBarDown(ev, b._item.button);
@@ -5314,7 +5327,7 @@
       if (b._item.group === 'fkey') bigUsed = true; // as the keys do when touched: letting go of Fn goes back
       barPress.set(ev.pointerId, { b, item: b._item, slide: slides ? TB.createSlide(ev.clientX) : null, out: false });
       b.classList.add('down');
-    });
+    }));
     el.addEventListener('pointermove', (ev) => {
       const p = barPress.get(ev.pointerId);
       if (!p) return;
@@ -5338,7 +5351,7 @@
     el.addEventListener('pointercancel', (ev) => end(ev, false)); // also when the bar begins to scroll
     el.addEventListener('click', (ev) => { // without a finger: a screen reader
       const b = ev.target.closest('button');
-      if (b && b._item && !['click', 'pad'].includes(b._item.group) && !byPointer(ev) && !(el === barEl && barFlow.state().dead)) attempt('notebook', () => barAct(b._item, ev.clientX, b));
+      if (b && b._item && !['click', 'pad'].includes(b._item.group) && !byPointer(ev) && !(el === barEl && barDead())) attempt('notebook', () => barAct(b._item, ev.clientX, b));
     });
   }
 
@@ -5410,6 +5423,7 @@
     // with it, and shortly after a slide a tap clicks
     const mouse = ev.pointerType === 'mouse';
     const onKeys = nbKbd.contains(ev.target);
+    if (inStrip) { padTouches.set(ev.pointerId, 'bar'); return; } // the trackpad's once it slides
     endWithoutBar();
     const slid = onKeys && !mouse && !keysOnlyType() && (slidIds.size > 0 || clickHeld !== 0 || afterSlide.takes(ev.clientX, ev.clientY));
     if (onKeys && slidIds.size === 0) noteAfter(slid ? (afterSlide.again() ? 'again' : 'click') : (padKeyAt(ev) || {}).code === 'Backspace' ? 'backspace' : 'key');
@@ -5418,6 +5432,7 @@
       clickMore = -Infinity; // typing: the mouse buttons go
       showPale();
       padTouches.set(ev.pointerId, 'kbd');
+      barTyped = performance.now();
       keyPad.down(ev.pointerId, padKeyAt(ev), ev.clientX, ev.clientY, mouse);
     } else {
       // (however short its slide is: this finger did not come to type)
@@ -5433,6 +5448,13 @@
     p.x = ev.clientX;
     p.y = ev.clientY;
     p.far = Math.max(p.far, Math.hypot(p.x - p.x0, p.y - p.y0));
+    if (padTouches.get(ev.pointerId) === 'bar') {
+      if (p.far <= BAR_SLIDE_PX) return;
+      barTyped = -Infinity;
+      endWithoutBar();
+      padTouches.set(ev.pointerId, 'pad');
+      trackpad.down(ev.pointerId, p.x0, p.y0);
+    }
     if (padTouches.get(ev.pointerId) === 'pad') trackpad.move(ev.pointerId, ev.clientX, ev.clientY);
     else keyPad.move(ev.pointerId, ev.clientX, ev.clientY); // a flick key's direction (J2)
   }));
@@ -5446,9 +5468,11 @@
       if (!where) return;
       ev.preventDefault();
       ev.stopPropagation();
+      if (where === 'bar') return;
       if (where === 'click') {
         clickBarUp(ev.pointerId);
       } else if (where === 'kbd') {
+        barTyped = performance.now();
         if (type === 'pointerup') keyPad.up(ev.pointerId, ev.clientX, ev.clientY);
         else keyPad.cancel(ev.pointerId);
       } else if (type !== 'pointerup') {

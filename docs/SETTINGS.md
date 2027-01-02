@@ -284,14 +284,15 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       - A modifier tapped once goes with Esc, F1 to F12 and your own buttons (Alt, then F4), but not with the buttons with pictures. One
         that is locked (tapped twice) goes with all of them
       - In a password field, on a lock screen, and while the page does not know what the host shows, it has no buttons but Esc and F1 to
-        F12: none for the sound and none of your own. On Windows the page may not know for long. To use your own buttons then, close the
+        F12: none for the sound and none of your own. Without a trackpad below the keys, there is one for the pointer, with "Left" and "Right". On Windows the page may not know for long. To use your own buttons then, close the
         keyboard or switch the touch bar off. With `helper-trust = low`, the buttons for the previous app and all windows are not there
       - The buttons press shortcuts of the host: copy is Ctrl+Insert on Linux and Windows, because Ctrl+C ends the program in a
         terminal window. In most terminals on Linux, paste (Ctrl+V) and cut (Ctrl+X) do not work, and undo (Ctrl+Z) and redo stop the
         program for the time being. With a macOS host there is no button for play or pause. "Previous app" and "All windows"
         open the host's own views; the page does not learn what is open
       - "Buttons…" in the Settings tab: what is in it, in which order, and whether it is there. Without it, the strip is as in earlier
-        versions, and Esc and F1 to F12 have their row. Kept on the device
+        versions, and Esc and F1 to F12 have their row. Without a trackpad below the keys, the one for the pointer and the buttons after a
+        slide on the keys still come there. Kept on the device
     - Big keys: "Big keys" there, or A+ / A− at the right of the suggestion strip (A− goes back to the
       keys before): ten to a row, in five rows, on four pages (letters; 123: digits and symbols; #+=: the other symbols
       and Home, End and the like; Fn: F1 to F12, the input source and the volume). Esc, Tab, the modifiers,
@@ -319,7 +320,8 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
       and the keys are the trackpad while you hold it. Page keys (123 and so on), a key that is repeating, and a mouse do not move the pointer.
       The keys only type, and a slip does nothing, in a password field, on a lock screen, in the key-input field, and while a modifier
       (Shift, Ctrl …) is on. When one of these begins, the time for a click ends, and "Left" and "Right" are let go and go away. To move the pointer then: in a password field, on a lock screen and in the key-input
-      field, the strip above the keys is a trackpad with "Left" and "Right" at its ends; with a modifier on (for a click with Ctrl, for example) and
+      field, the strip above the keys is a trackpad with "Left" and "Right" at its right end. Slide on it; a tap there does not click, as it may be
+      a finger that slipped off the keys. For the same reason "Left" and "Right" do nothing for 1.5 seconds after a key, unless you moved the pointer since; with a modifier on (for a click with Ctrl, for example) and
       in the key-input field, hold Space, and the keys are the trackpad. If you chose a trackpad below the keys, use that one
     - "Types English words": swipe typing, below. While Space is held, the keys are the trackpad: the finger on Space moves the pointer,
       and other fingers tap, slide and scroll as above, in a password field and with a modifier on, too. Space does not repeat then

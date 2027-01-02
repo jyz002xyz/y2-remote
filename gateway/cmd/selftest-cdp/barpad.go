@@ -6,8 +6,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"time"
 )
+
+var anyButtonEcho = regexp.MustCompile(`^SELFTEST echo BUTTON `)
 
 const (
 	barItemsJS = `document.getElementById('nb-bar').hidden ? 'hidden' : [...document.querySelectorAll('#nb-bar button')].map((b) => b.dataset.item).join(' ')`
@@ -50,7 +53,8 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 		_, err := js(fmt.Sprintf(`window.__y2SelftestControl({type: 'input_scene', scene: %q}), 'ok'`, s))
 		return err
 	}
-	// pointer: the trackpad in the bar moves, clicks and drags, and both buttons click
+	// pointer: the trackpad in the bar moves and drags (a tap there is a finger that slipped off the keys), and both buttons
+	// click
 	pointer := func(where string) error {
 		drainLines(ctx, lines, 250*time.Millisecond)
 		x, y, err := middle(item("pad"))
@@ -70,10 +74,16 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 		if err := quickTap(ctx, cdp, x, y); err != nil {
 			return err
 		}
-		if err := expect(ctx, lines, []check{{"[bar pad] " + where + ": a tap there clicks", leftEcho}, {"[bar pad] and it is up again", freeEcho}}); err != nil {
+		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {x, y}}); err != nil { // and one that rests there
 			return err
 		}
-		time.Sleep(500 * time.Millisecond) // (or the next one is the second tap of a double one)
+		time.Sleep(700 * time.Millisecond)
+		if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+			return err
+		}
+		if err := expectNone(ctx, lines, "[bar pad] "+where+": a tap there does not click", anyButtonEcho, 400*time.Millisecond); err != nil {
+			return err
+		}
 		if err := tap(item("right")); err != nil {
 			return err
 		}
@@ -180,6 +190,26 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
 				return err
 			}
+			// The finger of the next key slips up into the bar: nothing is clicked, also not with the buttons
+			for _, id := range []string{"left", "pad", "right"} {
+				if err := tap(item(id)); err != nil {
+					return err
+				}
+			}
+			if err := expectNone(ctx, lines, "[bar pad] "+s+": right after a key, the bar does not click", anyButtonEcho, 200*time.Millisecond); err != nil {
+				return err
+			}
+			if x, y, err := middle(item("pad")); err != nil {
+				return err
+			} else if err := padSlide(ctx, cdp, 1, x, y, -60, 0); err != nil {
+				return err
+			}
+			if err := tap(item("left")); err != nil {
+				return err
+			}
+			if err := expect(ctx, lines, []check{{"[bar pad] " + s + ": but at once after the pointer was moved", leftEcho}, {"[bar pad] and it is up again", freeEcho}}); err != nil {
+				return err
+			}
 			drainLines(ctx, lines, 250*time.Millisecond)
 		}
 		if on && hudShots != "" {
@@ -191,6 +221,43 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 			return err
 		}
 		if err := shows(name+": and it goes with them", rest); err != nil {
+			return err
+		}
+		// A finger that came down before the trackpad could be seen was for what was there before, however late the page,
+		// busy just then, gets to it
+		late := func(busy int) error {
+			got, err := js(fmt.Sprintf(`(() => { if (%[1]d) window.__y2SelftestControl({type: 'input_scene', scene: 'password'});
+			  const tap = ['pointerdown', 'pointerup'].map((t) => new PointerEvent(t, { pointerId: 77, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, buttons: t === 'pointerdown' ? 1 : 0 }));
+			  const end = performance.now() + %[1]d; while (performance.now() < end);
+			  const b = document.querySelector('#nb-bar button[data-item=left]');
+			  if (!b) return 'no button';
+			  for (const ev of tap) b.dispatchEvent(ev);
+			  return 'ok'; })()`, busy))
+			if err == nil && got != "ok" {
+				err = fmt.Errorf("[bar pad] late tap: %s", got)
+			}
+			return err
+		}
+		drainLines(ctx, lines, 250*time.Millisecond)
+		if err := late(700); err != nil {
+			return err
+		}
+		if err := expectNone(ctx, lines, "[bar pad] "+name+": a tap from before the trackpad was drawn does not click", anyButtonEcho, 300*time.Millisecond); err != nil {
+			return err
+		}
+		if err := shows(name+": then it takes one", "pad left right"); err != nil {
+			return err
+		}
+		if err := late(0); err != nil {
+			return err
+		}
+		if err := expect(ctx, lines, []check{{"[bar pad] the same tap clicks now", leftEcho}, {"[bar pad] and it is up again", freeEcho}}); err != nil {
+			return err
+		}
+		if err := scene("normal"); err != nil {
+			return err
+		}
+		if err := shows(name+": back again", rest); err != nil {
 			return err
 		}
 
