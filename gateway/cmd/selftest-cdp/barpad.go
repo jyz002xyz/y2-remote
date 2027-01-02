@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-var anyButtonEcho = regexp.MustCompile(`^SELFTEST echo BUTTON `)
+var (
+	anyButtonEcho = regexp.MustCompile(`^SELFTEST echo BUTTON `)
+	wheelAt       = regexp.MustCompile(`^SELFTEST echo WHEEL #\d+ (x=\S+ y=\S+)`)
+)
 
 const (
 	barItemsJS = `document.getElementById('nb-bar').hidden ? 'hidden' : [...document.querySelectorAll('#nb-bar button')].map((b) => b.dataset.item).join(' ')`
@@ -85,24 +88,35 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 			return err
 		}
 		drainLines(ctx, lines, 100*time.Millisecond)
-		if err := padSlide(ctx, cdp, 2, x-15, y, 0, 60); err != nil {
-			return err
-		}
-		scrolled := false
-		for end := time.After(3 * time.Second); !scrolled; {
-			select {
-			case l := <-lines:
-				if motionEcho.MatchString(l) || anyButtonEcho.MatchString(l) {
-					return fmt.Errorf("[bar pad] %s: two fingers on the bar: %s before the scroll", where, l)
+		// Twice, as a pointer that moved before the first scroll is only seen in where the next one is
+		at := map[string]bool{}
+		for range 2 {
+			if err := padSlide(ctx, cdp, 2, x-15, y, 0, 60); err != nil {
+				return err
+			}
+			n := 0
+			for end := time.After(400 * time.Millisecond); end != nil; {
+				select {
+				case l := <-lines:
+					if motionEcho.MatchString(l) || anyButtonEcho.MatchString(l) {
+						return fmt.Errorf("[bar pad] %s: two fingers on the bar: %s", where, l)
+					}
+					if p := wheelAt.FindStringSubmatch(l); p != nil {
+						at[p[1]] = true
+						n++
+					}
+				case <-end:
+					end = nil
 				}
-				scrolled = wheelEcho.MatchString(l)
-			case <-end:
+			}
+			if n == 0 {
 				return fmt.Errorf("[bar pad] %s: two fingers on the bar did not scroll", where)
 			}
 		}
-		if err := expectNone(ctx, lines, "[bar pad] "+where+": two fingers scroll, and the pointer stays where it is", motionEcho, 300*time.Millisecond); err != nil {
-			return err
+		if len(at) != 1 {
+			return fmt.Errorf("[bar pad] %s: two fingers on the bar moved the pointer: %v", where, at)
 		}
+		fmt.Printf("  ✔ [bar pad] %s: two fingers scroll, and the pointer stays where it is\n", where)
 		if err := tap(item("right")); err != nil {
 			return err
 		}
