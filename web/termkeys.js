@@ -225,7 +225,17 @@
   function createKeyboard(opts) {
     const { el, strip, guide } = opts;
     const doc = el.ownerDocument;
-    const mods = S.createMods([{ id: 'ctrl', code: 'ControlLeft' }, { id: 'alt', code: 'AltLeft' }, { id: 'shift', code: 'ShiftLeft' }]);
+    // What is decided by the time between touches goes by when the finger touched, not by when a busy page got to it
+    // (as in app.js, padNow)
+    const clock = () => performance.now();
+    let touchAt = null;
+    const now = () => touchAt ?? clock();
+    const timed = (fn) => (e) => {
+      const t = clock();
+      touchAt = e.timeStamp > t - 10000 && e.timeStamp < t ? e.timeStamp : t; // (not from another clock)
+      try { fn(e); } finally { touchAt = null; }
+    };
+    const mods = S.createMods([{ id: 'ctrl', code: 'ControlLeft' }, { id: 'alt', code: 'AltLeft' }, { id: 'shift', code: 'ShiftLeft' }], now);
     // Modifiers with a finger on them: they count for the keys typed meanwhile, as on a real keyboard, and then not for
     // the next one. id -> whether a key was typed
     const fingers = new Map();
@@ -363,6 +373,7 @@
     // A slide on the keys moves the cursor, as on the keyboard of the screen it moves the pointer. Not where slides are
     // flicks: there, and everywhere else too, the held space bar does
     const pad = S.createKeyPad({
+      now, clock,
       dirOf: (dx, dy) => F.dir(dx, dy),
       face: () => (ja && flick && page === 'abc' ? 'apart' : 'slide'),
       emit(a) {
@@ -427,7 +438,7 @@
       el.dataset.hint = t('Slide to move the cursor');
       el.classList.add('track');
     }
-    el.addEventListener('pointerdown', (e) => {
+    el.addEventListener('pointerdown', timed((e) => {
       e.preventDefault(); // the focus stays where it is
       try { el.setPointerCapture(e.pointerId); } catch (_) { /* works without */ }
       if (held && held.on) return; // other fingers do not type meanwhile
@@ -436,19 +447,19 @@
       drop();
       if (!k || k.code !== 'Space') return;
       const h = held = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
-      h.timer = setTimeout(() => {
+      S.pressTimer((timer) => { h.timer = timer; }, () => {
         pad.cancel(h.id);
         last = h;
         steer(h.id);
         if (navigator.vibrate) navigator.vibrate(10);
-      }, HOLD_MS);
-    });
-    el.addEventListener('pointermove', (e) => {
+      }, clock, HOLD_MS);
+    }));
+    el.addEventListener('pointermove', timed((e) => {
       if (mine(e)) { if (held.on) { track.move(e.clientX, e.clientY); return; } held.x = e.clientX; held.y = e.clientY; }
       last = { x: e.clientX, y: e.clientY };
       pad.move(e.pointerId, e.clientX, e.clientY);
-    });
-    el.addEventListener('pointerup', (e) => { if (mine(e)) drop(); pad.up(e.pointerId, e.clientX, e.clientY); });
+    }));
+    el.addEventListener('pointerup', timed((e) => { if (mine(e)) drop(); pad.up(e.pointerId, e.clientX, e.clientY); }));
     el.addEventListener('pointercancel', (e) => { if (mine(e)) drop(); pad.cancel(e.pointerId); slide = null; });
     // (after pointerup there is nothing left to cancel) Otherwise a key whose finger is lifted elsewhere would repeat for ever
     el.addEventListener('lostpointercapture', (e) => { if (mine(e)) drop(); pad.cancel(e.pointerId); });

@@ -632,14 +632,14 @@
       rest = 0; speed = 0;
       act = { t: 'wait', mouse: e.pointerType === 'mouse', x: e.clientX, y: e.clientY, ly: e.clientY, at: performance.now(), had: !!sel };
       if (!act.mouse) {
-        longTimer = setTimeout(() => {
+        window.Y2SoftKeys.pressTimer((timer) => { longTimer = timer; }, () => {
           if (!act || act.t !== 'wait') return;
           const word = wordAt(posAt(act.x, act.y));
           act = { t: 'select', word, fixed: null };
           dragging = true;
           setSelection(...word);
           if (navigator.vibrate) navigator.vibrate(10);
-        }, LONG);
+        }, () => performance.now(), LONG);
       }
     });
     layer.addEventListener('pointermove', (e) => {

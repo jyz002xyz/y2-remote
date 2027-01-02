@@ -22,7 +22,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Until 1.0.0, setting
   "Trackpad" in the Settings tab. If you chose something there before, nothing changes ([Changing server settings](docs/SETTINGS.md))
 - On a slow or busy phone, two quick taps on a modifier (Ctrl, Shift …) lock it, a short tap is not taken for a long press (which could
   enter Enter twice), and a slide on the keys is not taken for a drag: what counts is when the finger touched, not when the page got to
-  it. The same goes for the trackpad of the own keyboard, and a drag on the video no longer becomes a right click this way
+  it. The same goes for the trackpad of the own keyboard, and a drag on the video no longer becomes a right click this way.
+  In the terminal, two quick taps on Ctrl, Alt or Shift, a short tap on Space and a tap on the text are taken for what they are as well
 - In a window of 720 px and wider, the status line and the buttons between the video and the own keyboard share one line
 - Your own tmux works in the terminal: `tmux new -s name` is no longer refused with "sessions should be nested with care", and the
   sessions are the same as over SSH. A terminal that is open during the update has this only after you end it with `exit`
