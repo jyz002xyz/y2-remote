@@ -1795,6 +1795,28 @@ func runGestures(ctx context.Context, cdp *client, lines <-chan string) error {
 		return err
 	}
 
+	// A drag on a busy page that hears of the move only after the timer of the long press: a drag, no right click. (Events of
+	// the page's own, as it cannot be told from outside in which order the page gets them)
+	p = pt(0.2, 0.3)
+	q := pt(0.2, 0.4)
+	if _, err := evaluate(ctx, cdp, fmt.Sprintf(`(() => { const v = document.getElementById('video');
+	  const say = (t, x, y) => v.dispatchEvent(new PointerEvent(t, { pointerType: 'touch', pointerId: 77, isPrimary: true, bubbles: true, cancelable: true, clientX: x, clientY: y }));
+	  const t0 = performance.now();
+	  say('pointerdown', %[1]v, %[2]v);
+	  setTimeout(() => {
+	    while (performance.now() < t0 + 600) { /* busy */ }
+	    setTimeout(() => { say('pointermove', %[3]v, %[4]v); setTimeout(() => say('pointerup', %[3]v, %[4]v), 50); }, 30);
+	  }, 100);
+	  return 'ok'; })()`, p[0], p[1], q[0], q[1])); err != nil {
+		return err
+	}
+	if err := expect(ctx, lines, []check{
+		{"[gesture] a drag on a busy page: the left button was pressed where the finger touched", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=0\.200 y=0\.300 buttons=\[left\]`)},
+		{"[gesture] a drag on a busy page: and let go where it lifted", regexp.MustCompile(`^SELFTEST echo BUTTON #\d+ x=0\.200 y=0\.400 buttons=\[\]`)},
+	}); err != nil {
+		return err
+	}
+
 	// Two-finger tap: right click at the fingers' center
 	if err := gesture(ctx, cdp, [][2]float64{pt(0.15, 0.4), pt(0.35, 0.4)}, 0, 0, 1, 1); err != nil {
 		return err

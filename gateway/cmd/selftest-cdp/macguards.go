@@ -57,7 +57,7 @@ func macKeysGuards(ctx context.Context, cdp *client, lines <-chan string) error 
 		return err
 	}
 	var kx, ky float64
-	both := func(held time.Duration) error { // Fn, Delete with another finger for held, then Fn let go
+	both := func(held func() error) error { // Fn, Delete with another finger until held returns, then Fn let go
 		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {fx, fy}}); err != nil {
 			return err
 		}
@@ -68,7 +68,9 @@ func macKeysGuards(ctx context.Context, cdp *client, lines <-chan string) error 
 		if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {fx, fy}, 2: {kx, ky}}); err != nil {
 			return err
 		}
-		time.Sleep(held)
+		if err := held(); err != nil {
+			return err
+		}
 		if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{1: {fx, fy}}); err != nil { // the one that lifts
 			return err
 		}
@@ -77,7 +79,7 @@ func macKeysGuards(ctx context.Context, cdp *client, lines <-chan string) error 
 	}
 	lift := func() error { return touches(ctx, cdp, "touchEnd", map[int][2]float64{}) }
 	if err := want("Fn held for Delete and let go first: Delete, and the letters are back", press("Delete")+", "+press("Backspace"), func() error {
-		if err := both(60 * time.Millisecond); err != nil {
+		if err := both(func() error { time.Sleep(60 * time.Millisecond); return nil }); err != nil {
 			return err
 		}
 		if err := lift(); err != nil {
@@ -88,7 +90,10 @@ func macKeysGuards(ctx context.Context, cdp *client, lines <-chan string) error 
 	}); err != nil {
 		return err
 	}
-	if err := both(700 * time.Millisecond); err != nil {
+	drainLines(ctx, lines, 150*time.Millisecond)
+	if err := both(func() error { // (a busy page begins later)
+		return expect(ctx, lines, []check{{"[mac] Delete held begins to repeat", keyEcho("Delete", "down", "")}})
+	}); err != nil {
 		return err
 	}
 	if err := want("Delete held until it repeats: it stops when Fn is let go (the key says Backspace then)", "", func() error {
@@ -171,7 +176,14 @@ func macKeysGuards(ctx context.Context, cdp *client, lines <-chan string) error 
 	if _, err := js(`document.getElementById('map-open').click(), 'ok'`); err != nil {
 		return err
 	}
-	if err := tap("m-ctrl", "m-ctrl"); err != nil { // locked
+	cx, cy, err := padKeyPoint(ctx, cdp, "m-ctrl")
+	if err != nil {
+		return err
+	}
+	if err := doubleTap(ctx, cdp, [2]float64{cx, cy}, [2]float64{cx, cy}); err != nil {
+		return err
+	}
+	if err := is("two taps lock Control", `document.querySelector('#nb-kbd button[data-id="m-ctrl"]').dataset.state`, "locked"); err != nil {
 		return err
 	}
 	drainLines(ctx, lines, 150*time.Millisecond)

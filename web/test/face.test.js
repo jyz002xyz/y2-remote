@@ -242,7 +242,7 @@ test('the long press on the video: a page that was busy hears of the finger that
   const r = T.createRecognizer({ emit: (a) => out.push(a), now: () => page,
     rest: (set, fn, ms) => SK.pressTimer(set, fn, () => page, ms, (f, d) => { due = { f, d }; return 1; }), clearTimer: () => { due = null; } });
   r.down(1, 100, 100, true, 0);
-  page = due.d + SK.LATE_MS;
+  page = due.d + 20;
   due.f();
   assert.deepEqual(out, []);
   r.move(1, 100, 160);

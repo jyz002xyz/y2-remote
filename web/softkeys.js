@@ -20,13 +20,14 @@
 
   // pressTimer calls fn when a finger that touches now has rested for ms; set gets the timer, to stop it when the finger
   // lifts. When the page was busy and is late by LATE_MS or more, the finger may have lifted long ago, with the page not
-  // told yet: it waits LATE_WAIT_MS more for it, or a short tap would be a long press, or a key pressed twice. It does so
-  // until the page is in time again, at most LATE_TIMES times. clock: the time it is for the page, not that of a touch
+  // told yet: it waits LATE_WAIT_MS more for it, or a short tap would be a long press, or a key pressed twice. After that it
+  // waits again only when it is late by LATE_WAIT_MS (a page that is always a little late would put off every repeat), at
+  // most LATE_TIMES times in all. clock: the time it is for the page, not that of a touch
   const LATE_MS = 20, LATE_WAIT_MS = 100, LATE_TIMES = 5;
   function pressTimer(set, fn, clock, ms = LONG_MS, setTimer = (f, d) => setTimeout(f, d), times = LATE_TIMES) {
     const t = clock();
     set(setTimer(() => {
-      if (times > 0 && clock() - t >= ms + LATE_MS) pressTimer(set, fn, clock, LATE_WAIT_MS, setTimer, times - 1);
+      if (times > 0 && clock() - t >= ms + (times === LATE_TIMES ? LATE_MS : LATE_WAIT_MS)) pressTimer(set, fn, clock, LATE_WAIT_MS, setTimer, times - 1);
       else fn();
     }, ms));
   }

@@ -318,11 +318,8 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 	if _, err := js(`window.addEventListener('pointerup', () => setTimeout(() => { const end = performance.now() + 450; while (performance.now() < end); }, 0), { capture: true, once: true }), 'ok'`); err != nil {
 		return err
 	}
-	for range 2 {
-		if err := quickTap(ctx, cdp, cx, cy); err != nil {
-			return err
-		}
-		time.Sleep(60 * time.Millisecond)
+	if err := doubleTap(ctx, cdp, [2]float64{cx, cy}, [2]float64{cx, cy}); err != nil {
+		return err
 	}
 	if err := expect(ctx, lines, []check{{"[bar pad] two taps on Control hold it, also when the page is busy between them", keyEcho("ControlLeft", "down", "ctrl")}}); err != nil {
 		return err

@@ -379,7 +379,7 @@ test('a slide that began early is no drag, also when the page hears of it after 
 test('a busy page does not make a long press of a short one', () => {
   // busy: the timers of that time run late, before the page is told that the finger lifted
   for (const key of [ctrl, bs, { ...bs, id: 'k-Space', code: 'Space' }]) {
-    for (const [busy, lifts, want] of [[0, false, true], [SK.LATE_MS, true, false], [900, true, false], [900, false, true]]) {
+    for (const [busy, lifts, want] of [[0, false, true], [20, true, false], [900, true, false], [900, false, true]]) {
       let t = 0, due = null;
       const out = [];
       const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => t, face: () => 'space',
@@ -398,13 +398,15 @@ test('a busy page does not make a long press of a short one', () => {
 });
 
 test('a page that is always late gets the long press all the same, after a few waits', () => {
-  let t = 0, due = null, waits = 0;
-  const out = [];
-  const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => t,
-    setTimer: (fn, ms) => { due = { fn, ms }; return 1; }, clearTimer: () => { due = null; } });
-  p.down(1, ctrl, 0, 0);
-  while (!out.length && waits < 20) { const d = due; t += d.ms + 300; waits++; d.fn(); }
-  assert.deepEqual([out, waits], [['alone'], 6]);
+  for (const [late, timers] of [[19, 1], [20, 2], [99, 2], [300, 6]]) {
+    let t = 0, due = null, n = 0;
+    const out = [];
+    const p = SK.createKeyPad({ emit: (a) => { if (a.t !== 'press') out.push(a.t); }, now: () => t,
+      setTimer: (fn, ms) => { due = { fn, ms }; return 1; }, clearTimer: () => { due = null; } });
+    p.down(1, ctrl, 0, 0);
+    while (!out.length && n < 20) { const d = due; t += d.ms + late; n++; d.fn(); }
+    assert.deepEqual([late, out, n], [late, ['alone'], timers]);
+  }
 });
 
 test('Space is a space when a password field comes before it has rested', () => {
