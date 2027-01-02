@@ -20,13 +20,13 @@
 
   // pressTimer calls fn when a finger that touches now has rested for ms; set gets the timer, to stop it when the finger
   // lifts. When the page was busy and is late by LATE_MS or more, the finger may have lifted long ago, with the page not
-  // told yet: it waits that long again for it, or a short tap would be a long press. It does so until the page is in time
-  // again, at most LATE_TIMES times
-  const LATE_MS = 100, LATE_TIMES = 5;
-  function pressTimer(set, fn, now, ms = LONG_MS, setTimer = (f, d) => setTimeout(f, d), times = LATE_TIMES) {
-    const t = now();
+  // told yet: it waits LATE_WAIT_MS more for it, or a short tap would be a long press, or a key pressed twice. It does so
+  // until the page is in time again, at most LATE_TIMES times. clock: the time it is for the page, not that of a touch
+  const LATE_MS = 20, LATE_WAIT_MS = 100, LATE_TIMES = 5;
+  function pressTimer(set, fn, clock, ms = LONG_MS, setTimer = (f, d) => setTimeout(f, d), times = LATE_TIMES) {
+    const t = clock();
     set(setTimer(() => {
-      if (times > 0 && now() - t >= ms + LATE_MS) pressTimer(set, fn, now, LATE_MS, setTimer, times - 1);
+      if (times > 0 && clock() - t >= ms + LATE_MS) pressTimer(set, fn, clock, LATE_WAIT_MS, setTimer, times - 1);
       else fn();
     }, ms));
   }
@@ -574,7 +574,7 @@
     const clearTimer = opts.clearTimer || ((id) => clearTimeout(id));
     const touches = new Map(); // id -> { key, t, timer, done }
     function stop(p) { if (p.timer !== null) { clearTimer(p.timer); p.timer = null; } }
-    const rested = (p, fn, ms) => pressTimer((timer) => { p.timer = timer; }, fn, now, ms, setTimer);
+    const rested = (p, fn, ms) => pressTimer((timer) => { p.timer = timer; }, fn, opts.clock || now, ms, setTimer);
     const dirOf = opts.dirOf || (() => 'c');
     const face = opts.face || (() => 'apart');
     let typed = -Infinity; // when the last key was sent
@@ -606,7 +606,9 @@
       if (!key) return;
       if (key.code === 'Space' && !key.flick && face() === 'space') {
         rested(p, () => {
-          p.timer = null; p.done = true; p.holding = true; p.x0 = p.x; p.y0 = p.y;
+          p.timer = null;
+          if (face() !== 'space') return; // a password field came meanwhile: a space when it lifts
+          p.done = true; p.holding = true; p.x0 = p.x; p.y0 = p.y;
           emit({ t: 'press', key, on: false });
           emit({ t: 'pad', on: true });
         }, REPEAT_DELAY_MS);

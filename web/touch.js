@@ -95,6 +95,8 @@
     const now = opts.now || (() => Date.now());
     const setTimer = opts.setTimer || ((fn, ms) => setTimeout(fn, ms));
     const clearTimer = opts.clearTimer || ((id) => clearTimeout(id));
+    // rest: the timer of a long press (app.js: one that waits while the page is busy, softkeys.js pressTimer)
+    const rest = opts.rest || ((set, fn, ms) => set(setTimer(fn, ms)));
 
     const touches = new Map(); // pointerId → {x, y, x0, y0}
     let mode = 'idle';         // idle | pending | drag | dtap | long | multi | scroll | view | done
@@ -195,7 +197,7 @@
         mode = 'pending';
         const long = pref('long_press');
         if (long === 'none') return; // a long press is then the same as a short one
-        longTimer = setTimer(() => {
+        rest((timer) => { longTimer = timer; }, () => {
           longTimer = null;
           if (mode === 'pending') longPress(long);
         }, LONG_PRESS_MS);
@@ -544,6 +546,7 @@
   const AGAIN_MS = 350, AGAIN_PX = 24;
   function createAfterSlide(opts) {
     const now = (opts && opts.now) || (() => Date.now());
+    const clock = (opts && opts.clock) || now; // the time it is for the page (now: that of the touch it handles)
     const keep = (opts && opts.keep) || (() => AFTER_SLIDE_MS.normal);
     let until = -Infinity, at = null;
     let second = false; // the touch that is down now is the second one of a double click, however late it is lifted
@@ -564,7 +567,7 @@
         return yes;
       },
       again: () => at !== null && now() <= until, // only the second touch of a double click is taken now
-      left: () => Math.max(0, until - now()),
+      left: () => Math.max(0, until - clock()), // (for a timer and for what is drawn)
       end() { until = -Infinity; at = null; second = false; },
     };
   }

@@ -1316,7 +1316,8 @@
     }
   }
 
-  touchRec = window.Y2Touch.createRecognizer({ emit: (a) => attempt('touch', () => onTouchAction(a)), pref: gesturePref });
+  touchRec = window.Y2Touch.createRecognizer({ emit: (a) => attempt('touch', () => onTouchAction(a)), pref: gesturePref,
+    rest: (set, fn, ms) => window.Y2SoftKeys.pressTimer(set, fn, () => performance.now(), ms) });
 
   // ---------------- Video zoom (client side only; nothing is sent to the host) ----------------
   // #video gets a transform (translate and scale, origin at the top left). normalize uses getBoundingClientRect, so the
@@ -3040,7 +3041,7 @@
         showModStates();
         if (selftest) console.log(`SELFTEST keyrow ${m.id} alone`);
       };
-      window.Y2SoftKeys.pressTimer((timer) => { p.timer = timer; }, p.alone, padNow);
+      window.Y2SoftKeys.pressTimer((timer) => { p.timer = timer; }, p.alone, () => performance.now());
       press = p;
     }));
     b.addEventListener('pointerup', timed((ev) => {
@@ -3393,7 +3394,7 @@
   const CLICK_BAR_MIN = 40, CLICK_STRIP_MIN = 26; // CSS px
   const clickBarLow = () => (padGone ? sugEl.clientHeight < CLICK_STRIP_MIN : nbPad.clientHeight < CLICK_BAR_MIN);
   const afterNow = () => (nbAfter === 'stay' && clickBarLow() ? 'normal' : nbAfter);
-  const afterSlide = window.Y2Touch.createAfterSlide({ now: padNow, keep: () => AFTER[afterNow()] });
+  const afterSlide = window.Y2Touch.createAfterSlide({ now: padNow, clock: () => performance.now(), keep: () => AFTER[afterNow()] });
   try { nbAfter = cleanAfter(localStorage.getItem(NB_AFTER_KEY)); } catch (_) { /* private mode */ }
   nbAfterSel.value = nbAfter;
   nbAfterSel.addEventListener('change', () => {
@@ -3989,7 +3990,7 @@
       default:
     }
   }
-  const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: padNow,
+  const keyPad = window.Y2SoftKeys.createKeyPad({ emit: (a) => attempt('notebook', () => onKeyPad(a)), now: padNow, clock: () => performance.now(),
     dirOf: (dx, dy) => window.Y2Flick.dir(dx, dy), swipe: (key) => swipeKeySize(key),
     face: keysFaceNow });
   padRedrawn = () => keyPad.redrawn((key, id) => {
@@ -5238,7 +5239,7 @@
     }
     const reading = !jaRead.hidden;
     const fHeld = [...barPress.values()].some((p) => p.item.group === 'fkey');
-    barFlow.set(TB.kindOf({ scene, fn: !!barKeys && (bigPage === 'fn' || fHeld), click: !nbClick.hidden, words: reading || sugShown.length > 0,
+    barFlow.set(TB.kindOf({ scene, fn: !!barKeys && (bigPage === 'fn' || fHeld), fkey: fHeld, click: !nbClick.hidden, words: reading || sugShown.length > 0,
       pad: padGone, field: document.activeElement === kf.input, off: !barOn }), reading ? 'ja' : sugShown.length ? 'en' : '');
     barDraw();
   };
@@ -5250,7 +5251,7 @@
       : s.kind === 'click' ? (padGone ? [...mouse, { id: 'keys', group: 'click', button: 0 }] : mouse)
       : s.kind === 'pad' ? [{ id: 'pad', group: 'pad' }, ...mouse]
       : s.kind === 'idle' ? TB.idleItems({ chosen: barItems, selected: barSelected, apps: barApps, own: barMine(), os: gestOS() }) : [];
-    const words = s.kind === 'words' || s.kind === 'blank';
+    const words = ['words', 'blank', 'off'].includes(s.kind);
     const sig = JSON.stringify([s.kind, I.lang(), items.map((i) => i.id), items.some((i) => i.own !== undefined) ? barMine() : 0, hostPlatform]);
     if (sig !== barSig) {
       if (barSig && barDrawn === s.kind) { barFlow.touch(); s = barFlow.state(); }

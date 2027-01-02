@@ -69,14 +69,16 @@
   // kindOf: what the bar is for now. s: { scene, fn, click, words, pad (there is no trackpad below the keys), field (the key
   // input field has the focus), off (the person switched the bar off: it is there for the pointer only, and the strip is
   // that of the words otherwise) }
+  // (the buttons after a slide are also the way back to typing: before the F keys, but for one that is held down, fkey)
   function kindOf(s) {
+    if (s.pad && s.click && s.scene === 'normal' && !s.fkey) return 'click';
     if (s.fn) return 'fn';
     if (s.pad && s.click) return 'click';
     if (s.scene !== 'normal') return s.pad ? 'pad' : 'rest';
     if (s.click) return 'click';
-    if (s.words) return 'words';
+    if (s.words) return s.off ? 'off' : 'words';
     if (s.pad && s.field) return 'pad';
-    return s.off ? 'words' : 'idle';
+    return s.off ? 'off' : 'idle';
   }
 
   // idleItems: s: { chosen, selected (something was probably just selected), apps (the host lets this page switch apps),

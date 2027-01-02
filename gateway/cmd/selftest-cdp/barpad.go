@@ -168,6 +168,19 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 			if err := pointer(s); err != nil {
 				return err
 			}
+			// Space held is a key there, no trackpad: a space could be missing in the password
+			if sx, sy, err := padKeyPoint(ctx, cdp, "k-Space"); err != nil {
+				return err
+			} else if err := touches(ctx, cdp, "touchStart", map[int][2]float64{1: {sx, sy}}); err != nil {
+				return err
+			}
+			if err := expect(ctx, lines, []check{{"[bar pad] " + s + ": Space held types spaces", keyEcho("Space", "down", "")}}); err != nil {
+				return err
+			}
+			if err := touches(ctx, cdp, "touchEnd", map[int][2]float64{}); err != nil {
+				return err
+			}
+			drainLines(ctx, lines, 250*time.Millisecond)
 		}
 		if on && hudShots != "" {
 			if err := saveShot(ctx, cdp, hudShots+"/bar-pad.png"); err != nil {
@@ -221,8 +234,10 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 	}
 
 	// The key input field
-	if _, err := js(`(() => { const b = document.getElementById('kf-input'); b.closest('[hidden]') && (b.closest('[hidden]').hidden = false); b.focus(); return String(document.activeElement === b); })()`); err != nil {
-		return err
+	if v, err := js(`(() => { const b = document.getElementById('kf-input'); window.kfWas = [];
+	  for (let e; (e = b.closest('[hidden]'));) { e.hidden = false; window.kfWas.push(e); }
+	  b.focus({ preventScroll: true }); return String(document.activeElement === b); })()`); err != nil || v != "true" {
+		return fmt.Errorf("[bar pad] the key input field takes the focus: %q (%w)", v, err)
 	}
 	if err := shows("in the key input field: a trackpad is over the keys", "pad left right"); err != nil {
 		return err
@@ -230,12 +245,61 @@ func runBarPad(ctx context.Context, cdp *client, lines <-chan string) error {
 	if err := pointer("the key input field"); err != nil {
 		return err
 	}
-	if _, err := js(`document.activeElement.blur(), 'ok'`); err != nil {
+	if _, err := js(`document.activeElement.blur(), window.kfWas.forEach((e) => { e.hidden = true; }), 'ok'`); err != nil {
 		return err
 	}
 	if err := shows("and not without it", before); err != nil {
 		return err
 	}
+	if err := stays("after the key input field"); err != nil {
+		return err
+	}
+
+	// The Fn page, with "Until ⌨ is pressed": the buttons come there as well, or there would be no way back to typing
+	after := func(v string) error {
+		_, err := js(fmt.Sprintf(`(() => { const e = document.getElementById('nb-after'); e.value = %q; e.dispatchEvent(new Event('change')); return 'ok'; })()`, v))
+		return err
+	}
+	if err := after("stay"); err != nil {
+		return err
+	}
+	if err := tapPadKey(ctx, cdp, "p-fn"); err != nil {
+		return err
+	}
+	const fkeys = "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12"
+	if err := shows("on the Fn page", fkeys); err != nil {
+		return err
+	}
+	time.Sleep(700 * time.Millisecond) // (a slide right after a key is typing)
+	fx, fy, err := middle(`#nb-kbd button[data-id^="k-"]`)
+	if err != nil {
+		return err
+	}
+	if err := padSlide(ctx, cdp, 1, fx, fy, 80, 20); err != nil {
+		return err
+	}
+	if err := shows("on the Fn page, after a slide on the keys: the mouse buttons", "left right keys"); err != nil {
+		return err
+	}
+	if err := tap(item("keys")); err != nil {
+		return err
+	}
+	if err := shows("and the F keys after ⌨", fkeys); err != nil {
+		return err
+	}
+	if err := tapPadKey(ctx, cdp, "p-abc"); err != nil {
+		return err
+	}
+	if err := shows("the letters are back", before); err != nil {
+		return err
+	}
+	if err := after("normal"); err != nil {
+		return err
+	}
+	if _, err := js(`localStorage.removeItem('y2-remote.notebook.after'), 'ok'`); err != nil {
+		return err
+	}
+	drainLines(ctx, lines, 250*time.Millisecond)
 
 	// With a modifier locked: Space held moves the pointer, a tap beside it and the buttons click with the modifier
 	sx, sy, err := padKeyPoint(ctx, cdp, "k-Space")

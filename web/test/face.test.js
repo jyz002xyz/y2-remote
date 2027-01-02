@@ -224,6 +224,31 @@ test('after a slide a tap clicks for a moment; after a click only one at the sam
   }
 });
 
+test('a page that hears of the lift late: what is left is counted from now, and a tap by the time of its finger', () => {
+  let touch = 0, page = 760; // the finger lifted at 0
+  const a = T.createAfterSlide({ now: () => touch, clock: () => page });
+  a.lifted('slide', 0, 0, T.SLIDE_CLICK_PX);
+  assert.equal(a.left(), T.AFTER_SLIDE_MS.normal - 760);
+  touch = T.AFTER_SLIDE_MS.normal;
+  page = touch + 760;
+  assert.equal(a.left(), 0);
+  assert.equal(a.takes(0, 0), true);
+});
+
+test('the long press on the video: a page that was busy hears of the finger that moved before it takes it for one', () => {
+  const SK = require('../softkeys.js');
+  let page = 0, due = null;
+  const out = [];
+  const r = T.createRecognizer({ emit: (a) => out.push(a), now: () => page,
+    rest: (set, fn, ms) => SK.pressTimer(set, fn, () => page, ms, (f, d) => { due = { f, d }; return 1; }), clearTimer: () => { due = null; } });
+  r.down(1, 100, 100, true, 0);
+  page = due.d + SK.LATE_MS;
+  due.f();
+  assert.deepEqual(out, []);
+  r.move(1, 100, 160);
+  assert.deepEqual([r.mode, out[0].b, due], ['drag', 1, null]); // a drag with the left button, no right click
+});
+
 test('the time after a slide is what was chosen, and "stay" lasts until it is ended', () => {
   let t = 0, keep = T.AFTER_SLIDE_MS.short;
   const a = T.createAfterSlide({ now: () => t, keep: () => keep });

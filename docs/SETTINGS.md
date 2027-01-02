@@ -271,7 +271,9 @@ Exit status: 0 success, 1 failure, 2 usage or invalid value, 3 cannot connect to
     - The touch bar: the strip above the keys shows buttons with pictures while it has no words to suggest. It shows the first of these that
       applies: F1 to F12 on the Fn page (in a wide window with the keys of a Mac); in a password field and the like (below) a trackpad with "Left"
       and "Right", or nothing if there is a trackpad under the keys; "Left"
-      and "Right" after a slide on the keys; the candidates of the Japanese input or the suggested words; otherwise the buttons that
+      and "Right" after a slide on the keys (without a trackpad under the keys with ⌨, and on the Fn page as well); the candidates of the
+      Japanese input or the suggested words; while the key input field has the cursor the trackpad again, if there is none under the keys;
+      otherwise the buttons that
       you chose (at first copy, paste, previous app, all windows, play or pause, and the volume) and your own buttons, which then are not
       under the bar. After something was probably selected with this keyboard, and after dragging, copy, paste and cut come first. In a wide
       window with the keys of a Mac, Esc is at its left end; the keys then have no row for Esc, F1 to F12, mute, the volume and play.

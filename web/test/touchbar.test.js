@@ -27,14 +27,16 @@ test('no trackpad below the keys: wherever a slide on them does nothing, the bar
   for (const off of [false, true]) {
     for (const scene of ['password', 'locked', 'unknown', undefined]) for (const words of [false, true]) assert.equal(kind({ scene, words, off }), 'pad');
     assert.equal(kind({ field: true, off }), 'pad');
-    assert.equal(kind({ field: true, words: true, off }), 'words'); // (a reading goes on; Space held is the way then)
+    assert.equal(kind({ field: true, words: true, off }), off ? 'off' : 'words'); // (a reading goes on; Space held is the way then)
     // the buttons after a slide, and while Space is held (also over the words, and on a screen of which nothing is known)
     for (const scene of ['normal', 'password', undefined]) assert.equal(kind({ scene, click: true, words: true, field: true, off }), 'click');
-    assert.equal(kind({ words: true, off }), 'words');
+    assert.equal(kind({ words: true, off }), off ? 'off' : 'words');
   }
   assert.equal(kind({}), 'idle');
-  assert.equal(kind({ off: true }), 'words'); // the strip as it is without the bar
+  assert.equal(kind({ off: true }), 'off'); // the strip as it is without the bar
   assert.equal(kind({ fn: true, scene: 'password' }), 'fn'); // while the person has the F keys there
+  assert.equal(kind({ fn: true, click: true }), 'click'); // (the way back to typing is there on the Fn page as well)
+  assert.equal(kind({ fn: true, click: true, fkey: true }), 'fn'); // (an F key that is down stays under its finger)
   // with a trackpad below the keys nothing of this is there
   for (const field of [false, true]) assert.equal(kind({ pad: false, field }), 'idle');
   assert.equal(kind({ pad: false, scene: 'password', field: true }), 'rest');
@@ -58,6 +60,15 @@ test('after the words: empty for a moment, then the items, which take no finger 
     assert.equal(at(f), 'idle');
     assert.equal(f.state().next, 0);
   }
+});
+
+test('switched on again: the items are there at once, not after the moment that follows words', () => {
+  const { c, f } = flow();
+  f.set('off'); c.t += 5000;
+  f.set('idle');
+  assert.equal(at(f), 'idle dead');
+  c.t += TB.DEAD_MS;
+  assert.equal(at(f), 'idle');
 });
 
 test('the words come back within that moment: at once, and they take the finger', () => {

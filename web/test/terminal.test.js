@@ -108,7 +108,8 @@ test('Japanese: without an answer, the reading and its katakana are there', asyn
 });
 
 test('Japanese: candidates that were not there in time still come, unless something was chosen meanwhile', async () => {
-  const later = () => new Promise((next) => setTimeout(next, 30));
+  // (in steps: on a busy machine one long wait can end before the retries had their turn)
+  const later = async () => { for (let i = 0; i < 12; i++) await new Promise((next) => setTimeout(next, 5)); };
   for (const chosen of [false, true]) {
     const asked = [];
     const jp = K.createJapanese({ send() {}, changed() {}, retryMs: 5, convert: (r) => new Promise((resolve) => asked.push({ r, resolve })) });
