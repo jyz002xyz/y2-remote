@@ -929,6 +929,7 @@
     obj.seq = ++inSeq; // number only what is actually sent (no gaps)
     if (sugOnInput) sugOnInput(obj);
     c.send(JSON.stringify(obj));
+    if ('x' in obj) sentAt = [obj.x, obj.y]; // a button or the wheel: the host moves the pointer there first
     countSent('input', obj.t, true);
     if (obj.t !== 'release_all') inputDirty = true;
     return true;
@@ -1147,7 +1148,6 @@
     else if (barSelect && pressedAt) { barSelect(!b && Math.hypot(ptr.x - pressedAt.x, ptr.y - pressedAt.y) > 0.01); pressedAt = null; } // a drag
     ptr.b = b;
     sendInput({ t: 'button', x: ptr.x, y: ptr.y, b });
-    if (!pageZoomed) sentAt = [ptr.x, ptr.y];
   }
 
   // Work out the buttons held down. PointerEvent.buttons varies between browsers and input devices (some
@@ -2382,7 +2382,8 @@
     composing = false;
     attempt('preedit', () => showPreedit(''));
     noteKeyEvent('compositionend');
-    if (ev.data && !heldText) sendText(ev.data, 'compositionend');
+    // (the zoom may be found only now: then sendText would drop the text without a word)
+    if (ev.data && !heldText && !heldNow()) sendText(ev.data, 'compositionend');
     else if (ev.data) {
       showToast(msg('Not sent: the page was zoomed'), TOAST_MS, 'zoom');
       if (selftest) console.log('SELFTEST composed text not sent: zoom');

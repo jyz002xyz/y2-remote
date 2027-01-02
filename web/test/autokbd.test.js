@@ -241,6 +241,43 @@ test('what was dropped before a long time without drawing keeps its time', () =>
   }
 });
 
+test('a shorter time without drawing counts on top of what was dropped before it', () => {
+  let t = 1000, draws = [];
+  const g = A.createGuard({ now: () => t, drawn: (f) => draws.push(f) });
+  const draw = () => { for (const f of draws.splice(0)) f(); };
+  for (let i = 0; i < 9; i++) { g.moved('all'); t += 32; draw(); t += 268; } // 2.7 seconds
+  g.moved('all');
+  t += 1500;
+  draw();
+  assert.equal(g.drops('pointerdown', 1, t + 100, false), false, 'all the time is used up');
+  t += 10000;
+  g.moved('all');
+  t += 32;
+  draw();
+  assert.equal(g.drops('pointerdown', 1, t + 300, false), true, 'and is there again later');
+});
+
+test('several changes in one time without drawing, after others: the guard goes on', () => {
+  let t = 1000, draws = [];
+  const g = A.createGuard({ now: () => t, drawn: (f) => draws.push(f) });
+  const draw = () => { for (const f of draws.splice(0)) f(); };
+  g.moved('all');
+  t += 32;
+  draw();
+  t += 100; // still dropping
+  g.moved('all');
+  t += 500;
+  g.moved('all');
+  t += 1500;
+  draw();
+  t += 20000;
+  g.moved('all');
+  t += 32;
+  draw();
+  assert.equal(g.drops('pointerdown', 1, t + 300, false), true);
+  assert.equal(g.drops('pointerdown', 1, t + A.SETTLE_MS, false), false);
+});
+
 test('on the bar both kinds of changes count together', () => {
   let t = 1000, draws = [];
   const g = A.createGuard({ now: () => t, drawn: (f) => draws.push(f) });

@@ -45,7 +45,7 @@
     let known = false; // the computer can do it, on this connection
     let timer = 0;
     let last = null;  // the area when the page was not zoomed
-    let due = false;  // another size was chosen in a zoomed page
+    let due = false;  // another size was chosen, and could not be asked for yet (a zoomed page, or while connecting)
     o.select.value = mode;
 
     const held = () => !!o.held && o.held();
@@ -56,12 +56,10 @@
     const size = (a) => (a && sizeFor(a.w, a.h, mode)) || { w: 0, h: 0 };
 
     function update(force) {
-      if (held() && mode !== 'off') { // changed() comes again afterwards
-        due = due || force;
-        return;
-      }
+      due = due || force;
+      if (held() && mode !== 'off') return; // changed() comes again afterwards
       const a = area();
-      if (!known || (!force && !due && !differs(used, a, o.typing()))) return;
+      if (!known || (!due && !differs(used, a, o.typing()))) return;
       const s = size(a);
       if (o.send(s.w, s.h)) {
         due = false;

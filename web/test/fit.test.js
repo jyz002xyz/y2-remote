@@ -177,6 +177,35 @@ test('a connection from a zoomed page asks for the size of the device, not of th
   assert.deepEqual(q.sent, ['640x986']);
 });
 
+test('a size chosen while connecting, or while nothing can be sent, is asked for afterwards, and once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = page('normal');
+  p.fit.query();
+  p.fit.available(true);
+  p.fit.query(); // connecting again
+  p.choose('large');
+  assert.deepEqual(p.sent, []);
+  p.fit.available(true);
+  assert.equal(p.sent.length, 1);
+  p.fit.changed();
+  t.mock.timers.tick(400);
+  assert.equal(p.sent.length, 1);
+
+  p.open = false;
+  p.choose('small');
+  p.open = true;
+  p.fit.changed(); // the same area
+  t.mock.timers.tick(400);
+  assert.equal(p.sent.length, 2);
+
+  p.open = false;
+  p.choose('large');
+  p.open = true;
+  p.fit.query(); // the new connection has the size from the start
+  p.fit.available(true);
+  assert.equal(p.sent.length, 2);
+});
+
 test('a computer that cannot do it is not asked, and what could not be sent is sent later', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const p = page('normal');

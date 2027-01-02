@@ -248,12 +248,80 @@ func (z zoomHold) across() error {
 			return err
 		}
 	}
+	// The zoom is found only at the end of the composition
+	if _, err := evaluate(z.ctx, z.cdp, `(() => { const s = document.getElementById('sink'), c = (t, data) => s.dispatchEvent(new CompositionEvent(t, { data }));
+	  c('compositionstart', '');
+	  Object.defineProperty(visualViewport, 'width', { configurable: true, get: () => document.documentElement.clientWidth / 2 });
+	  c('compositionend', 'late'); return 'ok'; })()`); err != nil {
+		return err
+	}
+	if err := expect(z.ctx, z.lines, []check{
+		{"[page zoom] a zoom that is found at the end of a composition: the person is told", regexp.MustCompile(`^SELFTEST composed text not sent: zoom$`)},
+		{"[page zoom] and the input is held", regexp.MustCompile(`^SELFTEST page zoom input held$`)},
+	}); err != nil {
+		return err
+	}
+	if err := zoom(false); err != nil {
+		return err
+	}
+	// The wheel takes the pointer along: two fingers on the video do not send a motion of their own
+	if err := z.scrolled(zoom, where); err != nil {
+		return err
+	}
 	for _, e := range [][2]string{{"compositionstart", ""}, {"compositionend", "next"}} {
 		if err := compose(e[0], e[1]); err != nil {
 			return err
 		}
 	}
 	return expect(z.ctx, z.lines, []check{{"[page zoom] the next composed text is sent", regexp.MustCompile(`^SELFTEST echo TEXT `)}})
+}
+
+// scrolled checks that the pointer stays where two fingers scrolled on the video last, when the page was zoomed since: the
+// host's is there, as the wheel takes it along.
+func (z zoomHold) scrolled(zoom func(bool) error, where func() (string, error)) error {
+	before, err := where()
+	if err != nil {
+		return err
+	}
+	v, err := evaluate(z.ctx, z.cdp, `JSON.stringify([innerWidth, innerHeight])`)
+	if err != nil {
+		return err
+	}
+	var size [2]float64
+	if err := json.Unmarshal([]byte(v), &size); err != nil {
+		return err
+	}
+	if _, err := z.cdp.call(z.ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5}); err != nil {
+		return err
+	}
+	x, y := size[0]*0.3, size[1]*0.6
+	if err := gesture(z.ctx, z.cdp, [][2]float64{{x, y}, {x + 60, y}}, 0, -80, 1, 8); err != nil {
+		return err
+	}
+	if _, err := z.cdp.call(z.ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": false}); err != nil {
+		return err
+	}
+	if err := expect(z.ctx, z.lines, []check{{"[page zoom] two fingers scroll on the video", wheelEcho}}); err != nil {
+		return err
+	}
+	time.Sleep(200 * time.Millisecond) // the last of it
+	left, err := where()
+	if err != nil {
+		return err
+	}
+	if left == before {
+		return fmt.Errorf("[page zoom] the scrolling should have moved the pointer from %s", before)
+	}
+	for _, on := range []bool{true, false} {
+		if err := zoom(on); err != nil {
+			return err
+		}
+	}
+	if now, err := where(); err != nil || now != left {
+		return fmt.Errorf("[page zoom] after scrolling, the pointer is at %s for the next click, it was left at %s (%v)", now, left, err)
+	}
+	fmt.Printf("  ✔ [page zoom] after scrolling, the next click is where it was scrolled (%s)\n", left)
+	return nil
 }
 
 // after checks that all goes on at the usual size.

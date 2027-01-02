@@ -428,7 +428,8 @@ func runDiagSave(ctx context.Context, cdp *client, lines <-chan string) error {
 		v, err := evaluateAwait(ctx, cdp, `(async () => { const $ = document.getElementById('diag-note'), wait = (ms) => new Promise((res) => setTimeout(res, ms));
 		  const was = window.fetch; let n = 0, answer;
 		  const answered = new Promise((res) => { answer = res; });
-		  window.fetch = async (...a) => { n++; await wait(300); const r = await was(...a); answer(); return r; };
+		  // (without a limit for the time of the answer it counts as 100)
+		  window.fetch = async (...a) => { n += a[1].signal ? 1 : 100; await wait(300); const r = await was(...a); answer(); return r; };
 		  try {
 		    $.value = 'a note'; $.focus();
 		    `+c.start+`; await wait(100);
